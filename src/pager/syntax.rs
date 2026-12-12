@@ -8,7 +8,7 @@ use qat_source::lines::{End, Fragment};
 use qat_source::pages::{LIMIT, Pages};
 
 use crate::highlight::Highlighter;
-use crate::lang::{Kind, Lang};
+use crate::lang::{Kind, Lang, RECORD_LINES};
 use crate::markdown::Markdown;
 use crate::out::Out;
 use crate::style::{Depth, Style};
@@ -119,6 +119,8 @@ pub(super) struct History {
     sparse: [Entry; SLOTS],
     stride: u64,
     replay: Entry,
+    // Target and left edge of the LF-free suffix scanned so far.
+    rewind: Option<(u64, u64)>,
     before: Entry,
     after: Entry,
 }
@@ -132,6 +134,7 @@ impl History {
             sparse: [const { None }; SLOTS],
             stride: 1024,
             replay: None,
+            rewind: None,
             before: None,
             after: None,
         }
@@ -204,6 +207,12 @@ impl History {
         width: usize,
         out: &mut Out<impl Write>,
     ) -> io::Result<bool> {
+        // The caller established a complete physical line. A display
+        // piece inside a long record must still resume from lexer state.
+        if lang.has(RECORD_LINES) {
+            Highlighter::new(lang).line(content(bytes), out)?;
+            return Ok(true);
+        }
         let Some(mut syntax) = self.exact(lang, at) else {
             return Ok(false);
         };
@@ -296,7 +305,15 @@ impl History {
             return self.line(lang, range.start, piece.bytes, width, out);
         }
         let take = content(piece.bytes).len();
-        let Some(mut cursor) = self.predecessor(lang, pages.start(), range.start) else {
+        let mut cursor = if lang.has(RECORD_LINES) && !piece.continued {
+            Restart {
+                at: range.start,
+                starts_line: true,
+                syntax: Syntax::Code(Highlighter::new(lang)),
+            }
+        } else if let Some(previous) = self.predecessor(lang, pages.start(), range.start) {
+            previous
+        } else {
             return Ok(false);
         };
         let gap = range.start - cursor.at;
@@ -337,6 +354,48 @@ impl History {
         Ok(true)
     }
 
+    // Find a record start before a continuation piece. Stop at the
+    // nearest existing restart or the live floor. Only LF permits a
+    // fresh lexer. A display cut or history eviction never does.
+    fn record_start(
+        &mut self,
+        pages: &mut Pages,
+        target: u64,
+        cursor: &mut Restart,
+        lang: &'static Lang,
+        budget: &mut Budget,
+    ) -> io::Result<bool> {
+        let mut end = self
+            .rewind
+            .filter(|&(at, _)| at == target)
+            .map_or(target, |(_, edge)| edge);
+        let floor = cursor.at.max(pages.start());
+        while end > floor {
+            if budget.bytes < LIMIT as u64 {
+                self.rewind = Some((target, end));
+                return Ok(true);
+            }
+            let start = end.saturating_sub(LIMIT as u64).max(floor);
+            let len = usize::try_from(end - start).expect("one window");
+            let bytes = &pages.window(start)?[..len];
+            budget.bytes -= end - start;
+            if let Some(lf) = bytes.iter().rposition(|&b| b == b'\n') {
+                let at = start + lf as u64 + 1;
+                *cursor = Restart {
+                    at,
+                    starts_line: true,
+                    syntax: Syntax::Code(Highlighter::new(lang)),
+                };
+                self.remember(at - 1, cursor.clone());
+                end = at;
+                break;
+            }
+            end = start;
+        }
+        self.rewind = Some((target, end));
+        Ok(false)
+    }
+
     /// Recover from the nearest valid predecessor. Preserve batch progress
     /// separately so a repaint cannot evict the work between input events.
     pub(super) fn recover(
@@ -349,11 +408,17 @@ impl History {
         if target == 0 || target > pages.end() || target < pages.start() {
             return Ok(false);
         }
+        if lang.has(RECORD_LINES) && pages.at(target)?.is_none_or(|piece| !piece.continued) {
+            return Ok(false);
+        }
         let Some(mut cursor) = self.predecessor(lang, pages.start(), target) else {
             return Ok(false);
         };
         if cursor.at == target {
             return Ok(false);
+        }
+        if lang.has(RECORD_LINES) && self.record_start(pages, target, &mut cursor, lang, budget)? {
+            return Ok(true);
         }
         let mut sink = Out::new(io::sink(), Depth::None);
         while cursor.at < target {
@@ -442,6 +507,54 @@ mod tests {
             let offset = (grid * history.stride).div_ceil(19) * 19;
             assert!(history.exact(&RUST, offset).is_some(), "{offset}");
         }
+    }
+
+    #[test]
+    fn jsonl_cold_continuation_replays_only_the_active_record() {
+        use crate::lang::JSONL;
+        // Replaying the earlier short records would take over 100 batches.
+        let prefix = "null\r\n".repeat(40_000);
+        let input = format!("{prefix}\"{}\"\ntrue\n", "x".repeat(16 * LIMIT));
+        let mut reader = input.as_bytes();
+        let mut pages = Pages::live().expect("history");
+        while pages.is_live() {
+            pages.ingest(&mut reader, 0).expect("read");
+        }
+        let mut history = History::new();
+        let origin = prefix.len() as u64;
+        let at = pages.containing(origin + 11 * LIMIT as u64).expect("piece");
+        let n = pages.at(at).expect("read").expect("piece").bytes.len();
+        assert!(
+            history
+                .recover(&mut pages, &JSONL, at, &mut Budget::new())
+                .expect("bounded")
+        );
+        // A different complete record must be immediately usable.
+        let next = pages.end() - 5;
+        assert!(
+            !history
+                .recover(&mut pages, &JSONL, next, &mut Budget::new())
+                .expect("independent record")
+        );
+        let mut batches = 1;
+        while history
+            .recover(&mut pages, &JSONL, at, &mut Budget::new())
+            .expect("replay")
+        {
+            batches += 1;
+            assert!(batches <= 8, "replayed prior records");
+        }
+        let mut painted = Out::terminal(Vec::new(), Depth::TrueColor);
+        assert!(
+            history
+                .render(&mut pages, &JSONL, at..at + n as u64, 80, &mut painted)
+                .expect("render")
+        );
+        let mut expected = Out::terminal(Vec::new(), Depth::TrueColor);
+        expected
+            .paint(theme::STRING, &vec![b'x'; n])
+            .expect("style");
+        assert!(painted.into_inner() == expected.into_inner());
     }
 
     #[test]

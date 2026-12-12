@@ -32,6 +32,11 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   fragments or 64 KiB. A distant jump can show text with a `styling`
   indicator while context catches up. A pending live tail stays literal.
   Oversized lines retain lexer state across different display and lexer cuts.
+  For [JSON Lines](../README.md#read-json-lines), a physical LF permits
+  a fresh lexer. For a jump inside a record, search backwards for LF
+  as far as the nearest checkpoint or the live floor. Retain the target
+  and scanned edge and charge the reverse pass to the replay byte budget.
+  An expired prefix cannot establish a new record.
 - [Number resolution](../src/pager/rank.rs) scans at most four 16 KiB
   windows per batch. One 4,088-byte grid follows the last indexed regular
   file. Live counts start at the retained physical line. A numbered jump

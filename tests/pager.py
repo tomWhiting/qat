@@ -243,7 +243,36 @@ def run(*args, pipe=False, mono=False, separate=False, typeahead=b"", settings=N
         check_restored(original, typeahead)
 
 
+def record_restarts():
+    # A damaged previous record cannot colour the next JSONL record.
+    # Ordinary JSON with a block comment still needs its prefix.
+    tail = [b'{"id":%d,"valid":true}' % i for i in range(4)]
+    payload = b"\r\n".join(tail)
+    path = Path("records.JsOnL")
+    path.write_bytes(payload)
+    with run("--paging=always", path) as trial:
+        expected = trial.frame()
+        assert all(b"38;2;" in row for row in expected.values())
+        trial.finish()
+    path.write_bytes(b"/*\n" + b"123\n" * 5000 + payload)
+    for args in [(), ("-lndjson",)]:
+        with run(*args, path) as trial:
+            trial.frame()
+            result = trial.frame(b"G")
+            assert result == expected, result
+            assert b"styling" not in trial.trace
+            trial.finish()
+    with run("-ljson", path) as trial:
+        trial.frame()
+        result = trial.frame(b"G", marker=b"find  file")
+        assert b"styling" in trial.trace
+        assert result != expected
+        assert all(b"\x1b[0;3;38;2;110;115;130m" in row for row in result.values()), result
+        trial.finish()
+
+
 def exercise():
+    record_restarts()
     short, long = Path("short"), Path("long.rs")
     short.write_bytes(FOUR)
     long.write_text("".join(f"fn row_{n}() {{}}\n" for n in range(1, 61)))

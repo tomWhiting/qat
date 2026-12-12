@@ -7,7 +7,8 @@ measurements. Start with [R13](#experiment-r13) for the runtime baseline,
 [R12](#experiment-r12) for reverse scrolling and [R10](#experiment-r10)
 for streaming presentation. [R20](#experiment-r20) covers interactive
 search and jumps. [R22](#experiment-r22) covers tables. [R23](#experiment-r23)
-measures startup, footprint and allocation requests.
+measures startup, footprint and allocation requests. [R24](#experiment-r24)
+covers pinned tables. [R25](#experiment-r25) tests extreme JSONL inputs.
 
 ## Separate answers that have different lower bounds
 
@@ -1043,6 +1044,71 @@ labels. Both use the explicit dialect in the table trace.
   preservation. The [Linux run for 4d86558](https://github.com/tomWhiting/qat/actions/runs/49008485639)
   passed both native architectures, superseding the earlier cross-link-only
   evidence for that revision.
+
+## Experiment R25
+
+Can a jump to the last screen of JSON Lines skip all earlier records?
+The [public PTY driver](../research/jsonl.py) compares the release from
+`8e79285` (`882dff1bb5c3`) to the record-aware build (`20e17ad0a8f1`).
+Use the R13 host, compiler settings and ordinary terminal access.
+
+```sh
+python3 -IB research/jsonl.py "$tables" target/release/qat
+QAT_MIB=1024 QAT_ROUNDS=1 python3 -IB research/jsonl.py target/release/qat
+```
+
+Generate a 256 MiB prefix of 4,194,304 complete 64-byte records or one
+giant string-valued record, followed by 34 unique records without a final
+LF. The 35 × 80 reader starts at byte zero. Time `G` through the settled
+file status. Verify every last-page row and require colour on each.
+Three alternating pairs, warm generated files, no cache flush. Medians in
+ms. CPU includes both processes for the jump. Footprint is the sum of end
+samples and can double-count shared pages.
+
+| Prefix | Old plain | Old styled | New styled | CPU old → new | Footprint MiB old → new |
+|---|---:|---:|---:|---:|---:|
+| Many records | 0.284 | 1647.304 | 0.412 | 1431.85 → 0.31 | 2.157 → 2.157 |
+| One record | 0.303 | 446.152 | 0.575 | 376.39 → 0.44 | 2.266 → 2.266 |
+
+The old reader already displayed a useful provisional suffix quickly.
+The new reader delivered settled highlighting on the first observed frame.
+At 1 GiB, one candidate run per shape took 0.703 and 0.557 ms respectively,
+with footprint 2.172 and 2.313 MiB. Both jumps land **after** the giant
+prefix. They do not establish constant time within a record, for validation,
+absolute numbering or for an arbitrary query. The input digests begin
+`a1cd63bfb2ff` and `5cb1869ac868` at 256 MiB, `369e2ea2f407` and
+`afe4ceacc3fe` at 1 GiB.
+
+The [PTY regression](../tests/pager.py) rejected provisional plain output
+after an unmatched comment opener. A separate ordinary JSON control
+requires the multiline comment style. The [continuation test](../src/pager/syntax.rs)
+checks a string split over 16 windows after 40,000 earlier records,
+including interruption by a different seek. [Fragment tests](../src/highlight.rs)
+vary cut sizes. These checks cover highlighting, not structural validity.
+
+### Release comparison
+
+Repeat R24 with the same pre-table-styling comparator (`4d86558`) and
+`20e17ad0a8f1`. On the 68 MiB Rust input at 30 rows/s, three paired runs
+gave 0.512% → 0.594% of one core, 2.125 → 2.125 MiB combined footprint
+and 3.234 → 3.266 MiB RSS. The [original R13](#experiment-r13) measured
+1.33%, 2.08 MiB and 3.13 MiB separately. Both current binaries showed
+one owner thread and one renderer thread and zero median idle CPU.
+The open pipe had 3.079 MiB footprint in both. Median terminal bytes
+per row key remained 148.5 and 63.7. On the CSV traces the new build
+used 187 and 192 bytes per horizontal move, matching R24.
+
+Unpaced CPU ms per 1,000 pages rose 139.27 → 174.38 on the small file
+and 108.61 → 129.70 on the large one in the three-run sample. Repeat the
+[R20](#experiment-r20) isolated `--pages` comparison. Over 12 pairs the
+median paired differences were +1.04 ms (−37.72 to +26.25) and −0.96 ms
+(−18.26 to +4.28). Seven and six pairs cost more CPU respectively.
+No consistent page regression established.
+
+`just check` passed 243 tests with no skips. `just release-pty` ran the
+three public terminal scripts on macOS. The [Linux jobs for the table
+build](https://github.com/tomWhiting/qat/actions/runs/49009516447) passed
+on x86-64 and Arm64.
 
 ## Next comparisons
 

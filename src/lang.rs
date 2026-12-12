@@ -43,6 +43,8 @@ pub const NESTED_COMMENTS: u16 = 1 << 12;
 pub const RAW_SINGLE_QUOTES: u16 = 1 << 13;
 /// Keywords match in any case. The list holds them in upper case.
 pub const CASELESS: u16 = 1 << 14;
+/// Every physical line is a separate document, even after malformed input.
+pub const RECORD_LINES: u16 = 1 << 15;
 
 /// What the lexer needs to know about a language.
 pub struct Lang {
@@ -669,21 +671,20 @@ pub static YAML: Lang = Lang {
 };
 
 pub static JSON: Lang = Lang {
-    aliases: &[
-        "json",
-        "jsonc",
-        "json5",
-        "jsonl",
-        "ndjson",
-        "geojson",
-        "webmanifest",
-    ],
+    aliases: &["json", "jsonc", "json5", "geojson", "webmanifest"],
     files: &[".babelrc", ".eslintrc", "flake.lock"],
     line_comments: C_LINE,
     block_comment: C_BLOCK,
     constants: &[b"false", b"null", b"true"],
     flags: KEY_COLON,
     ..code("json")
+};
+
+pub static JSONL: Lang = Lang {
+    aliases: &["jsonl", "ndjson"],
+    constants: JSON.constants,
+    flags: KEY_COLON | RECORD_LINES,
+    ..code("jsonl")
 };
 
 pub static SQL: Lang = Lang {
@@ -954,6 +955,7 @@ pub static ALL: &[&Lang] = &[
     &MARKDOWN,
     &TOML,
     &JSON,
+    &JSONL,
     &YAML,
     &SHELL,
     &PYTHON,

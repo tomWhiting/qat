@@ -212,12 +212,20 @@ impl Highlighter {
         }
     }
 
+    const fn start_line(&mut self) {
+        if self.lang.has(crate::lang::RECORD_LINES) {
+            self.state = State::Code;
+            self.next = Next::Anything;
+        }
+        self.prefix = Prefix::EMPTY;
+    }
+
     /// Highlights one complete line, including its newline if present.
     ///
     /// # Errors
     /// Reports output errors and unrepresentable nesting depths.
     pub fn line<W: Write>(&mut self, line: &[u8], out: &mut Out<W>) -> io::Result<()> {
-        self.prefix = Prefix::EMPTY;
+        self.start_line();
         self.open = false;
         self.limit = line.len();
         self.scan(line, out).map(drop)
@@ -235,7 +243,7 @@ impl Highlighter {
     ) -> io::Result<usize> {
         let bytes = part.bytes;
         if part.starts_line {
-            self.prefix = Prefix::EMPTY;
+            self.start_line();
         }
         self.open = part.end == End::Open;
         if !self.open {
@@ -1001,6 +1009,17 @@ mod tests {
             marked(&lang::JSON, "{\"a\": [1.5e-3, null]}"),
             "<p>{</><key>\"a\"</><op>:</> <p>[</><num>1.5e-3</><p>,</> <num>null</><p>]}</>"
         );
+    }
+
+    #[test]
+    fn jsonl_resets_at_records_but_preserves_long_string_fragments() {
+        let tail = "{\"id\":true}\n";
+        let input = format!("/*\n\"{}\"\r\n{tail}", "x".repeat(4097));
+        let complete = marked(&lang::JSONL, &input);
+        assert!(complete.ends_with(&marked(&lang::JSONL, tail)));
+        for window in [261, 511, 1024] {
+            assert_eq!(marked_in_windows(&lang::JSONL, &input, window), complete);
+        }
     }
 
     #[test]

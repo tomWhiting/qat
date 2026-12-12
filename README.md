@@ -64,6 +64,16 @@ Space acts as a command. On a live input
 streaming mode. See [session limits](docs/session.md#implementation-status)
 for supported platforms, literal fallback and memory bounds.
 
+## Read JSON Lines
+
+Open a `.jsonl` or `.ndjson` file, or use `producer | qat -l jsonl`.
+Each physical line starts with fresh JSON highlighting. Press `G` to
+inspect the tail of a file or `?` to search backwards. A cold jump into
+the middle of a long record can require reading earlier bytes in that
+record. An escaped `\n` inside a string stays part of the same record.
+The view displays source text. It does not validate JSON or infer columns.
+Use `-l json` for ordinary multiline JSON.
+
 ## Read a table
 
 Run `qat measurements.csv` or `qat readings.tsv`. A single named file with

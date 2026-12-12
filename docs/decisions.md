@@ -302,3 +302,17 @@ independently selectable, switchable and part of the original numbering.
 No schema inference. Prefer the active cell on small screens. [R24](research.md#experiment-r24)
 quantifies extra terminal bytes. Reconsider the layout if distant-column
 replay or terminal throughput becomes a measured bottleneck.
+
+## 2026-12-13 · D20 · JSON Lines lexical restart
+
+Use physical line boundaries to restart JSONL and NDJSON highlighting.
+Ordinary JSON retains multiline lexical context. Treating all three as
+one language let a malformed record change later colours and forced cold
+jumps to replay unrelated records. [R25](research.md#experiment-r25)
+measured the cost on many short records and one giant record.
+
+Preserve state across reads inside a record. Seek backwards in bounded
+steps to a verified boundary or a retained restart. Prefer this reduction
+in work to a faster whole-prefix lexer. Reconsider specialised scanning
+for costly within-record recovery after measuring representative traces.
+A structural projection needs its own validator and field mappings.
