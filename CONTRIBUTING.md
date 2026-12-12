@@ -61,6 +61,11 @@ while the affected decision is open.
 
 ## Learn from the handoff
 
+Treat the way we collaborate as an experiment too. The [first trial](docs/research/collaboration.md#experiment-r36)
+asks whether a fresh contributor can both reproduce a claim and challenge
+it. Improving the instructions is useful only if it also preserves room for
+independent judgement.
+
 At the next handoff, ask whether a contributor could reproduce the result
 from the linked material alone. If they needed a missing flag, input,
 assumption or decision, fix the command, fixture or contract where the

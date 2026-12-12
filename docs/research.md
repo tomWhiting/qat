@@ -28,6 +28,7 @@ Apply these criteria to the [query library experiments](queries.md).
 
 | Task | Evidence |
 |---|---|
+| Collaboration | [R36 independent handoff and challenge](research/collaboration.md#experiment-r36) · Open |
 | Runtime | <a name="experiment-r13"></a>[R13 baseline](research/runtime.md#experiment-r13) · <a name="reproduce-r13"></a>[reproduction](research/runtime.md#reproduce-r13) · <a name="terminal-output-per-row"></a>[bytes per row](research/runtime.md#terminal-output-per-row) · <a name="experiment-r14"></a>[R14 differential rendering](research/runtime.md#experiment-r14) |
 | Interaction | <a name="navigation-search-and-table-experiments"></a>[R15–R22 conditions](research/interactive.md#navigation-search-and-table-experiments) · <a name="experiment-r20"></a><a name="paired-release-results"></a>[R20 search and jumps](research/interactive.md#experiment-r20) · <a name="experiment-r23"></a>[R23 startup, footprint and allocations](research/interactive.md#experiment-r23) · <a name="verification-scope"></a>[proofs and mutations](research/interactive.md#verification-scope) |
 | Navigation | <a name="separate-answers-that-have-different-lower-bounds"></a><a name="competing-indexes"></a>[lower bounds](research/navigation.md#separate-answers-that-have-different-lower-bounds) · <a name="experiment-r4"></a>[R4 index choices](research/navigation.md#experiment-r4) · <a name="experiment-r6"></a>[R6 cold jumps](research/navigation.md#experiment-r6) · <a name="experiment-r15"></a>[R15 rank lookup](research/navigation.md#experiment-r15) |
