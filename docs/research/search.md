@@ -139,3 +139,31 @@ remains a design task.
 These closed examples establish expectations for the [library design](../queries.md).
 They exercise no qat implementation, live boundaries, time guarantees
 or general compatibility. Add failing cases before extending the subset.
+
+## Experiment R30
+
+**Which operations can a pipeline combine without changing demand?**
+The [standalone Rust model](../../research/pipeline.rs) compares a pull
+executor against direct iterators. A host supplies a filter and a
+generator emitting two occurrences per record. The planner sees opaque
+factories and limits. Test the minimum of three adjacent limits.
+
+```sh
+work=$(mktemp -d)
+rustc --edition 2024 --test research/pipeline.rs -o "$work/pipeline"
+"$work/pipeline" --nocapture
+```
+
+On macOS Arm64, rustc 1.100.1, two tests passed. All 23,328 traces agreed
+on ordered record and occurrence IDs, error and source demand including
+EOF. Five records, six failure placements including none, three limits
+each in 0–5, six consumer cutoffs and grants of 1, 2 or 8 source requests.
+Moving a limit of one before expansion produces two results. Moving it
+before the odd-record filter can turn a failure on the second request
+into a clean empty result after one request.
+
+Keep unknown stages opaque. Require the same input demand and failure
+behaviour before adopting a rewrite. The model grants source requests
+only. It has no byte accounting, typed binder, jq, regex, runtime speed
+claim or production executor. Next compare direct and planned execution
+of the [combined trace](../queries.md#composition) with per-stage charging.

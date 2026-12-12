@@ -15,10 +15,11 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 | P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research/tables.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
 | N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
 | N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
-| C1 · Configuration | [Settings](../README.md#configure) control paging, number, table and search keys and resource budgets. | Preserve remapped keys as actions grow. |
+| C1 · Configuration | [Settings](../README.md#configure) control paging, number, view and search keys and resource budgets. | Preserve remapped keys as actions grow. |
 | F1, F2, F5 · Structural search, JSON and filters | [Reference cases](research/search.md#experiment-r28) cover matcher priority and filter output. | [Standalone libraries](queries.md) precede composition. |
-| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) restart highlighting at each verified record. [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. | Compare selective nested paths with direct record traversal. |
+| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. | Compare selective nested paths with direct record traversal. |
 | F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
+| F6 · Pipelines | [Execution experiment](research/search.md#experiment-r30) compares direct and planned pull. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
 | Q1–Q4 · Quality | [R13](research/runtime.md#experiment-r13) establishes process costs. [R23](research/interactive.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
 
 Use [R20](research/interactive.md#experiment-r20) for the paired release comparison
@@ -36,12 +37,16 @@ proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original ref
 2. Compare [nested JSON selection and jq filters](queries.md#json-and-jq)
    with direct record traversal. Revisit shared indexing only after
    measuring repeated selection under equal budgets.
+3. Compare a [pipeline](queries/pipeline.md) against the same direct
+   calls. Check source demand, errors, output order and cancellation
+   before measuring cost.
 
 ### Query library experiments
 
 [Library boundaries and delivery order](queries.md) cover the standalone
 libraries and the first combined trace. Only JSON validation and literal
-matching ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries).
+matching ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries)
+and [D25](decisions.md#2026-12-13--d25--pipeline-execution).
 
 ## North Star review
 

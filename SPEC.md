@@ -68,9 +68,10 @@ implementation or a release date.
 |---|---|
 | **F1 · Structural search** | Find a word only in comments, a key only in JSON or a value in a selected column. Distinguish literal, regular expression and structural constraints. Reject unsupported or over-budget queries explicitly. |
 | **F2 · Structured documents** | Expand a minified JSON subtree, locate a value in its original source and return to the same selection. In `{"k":1,"k":2.0}`, retain both occurrences and the original spelling of the second value. |
-| **F3 · Record streams** | Inspect JSONL as records or a table, expand a record and return. In `{"v":null}\nbad\n{}\n{"v":""}\n`, distinguish null, malformed line 2, missing and empty. Retain physical identities as fields appear. |
+| **F3 · Record streams** | Switch between source lines, indented records and a table. Preserve physical line identity, colour and the selected view during scroll bursts. In `{"v":null}\nbad\n{}\n{"v":""}\n`, distinguish null, malformed line 2, missing and empty. Retain physical identities as fields appear. |
 | **F4 · Tables** | Open a single CSV or TSV directly as a table. Retain optional row and column headings on scroll and reveal the source for a cell. With a CSV header, `id,id\r\n001,"a\r\nb"` retains both columns, leading zeros and one multiline cell. State the dialect, escaping and malformed-record policy. |
 | **F5 · Filter** | Narrow a collection and clear the filter without losing the selected item if it still exists. Search moves within a collection. Filtering changes membership. |
+| **F6 · Pipelines** | Compose independently useful stages. Validate the whole query before opening input. Pause after one output, resume without duplication, trace a match back to source and explain the chosen execution plan. |
 
 Typed dataframe interchange, directory exploration, live following and
 optional scripted or external views remain candidates. They can be evaluated

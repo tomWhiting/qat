@@ -163,3 +163,65 @@ and release cross-linking with rustc 1.100.1. The local Zig 0.17.1 driver
 rejected the Cortex-A53 erratum flag. Use Rust LLD with the original
 target flags and Zig's glibc 2.17 startup objects and libraries for both
 architectures. Native Linux execution remains unverified for this build.
+
+## Experiment R29
+
+**Can a fast scroll change the view or show a plain continuation?**
+The [source fixture](../../tests/pager.py) takes one step across a display
+cut in the second record. In the prior release three rows retained the
+string colour and the fourth lost it. Coming back from below could show
+a plain row and shift the anchor after recovery. A four-arrow burst could
+move just once. The [table fixture](../../tests/table.py) crosses an 8 MiB
+record during a scan. The Escape byte of the first arrow returned to
+source. Fixing only that transition still dropped the next two moves.
+The [formatted fixture](../../tests/pretty.py) also failed at the first
+`p` on the prior release. See [D24](../decisions.md#2026-12-13--d24--jsonl-presentation).
+
+Same macOS M5 Pro and private 8,008,175,324-byte input as [R26](#experiment-r26).
+Release builds with `cargo build --release --locked`, rustc 1.100.1.
+Prior SHA-256 prefix `042e4dde4f25`, candidate `5960d1739159` from
+`b732d7c` plus this pager change. Ordinary controlling PTY. Warm reads,
+no cache flush, concurrent work uncontrolled. File identity, size and
+mtime checked before and after. No content or path retained.
+
+```sh
+python3 -IB research/record_scroll.py target/release/qat "$input"
+QAT_MIN_BYTES=6200000 python3 -IB research/record_scroll.py target/release/qat "$input"
+QAT_ROUNDS=2 python3 -IB research/records.py "$before" target/release/qat "$input"
+```
+
+[Replay](../../research/record_scroll.py) at 80 × 9. Source and pretty
+each take 224 down then 224 up arrows with no pacing. Check all 448
+addressed frames for a nonempty text row lacking truecolour SGR, reject
+provisional styling and compare the entire first and final body. Both
+records passed in both views. For the table begin six rows before the long
+record, send nine down then three up, reject a switch to source and check
+both target offsets by LF. The return target is the long record itself.
+CPU and footprint sum owner and renderer. Footprint is sampled after
+movement. One run per combination, including observer latency.
+
+| Record bytes including LF | View | Wall ms | CPU ms | Footprint MiB |
+|---:|---|---:|---:|---:|
+| 561,541 | Source | 114.18 | 114.76 | 2.25 |
+| 561,541 | Pretty | 120.41 | 122.05 | 2.25 |
+| 561,541 | Table | 3.17 | 2.92 | 2.16 |
+| 6,228,991 | Source | 86.18 | 88.31 | 2.25 |
+| 6,228,991 | Pretty | 108.26 | 99.18 | 2.25 |
+| 6,228,991 | Table | 22.79 | 18.33 | 2.16 |
+
+A repeat on the installed binary at 561,541 bytes took 245.85 ms wall
+and 114.90 ms CPU for source, 112.43 ms wall and 115.75 ms CPU for
+pretty and 3.00 ms wall and 2.89 ms CPU for the table. All frame checks
+still passed. The spread in wall time rules out a latency guarantee.
+
+The source traces cross display cuts in the record's prefix. Only the
+table must validate the whole record. A colour-presence check cannot
+establish the right style for every token. The synthetic cut fixture
+compares exact styled rows. Physical trackpad timing and terminal
+compositor latency remain unmeasured.
+
+Two alternating R26 runs at 80 × 35 gave source `G` in 0.36–0.56 ms
+before and 0.42–0.53 ms after. Candidate table `G` took 0.086–0.101 ms.
+Exact numbering took 1.45–1.48 s for 3,510,753 records. The sample is
+too small to rank builds. Reopen if settled rows diverge under another
+input partition, wide characters, a different terminal or concurrent load.

@@ -7,10 +7,10 @@ Find a decision by subject. The numbers are stable search terms.
 
 | Subject | Decisions |
 |---|---|
-| Product and practice | D1–D5, D23 |
+| Product and practice | D1–D5, D23, D25 |
 | Crates, input and terminal | D6–D10, D13, D18 |
 | Search, indexing and performance | D11–D12, D14–D16, D22 |
-| Tables and JSON | D17, D19–D21 |
+| Tables and JSON | D17, D19–D21, D24 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -365,3 +365,28 @@ backpressure or cancellation. The [plan](queries.md) leaves algorithms
 and package names open. Revisit a boundary if a measured copy, repeated
 parse or incompatible lifetime prevents an independent caller from
 meeting its budget.
+
+[D25](#2026-12-13--d25--pipeline-execution) separates the reusable executor
+from host-specific adapters.
+
+## 2026-12-13 · D24 · JSONL presentation
+
+Keep indented JSON, field projection and source as distinct views. Format
+during paint using the same bounded lexer restarts and original spans.
+Reserialising a parsed tree could change duplicates, numbers and escapes.
+The [burst traces](research/jsonl.md#experiment-r29) also rule out guessing
+a raw layout during pending reverse movement. Keep the previous frame
+until the JSONL anchor settles. Preserve pending movement and resolve an
+ambiguous Escape before cancelling a scan. Revisit if replay delays input
+or a terminal splits valid arrows past the ambiguity deadline.
+
+## 2026-12-13 · D25 · Pipeline execution
+
+Refine [D23](#2026-12-13--d23--library-boundaries). Design a standalone
+[planner and executor](queries/pipeline.md) alongside the direct caller.
+An ad hoc loop gives no shared place to explain source demand or justify
+rewrites. A mandatory common language would couple every library to host
+policy. [R30](research/search.md#experiment-r30) isolates one safe rewrite
+and two counterexamples using only host stages and limits. Keep adapters
+local until two hosts need the same boundary. Revisit the executor shape
+if the combined trace forces copies or changes budgets, order or errors.

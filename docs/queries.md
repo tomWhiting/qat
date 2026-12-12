@@ -2,8 +2,9 @@
 
 **Design proposal.** Start with a regex library that can find the four
 digits in `id=9021;` across any read cut. Build jq as a separate language
-library. Let the host connect them. [D23](decisions.md#2026-12-13--d23--library-boundaries)
-sets the boundary. The package names below are working names.
+library. Develop the [pipeline engine](queries/pipeline.md) as a third
+independent caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
+and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. The package names below are working names.
 
 | Independent caller | Responsibility | Status |
 |---|---|---|
@@ -11,16 +12,19 @@ sets the boundary. The package names below are working names.
 | [`qat-json`](../crates/qat-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
 | `qat-regex` | Compile a pattern and find byte spans over caller-supplied input | Proposed |
 | `qat-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
-| Host | Choose representation, wire stages, schedule work and present results | First integration in the reader |
+| `qat-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Executable experiment](research/search.md#experiment-r30) |
+| Host | Choose sources, stage catalogue, authority, budgets and presentation | First integration in the reader |
 
 Each library must work in a small Rust program without the pager, a worker
-process or a pipeline. Give each its own errors and tests. Keep matchers
-independent of JSON. Keep jq grammar and coercions out of the JSON scanner.
+process or a mandatory query language. Give each its own errors and tests.
+Keep matchers independent of JSON. Keep jq grammar and coercions out of the JSON scanner.
 Check the minimal dependency graph and release size for each standalone
 caller. Extract a reusable adapter only when the same connection proves
 useful in a second host.
 
 ## Regex
+
+[Roadmap through captures, Unicode and general assertions](queries/regex.md)
 
 **First usable change.** A standalone compiled matcher and opt-in live
 regex search in the pager, including next, previous, cancel and wrap.
@@ -90,6 +94,8 @@ storage. On a pipe, an unbounded negative lookahead can require EOF.
 
 ## JSON and jq
 
+[Roadmap through functions, updates, generators and modules](queries/jq.md)
+
 **Second usable change.** Expose nested value traversal and source return
 without a filter language. Compare a direct validated walk with a selective
 path over repeated lookups. Test duplicate keys, skipped invalid siblings,
@@ -116,7 +122,8 @@ distinct. [R28](research/search.md#experiment-r28) supplies executable cases.
 
 ## Composition
 
-**Fourth usable change.** Connect two standalone calls with a host loop.
+**Fourth usable change.** Run a [planned pipeline](queries/pipeline.md)
+and a direct host loop against the same inputs.
 For each output of `.messages[] | select(.role == "assistant") | .content`,
 match `(?<=id=)[0-9]{4}(?=;)` on the decoded string. The host chooses whether
 to return spans or retain the containing record once. Clearing a filter
@@ -129,8 +136,8 @@ restores the original selection where possible.
   before the next. Stopping the consumer cancels upstream work. Charge work,
   retained bytes and outputs across the whole input, including fan-out.
 - Keep flags, field selection, deadlines, refusal codes, worker isolation
-  and allowed operations with the host. No new query grammar, runtime,
-  filesystem access or process execution is required. Test that invalid
+  and allowed operations with the host. Exercise a typed builder first. Add
+  the pipeline expression frontend once it lowers to the same plan. Test that invalid
   queries fail before reading records and that an interrupted or expired
   scan cannot report a global miss.
 
