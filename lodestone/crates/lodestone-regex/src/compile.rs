@@ -76,7 +76,11 @@ fn validate(expr: &Expr) -> Result<(), Error> {
 }
 
 struct Compiler {
-    program: Regex,
+    #[expect(
+        clippy::disallowed_types,
+        reason = "emit caps instructions before each push"
+    )]
+    code: Vec<Op>,
     visits: usize,
     size: usize,
 }
@@ -87,17 +91,31 @@ pub fn program(expr: &Expr, size: usize) -> Result<Regex, Error> {
         reason = "emit enforces the program bound before each push"
     )]
     let mut c = Compiler {
-        program: Regex {
-            code: Vec::new(),
-            entry: 0,
-        },
+        code: Vec::new(),
         visits: 4 * LIMIT,
         size,
     };
     validate(expr)?;
     let end = c.emit(Op::Accept)?;
-    c.program.entry = c.expr(expr, end)?;
-    Ok(c.program)
+    let entry = c.expr(expr, end)?;
+    let left = c
+        .code
+        .iter()
+        .filter_map(|op| match op {
+            Op::Assert {
+                behind: true,
+                width,
+                ..
+            } => Some(*width),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    Ok(Regex {
+        entry,
+        left,
+        code: c.code.into(),
+    })
 }
 
 const fn split(body: usize, next: usize, lazy: bool) -> Op {
@@ -117,11 +135,11 @@ impl Compiler {
     }
 
     fn emit(&mut self, op: Op) -> Result<usize, Error> {
-        let pc = self.program.code.len();
+        let pc = self.code.len();
         if pc >= LIMIT {
             return Err(self.limit());
         }
-        self.program.code.push(op);
+        self.code.push(op);
         Ok(pc)
     }
 
@@ -191,7 +209,7 @@ impl Compiler {
             let back = self.emit(Op::Accept)?;
             let first = self.expr(expr, back)?;
             let body = self.emit(Op::Enter(first))?;
-            self.program.code[back] = Op::Loop {
+            self.code[back] = Op::Loop {
                 body,
                 exit: next,
                 lazy,

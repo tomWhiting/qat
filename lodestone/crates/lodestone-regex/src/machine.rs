@@ -1,6 +1,6 @@
 //! Ordered Thompson execution. First visit wins for each instruction,
 //! boundary and empty-loop depth. A provisional accept discards only lower-priority paths.
-use super::{Op, Regex};
+use super::{Op, Regex, stream::Input};
 use std::ops::Range;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub enum Order {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
+    /// Only an open stream can require a further read.
+    NeedInput,
     Yield,
     Exhausted,
     Hit(Range<usize>),
@@ -55,6 +57,7 @@ struct Assertion {
 }
 
 enum Step {
+    Need,
     Continue,
     Check(Assertion),
     Done,
@@ -122,32 +125,49 @@ impl Machine {
         true
     }
 
-    fn step(&mut self, re: &Regex, data: &[u8], order: Order) -> Step {
-        if self.pos > data.len() {
-            return Step::Done;
-        }
-        let Some(t) = self.pop(order) else {
-            // A later start cannot beat a provisional forward match.
-            let inject = match order {
+    fn advance(&mut self, re: &Regex, data: &Input, order: Order, last: usize) -> Step {
+        // A later start cannot beat a provisional forward match.
+        let inject = self.pos < last
+            && match order {
                 Order::At(_) => false,
                 Order::Forward => self.hit.is_none(),
                 Order::Backward => true,
             };
-            if self.pos == data.len() || (!inject && self.next.is_empty()) {
-                return Step::Done;
-            }
-            self.pos += 1;
-            self.advance_epoch();
-            std::mem::swap(&mut self.current, &mut self.next);
-            self.next.clear();
-            self.head = 0;
-            self.inject = inject.then_some(Thread {
-                pc: re.entry,
-                start: self.pos,
-                fresh: 0,
-            });
-            return Step::Continue;
+        if !inject && self.next.is_empty() {
+            return Step::Done;
+        }
+        if self.pos == data.end() {
+            return if data.eof { Step::Done } else { Step::Need };
+        }
+        self.pos += 1;
+        self.advance_epoch();
+        std::mem::swap(&mut self.current, &mut self.next);
+        self.next.clear();
+        self.head = 0;
+        self.inject = inject.then_some(Thread {
+            pc: re.entry,
+            start: self.pos,
+            fresh: 0,
+        });
+        Step::Continue
+    }
+
+    fn step(&mut self, re: &Regex, data: &mut Input, order: Order, last: usize) -> Step {
+        if self.pos > data.end() {
+            return if data.eof { Step::Done } else { Step::Need };
+        }
+        let Some(t) = self.pop(order) else {
+            return self.advance(re, data, order, last);
         };
+        // Suspend before marking the instruction visited. It must run once
+        // at this same priority when the byte or the end signal arrives.
+        if self.pos == data.end()
+            && !data.eof
+            && matches!(re.code[t.pc], Op::Byte(..) | Op::Boundary { end: true, .. })
+        {
+            self.push(t);
+            return Step::Need;
+        }
         if !self.first_visit(t, &re.code[t.pc]) {
             return Step::Continue;
         }
@@ -181,7 +201,7 @@ impl Machine {
                 self.push(goto(first));
             }
             Op::Byte(ref set, next) => {
-                if let Some(&b) = data.get(self.pos)
+                if let Some(b) = data.byte(self.pos)
                     && set[usize::from(b >> 6)] & (1u64 << (b & 63)) != 0
                 {
                     self.next.push(Thread {
@@ -192,7 +212,7 @@ impl Machine {
                 }
             }
             Op::Boundary { end, next } => {
-                if self.pos == if end { data.len() } else { 0 } {
+                if (end && data.byte(self.pos).is_none()) || (!end && self.pos == 0) {
                     self.push(goto(next));
                 }
             }
@@ -206,7 +226,7 @@ impl Machine {
                 let start = if behind {
                     self.pos.checked_sub(width)
                 } else {
-                    (width <= data.len() - self.pos).then_some(self.pos)
+                    Some(self.pos)
                 };
                 if let Some(start) = start {
                     return Step::Check(Assertion {
@@ -230,38 +250,22 @@ impl Machine {
 pub struct Cursor<'a> {
     re: &'a Regex,
     input: &'a [u8],
-    order: Order,
-    main: Machine,
-    sub: Machine,
-    check: Option<Assertion>,
-    remaining: Option<usize>,
-    done: Option<Progress>,
+    state: State,
 }
 
 impl<'a> Cursor<'a> {
     pub(super) fn new(re: &'a Regex, input: &'a [u8], order: Order) -> Self {
-        let mut main = Machine::default();
-        let start = match order {
-            Order::At(i) => i,
-            _ => 0,
-        };
-        main.reset(re.code.len(), re.entry, start);
         Self {
             re,
             input,
-            order,
-            main,
-            sub: Machine::default(),
-            check: None,
-            remaining: None,
-            done: None,
+            state: State::new(re, order, 0, usize::MAX),
         }
     }
 
     /// Cap total remaining steps. Reapplying the cap can only lower it.
     #[must_use]
     pub fn with_budget(mut self, limit: usize) -> Self {
-        self.remaining = Some(self.remaining.map_or(limit, |n| n.min(limit)));
+        self.state.cap(limit);
         self
     }
 
@@ -269,37 +273,103 @@ impl<'a> Cursor<'a> {
     /// duplicate-state checks and transitions to the next byte boundary.
     /// Terminal answers are sticky. Only a yield can be resumed.
     pub fn resume(&mut self, grant: usize) -> Progress {
+        self.state
+            .run(self.re, &mut Input::closed(self.input), grant)
+    }
+
+    pub(super) fn finish(mut self) -> Option<Range<usize>> {
+        loop {
+            match self.resume(65536) {
+                Progress::Miss => return None,
+                Progress::Hit(span) => return Some(span),
+                Progress::Yield => (),
+                Progress::NeedInput => unreachable!("closed slice"),
+                Progress::Exhausted => unreachable!("unlimited cursor"),
+            }
+        }
+    }
+}
+
+pub struct State {
+    order: Order,
+    last: usize,
+    main: Machine,
+    sub: Machine,
+    check: Option<Assertion>,
+    remaining: Option<usize>,
+    done: Option<Progress>,
+}
+
+impl State {
+    pub(super) fn new(re: &Regex, order: Order, first: usize, last: usize) -> Self {
+        let mut main = Machine::default();
+        let start = if let Order::At(i) = order { i } else { first };
+        main.reset(re.code.len(), re.entry, start);
+        Self {
+            order,
+            last,
+            main,
+            sub: Machine::default(),
+            check: None,
+            remaining: None,
+            done: (!(first..=last).contains(&start)).then_some(Progress::Miss),
+        }
+    }
+
+    pub(super) fn cap(&mut self, limit: usize) {
+        self.remaining = Some(self.remaining.map_or(limit, |n| n.min(limit)));
+    }
+
+    pub(super) const fn position(&self) -> usize {
+        self.main.pos
+    }
+
+    pub(super) fn earliest(&self) -> usize {
+        let m = &self.main;
+        m.current[m.head..]
+            .iter()
+            .chain(&m.next)
+            .chain(&m.stack)
+            .map(|t| t.start)
+            .chain(m.hit.as_ref().map(|h| h.start))
+            .chain(self.check.as_ref().map(|a| a.then.start))
+            .fold(m.pos, usize::min)
+    }
+
+    pub(super) fn run(&mut self, re: &Regex, data: &mut Input, grant: usize) -> Progress {
         if let Some(done) = &self.done {
             return done.clone();
         }
         for _ in 0..grant {
+            if self.remaining == Some(0) {
+                break;
+            }
+            let step = if let Some(check) = &self.check {
+                self.sub.step(re, data, Order::At(check.start), check.start)
+            } else {
+                self.main.step(re, data, self.order, self.last)
+            };
+            if matches!(step, Step::Need) {
+                return Progress::NeedInput;
+            }
             if let Some(n) = &mut self.remaining {
-                if *n == 0 {
-                    break;
-                }
                 *n -= 1;
             }
-            if let Some(check) = &self.check {
-                if matches!(
-                    self.sub.step(self.re, self.input, Order::At(check.start)),
-                    Step::Done
-                ) {
+            match step {
+                Step::Continue | Step::Need => (),
+                Step::Done if self.check.is_some() => {
+                    let check = self.check.take().expect("assertion running");
                     if self.sub.hit.is_some() != check.negative {
                         self.main.push(check.then);
                     }
-                    self.check = None;
                 }
-                continue;
-            }
-            match self.main.step(self.re, self.input, self.order) {
-                Step::Continue => (),
                 Step::Done => {
                     let result = self.main.hit.take().map_or(Progress::Miss, Progress::Hit);
                     self.done = Some(result.clone());
                     return result;
                 }
                 Step::Check(check) => {
-                    self.sub.reset(self.re.code.len(), check.entry, check.start);
+                    self.sub.reset(re.code.len(), check.entry, check.start);
                     self.check = Some(check);
                 }
             }
@@ -309,16 +379,5 @@ impl<'a> Cursor<'a> {
             return Progress::Exhausted;
         }
         Progress::Yield
-    }
-
-    pub(super) fn finish(mut self) -> Option<Range<usize>> {
-        loop {
-            match self.resume(65536) {
-                Progress::Miss => return None,
-                Progress::Hit(span) => return Some(span),
-                Progress::Yield => (),
-                Progress::Exhausted => unreachable!("unlimited cursor"),
-            }
-        }
     }
 }

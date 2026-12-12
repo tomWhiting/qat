@@ -1,11 +1,13 @@
-//! Ordered byte regular expressions over a closed slice. Anchors and
-//! assertions always see the complete slice, even for a single start.
+//! Ordered byte regular expressions over slices or contiguous reads. Anchors and
+//! assertions refer to the original domain, even for a single start.
 //! No captures or text coercion. A cursor can suspend inside an assertion.
 #![forbid(unsafe_code)]
 
 mod compile;
 mod machine;
 mod parse;
+mod stream;
+pub use stream::{InputError, Stream};
 
 use compile::Op;
 pub use machine::{Cursor, Order, Progress};
@@ -30,13 +32,14 @@ pub enum ErrorKind {
 }
 
 /// Immutable, reusable byte program. Scratch belongs to each cursor.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[expect(
     clippy::disallowed_types,
     reason = "shared program capped at LIMIT instructions"
 )]
 pub struct Regex {
-    code: Vec<Op>,
+    code: std::sync::Arc<[Op]>,
+    left: usize,
     entry: usize,
 }
 

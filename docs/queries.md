@@ -1,7 +1,7 @@
 # Search and query libraries
 
-**[Lodestone](../lodestone/README.md).** Extend the closed-slice matcher to find the four
-digits in `id=9021;` across any read cut. Build jq as a separate language
+**[Lodestone](../lodestone/README.md).** The matcher finds the four digits in
+`id=9021;` across any read cut. Build jq as a separate language
 library. Develop the [pipeline engine](queries/pipeline.md) as a third
 independent caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
 and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. Names for unbuilt components remain provisional.
@@ -10,7 +10,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 |---|---|---|
 | [`lodestone-search`](../lodestone/crates/lodestone-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
 | [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
-| [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search complete byte slices | [Experimental](research/search.md#experiment-r34) |
+| [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Experimental](research/search.md#experiment-r34) |
 | `lodestone-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
 | `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
 | `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
@@ -67,8 +67,8 @@ Keep token classification, decoding and source mapping outside the matcher.
 ### Incomplete input
 
 Feed contiguous chunks with absolute offsets and an explicit end signal.
-Return consumed bytes and one of hit, need input, yield, exhausted or
-error. With a positive work grant, each resume must consume bytes, advance
+Read the new absolute offset from `next_offset()` after a hit, miss,
+request for input, yield, exhaustion or error. With a positive work grant, each resume must consume bytes, advance
 bounded internal work, produce an answer or identify the missing input.
 A temporary empty read cannot settle absence. Carry bounded left
 context and defer assertions for missing right context. If history expired,
@@ -133,6 +133,11 @@ restores the original selection where possible.
 - In JSON source `"id=\u0039021;"`, decoded bytes [3,7) correspond to
   source bytes [4,13) including the escape. Preserve occurrence and input
   generation. A computed value may have no exact source range.
+- In `"id=9021;id=\u0039021;"` expect two ordered hits at decoded byte
+  ranges [3,7) and [11,15), mapping to [4,8) and [12,21) relative to the
+  opening quote. A record predicate retains one record. Compare each
+  policy with its own direct loop. Include the escaped-only case above
+  so a raw search cannot pass on the first spelling alone.
 - Pull outputs on demand. When the caller requests one value, pause
   before the next. Stopping the consumer cancels upstream work. Charge work,
   retained bytes and outputs across the whole input, including fan-out.

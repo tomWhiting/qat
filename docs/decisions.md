@@ -445,3 +445,15 @@ shows why an independent reference and a small witness are valuable.
 Keep the owner informed at decisions and handoffs. Revisit this practice
 if ownership overlaps, a result cannot be reproduced independently or a
 consequential decision reaches the owner too late.
+
+## 2026-12-13 · D30 · Regex across reads
+
+Run the same ordered machine for closed and growing byte domains. A
+start range limits candidate injection. Assertions retain their absolute
+context. Suspend the current instruction before recording a visit when
+a byte is missing. Replaying independent windows invents end anchors.
+Retaining every pending match would copy an unbounded prefix for `a+b`.
+[Partition tests](../lodestone/crates/lodestone-regex/tests/stream.rs)
+cover priority, exact step budgets and missing context. [R38](research/search.md#experiment-r38)
+measures the grant chosen for the first caller. Revisit retained context
+for variable-width assertions or a host that cannot replay selected bytes.

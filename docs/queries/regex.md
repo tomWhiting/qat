@@ -11,7 +11,7 @@ pipeline or JSON types.
 
 [Try the example](../../lodestone/README.md#try-the-matcher). The first
 [implementation](../../lodestone/crates/lodestone-regex/src/lib.rs) accepts
-complete byte slices. `Regex::new` returns a program or a pattern byte span
+complete byte slices and contiguous reads. `Regex::new` returns a program or a pattern byte span
 with syntax, unsupported construct, variable width or limit failure.
 `find` and `rfind` select the lowest and highest successful start respectively.
 `at` restricts the start without slicing away assertion context. All three
@@ -38,10 +38,23 @@ search evaluates forwards through the entire domain.
   depend on loop depth. The assertion machine has separate reusable scratch.
   The input stays borrowed. A step limit gives no elapsed-time guarantee.
 
-Before pager integration require a settled result, a request for specific
-missing bytes, or explicit expiry at every possible read cut. Test both
-search orders and measure retained memory and time to cancellation. Passing
-one window as a complete domain would invent anchors at both ends.
+### Open input
+
+`stream(order, starts)` shares the compiled program and restricts eligible
+starts inclusively. Read from `next_offset()`, initially backed up by the
+maximum lookbehind. An unavailable prefix requires replay or explicit
+expiry. Call `feed(offset, bytes, eof, grant)` with a true domain end only.
+A yield may leave an unread suffix. A request for input consumes the offer
+and spends no steps while stalled. Inconsistent offsets, overflow and
+conflicting end signals leave state unchanged. A source must stay immutable
+and provide stable bytes on replay.
+
+`earliest_start()` bounds where a pending match could start. The caller
+decides how to retain its display bytes. The stream keeps at most the
+left and right assertion widths plus one byte of input between grants.
+[Partition tests](../../lodestone/crates/lodestone-regex/tests/stream.rs)
+compare exact work and answers. [R38](../research/search.md#experiment-r38)
+measures cancellation opportunities.
 
 ## From pattern to result
 

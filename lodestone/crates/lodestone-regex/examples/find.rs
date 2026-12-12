@@ -25,6 +25,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             Progress::Miss => return ExitCode::FAILURE,
+            Progress::NeedInput => unreachable!("closed input"),
             Progress::Yield => (),
             Progress::Exhausted => {
                 eprintln!("search budget exhausted");

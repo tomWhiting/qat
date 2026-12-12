@@ -1,0 +1,135 @@
+use lodestone_regex::{InputError, Order, Progress, Regex};
+
+fn partition(re: &Regex, data: &[u8], order: Order, cuts: usize, budget: usize) -> Progress {
+    let mut stream = re.stream(order, 0..=usize::MAX).with_budget(budget);
+    let mut end = stream.next_offset();
+    let mut eof = false;
+    for _ in 0..10000 {
+        let pos = stream.next_offset();
+        let status = stream
+            .feed(pos, &data[pos..end], eof, 1)
+            .expect("valid read");
+        match status {
+            Progress::Yield => (),
+            Progress::NeedInput => {
+                assert!(!eof);
+                assert_eq!(stream.next_offset(), end);
+                assert_eq!(stream.feed(end, b"", false, 1), Ok(Progress::NeedInput));
+                if end == data.len() {
+                    eof = true;
+                } else {
+                    end += 1;
+                    while end < data.len() && cuts & (1 << end) == 0 {
+                        end += 1;
+                    }
+                }
+            }
+            result => return result,
+        }
+    }
+    panic!("stalled");
+}
+
+#[test]
+fn every_partition_and_single_step_preserve_order_and_exact_work() {
+    for (pat, data) in [
+        (&br"(?<=id=)[0-9]{4}(?=;)"[..], &b"id=9021;"[..]),
+        (b"(?<!x)a(?!bb)", b"xaaab"),
+        (b"(?=ab$)a|a+", b"aaab"),
+        (b"(?<=^aa)b$", b"aab"),
+        (b"(a?|b)*?b", b"abab"),
+        (b"^|$", b""),
+        (b"a+|", b"aa"),
+        (b"(?<=a$)|b", b"a"),
+        (b"(?=ab)c", b"aba"),
+        (b"a+b", b"aaaa"),
+        (b"ab|a", b"a"),
+    ] {
+        let re = Regex::new(pat).expect("compile");
+        for order in [Order::Forward, Order::Backward, Order::At(data.len() / 2)] {
+            let mut reference = re.scan(data, order);
+            let mut steps = 1;
+            while reference.resume(1) == Progress::Yield {
+                steps += 1;
+            }
+            let answer = reference.resume(0);
+            for cuts in 0..1 << data.len().saturating_sub(1) {
+                assert_eq!(
+                    partition(&re, data, order, cuts, steps),
+                    answer,
+                    "{pat:?} {order:?} {cuts}"
+                );
+                assert_eq!(
+                    partition(&re, data, order, cuts, steps - 1),
+                    Progress::Exhausted
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wait_only_for_unsettled_priority_or_context() {
+    for (pat, answer) in [
+        (&b"a|ab"[..], Progress::Hit(0..1)),
+        (b"ab|a", Progress::NeedInput),
+        (b"a(?!b)", Progress::NeedInput),
+        (b"a$", Progress::NeedInput),
+        (b"a+", Progress::NeedInput),
+        (b"a+?", Progress::Hit(0..1)),
+        (b"(?!ba)a", Progress::Hit(0..1)),
+    ] {
+        let mut s = Regex::new(pat)
+            .expect("compile")
+            .stream(Order::Forward, 0..=usize::MAX);
+        assert_eq!(s.feed(0, b"a", false, 100), Ok(answer));
+        assert_eq!(s.feed(1, b"", true, 100), Ok(Progress::Hit(0..1)));
+    }
+}
+
+#[test]
+fn starts_do_not_clip_assertions_or_fabricate_boundaries() {
+    let base = 1usize << 34;
+    let re = Regex::new(b"^a|(?<=b)a+(?=x)").expect("compile");
+    let mut s = re.stream(Order::Backward, base..=base + 1);
+    assert_eq!(s.next_offset(), base - 1);
+    assert_eq!(
+        s.feed(base, b"a", true, 8),
+        Err(InputError::Offset { expected: base - 1 })
+    );
+    assert_eq!(
+        s.feed(base - 1, b"aba", false, 100),
+        Ok(Progress::NeedInput)
+    );
+    assert_eq!(s.earliest_start(), base + 1);
+    assert_eq!(
+        s.feed(base + 2, b"ax", false, 100),
+        Ok(Progress::Hit(base + 1..base + 3))
+    );
+    let mut s = re.stream(Order::Forward, 0..=2);
+    assert_eq!(s.feed(0, b"ba", true, 0), Ok(Progress::Yield));
+    assert_eq!(s.feed(0, b"bax", false, 12), Err(InputError::ChangedEnd));
+    assert_eq!(s.feed(0, b"ba", false, 100), Ok(Progress::Miss));
+    let mut s = re.stream(Order::At(usize::MAX), 0..=usize::MAX);
+    assert_eq!(
+        s.feed(usize::MAX - 1, b"ab", false, 4),
+        Err(InputError::Overflow)
+    );
+}
+
+#[test]
+fn crossing_many_reads_keeps_only_assertion_context() {
+    let re = Regex::new(b"(?<=aaa)a+(?=bbb$)").expect("compile");
+    let mut s = re.stream(Order::Forward, 0..=usize::MAX);
+    for i in 0..128 {
+        assert_eq!(
+            s.feed(i * 512, &[b'a'; 512], false, usize::MAX),
+            Ok(Progress::NeedInput)
+        );
+        assert!(s.retained() <= 7);
+        assert_eq!(s.earliest_start(), 3);
+    }
+    assert_eq!(s.feed(65536, b"bbb", false, 100), Ok(Progress::NeedInput));
+    assert_eq!(s.retained(), 6);
+    assert_eq!(s.feed(65539, b"", true, 100), Ok(Progress::Hit(3..65536)));
+}

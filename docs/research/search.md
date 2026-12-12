@@ -279,3 +279,36 @@ These are synthetic counterexamples on the R31 host. They assume one
 ordered domain, a complete snapshot and lossless buffered handoff. A real
 host must test gaps, overflow, queue loss, attempt identity and recovery
 using its own public operations. No live system was exercised.
+
+## Experiment R38
+
+**Can a pending match survive arbitrary reads without holding its text?**
+On the R31 host, rustc 1.100.1, base `1c763d9` plus D30, run the
+[driver](../../research/regex_stream.rs) with a fresh scratch directory.
+
+```sh
+work=$(mktemp -d)
+rustc -O --edition=2024 --crate-type rlib --crate-name lodestone_regex lodestone/crates/lodestone-regex/src/lib.rs -o "$work/liblodestone_regex.rlib"
+rustc -O --edition=2024 --extern lodestone_regex="$work/liblodestone_regex.rlib" research/regex_stream.rs -o "$work/stream"
+"$work/stream"
+```
+
+The closed reference first verified a miss on 512 KiB of `a`. Three
+warm in-memory traversals per order, 16 KiB offers and 65,536 steps
+per grant gave the following observations on battery under uncontrolled
+load. Driver binary SHA-256 was
+`f8b9e651a59b78a51ec1c507c04dd6bdd2418f89fc20b64c908aa849a0920363`.
+
+| Pattern | Order | Total ms | Longest grant µs | Peak input bytes held between calls |
+|---|---|---:|---:|---:|
+| `a+b` | Forward | 10.24–10.61 | 372 | 1 |
+| `a+b` | Backward | 10.21–10.25 | 285 | 1 |
+| `(?<=aaa)a+(?=bbb$)` | Forward | 32.60–32.81 | 362 | 4 |
+| `(?<=aaa)a+(?=bbb$)` | Backward | 32.54–32.94 | 377 | 4 |
+
+The grant gives the caller an opportunity to cancel. Actual latency also
+includes scheduling, reads and rendering. Input counts exclude allocator
+capacity, program and VM scratch. The three-byte lookahead fails on its
+first byte here. A [separate test](../../lodestone/crates/lodestone-regex/tests/stream.rs)
+holds six bytes waiting for an end anchor. Use this grant for the first
+pager trial. Reconsider it on long pauses or excessive scheduling work.
