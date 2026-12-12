@@ -215,7 +215,7 @@ python3 -IB research/regex.py
 
 On the [R31 host](build.md#experiment-r31), Python 3.14.10 and rustc
 1.100.1 with edition 2024 and `-O`, using the Lodestone matcher introduced
-with this driver, the final comparisons agreed on 54,250 native cases
+with this driver at `7883de3`, the final comparisons agreed on 54,250 native cases
 and 530,968 Python cases. The corpora overlap.
 
 1. Deduplicating solely by instruction and position skipped an empty exit
@@ -238,6 +238,26 @@ This comparison covers complete inputs and a small alphabet. Additional
 tests exercise every byte in classes, compile limits, 32 nested loops around a star, single-step grants,
 sticky exhaustion and a 10,000-byte miss. No streaming, speed, worst-case
 complexity or general compatibility claim follows.
+
+### Verification scope after the move
+
+At `7883de3` on macOS arm64, `just check` passed 274 tests with zero
+skipped, including the pager integration. The 19 regex tests also passed
+in release. The standalone example returned 5..9 for the documented
+input and distinct outcomes for miss, variable width and hard exhaustion.
+`just release-pty` passed all six suites with controlling-device access.
+The optimised reader measured 585,280 bytes both before and after the
+move. Both the file digest and the instruction dump changed. Equal length
+does not establish identical code or runtime costs.
+
+`just kani` verified 11 existing harnesses including the literal filter
+cost model and the endpoint word selection with lengths 1 through 3.
+`just verus` and `just verified` covered line classification, decimal
+formatting and colour cube indexing plus generated functions. These checks
+provide no formal guarantee for regex. The workspace passed
+`cargo +stable check --locked --workspace --all-targets` with both
+`--target aarch64-unknown-linux-gnu` and `--target x86_64-unknown-linux-gnu`.
+Native Linux execution and a fresh mutation run remain unverified here.
 
 ## Experiment R35
 

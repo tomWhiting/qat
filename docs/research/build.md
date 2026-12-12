@@ -48,6 +48,14 @@ seeded only the sparse index configuration and 16 metadata entries.
 All 36 builds then succeeded without package archives. Dependency-free
 production code still has a workspace resolution cost.
 
+**After the move.** On the same host,
+`python3 -IB research/cargo_baseline.py 7883de3 --rounds 1` repeated the
+nine dev builds. The clean build took 1,721 ms for nine units. No change
+took 32 ms and rebuilt none. The comment, private and public edits took
+360, 350 and 559 ms. Each edit and restore rebuilt only lodestone-search
+and qat. Codegen rebuilt all nine. The reader still excludes regex. This
+single run checks graph membership. Timing comparisons need repeated trials.
+
 ## Experiment R32
 
 **Can an isolated Lua D build catch a missing source?** Use the
@@ -70,8 +78,8 @@ made eleven. Omitting tests.rs from the declared inputs while leaving it
 on disk caused E0583 as required. Each successful build used one local
 action. The driver ran the harness directly.
 
-Repeating the driver against the reorganised workspace with the same
-native binary reproduced the ten names, canary and E0583 failure.
+Repeating the driver against the tree committed as `7883de3` with the
+same native binary reproduced the ten names, canary and E0583 failure.
 This covers one dependency-free library. It establishes no speedup, fully
 hermetic toolchain, native test discovery or incremental cache behaviour.
 Next add a dependent library and binary. Pin compiler, SDK, environment,
