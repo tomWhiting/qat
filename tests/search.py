@@ -1,4 +1,4 @@
-"""Public literal search and context recovery on a private command PTY."""
+"""Public literal and regex search and context recovery on a private command PTY."""
 
 import os
 from pathlib import Path
@@ -111,6 +111,9 @@ def boundaries():
     with pager.run("--paging=always", first, second) as trial:
         trial.frame()
         search(trial, b"/", b"splithere", b"no match")
+        search(trial, b"/", b"\x12split(?=here)", b"no match")
+        assert INVERSE + b"here" in search(trial, b"/", b"\x12^here")[1]
+        trial.frame(b"g")
         assert INVERSE + b"alpha" in search(trial, b"/", b"alpha")[1]
         assert b"bet" in trial.frame(b"]", marker=b"match")[1]
         assert b"bet" not in trial.frame(b"[", marker=b"match")[1]
@@ -197,6 +200,7 @@ def retention():
         expired = trial.frame(b"g")
         assert b"38;2;" in expired[1], expired
         search(trial, b"/", b"old", b"no match in retained")
+        search(trial, b"/", b"\x12(?<!a)x", b"history expired")
         trial.finish()
 
 
@@ -235,12 +239,102 @@ def cold():
         trial.frame(b"/", marker=b"/ ")
         trial.frame(b"absent", marker=b"/ absent  scanning")
         assert trial.frame(b"\x1b", marker=b"/ find") == original
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x12a+b", marker=b"/ regex a+b  scanning")
+        assert trial.frame(b"\x1b", marker=b"/ find") == original
         search(trial, b"/", b"absent", b"searching")
         assert trial.frame(b"\x1b", marker=b"/ find") == original
         trial.finish()
 
 
+def regex():
+    path = Path("ids")
+    expr = br"(?<=id=)[0-9]{4}(?=;)"
+    path.write_bytes(b"home\nid=9021;\nother\nid=2030;\ntail\n")
+    with pager.run(path) as trial:
+        original = trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x12" + expr, marker=expr)
+        assert b"/ regex " in trial.screen.pending, trial.screen.pending
+        trial.observe(lambda: INVERSE + b"9021" in trial.screen.body[1])
+        later = trial.frame(b"\x0e", marker=b"^N next")
+        assert INVERSE + b"2030" in later[1]
+        assert trial.frame(b"\x10", marker=b"^N next")[1] != later[1]
+        first = trial.frame(b"\r", marker=b"byte 8")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x12(?<=a+)b\r", marker=b"variable width")
+        assert b"0..7" in trial.screen.pending, trial.screen.pending
+        assert trial.frame(b"\x1b", marker=b"byte 8") == first
+        assert trial.frame(b"]", marker=b"match") == later
+        trial.frame(b"]", marker=b"end")
+        assert trial.frame(b"]", marker=b"wrapped") == first
+        trial.frame(b"[", marker=b"start")
+        assert trial.frame(b"[", marker=b"wrapped") == later
+        trial.frame(b"g")
+        trial.frame(b"/", marker=b"/ ")
+        assert trial.frame(b"[0-9]", marker=b"not found") == original
+        assert INVERSE + b"9" in trial.frame(b"\x12", marker=b"^N next")[1]
+        assert trial.frame(b"\x12", marker=b"not found") == original
+        trial.frame(b"\x1b")
+        trial.frame(b"G")
+        assert search(trial, b"?", b"\x12" + expr) == later
+        trial.frame(b"g")
+        assert search(trial, b"/", b"") == first
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x12[\r", marker=b"syntax")
+        trial.frame(b"\x15(?=id=)", marker=b"empty")
+        assert trial.frame(b"\x1b") == first
+        trial.finish()
+
+    with pager.run("--paging=always", pipe=True) as trial:
+        trial.frame()
+        trial.child.stdin.write(b"a")
+        trial.frame(marker=b"0..1")
+        search(trial, b"/", b"\x12a(?!b)", b"waiting")
+        trial.child.stdin.write(b"ba")
+        waiting = trial.frame(marker=b"0..3")
+        assert b"waiting" in trial.screen.pending and INVERSE not in waiting[1]
+        trial.child.stdin.close()
+        assert INVERSE + b"a" in trial.frame(marker=b"byte 2")[1]
+        trial.finish()
+
+    path.write_bytes(b"ababa\n" + b"z" * 200)
+    with pager.run("--paging=always", path) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x12(?=aba)", b"empty match")
+        trial.frame(b"]", marker=b"byte 2")
+        trial.frame(b"[", marker=b"byte 0")
+        last = search(trial, b"/", b"\x12$", b"byte 206")
+        assert pager.CSI.sub(b"", last[1]) == b"z" * 40 and INVERSE not in last[1], last
+        trial.frame(b"]", marker=b"] wrap")
+        trial.frame(b"]", marker=b"wrapped empty")
+        trial.finish()
+
+    path.write_bytes(b"id=9021;\n" + b"x" * 16371 + b"\nid=2030;\n" + b"x" * 40000)
+    with pager.run(path) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        assert INVERSE + b"2030" in search(trial, b"?", b"\x12" + expr)[1]
+        assert INVERSE + b"9021" in trial.frame(b"[", marker=b"match")[1]
+        assert INVERSE + b"2030" in trial.frame(b"]", marker=b"match")[1]
+        trial.finish()
+
+
+    # A miss can read past the permitted starts. Repeats must retain
+    # the preference for the highest start and still inspect the suffix.
+    path.write_bytes(b"@\n" + b"a" * 66000 + b"\n@\n" + b"a" * 66000)
+    with pager.run(path) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        search(trial, b"?", b"\x12a+b|@", b"byte 66003")
+        trial.frame(b"[", marker=b"byte 0")
+        trial.frame(b"]", marker=b"byte 66003")
+        trial.frame(b"[", marker=b"byte 0")
+        trial.finish()
+
+
 def run_all():
+    regex()
     incremental()
     exercise()
     markdown()

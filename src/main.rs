@@ -62,7 +62,8 @@ g/G go to the start/end, 42g jumps to line 42 and q quits.
 In JSONL, p toggles indented records (toggle_pretty = p), t opens the table.
 In tables, h/l or left/right move by column. Press t to switch to source.
 w wraps the selected value (preview_rows = 4), u switches decoded/raw text.
-/ and ? search source text as you type. Ctrl-N and Ctrl-P move between hits.
+/ and ? search source bytes as you type. Ctrl-R toggles regex in the prompt.
+Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.
 ] and [ find later and earlier matches. Repeat at a boundary to wrap.
 Config keys: search_forward, search_backward, next_match, previous_match,

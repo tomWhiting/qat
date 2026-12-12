@@ -258,7 +258,7 @@ impl<'a> Cursor<'a> {
         Self {
             re,
             input,
-            state: State::new(re, order, 0, usize::MAX),
+            state: State::new(re, order, &(0..=usize::MAX)),
         }
     }
 
@@ -301,18 +301,22 @@ pub struct State {
 }
 
 impl State {
-    pub(super) fn new(re: &Regex, order: Order, first: usize, last: usize) -> Self {
+    pub(super) fn new(re: &Regex, order: Order, starts: &std::ops::RangeInclusive<usize>) -> Self {
         let mut main = Machine::default();
-        let start = if let Order::At(i) = order { i } else { first };
+        let start = if let Order::At(i) = order {
+            i
+        } else {
+            *starts.start()
+        };
         main.reset(re.code.len(), re.entry, start);
         Self {
             order,
-            last,
+            last: *starts.end(),
             main,
             sub: Machine::default(),
             check: None,
             remaining: None,
-            done: (!(first..=last).contains(&start)).then_some(Progress::Miss),
+            done: (!starts.contains(&start)).then_some(Progress::Miss),
         }
     }
 

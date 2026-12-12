@@ -26,6 +26,7 @@ workspace = true
 # Nothing ships that was not written here.
 [dependencies]
 lodestone-json = { path = "lodestone/crates/lodestone-json" }
+lodestone-regex = { path = "lodestone/crates/lodestone-regex" }
 lodestone-search = { path = "lodestone/crates/lodestone-search" }
 qat-index = { path = "crates/qat-index" }
 qat-session = { path = "crates/qat-session" }

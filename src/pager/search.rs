@@ -3,9 +3,11 @@
 
 use std::io::{self, Write};
 
-use lodestone_search::{Direction, Evidence, Pattern, Scan};
+mod job;
+use job::{Job, Progress};
+use lodestone_regex::{Error, ErrorKind, Regex};
+use lodestone_search::{Direction, Evidence, Pattern};
 use qat_session::Bindings;
-use qat_source::pages::LIMIT;
 use qat_view::rows::suffix;
 
 use super::Place;
@@ -33,7 +35,9 @@ struct Prompt {
     evidence: Evidence,
     direction: Direction,
     saved: Bookmark,
-    previous: Option<Pattern>,
+    previous: Option<Query>,
+    regex: bool,
+    error: Option<Error>,
     boundary: Option<Direction>,
     message: &'static str,
 }
@@ -45,86 +49,9 @@ pub(super) enum Edit {
     Stay,
 }
 
-struct Job {
-    direction: Direction,
-    file: usize,
-    cursor: Scan,
-    waiting: bool,
-    wrapped: bool,
-    partial: bool,
-}
-
-impl Job {
-    fn cursor(doc: &Document, direction: Direction, origin: Option<u64>, len: usize) -> Scan {
-        let first = doc.pages.start();
-        let end = doc.pages.end().saturating_sub((len - 1) as u64);
-        let starts = match direction {
-            // Allow a partial match to continue over future reads, including
-            // when a producer supplies only a single byte at a time.
-            Direction::Forward => origin.unwrap_or(first).max(first)..u64::MAX,
-            Direction::Backward => first..origin.map_or(end, |at| end.min(at.saturating_add(1))),
-        };
-        Scan::new(direction, starts, len)
-    }
-
-    fn step(
-        &mut self,
-        docs: &mut [Document],
-        pattern: &Pattern,
-        mut evidence: Option<&mut Evidence>,
-    ) -> io::Result<Progress> {
-        let len = pattern.bytes().len();
-        for _ in 0..4 {
-            let pages = &mut docs[self.file].pages;
-            pages.verify()?;
-            if let Some(window) = self.cursor.next_window(LIMIT) {
-                if window.start < pages.start() {
-                    return Ok(Progress::Stop("history expired"));
-                }
-                if window.start < pages.end() {
-                    let count = usize::try_from(window.end.min(pages.end()) - window.start)
-                        .expect("bounded source window");
-                    let bytes = pages.window(window.start)?;
-                    let found = self.cursor.feed(pattern, &bytes[..count]);
-                    if let Some(memory) = &mut evidence {
-                        memory.record(&self.cursor, found);
-                    }
-                    if let Some(start) = found {
-                        if start < pages.start() {
-                            return Ok(Progress::Stop("history expired"));
-                        }
-                        return Ok(Progress::Found(Hit {
-                            file: self.file,
-                            start,
-                            end: start + len as u64,
-                        }));
-                    }
-                    continue;
-                }
-                if pages.is_live() && self.direction == Direction::Forward {
-                    self.waiting = true;
-                    return Ok(Progress::Pending);
-                }
-            }
-            let next = match self.direction {
-                Direction::Forward => self.file + 1,
-                Direction::Backward => self.file.wrapping_sub(1),
-            };
-            let Some(doc) = docs.get(next) else {
-                return Ok(Progress::Exhausted);
-            };
-            self.file = next;
-            self.cursor = Self::cursor(doc, self.direction, None, len);
-        }
-        Ok(Progress::Pending)
-    }
-}
-
-enum Progress {
-    Pending,
-    Found(Hit),
-    Exhausted,
-    Stop(&'static str),
+enum Query {
+    Literal(Pattern),
+    Regex(Regex),
 }
 
 #[expect(
@@ -137,7 +64,7 @@ pub(super) struct Search {
     query: Vec<u8>,
     limit: usize,
     rejected: bool,
-    pattern: Option<Pattern>,
+    pattern: Option<Query>,
     job: Option<Job>,
     boundary: Option<Direction>,
     pub message: &'static str,
@@ -174,13 +101,10 @@ impl Search {
         } else {
             pages.start()
         };
-        let overlap = self.pattern.as_ref()?.bytes().len() as u64 - 1;
-        pages.paused(protect).then(|| {
-            (
-                job.file,
-                pages.end().saturating_sub(overlap).max(pages.start()),
-            )
-        })
+        let pattern = self.pattern.as_ref()?;
+        pages
+            .paused(protect)
+            .then(|| (job.file, job.keep(pattern, pages.end()).max(pages.start())))
     }
 
     pub const fn wake(&mut self) {
@@ -216,6 +140,8 @@ impl Search {
             saved,
             direction,
             previous: self.pattern.take(),
+            regex: false,
+            error: None,
             boundary: self.boundary.take(),
             message: if self.job.is_some() { "" } else { self.message },
         });
@@ -228,7 +154,7 @@ impl Search {
     /// Preview every complete edit against the same origin. Accepting a
     /// preview keeps its cursor, including a partial live match or cold scan.
     pub fn edit(&mut self, key: u8) -> io::Result<Edit> {
-        let prompt = self.editing.as_ref().expect("open prompt");
+        let prompt = self.editing.as_mut().expect("open prompt");
         let saved = prompt.saved;
         let direction = prompt.direction;
         match key {
@@ -241,6 +167,9 @@ impl Search {
                 return Ok(Edit::Restore(saved));
             }
             b'\r' | b'\n' => {
+                if prompt.error.is_some() {
+                    return Ok(Edit::Stay);
+                }
                 if self.rejected || str::from_utf8(&self.query).is_err() {
                     self.rejected = true;
                     return Ok(Edit::Stay);
@@ -259,6 +188,7 @@ impl Search {
                     Direction::Backward
                 }));
             }
+            18 => prompt.regex = !prompt.regex,
             21 => {
                 self.rejected = false;
                 self.query.clear();
@@ -285,14 +215,24 @@ impl Search {
         self.job = None;
         self.boundary = None;
         self.message = "";
+        prompt.error = None;
         if self.rejected || self.query.is_empty() || str::from_utf8(&self.query).is_err() {
             self.pattern = None;
             return Ok(Edit::Restore(saved));
         }
-        if let Some(pattern) = &mut self.pattern {
+        if prompt.regex {
+            match Regex::new(&self.query) {
+                Ok(re) => self.pattern = Some(Query::Regex(re)),
+                Err(error) => {
+                    self.pattern = None;
+                    prompt.error = Some(error);
+                    return Ok(Edit::Restore(saved));
+                }
+            }
+        } else if let Some(Query::Literal(pattern)) = &mut self.pattern {
             pattern.replace(&self.query)?;
         } else {
-            self.pattern = Some(Pattern::new(&self.query)?);
+            self.pattern = Some(Query::Literal(Pattern::new(&self.query)?));
         }
         Ok(Edit::Preview(saved, direction))
     }
@@ -310,6 +250,25 @@ impl Search {
         };
         let prefix = [key, b' '];
         out.write_all(&prefix[..cols.min(2)])?;
+        let prompt = self.editing.as_ref().expect("open prompt");
+        let mut room = cols.saturating_sub(2);
+        if prompt.regex {
+            let mut buffer = [0; 96];
+            let mut label = &mut buffer[..];
+            label.write_all(b"regex ")?;
+            if let Some(error) = &prompt.error {
+                let kind = match error.kind {
+                    ErrorKind::Syntax => "syntax",
+                    ErrorKind::Unsupported => "unsupported",
+                    ErrorKind::VariableWidth => "variable width",
+                    ErrorKind::Limit => "limit",
+                };
+                write!(label, "{kind} {}..{}  ", error.span.start, error.span.end)?;
+            }
+            let n = room.min(96 - label.len());
+            out.write_all(&buffer[..n])?;
+            room -= n;
+        }
         let text = if self.rejected {
             "query too long or invalid UTF-8 (Ctrl-U clears)"
         } else {
@@ -319,15 +278,17 @@ impl Search {
         };
         let hint = match self.message {
             "match" | "wrapped match" => "  ^N next  ^P prev",
+            "empty match" | "wrapped empty match" => "  empty  ^N next  ^P prev",
+            "history expired" => "  history expired",
             "searching source" => "  scanning",
             "waiting for input" => "  more input",
             "no match" => "  not found",
             "no match in retained bytes" => "  absent in retained bytes",
             "start" => "  ^P wrap",
             "end" => "  ^N wrap",
+            _ if !prompt.regex && self.query.is_empty() => "  ^R regex",
             _ => "",
         };
-        let room = cols.saturating_sub(2);
         let hint = if room >= hint.len() + 8 { hint } else { "" };
         out.write_all(suffix(text, room - hint.len()).as_bytes())?;
         out.write_all(hint.as_bytes())
@@ -363,42 +324,36 @@ impl Search {
                 || if forward {
                     file != 0 || origin > pages.start()
                 } else {
-                    file + 1 != docs.len() || origin < pages.end().saturating_sub(1)
+                    file + 1 != docs.len()
+                        || origin
+                            < pages
+                                .end()
+                                .saturating_sub(u64::from(matches!(pattern, Query::Literal(_))))
                 });
         let preview = self
             .editing
             .as_mut()
-            .filter(|_| docs.len() == 1 && docs[file].pipe.is_none());
-        let cursor = if let Some(prompt) = preview
-            && !wrapped
-            && repeat.is_none()
-        {
-            // The prompt never crosses a file generation. File verification
-            // still runs before deriving a result, even for an empty scan.
-            prompt
-                .evidence
-                .scan(0, direction, origin, pages.end(), pattern)
-        } else if !wrapped
-            && !forward
-            && let Some(hit) = repeat
-        {
-            Scan::new(direction, pages.start()..hit.start, pattern.bytes().len())
-        } else {
-            Job::cursor(&docs[file], direction, from, pattern.bytes().len())
-        };
+            .filter(|_| {
+                docs.len() == 1 && docs[file].pipe.is_none() && !wrapped && repeat.is_none()
+            })
+            .map(|prompt| &mut prompt.evidence);
+        let mut job = Job::new(
+            pages,
+            pattern,
+            direction,
+            file,
+            from,
+            repeat.is_some() && !wrapped,
+            preview,
+        );
+        job.wrapped = wrapped;
+        job.partial = partial;
         if (wrapped || repeat.is_some())
             && let Some(prompt) = &mut self.editing
         {
             prompt.evidence.clear();
         }
-        self.job = Some(Job {
-            direction,
-            file,
-            cursor,
-            waiting: false,
-            wrapped,
-            partial,
-        });
+        self.job = Some(job);
         self.message = "searching source";
     }
 
@@ -419,10 +374,11 @@ impl Search {
             }
             Progress::Found(hit) => {
                 result = Some(hit);
-                if job.wrapped {
-                    "wrapped match"
-                } else {
-                    "match"
+                match (job.wrapped, hit.start == hit.end) {
+                    (true, true) => "wrapped empty match",
+                    (false, true) => "empty match",
+                    (true, false) => "wrapped match",
+                    (false, false) => "match",
                 }
             }
             Progress::Stop(reason) => reason,

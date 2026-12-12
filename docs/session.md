@@ -101,7 +101,7 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   across edits up to 32 bytes at one origin. Longer queries, multiple
   operands, repeat, wrapping and pipes retain full search semantics.
   The reusable prompt holds up to `max_query_bytes`. Each complete edit
-  replaces the draft scan from the saved source origin. Each compiled
+  replaces the draft scan from the saved source origin. Each literal
   direction stores a byte and a machine word per query byte, retaining
   capacity for edits. Keep one accepted pattern and one draft. Protect
   both the starting position and preview against pipe eviction. Escape
@@ -110,6 +110,15 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   the frontier. At backpressure, Space advances the protected anchor while
   keeping possible starts. Report an oversized overlap or expired history
   explicitly. A negative answer after eviction refers only to retained bytes.
+- Ctrl-R in the prompt compiles a [byte regex](queries/regex.md).
+  A [search job](../src/pager/search/job.rs) offers one 16 KiB window
+  and at most [65,536 steps](research/search.md#experiment-r38) between
+  event checks. Drop a replaced draft immediately. The stream retains
+  assertion context and the source owns display bytes. Report expired
+  lookbehind explicitly. At the live edge suspend until input or EOF
+  if a higher priority path still needs a byte. Reverse search tries
+  the nearest 16 KiB of candidate starts first and expands on misses.
+  Greed and assertions can read past the last eligible start.
 - [Mapping](../src/out/mapping.rs) tracks the selected source interval or
   looks up a wrapped row origin during encoding. The inverse overlay survives
   style changes and wrapping. Unmapped Markdown selections expose only the

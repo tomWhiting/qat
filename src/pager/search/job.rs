@@ -1,0 +1,317 @@
+//! Schedule one source at a time. A cursor can finish its eligible starts
+//! before the source ends, or need context beyond the last eligible start.
+use super::{Document, Hit, Query};
+use lodestone_regex::{Order, Progress as Status, Regex, Stream};
+use lodestone_search::{Direction, Evidence, Pattern, Scan};
+use qat_source::pages::{LIMIT, Pages};
+use std::io;
+
+pub enum Progress {
+    Pending,
+    Found(Hit),
+    Exhausted,
+    Stop(&'static str),
+}
+
+pub struct Job {
+    pub direction: Direction,
+    pub file: usize,
+    pub waiting: bool,
+    pub wrapped: bool,
+    pub partial: bool,
+    cursor: Cursor,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "only regex jobs need the two machines and assertion history"
+)]
+enum Cursor {
+    Literal(Scan),
+    Regex(Box<Window>),
+    Empty,
+}
+
+struct Window {
+    stream: Stream,
+    low: usize,
+    width: usize,
+}
+
+impl Window {
+    fn new(re: &Regex, direction: Direction, floor: usize, origin: Option<usize>) -> Self {
+        let width = LIMIT;
+        let (low, high, order) = match direction {
+            Direction::Forward => (
+                origin.unwrap_or(floor).max(floor),
+                usize::MAX,
+                Order::Forward,
+            ),
+            Direction::Backward => {
+                let high = origin.expect("reverse upper bound");
+                (
+                    floor.max(high.saturating_sub(width - 1)),
+                    high,
+                    Order::Backward,
+                )
+            }
+        };
+        Self {
+            stream: re.stream(order, low..=high),
+            low,
+            width,
+        }
+    }
+
+    fn step(
+        &mut self,
+        re: &Regex,
+        pages: &mut Pages,
+        file: usize,
+        backwards: bool,
+        waiting: &mut bool,
+    ) -> io::Result<Progress> {
+        let offset = self.stream.next_offset();
+        let start = pages.start();
+        let end = pages.end();
+        let live = pages.is_live();
+        if (offset as u64) < start {
+            return Ok(Progress::Stop("history expired"));
+        }
+        if offset as u64 > end {
+            *waiting = live;
+            return Ok(if live {
+                Progress::Pending
+            } else {
+                Progress::Exhausted
+            });
+        }
+        let bytes = pages.window(offset as u64)?;
+        let at_end = offset as u64 + bytes.len() as u64 == end;
+        let status = self
+            .stream
+            .feed(offset, bytes, at_end && !live, 65536)
+            .map_err(|_| io::Error::other("inconsistent regex input"))?;
+        Ok(match status {
+            Status::Yield => Progress::Pending,
+            Status::NeedInput => {
+                *waiting = at_end;
+                Progress::Pending
+            }
+            Status::Hit(span) if (span.start as u64) < start => Progress::Stop("history expired"),
+            Status::Hit(span) => Progress::Found(Hit {
+                file,
+                start: span.start as u64,
+                end: span.end as u64,
+            }),
+            Status::Exhausted => Progress::Stop("regex budget exhausted"),
+            Status::Miss if backwards && self.low as u64 > start => {
+                // Charge a long failing suffix to the next interval of
+                // fresh starts. A search beginning in the middle should
+                // not replay that same suffix for each small block.
+                let high = self.low - 1;
+                let scanned = self.stream.next_offset().saturating_sub(self.low);
+                self.width = self.width.saturating_mul(2).max(scanned);
+                self.low = usize::try_from(start)
+                    .expect("source offset")
+                    .max(self.low.saturating_sub(self.width));
+                self.stream = re.stream(Order::Backward, self.low..=high);
+                Progress::Pending
+            }
+            Status::Miss => Progress::Exhausted,
+        })
+    }
+}
+
+impl Cursor {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "allocate one bounded stream only for regex"
+    )]
+    fn new(
+        pages: &Pages,
+        query: &Query,
+        direction: Direction,
+        origin: Option<u64>,
+        exclusive: bool,
+    ) -> Self {
+        let first = pages.start();
+        let origin = if exclusive {
+            let Some(at) = origin.and_then(|n| n.checked_sub(1)) else {
+                return Self::Empty;
+            };
+            Some(at)
+        } else {
+            origin
+        };
+        match query {
+            Query::Literal(pattern) => {
+                let len = pattern.bytes().len();
+                let end = pages.end().saturating_sub((len - 1) as u64);
+                let starts = match direction {
+                    Direction::Forward => origin.unwrap_or(first).max(first)..u64::MAX,
+                    Direction::Backward => {
+                        first..origin.map_or(end, |at| end.min(at.saturating_add(1)))
+                    }
+                };
+                Self::Literal(Scan::new(direction, starts, len))
+            }
+            Query::Regex(re) => {
+                let at = match direction {
+                    Direction::Forward => origin,
+                    Direction::Backward => {
+                        Some(origin.unwrap_or_else(|| pages.end()).min(pages.end()))
+                    }
+                };
+                if direction == Direction::Backward && at.is_some_and(|high| high < first) {
+                    return Self::Empty;
+                }
+                let index = |n| usize::try_from(n).expect("64-bit source offset");
+                Self::Regex(Box::new(Window::new(
+                    re,
+                    direction,
+                    index(first),
+                    at.map(index),
+                )))
+            }
+        }
+    }
+}
+
+impl Job {
+    pub fn new(
+        pages: &Pages,
+        query: &Query,
+        direction: Direction,
+        file: usize,
+        origin: Option<u64>,
+        repeat: bool,
+        preview: Option<&mut Evidence>,
+    ) -> Self {
+        let cursor =
+            if let (Some(memory), Query::Literal(pattern), Some(at)) = (preview, query, origin) {
+                Cursor::Literal(memory.scan(0, direction, at, pages.end(), pattern))
+            } else {
+                Cursor::new(
+                    pages,
+                    query,
+                    direction,
+                    origin,
+                    repeat && direction == Direction::Backward,
+                )
+            };
+        Self {
+            direction,
+            file,
+            cursor,
+            waiting: false,
+            wrapped: false,
+            partial: false,
+        }
+    }
+
+    pub fn keep(&self, query: &Query, end: u64) -> u64 {
+        match (&self.cursor, query) {
+            (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
+            (_, Query::Literal(pattern)) => end.saturating_sub(pattern.bytes().len() as u64 - 1),
+            _ => end,
+        }
+    }
+
+    pub fn step(
+        &mut self,
+        docs: &mut [Document],
+        query: &Query,
+        mut evidence: Option<&mut Evidence>,
+    ) -> io::Result<Progress> {
+        for _ in 0..4 {
+            let pages = &mut docs[self.file].pages;
+            pages.verify()?;
+            match (&mut self.cursor, query) {
+                (Cursor::Literal(scan), Query::Literal(pattern)) => {
+                    match literal(
+                        scan,
+                        pattern,
+                        pages,
+                        self.file,
+                        evidence.as_deref_mut(),
+                        &mut self.waiting,
+                        self.direction,
+                    )? {
+                        Progress::Pending if !self.waiting => continue,
+                        Progress::Exhausted => (),
+                        other => return Ok(other),
+                    }
+                }
+                (Cursor::Regex(window), Query::Regex(re)) => {
+                    let status = window.step(
+                        re,
+                        pages,
+                        self.file,
+                        self.direction == Direction::Backward,
+                        &mut self.waiting,
+                    )?;
+                    if !matches!(status, Progress::Exhausted) {
+                        return Ok(status);
+                    }
+                }
+                (Cursor::Empty, _) => (),
+                _ => unreachable!("edits discard the previous cursor"),
+            }
+            let next = match self.direction {
+                Direction::Forward => self.file + 1,
+                Direction::Backward => self.file.wrapping_sub(1),
+            };
+            let Some(doc) = docs.get(next) else {
+                return Ok(Progress::Exhausted);
+            };
+            self.file = next;
+            self.cursor = Cursor::new(&doc.pages, query, self.direction, None, false);
+            if matches!(query, Query::Regex(_)) {
+                return Ok(Progress::Pending);
+            }
+        }
+        Ok(Progress::Pending)
+    }
+}
+
+fn literal(
+    scan: &mut Scan,
+    pattern: &Pattern,
+    pages: &mut Pages,
+    file: usize,
+    evidence: Option<&mut Evidence>,
+    waiting: &mut bool,
+    direction: Direction,
+) -> io::Result<Progress> {
+    if let Some(window) = scan.next_window(LIMIT) {
+        if window.start < pages.start() {
+            return Ok(Progress::Stop("history expired"));
+        }
+        if window.start < pages.end() {
+            let count = usize::try_from(window.end.min(pages.end()) - window.start)
+                .expect("bounded source window");
+            let bytes = pages.window(window.start)?;
+            let found = scan.feed(pattern, &bytes[..count]);
+            if let Some(memory) = evidence {
+                memory.record(scan, found);
+            }
+            if let Some(start) = found {
+                if start < pages.start() {
+                    return Ok(Progress::Stop("history expired"));
+                }
+                return Ok(Progress::Found(Hit {
+                    file,
+                    start,
+                    end: start + pattern.bytes().len() as u64,
+                }));
+            }
+            return Ok(Progress::Pending);
+        }
+        if pages.is_live() && direction == Direction::Forward {
+            *waiting = true;
+            return Ok(Progress::Pending);
+        }
+    }
+    Ok(Progress::Exhausted)
+}

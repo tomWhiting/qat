@@ -106,6 +106,7 @@ name = "qat"
 version = "0.1.0"
 dependencies = [
  "lodestone-json",
+ "lodestone-regex",
  "lodestone-search",
  "proptest",
  "qat-index",

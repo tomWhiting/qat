@@ -312,3 +312,21 @@ capacity, program and VM scratch. The three-byte lookahead fails on its
 first byte here. A [separate test](../../lodestone/crates/lodestone-regex/tests/stream.rs)
 holds six bytes waiting for an end anchor. Use this grant for the first
 pager trial. Reconsider it on long pauses or excessive scheduling work.
+
+### Pager integration
+
+On the same host, `6d28fe1` plus D31, the new [PTY trace](../../tests/search.py)
+failed on the prior release at the first mode assertion. It looked for
+literal parentheses. The first implementation then failed reverse wrap
+because it excluded the accepted start after resetting the origin. The
+corrected trace covers both wraps, repeated previous across two 66,000-byte
+failing runs, EOF on a wrapped row, cancellation during a sparse 1 GiB
+scan, expired lookbehind and negative lookahead on a live pipe.
+
+`just check` passed 279 tests with zero skipped. `just release-pty` passed
+all six suites with device access. The locked release was 601,840 bytes
+(SHA-256 `8662b4d851db2cd2c0eb7ff53468fd0f744fd214752803aae2c709338866ff24`).
+All 21 redirected CLI cases passed against that executable. `just verus`
+checked the five existing obligations. These do not prove the matcher.
+Both R34 Linux targets passed the same cross-check. Native Linux execution,
+Kani, mutations and end-to-end search latency remain unmeasured for D31.

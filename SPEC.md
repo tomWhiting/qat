@@ -41,9 +41,13 @@ implementation or a release date.
   it exists. Count physical source lines from one. Wrapping never increments
   a number. Show unknown numbers as unknown. Distinguish the received
   end of a stream from final EOF.
-- **N2 · Find literal text.** Start, repeat, reverse and cancel a keyboard
+- **N2 · Find source bytes.** Start, repeat, reverse and cancel a keyboard
   search in either direction. Preview the match while typing. Allow movement
-  between hits before acceptance. Cancellation restores the starting view
+  between hits before acceptance. Start in literal mode and allow an
+  explicit switch to byte regex without losing the draft. Show invalid
+  pattern ranges. Preserve absolute boundaries across reads and wait
+  for decisive input. An empty hit must support repeat in both directions.
+  Cancellation restores the starting view
   and previously accepted query. Preserve syntax information on selection.
   Make the searched representation clear. A hit hidden by formatting must
   be inspectable. A truncated history or cancelled scan cannot establish

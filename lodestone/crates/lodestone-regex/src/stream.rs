@@ -72,8 +72,7 @@ impl Regex {
         reason = "empty history allocates only when assertion bytes cross reads"
     )]
     pub fn stream(&self, order: Order, starts: RangeInclusive<usize>) -> Stream {
-        let (first, last) = starts.into_inner();
-        let state = State::new(self, order, first, last);
+        let state = State::new(self, order, &starts);
         Stream {
             offset: state.position().saturating_sub(self.left),
             state,

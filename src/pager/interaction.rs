@@ -327,7 +327,12 @@ impl Pager {
                 self.scratch.cell = None;
                 self.scratch.hit = Some(hit);
                 let pages = &mut self.inputs.docs[hit.file].pages;
-                let byte = pages.containing(hit.start)?;
+                // EOF is a searchable boundary without a row of its own.
+                let at = hit
+                    .start
+                    .min(pages.end().saturating_sub(1))
+                    .max(pages.start());
+                let byte = pages.containing(at)?;
                 self.top = Place {
                     file: hit.file,
                     header: false,

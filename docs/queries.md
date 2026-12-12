@@ -10,7 +10,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 |---|---|---|
 | [`lodestone-search`](../lodestone/crates/lodestone-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
 | [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
-| [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Experimental](research/search.md#experiment-r34) |
+| [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
 | `lodestone-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
 | `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
 | `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
@@ -27,8 +27,8 @@ useful in a second host.
 
 [Roadmap through captures, Unicode and general assertions](queries/regex.md)
 
-**First usable change.** A standalone compiled matcher and opt-in live
-regex search in the pager, including next, previous, cancel and wrap.
+**Available.** A standalone compiled matcher and [opt-in live regex](../README.md#use)
+in the pager, including next, previous, cancel and wrap.
 Keep the existing literal path and key bindings. Reuse the prompt and
 source selection. A changed draft invalidates pending work. A syntax
 error carries a pattern byte range and leaves the accepted search intact.

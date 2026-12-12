@@ -149,6 +149,30 @@ pub(super) struct Scratch {
 }
 
 impl Scratch {
+    fn target(
+        &self,
+        at: Place,
+        next: Place,
+        end: u64,
+        bytes: &[u8],
+    ) -> (Option<std::ops::Range<usize>>, bool) {
+        // Locate a zero-width boundary on its wrapped row without
+        // inverting a byte that the expression did not consume.
+        let point = self.hit.filter(|h| {
+            h.file == at.file
+                && h.start == h.end
+                && h.start >= at.byte
+                && (h.start < next.byte || h.start == end && next.byte == end)
+        });
+        let selection = self.selection(at, bytes).or_else(|| {
+            let h = point?;
+            let last = content(bytes).len().checked_sub(1)?;
+            let pos = usize::try_from(h.start - at.byte).ok()?.min(last);
+            Some(pos..pos + 1)
+        });
+        (selection, point.is_some())
+    }
+
     fn selection(&self, at: Place, bytes: &[u8]) -> Option<std::ops::Range<usize>> {
         // Record spans may cross line endings, which occupy no painted
         // cells. Map just the visible intersection of each source piece.
@@ -323,7 +347,7 @@ impl Document {
         } else {
             at.number.map_or(Label::Unknown, Label::Number)
         };
-        let selection = buf.selection(at, bytes);
+        let (selection, point) = buf.target(at, next, end, bytes);
         let pretty = buf.pretty
             && self
                 .language
@@ -379,7 +403,7 @@ impl Document {
             row = row.with_breaks();
         }
         let selected = mapped.as_ref().map(|range| range.start);
-        if let Some(range) = mapped {
+        if !point && let Some(range) = mapped {
             row.select(range);
         }
         Ok(Some(Item {

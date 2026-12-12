@@ -457,3 +457,20 @@ Retaining every pending match would copy an unbounded prefix for `a+b`.
 cover priority, exact step budgets and missing context. [R38](research/search.md#experiment-r38)
 measures the grant chosen for the first caller. Revisit retained context
 for variable-width assertions or a host that cannot replay selected bytes.
+
+## 2026-12-13 · D31 · Live regex in the pager
+
+Keep literal search as the default. Ctrl-R flips the current draft
+between literal and byte regex. A separate prompt would duplicate the
+preview, cancellation and wrap rules. Reinterpreting existing punctuation
+would change literal searches. Keep literal prefix evidence scoped to
+literal scans. Preserve an accepted program while editing its replacement.
+
+For previous, evaluate forward over disjoint sets of candidate starts,
+nearest first. Double the interval after a miss and cover at least the
+distance just scanned. A full forward pass from zero would delay a nearby
+tail hit. Reversing the expression can change its preferred end. The
+[terminal cases](../tests/search.py) exercise repeated previous across
+long failures, both wraps, empty EOF and pending negative lookahead.
+Revisit the strategy if repeated overlapping matches spend substantial
+work replaying the same suffix. Require identical start, end and priority.

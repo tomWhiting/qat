@@ -2,7 +2,7 @@
 
 Pronounced *cat*. A read-only terminal reader for source, prose and data.
 The native pager handles files and live pipes, with source highlighting,
-rendered Markdown, live literal search, line numbers and tables for CSV,
+rendered Markdown, live literal and regex search, line numbers and tables for CSV,
 TSV and JSONL. Redirected output preserves the original bytes by default.
 
 For a worked example of how contributors test each other's assumptions,
@@ -34,6 +34,7 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | `g` / `G` | Jump to the start or the last available screen |
 | `42g` | Jump to source line 42 in the current document |
 | `/` / `?` | Search forward / backward in the original source |
+| Ctrl-R in search | Toggle between literal and regular expression search |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
@@ -54,7 +55,20 @@ and include blank lines. Wrapped rows share the first row's number. A
 Press `/` and type a case-sensitive literal. The view moves to the first
 match as you type. Try Ctrl-N to jump to another hit, then press Enter
 to stay there. Backspace removes a character. Ctrl-U clears the prompt.
-Enter on an empty prompt reuses the last accepted query.
+Enter on an empty prompt reuses the last accepted query and its mode.
+
+For a regular expression, press `/`, then Ctrl-R, and type
+`(?<=id=)[0-9]{4}(?=;)` to select only the digits in `id=9021;`.
+Ctrl-R also works in `?` and keeps the current text. Each fresh prompt
+starts in literal mode. Invalid expressions show the pattern byte range
+and stay open for correction.
+
+Regex operates on bytes. Dot skips LF, `^` and `$` refer to the whole
+file, and lookahead and lookbehind require fixed byte widths. Groups
+do not capture. An empty match shows its source offset without highlighting
+a character. Repeat moves by start position even for empty hits. On a
+pipe, a greedy match or assertion can wait for more bytes or EOF.
+See the [supported syntax and limits](docs/queries/regex.md#available-independently).
 
 Each edit searches from the row where you opened the prompt. After `G`, reverse search begins at the received end.
 At either boundary press the indicated repeat key to wrap. A match can cross

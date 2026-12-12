@@ -133,3 +133,13 @@ fn crossing_many_reads_keeps_only_assertion_context() {
     assert_eq!(s.retained(), 6);
     assert_eq!(s.feed(65539, b"", true, 100), Ok(Progress::Hit(3..65536)));
 }
+
+#[test]
+fn exhausted_start_range_does_not_revisit_its_last_boundary() {
+    let mut starts = 2..=2;
+    assert_eq!(starts.next(), Some(2));
+    let mut s = Regex::new(b"$")
+        .expect("compile")
+        .stream(Order::Forward, starts);
+    assert_eq!(s.feed(s.next_offset(), b"", true, 5), Ok(Progress::Miss));
+}

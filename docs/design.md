@@ -14,9 +14,9 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 | P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
 | P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research/tables.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
 | N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Literal search | [Scalar comparisons](../lodestone/crates/lodestone-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
+| N2 · Source search | [Scalar comparisons](../lodestone/crates/lodestone-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
 | C1 · Configuration | [Settings](../README.md#configure) control paging, number, view and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| F1, F2, F5 · Structural search, JSON and filters | [Streaming regex](research/search.md#experiment-r38) runs independently. [Reference cases](research/search.md#experiment-r28) cover jq output. | Integrate live regex search, then nested JSON selection. |
+| F1, F2, F5 · Structural search, JSON and filters | [Streaming regex](research/search.md#experiment-r38) powers [interactive search](../tests/search.py). [Reference cases](research/search.md#experiment-r28) cover jq output. | Verify token containment and nested JSON selection. |
 | F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. [Cell previews](../tests/detail.py) decode JSON strings on demand. | Compare selective nested paths with direct record traversal. |
 | F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering, [wrapped previews](../README.md#inspect-a-cell) and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
 | F6 · Pipelines | [Demand](research/search.md#experiment-r30) and [mid-record resume](research/search.md#experiment-r33) agree with direct iterators in bounded models. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
@@ -28,8 +28,7 @@ proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original ref
 
 ### Next work
 
-1. Connect the [streaming matcher](queries/regex.md) to the pager. Preserve
-   raw literal search as the reference. For syntax-aware integration,
+1. Preserve raw literal search as the reference. For syntax-aware integration,
    measure cold lexical recovery separately from [raw navigation](research/interactive.md#experiment-r20).
    Carry verified source spans through code and Markdown. Demonstrate a
    comment-only literal before accepting a structural regex. Colour alone
@@ -44,8 +43,8 @@ proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original ref
 ### Query library experiments
 
 [Library boundaries and delivery order](queries.md) cover the standalone
-libraries and the first combined trace. Only JSON validation and literal
-matching ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries)
+libraries and the first combined trace. JSON validation, literal matching and byte
+regex ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries)
 and [D25](decisions.md#2026-12-13--d25--pipeline-execution).
 
 ## North Star review
@@ -54,7 +53,7 @@ Reviewed the [original discussion](../NORTH_STAR.md) against the [interactive](r
 implementation on 2026-12-13. The product boundary holds. One read-only
 command can copy, render or page without setup, a plugin runtime or
 third-party production libraries. The [first interaction](#first-interaction) now
-includes literal search and a source-linked table. Structural predicates still need verified
+includes literal and regex search and a source-linked table. Structural predicates still need verified
 source spans.
 
 | Original aim | Evidence and consequence |
@@ -156,7 +155,7 @@ cells should offer a source view centred on that hit.
 
 ### Search contract to test
 
-Start with nonempty byte literals over the source. Order overlapping matches
+Search nonempty literals or [byte regex](queries/regex.md) over the source. Order overlapping matches
 by start. Next and previous select strictly later and earlier starts. At a
 boundary report the end of the search interval before explicit wrap. Give
 each block its match starts and supply enough right context in both directions
@@ -167,8 +166,8 @@ Rendered search needs mappings for hidden Markdown and decoded escapes.
 Never silently switch domains. The JSON source `"\u0061"` contains no literal
 `a`, while the decoded cell does. Require verified spans for token or field
 predicates. Keep invalid input, incomplete context, cancellation, exhausted
-budgets and no match distinct. Bound pattern size, compiled states and
-result storage before adding regex.
+budgets and no match distinct. Keep [pattern and program bounds](queries/regex.md#available-independently)
+independent of the size of a match.
 
 ### Hand-labelled traces for the first reference
 
@@ -216,7 +215,7 @@ owns command dispatch, process exit and [executable tests](../tests/cli.rs).
 Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
 
-**Present.** The root wires together eight libraries across three paths. The standalone regex crate has no edge into the executable.
+**Present.** The root wires together nine libraries across three paths.
 
 - [Dispatch](../src/main.rs) skips reader configuration and the pager when
   stdout is redirected. The default [copy path](../src/out.rs) passes bytes
@@ -228,6 +227,7 @@ profiles. A future monorepo move should preserve independent package checks.
   at physical starts. Short unfinished styled lines can wait for more input.
 - The [pager](../src/pager.rs) combines [positioned and rolling sources](../crates/qat-source/src/pages.rs),
   [commands](../crates/qat-session/src/lib.rs), [literal scans](../lodestone/crates/lodestone-search/src/lib.rs),
+  [regex streams](../lodestone/crates/lodestone-regex/src/stream.rs),
   [physical ranks](../crates/qat-index/src/lib.rs), [delimited records](../crates/qat-table/src/lib.rs),
   [JSON spans](../lodestone/crates/lodestone-json/src/lib.rs),
   [row layout](../crates/qat-view/src/rows.rs)

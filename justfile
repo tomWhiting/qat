@@ -64,7 +64,7 @@ verify report: verus-cfg
         rustc +1.100.0 --edition=2024 "crates/qat-$package/src/lib.rs" --crate-type lib --crate-name "qat_$package" --out-dir "$work"
         deps+=(--extern "qat_$package=$work/libqat_$package.rlib")
     done
-    for package in json search; do
+    for package in json regex search; do
         rustc +1.100.0 --edition=2024 "lodestone/crates/lodestone-$package/src/lib.rs" --crate-type lib --crate-name "lodestone_$package" --out-dir "$work"
         deps+=(--extern "lodestone_$package=$work/liblodestone_$package.rlib")
     done
