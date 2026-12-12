@@ -1,6 +1,6 @@
 # Original kat baseline · 2026-12-12
 
-This record describes the starting fixture. See [R13](research.md#experiment-r13)
+This record describes the starting fixture. See [R13](research/runtime.md#experiment-r13)
 for the native pager's CPU and memory baseline.
 
 The starting implementation is a single Rust 2024 binary, `kat` 0.1.0.

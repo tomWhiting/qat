@@ -73,8 +73,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
-  [Endpoint filtering](research.md#experiment-r19) skips impossible starts.
-  A single regular file can reuse a [336-byte proof of misses](research.md#experiment-r16)
+  [Endpoint filtering](research/search.md#experiment-r19) skips impossible starts.
+  A single regular file can reuse a [336-byte proof of misses](research/search.md#experiment-r16)
   across edits up to 32 bytes at one origin. Longer queries, multiple
   operands, repeat, wrapping and pipes retain full search semantics.
   The reusable prompt holds up to `max_query_bytes`. Each complete edit
@@ -102,8 +102,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   Probe the concrete terminal for poll support before entry. Wait indefinitely
   for events at rest. A nonblocking socket wakes the owner on resize, stop
   and termination signals. Only pending terminal output carries a two-second
-  no-progress deadline. [R11](research.md#experiment-r11) measures the
-  change in idle work. [R13](research.md#experiment-r13) covers both processes.
+  no-progress deadline. [R11](research/terminal.md#experiment-r11) measures the
+  change in idle work. [R13](research/runtime.md#experiment-r13) covers both processes.
   Each key needs acknowledgement before another read. Renderer failure can
   be recovered while the owner and foreground terminal remain available.
   Forced loss of the owner can strand the terminal.

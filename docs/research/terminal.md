@@ -1,0 +1,146 @@
+# Streaming and terminal ownership
+
+[Research index](../research.md)
+
+## Experiment R2
+
+**When does a pipe produce terminal output, and what state remains?**
+[Private PTY harness](../../research/terminal.py), Darwin 25.6.0 arm64, Python
+3.14.10, less 668, [baseline](../baseline.md) debug binary. To reproduce at
+that source fingerprint run
+
+```sh
+target=$(mktemp -d)
+cargo build --offline --locked --jobs 1 --target-dir "$target"
+python3 research/terminal.py "$target/debug/kat"
+```
+
+One fresh 5×40 PTY per observation. The child reads a distinct pipe and
+writes to its controlling terminal. The session leader remains alive for
+readback. Withhold EOF after observing an empty input queue via FIONREAD.
+Capture output for up to 500 ms or until the alternate screen, noncanonical
+input and document text appear together. Then close the writer. Send q only
+after interactive entry. This window measures observed progress. Zero bytes
+is a finite observation and cannot establish indefinite blocking.
+
+| Input held open | kat -l rust | kat --plain | less -FR |
+|---|---|---|---|
+| `fn a() {}` | Silent | Silent | Silent |
+| Same plus LF | Silent | One line | Silent |
+| Six complete lines | Silent | Six lines | Alternate screen with document text |
+
+With EOF supplied immediately, less used the normal buffer for four complete
+lines and switched buffers for five, six and five without the final LF.
+Both kat modes stayed in the normal buffer. The design now trials H−1 as
+the short-output threshold. This leaves room for a shell prompt. A wait for
+EOF on every pipe would withhold useful output even after the reader has
+already consumed it.
+
+**Control.** Each less run left an immediate local-flag difference of
+`0x20000000`. Turning off ICANON and restoring it in the session leader
+with no reader reproduced precisely the same difference. Darwin calls this
+[PENDIN](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/sys/termios.h).
+The next canonical input line was read exactly and the complete attributes
+then matched in all 22 trials, including the control. Both kat modes also
+matched immediately. Retain both comparisons. Do not mask the bit globally
+or inject test input into a real session.
+
+Output bytes and termios are observable here. This probe cannot establish
+screen appearance, application rendering latency, live quit before EOF,
+job control, crash recovery or Linux behaviour. The parent retains a pipe
+reader to observe consumption, so this setup cannot prove producer release.
+
+## Experiment R8
+
+**Which process can restore the terminal?** Run
+[ownership.py](../../research/ownership.py) with `python3 -B research/ownership.py`.
+Five fresh private PTY sessions on Darwin 25.6.0 arm64, Python 3.14.10.
+The observer checked process status, screen commands and terminal attributes.
+
+- After a cooperative restore request the observer stopped the owner,
+  verified the stop, changed echo and resized from 5×40 to 9×60. The resumed
+  owner re-entered at height nine and restored the new settings on exit 0.
+- Killing a detached renderer left a surviving owner that reaped it,
+  emitted the leave command, restored attributes and exited 1.
+- Killing the sole owner or killing the supervisor after reaping its worker
+  left canonical mode off in both cases.
+- Closing the output descriptor prevented the leave command. Restoration
+  through the input descriptor still succeeded and the model exited 2.
+
+The successful cases compared all settings after a canonical sentinel as
+in R2. The stop request was simulated before a real stop. Actual signal
+handlers, worker survival after owner loss, blocked writes, screen appearance,
+Linux and the cost of process separation remain integration checks.
+
+## Experiment R9
+
+**Can a live prefix stay in scrollback without being published twice?**
+Run [promotion.py](../../research/promotion.py) with `python3 -B research/promotion.py`.
+The model compares streaming, immediate paging and promotion over 1,686
+arrival traces each. Seven ASCII fixtures include blank lines, a literal q,
+wraps and unfinished tails. A producer requires a visible prefix before
+continuing. Vary read cuts on both sides of that pause and change height
+from five to two, five or seven at fixed width three. Cap the probe at
+eight bytes to force exhaustion.
+
+All three delivered the prefix. Streaming never offered navigation.
+Immediate paging always took the screen. Promotion agreed with a separate
+whole-prefix row counter in all traces. In 1,481 transitions, deliberately
+restarting normal output at byte zero after a refused promotion duplicated
+the prefix. Resume at the first unpublished byte only after verified
+rollback. This models source order, not a PTY, Unicode width, hidden markup,
+actual scheduling or post-entry history. Exercise those on the public path.
+
+## Experiment R10
+
+**What changed in the streaming path?** Compare the [baseline](../baseline.md)
+and the first numbered reader on Darwin arm64, Rust 1.100.1, one build job,
+release profile and native CPU flags. Before Git history, identify the tested
+candidate by its production input digest. Run from the workspace root.
+
+```sh
+LC_ALL=C shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml justfile .cargo/config.toml .cargo/mutants.toml src/*.rs src/markdown/*.rs crates/*/Cargo.toml crates/*/src/*.rs | shasum -a 256
+# 43979dafc9d4a4de23392ba310a2d9032f0842f7b972f501de4036f8a337b031
+old=$(mktemp -d)
+tar -xzf research/fixtures/kat-0.1.0.tar.gz -C "$old"
+(cd "$old" && cargo build --offline --release --locked -j1)
+cargo build --offline --release --locked -j1
+for i in 1 2 3; do
+    python3 -B research/render.py "$old/target/release/kat" target/release/qat
+done
+```
+
+[Generator and comparison](../../research/render.py) check output digests,
+then alternate order over six pairs per run with stdout directed to the null
+device. Report the range of the three process-time medians.
+The copy and ordinary styled bytes matched. The giant Rust comment has an
+independent expected colour run. The old executable failed that comparison.
+
+| Workload | Median process ms, old → new | Median peak RSS bytes, old → new |
+|---|---:|---:|
+| Copy 5 MiB | 2.57–2.88 → 2.69–2.83 | 1,589,248 → 1,589,248 |
+| Colour 262,144 short Rust lines | 68.24–69.96 → 70.22–73.12 | 1,622,016 → 1,605,632 |
+| Colour one 8 MiB comment | 14.59–15.48 → 7.22–7.72 | 1,622,016 → 1,605,632 |
+
+Shared machine and warm inputs. Short-line styling was 0.4–5.8% slower
+within pairs of medians. Profile this path on an idle host before attributing
+the difference. The last pair performs different lexical work. RSS includes shared pages. Neither allocation counts,
+interactive latency nor the incremental cost of numbering was measured.
+
+## Experiment R11
+
+Does the terminal owner keep doing work while a static page is open?
+On Darwin 25.6 arm64, build with `cargo build --release --locked`. Run
+`python3 -IB research/idle.py target/release/qat` or pass both binaries
+to the [probe](../../research/idle.py) in order. In a private 5 × 80 PTY,
+wait for the first frame of `src/main.rs`, sample the owner's task counters
+across two seconds without input, then quit and check restoration.
+
+| Release binary (SHA-256 prefix) | Unix calls | Context switches | Final resident bytes |
+|---|---:|---:|---:|
+| Concrete device, 50 ms timeout (`7d590391ce502681`) | 312 | 49 | 1,818,624 |
+| Signal wakeup and configuration (`14b1e20a95c0d042`) | 0 | 0 | 1,818,624 |
+
+One paired observation under sandboxed descriptor fallback. Counters cover
+only the supervisor. Scheduling affects switch counts. The sample excludes
+renderer work, kernel socket memory, startup cost and input latency.

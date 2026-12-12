@@ -187,18 +187,19 @@ runner. `just setup` also installs the proof and mutation tools.
 `just all` adds proofs and mutation testing.
 The [process tests](tests/cli.rs) exercise the built executable.
 
-Start with the [product outcomes](SPEC.md), [engineering practice](AGENTS.md)
-and [decision ledger](docs/decisions.md).
+Start with [engineering practice](AGENTS.md) and the relevant [product
+outcome](SPEC.md). The [decision ledger](docs/decisions.md) records the rationale.
 [The original discussion](NORTH_STAR.md) is preserved verbatim, including
 the old name. Examples there are hypotheses unless adopted in the ledger.
 
 | Question | Record |
 |---|---|
 | How does the implementation compare with the original goals? | [North Star review](docs/design.md#north-star-review) |
-| What CPU and memory should a change be compared against? | [Baseline](docs/research.md#experiment-r13) and [interactive comparisons](docs/research.md#experiment-r20) |
+| What CPU and memory should a change be compared against? | [Baseline](docs/research/runtime.md#experiment-r13) and [interactive comparisons](docs/research/interactive.md#experiment-r20) |
 | How did the original binary behave under test? | [Original kat baseline](docs/baseline.md) |
 | Which ideas have evidence, and how can it be reproduced? | [Research and experiments](docs/research.md) |
 | Which results transfer to another project? | [Engineering lessons](docs/research.md#transferable-engineering-lessons) |
+| How will regex, JSON and jq work independently? | [Query library design](docs/queries.md) |
 | Where do crates and modules belong? | [Workspace layout](docs/design.md#workspace-layout) |
 | When does it page, and who owns the terminal? | [Session contract and test cases](docs/session.md) |
 | Where should work resume? | [Implementation order](docs/design.md#implementation-order) |

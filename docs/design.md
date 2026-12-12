@@ -1,14 +1,51 @@
 # Reader design and implementation
 
-The [outcomes](../SPEC.md) give
-the criteria. The [ledger](decisions.md) records settled decisions.
+Use the [progress table](#current-progress) to find the next open case.
+The [outcomes](../SPEC.md) give the criteria. The [ledger](decisions.md) records settled decisions.
 [The original baseline](baseline.md) preserves the starting implementation.
-See [implementation order](#implementation-order) for progress and open
-work, and [R13](research.md#experiment-r13) for the runtime baseline.
+See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
+
+## Implementation order
+
+### Current progress
+
+| Outcome | Working path and evidence | Remaining work |
+|---|---|---|
+| P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
+| P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research/tables.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
+| N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
+| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
+| C1 · Configuration | [Settings](../README.md#configure) control paging, number, table and search keys and resource budgets. | Preserve remapped keys as actions grow. |
+| F1, F2, F5 · Structural search, JSON and filters | [Reference cases](research/search.md#experiment-r28) cover matcher priority and filter output. | [Standalone libraries](queries.md) precede composition. |
+| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) restart highlighting at each verified record. [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. | Compare selective nested paths with direct record traversal. |
+| F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
+| Q1–Q4 · Quality | [R13](research/runtime.md#experiment-r13) establishes process costs. [R23](research/interactive.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
+
+Use [R20](research/interactive.md#experiment-r20) for the paired release comparison
+and [verification scope](research/interactive.md#verification-scope) for checks and
+proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original reference.
+
+### Next work
+
+1. Exercise the [regex contract](queries.md#regex) independently. Preserve
+   raw literal search as the reference. For syntax-aware integration,
+   measure cold lexical recovery separately from [raw navigation](research/interactive.md#experiment-r20).
+   Carry verified source spans through code and Markdown. Demonstrate a
+   comment-only literal before accepting a structural regex. Colour alone
+   cannot prove token membership.
+2. Compare [nested JSON selection and jq filters](queries.md#json-and-jq)
+   with direct record traversal. Revisit shared indexing only after
+   measuring repeated selection under equal budgets.
+
+### Query library experiments
+
+[Library boundaries and delivery order](queries.md) cover the standalone
+libraries and the first combined trace. Only JSON validation and literal
+matching ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries).
 
 ## North Star review
 
-Reviewed the [original discussion](../NORTH_STAR.md) against the [interactive](research.md#experiment-r20)
+Reviewed the [original discussion](../NORTH_STAR.md) against the [interactive](research/interactive.md#experiment-r20)
 implementation on 2026-12-13. The product boundary holds. One read-only
 command can copy, render or page without setup, a plugin runtime or
 third-party production libraries. The [first interaction](#first-interaction) now
@@ -17,12 +54,12 @@ source spans.
 
 | Original aim | Evidence and consequence |
 |---|---|
-| Learn only what the current action needs | Positioned reads and [settled syntax restarts](../src/pager/syntax.rs) avoid a mandatory full scan. Line counts and lexical context still have [different costs](research.md#separate-answers-that-have-different-lower-bounds). A [lazy grid](research.md#experiment-r15) accelerates repeated line jumps. [R7](research.md#experiment-r7) gave little support for eager comment summaries. |
-| Reuse the visible page | [Delivery](../crates/qat-view/src/screen.rs) compares complete styled rows and can reuse a shifted page. [R14](research.md#experiment-r14) measures terminal traffic and CPU. Layout and styling still run for visible rows. |
+| Learn only what the current action needs | Positioned reads and [settled syntax restarts](../src/pager/syntax.rs) avoid a mandatory full scan. Line counts and lexical context still have [different costs](research/navigation.md#separate-answers-that-have-different-lower-bounds). A [lazy grid](research/navigation.md#experiment-r15) accelerates repeated line jumps. [R7](research/syntax.md#experiment-r7) gave little support for eager comment summaries. |
+| Reuse the visible page | [Delivery](../crates/qat-view/src/screen.rs) compares complete styled rows and can reuse a shifted page. [R14](research/runtime.md#experiment-r14) measures terminal traffic and CPU. Layout and styling still run for visible rows. |
 | Separate bytes, logical records and presentation | Physical line starts have source offsets. The [wrap anchor](../crates/qat-view/src/rows.rs) addresses styled bytes. Escapes add bytes and Markdown hides some. Keep this anchor local to layout. Use source ranges for matches and map them to cells before adding overlays. |
-| Apply one navigation model to data | JSON and JSONL have lexical colouring. [R25](research.md#experiment-r25) exploits independent records for cold JSONL jumps. The [table fixture](../tests/table.py) maps multiline records to source bytes and back. [JSONL](../tests/records.py) preserves missing fields, duplicates and source anchors. Keep filtering distinct from moving to a match. Typed interchange remains exploratory. |
-| Make resource use explicit | The [source and query budgets](../README.md#configure) are adjustable. The history and frame caches have fixed capacities. [R23](research.md#experiment-r23) found no Rust allocation requests during steady scrolling. [Scratch storage](../src/pager/document.rs) can grow when a longer styled line appears. |
-| Make specialised paths earn their place | [R18](research.md#experiment-r18) compares generated code against NEON and assembly. [R19](research.md#experiment-r19) tests guarded endpoint filtering against KMP. Require differential tests across cuts and malformed inputs. Fuzz coverage, worst-case work and platform evidence remain incomplete. |
+| Apply one navigation model to data | JSON and JSONL have lexical colouring. [R25](research/jsonl.md#experiment-r25) exploits independent records for cold JSONL jumps. The [table fixture](../tests/table.py) maps multiline records to source bytes and back. [JSONL](../tests/records.py) preserves missing fields, duplicates and source anchors. Keep filtering distinct from moving to a match. Typed interchange remains exploratory. |
+| Make resource use explicit | The [source and query budgets](../README.md#configure) are adjustable. The history and frame caches have fixed capacities. [R23](research/interactive.md#experiment-r23) found no Rust allocation requests during steady scrolling. [Scratch storage](../src/pager/document.rs) can grow when a longer styled line appears. |
+| Make specialised paths earn their place | [R18](research/tables.md#experiment-r18) compares generated code against NEON and assembly. [R19](research/search.md#experiment-r19) tests guarded endpoint filtering against KMP. Require differential tests across cuts and malformed inputs. Fuzz coverage, worst-case work and platform evidence remain incomplete. |
 
 The name, file grammar and keys were deliberate choices. [D1](decisions.md#2026-12-12--d1--name)
 adopts `qat`. [D9](decisions.md#2026-12-12--d9--device-readiness-idle-work-and-controls)
@@ -96,16 +133,16 @@ from expired bytes. At the retained boundary keep a valid checkpoint if
 possible. If an unresolved construct exceeds the budget, continue showing
 literal data and label affected semantic queries incomplete. Never promote
 a fragment to a new record to reclaim space. The [unresolved Markdown
-label](research.md#a-limit-on-streaming-markdown) illustrates why replay
+label](research/syntax.md#a-limit-on-streaming-markdown) illustrates why replay
 cannot always be avoided.
 
 Keep physical line lookup and semantic restart separate. Use lazy cumulative
 LF counts at fixed byte positions and retain a few exact recent starts.
 Only use a grid point strictly below the requested LF rank. An equal rank
 can extend into the requested line. Consult exact starts separately. On
-eviction replay from a valid predecessor. [R6](research.md#experiment-r6)
+eviction replay from a valid predecessor. [R6](research/navigation.md#experiment-r6)
 charges both construction and local replay. Defer specialised comment
-summaries given [R7](research.md#experiment-r7).
+summaries given [R7](research/syntax.md#experiment-r7).
 
 Reject results from old generations, cancelled queries and stale layout
 requests. On a gutter change or resize, recompute cells from the same
@@ -118,7 +155,7 @@ Start with nonempty byte literals over the source. Order overlapping matches
 by start. Next and previous select strictly later and earlier starts. At a
 boundary report the end of the search interval before explicit wrap. Give
 each block its match starts and supply enough right context in both directions
-([R3](research.md#experiment-r3)). A pipe with a pending suffix can leave a
+([R3](research/search.md#experiment-r3)). A pipe with a pending suffix can leave a
 candidate undecided. A gap cannot justify global absence or adjacency.
 
 Rendered search needs mappings for hidden Markdown and decoded escapes.
@@ -249,67 +286,3 @@ first, then an optional pure scripted projection. A separate process protocol ma
 be useful for heavier readers. No extension ABI or automatic script discovery
 is needed for the first design. An external handoff would require a deliberate
 user action and a separate authority decision.
-
-## Implementation order
-
-### Current progress
-
-| Outcome | Working path and evidence | Remaining work |
-|---|---|---|
-| P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
-| P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
-| N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research.md#experiment-r12) work. | Exercise the [lazy index](research.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research.md#experiment-r20) on long code files. |
-| C1 · Configuration | [Settings](../README.md#configure) control paging, number, table and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) restart highlighting at each verified record. [Cold jumps](research.md#experiment-r25) skip prior records. [Field tables](research.md#experiment-r26) validate each record and return to source. | Compare selective nested paths with direct record traversal. |
-| F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering and source reveal. [R24](research.md#experiment-r24) measures the cost. | [Span reuse](research.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
-| Q1–Q4 · Quality | [R13](research.md#experiment-r13) establishes process costs. [R23](research.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
-
-Use [R20](research.md#experiment-r20) for the paired release comparison
-and [verification scope](research.md#verification-scope) for checks and
-proof bounds. Keep [R13](research.md#experiment-r13) as the original reference.
-
-### Next work
-
-Measure cold lexical recovery separately from [raw navigation](research.md#experiment-r20).
-Carry verified source spans through the code and Markdown readers.
-Exercise a comment-only literal before introducing regex or data predicates.
-A rendered colour cannot prove token membership. Keep the raw literal matcher
-as the independent reference for candidate positions.
-
-For data, run the [query experiments](#query-library-experiments) against
-the existing JSON spans. Revisit shared indexing only after measuring
-repeated path selection under the same budget.
-
-### Query library experiments
-
-Keep these proposals outside the production dependency graph until a
-caller and a differential oracle agree. Share only the machinery that
-survives both a reader and a batch pipeline.
-
-1. **Match spans.** Start with ordered Thompson simulation and explicit
-   limits on instructions, active states, lookaround and work per resume.
-   Compare a small bit-parallel machine against the same spans, including
-   overlaps, greedy priority, empty matches and reverse navigation. Add
-   positive and negative fixed-width assertions with bounded history and
-   delayed publication. Distinguish an open suffix from a negative answer.
-   Study [captureless lookbehind](https://systemf.epfl.ch/blog/re2-lookbehinds/)
-   for variable width. A lookahead for an arbitrarily distant terminator
-   may need EOF. Test a chunk seam, an expired prefix and cancellation
-   before optimising. [R27](research.md#experiment-r27) only nominates
-   candidate positions for one pattern.
-2. **Stream values.** Compile a small pure filter once. Test paths, array
-   iteration, optional access, comparisons, `select` and composition.
-   The [jq manual](https://jqlang.org/manual/) defines filters with zero,
-   one or many outputs. Preserve order, errors and early consumer stop.
-   Compare with jq and jaq on a shared corpus. Pin intentional differences
-   for missing fields, duplicate names, exact decimal spelling and escaped
-   strings. The reader needs source identity even where jq yields a
-   computed value. Track provenance separately and permit no source span.
-3. **Keep policy local.** A host chooses raw bytes, decoded field text or
-   serialised values. Keep deadlines, output limits, cancellation, allowed
-   functions and worker isolation at that boundary. Differential tests
-   must reject a change in refusal behaviour as well as wrong answers.
-   Measure compile cost, bytes read, peak state and first result before
-   replacing an existing engine. No filesystem, environment or process
-   access is needed for the first filter.

@@ -3,6 +3,15 @@
 Append consequential decisions in date order. Keep the current contract in
 one place. Link a superseded entry to its successor and retain the reasons.
 
+Find a decision by subject. The numbers are stable search terms.
+
+| Subject | Decisions |
+|---|---|
+| Product and practice | D1–D5, D23 |
+| Crates, input and terminal | D6–D10, D13, D18 |
+| Search, indexing and performance | D11–D12, D14–D16, D22 |
+| Tables and JSON | D17, D19–D21 |
+
 ## 2026-12-12 · D1 · Name
 
 Adopt **qat**, pronounced *cat*. Of kat, qat, qax and cax, qat keeps the
@@ -41,7 +50,7 @@ longer locate the active decision and its evidence together.
 
 Use [SPEC.md](../SPEC.md) as the single target for evaluating designs.
 The original discussion combines goals with candidate mechanisms. The
-[pipe observations](research.md#experiment-r2) show why a convenient fit
+[pipe observations](research/terminal.md#experiment-r2) show why a convenient fit
 test can conflict with immediate output. Preserve the required interaction
 and vary the mechanism. Keep model results separate from shipping evidence.
 Revisit the core scope when a counterexample makes an outcome unattainable
@@ -55,23 +64,23 @@ resource bound or a measured advantage under the same work and space limits.
 
 - **Navigation.** Give seekable inputs a direct suffix read and lazy byte
   checkpoints plus a small recent-position cache. Resolve absolute numbers
-  and syntax independently. [R4](research.md#experiment-r4) and
-  [R6](research.md#experiment-r6) expose the worst-case cost of relying on
+  and syntax independently. [R4](research/navigation.md#experiment-r4) and
+  [R6](research/navigation.md#experiment-r6) expose the worst-case cost of relying on
   line stride or recency alone. Retain sequential replay as the reference.
   Cache sizes and packing remain tunable.
 - **Interpretation.** Resume from settled checkpoints. Preserve pending
-  input or replay. Defer eager nested-comment summaries. [R7](research.md#experiment-r7)
-  found no qualifying 4 KiB block even though [R5](research.md#experiment-r5)
+  input or replay. Defer eager nested-comment summaries. [R7](research/syntax.md#experiment-r7)
+  found no qualifying 4 KiB block even though [R5](research/syntax.md#experiment-r5)
   established the shortcut for known context.
 - **Presentation.** Use bounded live promotion where eligible. Stream if
-  a safe transition is unavailable. [R2](research.md#experiment-r2) and
-  [R9](research.md#experiment-r9) favour preserving progress and short output.
-  Use a minimal terminal owner supervising an interactive renderer. [R8](research.md#experiment-r8)
+  a safe transition is unavailable. [R2](research/terminal.md#experiment-r2) and
+  [R9](research/terminal.md#experiment-r9) favour preserving progress and short output.
+  Use a minimal terminal owner supervising an interactive renderer. [R8](research/terminal.md#experiment-r8)
   demonstrated the value and limit of recovery after renderer loss. Keep
   both processes off the ordinary copy path.
 - **Search.** Start with exact source literals, overlapping matches ordered
   by start, paired forward and backward navigation and a visible wrap boundary.
-  [R3](research.md#experiment-r3) shows why independent block searches fail.
+  [R3](research/search.md#experiment-r3) shows why independent block searches fail.
   Keep query syntax and semantic extensions outside the first slice.
 
 ## 2026-12-12 · D6 · First crate boundary
@@ -97,7 +106,7 @@ Offer explicit physical numbering in the stream before interactive navigation.
 Count per source to preserve source coordinates. Keep default pipes byte-exact
 and give plain mode precedence over every decoration. The [process tests](../tests/cli.rs)
 cover these choices and detect the previous false breaks. Revisit the window
-size or delivery interface if [measurements](research.md#experiment-r10)
+size or delivery interface if [measurements](research/terminal.md#experiment-r10)
 or the stalled-prefix contract require it.
 
 Render oversized prose literally until the physical line ends. Carry fence
@@ -141,7 +150,7 @@ Open the concrete terminal and check readiness support before entry.
 Exercise [both paths](session.md#implementation-status) on release builds.
 
 Keep the small blocking descriptor set. Replace the 50 ms idle timeout with
-a signal wakeup socket. [R11](research.md#experiment-r11) measures the cost
+a signal wakeup socket. [R11](research/terminal.md#experiment-r11) measures the cost
 removed. Revisit if signal delivery, restoration or descriptor pressure
 invalidates this choice.
 
@@ -157,14 +166,14 @@ Restarting a lexer in neutral state would misclassify multiline tokens.
 Recover from an earlier settled boundary before measuring wrapped rows or
 painting. Keep the same slot count. Reserve both nearby and progressively
 wider intervals so repainting a tall screen cannot evict all local context.
-[R12](research.md#experiment-r12) compares the FIFO and two replay policies.
+[R12](research/syntax.md#experiment-r12) compares the FIFO and two replay policies.
 Revisit the split if long reverse walks or sparse jumps dominate interaction
 time. Keep literal fallback when the required prefix is unavailable.
 [D12](#2026-12-12--d12--source-search-and-live-continuity) extends recovery across long lines and pipe expiry.
 
 ## 2026-12-12 · D11 · Runtime comparisons
 
-Use [R13](research.md#experiment-r13) as the initial reference for CPU and
+Use [R13](research/runtime.md#experiment-r13) as the initial reference for CPU and
 memory. Owner-only RSS omits the renderer. Unpaced utilisation also varies
 with delivery speed. Retain fixed inputs, account for both processes and
 compare CPU time per trace alongside elapsed time and memory. Keep the
@@ -179,7 +188,7 @@ acceptance criteria.
 ## 2026-12-12 · D12 · Source search and live continuity
 
 Use two prefix tables for forward and backward literal search. Independent
-window scans missed crossing matches in [R3](research.md#experiment-r3).
+window scans missed crossing matches in [R3](research/search.md#experiment-r3).
 An incremental cursor carries the matched prefix across arbitrary cuts and
 resets per operand. Count source bytes, order overlaps by start and require
 a second action at wrap. The keys in [D9](#2026-12-12--d9--device-readiness-idle-work-and-controls)
@@ -197,7 +206,7 @@ and the mapping if a structured reader can emit verified source spans.
 
 ## 2026-12-12 · D13 · Terminal updates
 
-[R13](research.md#terminal-output-per-row) measured repeated transmission
+[R13](research/runtime.md#terminal-output-per-row) measured repeated transmission
 of unchanged rows. Compare complete styled bytes. A hash alone risks stale
 cells, and an unbounded back buffer would violate the working space goal.
 Use a one-row scroll only for an exact overlap that saves output. Clear
@@ -205,7 +214,7 @@ and write the complete image when cheaper than individual replacements.
 Invalidate reuse on resize, resume or incomplete delivery. Larger screens
 retain full display through the streaming path.
 
-The [paired runs](research.md#experiment-r14) include the cost of comparing
+The [paired runs](research/runtime.md#experiment-r14) include the cost of comparing
 unrelated pages. Reconsider frame indexing or row preparation if varied
 page moves dominate. Revisit scroll controls for a terminal with different
 alternate-screen behaviour.
@@ -230,13 +239,13 @@ See [D16](#2026-12-12--d16--literal-candidates-and-edit-history) for reuse of sc
 
 Rank and syntax have separate costs. Use a single adaptive grid and two
 verified recent line starts for the last indexed regular file. Count from
-the retained boundary for a pipe. [R15](research.md#experiment-r15) compared
+the retained boundary for a pipe. [R15](research/navigation.md#experiment-r15) compared
 replay, sparse, grouped and paired counts. Grouping helped some byte lookups
-but cost more to build. [R20](research.md#experiment-r20) shows the benefit
+but cost more to build. [R20](research/interactive.md#experiment-r20) shows the benefit
 for repeated jumps. Preserve the cheap suffix read without numbers. Revisit
 the grid if observed replay on large inputs or alternating files dominates.
 
-Use blocked safe Rust for LF counts. [R18](research.md#experiment-r18)
+Use blocked safe Rust for LF counts. [R18](research/tables.md#experiment-r18)
 found similar times with handwritten assembly and NEON. Keep those kernels
 as comparisons. Reconsider specialisation when the compiler fails to produce
 the measured loop and the effect survives input and terminal costs.
@@ -246,14 +255,14 @@ the measured loop and the effect survives input and terminal costs.
 Keep KMP for streaming state, short windows, long needles and dense
 verification. Filter complete candidate starts by both endpoints. Use
 checked 16-byte NEON loads on little-endian AArch64 with NEON enabled and
-eight-byte safe words elsewhere. [R19](research.md#experiment-r19) found
+eight-byte safe words elsewhere. [R19](research/search.md#experiment-r19) found
 a long-miss advantage for Two-Way but higher preparation costs. The
-[terminal comparison](research.md#experiment-r20) favoured NEON on repeated
+[terminal comparison](research/interactive.md#experiment-r20) favoured NEON on repeated
 hits. Reconsider if the portable loop catches up or dense workloads regress.
 
 Reuse misses only for an exact common prefix in the same preview on one
 unchanged regular file. Retain a boundary per prefix to support deletion.
-[R16](research.md#experiment-r16) rules out the raw cursor and quantifies
+[R16](research/search.md#experiment-r16) rules out the raw cursor and quantifies
 overhead on immediate hits. Keep verification before returning any result.
 Revisit the reuse budget with real edit-length distributions.
 
@@ -266,16 +275,16 @@ quote makes a later physical LF unsafe as a restart. Show completed rows,
 report the byte and allow source inspection. At pipe expiry preserve enough
 scanner state to skip a partial record safely.
 
-[R17](research.md#experiment-r17) found a compact composable transition
+[R17](research/tables.md#experiment-r17) found a compact composable transition
 summary. It cost more to build than incremental framing on all five inputs.
 Use verified record boundaries for seeks. Reconsider summaries for parallel
 construction or frequent random access. Require a second structured reader
 before extracting a shared projection interface.
 
-[R21](research.md#experiment-r21) found that a punctuation mask can help
+[R21](research/tables.md#experiment-r21) found that a punctuation mask can help
 long fields while slowing common short rows. Keep scalar framing. Revisit
 only after demonstrating a cheaper way to select long runs. Within a
-viewport, move the selection over retained spans. [R22](research.md#experiment-r22)
+viewport, move the selection over retained spans. [R22](research/tables.md#experiment-r22)
 shows the cost of parsing the same wide row for every column change.
 
 ## 2026-12-12 · D18 · Target selection and terminal checks
@@ -299,7 +308,7 @@ or source-first preference. Revisit detection with ambiguous-file evidence.
 
 Use the first row and column as visual context by default. Keep them
 independently selectable, switchable and part of the original numbering.
-No schema inference. Prefer the active cell on small screens. [R24](research.md#experiment-r24)
+No schema inference. Prefer the active cell on small screens. [R24](research/tables.md#experiment-r24)
 quantifies extra terminal bytes. Reconsider the layout if distant-column
 replay or terminal throughput becomes a measured bottleneck.
 
@@ -308,7 +317,7 @@ replay or terminal throughput becomes a measured bottleneck.
 Use physical line boundaries to restart JSONL and NDJSON highlighting.
 Ordinary JSON retains multiline lexical context. Treating all three as
 one language let a malformed record change later colours and forced cold
-jumps to replay unrelated records. [R25](research.md#experiment-r25)
+jumps to replay unrelated records. [R25](research/jsonl.md#experiment-r25)
 measured the cost on many short records and one giant record.
 
 Preserve state across reads inside a record. Seek backwards in bounded
@@ -325,7 +334,7 @@ by explicit flag. A file-wide schema pass would delay the first view and
 cannot settle on a live pipe. A map of decoded values would discard duplicate
 names and spelling. Use a streaming grammar, commit spans only at record
 completion and align keys by decoded name and occurrence. Keep the grammar
-independent of the terminal and the projection budget. [R26](research.md#experiment-r26)
+independent of the terminal and the projection budget. [R26](research/jsonl.md#experiment-r26)
 separates tail access, exact numbering and full validation. Revisit the
 projection layout for very wide records or selective nested queries.
 
@@ -333,9 +342,26 @@ projection layout for very wide records or selective nested queries.
 
 Use the full existing cache in the scan direction for raw byte requests.
 Retain the centred neighbourhood for piece boundaries and the same file
-change checks. [R26](research.md#experiment-r26) exposed repeated reads of
+change checks. [R26](research/jsonl.md#experiment-r26) exposed repeated reads of
 the same bytes during numbering. Reconsider placement if alternating
 directions or scattered cell previews show a regression. Keep assembly
 out of the shipping matcher until it improves on intrinsics at the caller
-with the same semantics and portable fallback. [R27](research.md#experiment-r27)
+with the same semantics and portable fallback. [R27](research/search.md#experiment-r27)
 found no consistent advantage for the isolated filter.
+
+## 2026-12-13 · D23 · Library boundaries
+
+Keep JSON interpretation, jq evaluation and regex matching independently
+usable under [D3](#2026-12-12--d3--engineering-and-records). JSON preserves
+duplicate occurrences. A filter can collapse them or produce values with
+no source range. Putting jq in the parser would force those choices on
+every reader. Putting all three in a central engine would require a
+pipeline just to match a byte string. [R28](research/search.md#experiment-r28)
+also exposes a numerical choice that belongs to the filter language.
+
+Compose completed library operations in the caller first. Extract a shared
+connector when two hosts demonstrate the same need for sequencing,
+backpressure or cancellation. The [plan](queries.md) leaves algorithms
+and package names open. Revisit a boundary if a measured copy, repeated
+parse or incompatible lifetime prevents an independent caller from
+meeting its budget.

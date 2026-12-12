@@ -92,7 +92,7 @@ cost of fully resolving a view separately from the cost of first displaying it.
 | **Q4 · Honest failure** | Exercise malformed data, missing files, a closed consumer, stale results, lost history and failed terminal setup. A closed consumer alone ends quietly. Verify exit status, final terminal state and released resources independently. |
 
 Keep [engineering constraints](AGENTS.md) in force, including zero third-party
-production dependencies. Use the [measurement protocol](docs/research.md#next-comparisons) to establish
+production dependencies. Use the [measurement protocol](docs/research/runtime.md#next-comparisons) to establish
 numerical targets on representative hardware. Reject a faster candidate that
 changes a required answer. Compare remaining candidates against the simplest
 correct reference under equal budgets. Record regressions as well as wins.

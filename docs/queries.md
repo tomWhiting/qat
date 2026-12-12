@@ -1,0 +1,141 @@
+# Search and query libraries
+
+**Design proposal.** Start with a regex library that can find the four
+digits in `id=9021;` across any read cut. Build jq as a separate language
+library. Let the host connect them. [D23](decisions.md#2026-12-13--d23--library-boundaries)
+sets the boundary. The package names below are working names.
+
+| Independent caller | Responsibility | Status |
+|---|---|---|
+| [`qat-search`](../crates/qat-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
+| [`qat-json`](../crates/qat-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
+| `qat-regex` | Compile a pattern and find byte spans over caller-supplied input | Proposed |
+| `qat-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
+| Host | Choose representation, wire stages, schedule work and present results | First integration in the reader |
+
+Each library must work in a small Rust program without the pager, a worker
+process or a pipeline. Give each its own errors and tests. Keep matchers
+independent of JSON. Keep jq grammar and coercions out of the JSON scanner.
+Check the minimal dependency graph and release size for each standalone
+caller. Extract a reusable adapter only when the same connection proves
+useful in a second host.
+
+## Regex
+
+**First usable change.** A standalone compiled matcher and opt-in live
+regex search in the pager, including next, previous, cancel and wrap.
+Keep the existing literal path and key bindings. Reuse the prompt and
+source selection. A changed draft invalidates pending work. A syntax
+error carries a pattern byte range and leaves the accepted search intact.
+
+- Begin with explicit byte semantics. Support literals, classes, dot
+  excluding LF, grouping, alternation, absolute boundaries, greedy and
+  lazy repetition, and positive and negative fixed-width lookaround.
+  Measure width in bytes. Reject unknown constructs, variable-width
+  assertions, backreferences and capture extraction precisely. Treat
+  Unicode text as a separate future mode with scalar boundaries.
+- Compile once into an immutable program. Bound parser depth, expanded
+  repetitions, instructions and assertion context before allocation.
+  Keep reusable mutable scratch per scan. Account for epsilon closure
+  and assertion work as well as consumed bytes. Yield on a work quantum
+  and report hard budget exhaustion distinctly.
+- For each permitted start take the first successful path by branch
+  priority. Forward chooses the lowest start, backward the highest, with
+  the same end at a given start. A second request advances by one start,
+  including after an empty hit. Visit the final boundary once. Search
+  limits constrain starts. Anchors and assertions see the full domain.
+- Use a slow anchored interpreter on tiny complete inputs as the oracle.
+  Compare [ordered Thompson execution](https://swtch.com/~rsc/regexp/regexp2.html)
+  before bitsets or [SIMD filters](research/search.md#experiment-r27).
+  A set of active states alone can lose priority. Restarting at every
+  start can rescan a long suffix quadratically. Measure total work across
+  repeated next and previous on `a+` and a long failing `a+b`. Compare
+  forward replay retaining the last eligible hit with a reverse candidate
+  scan and forward verification. Reject a reversed greedy answer.
+
+A syntax-aware caller supplies settled token ranges. Define a comment-only
+search by containment of the whole consumed span in one comment. A field
+search over decoded text instead opens a fresh input domain per value.
+Require a choice of domain for zero-width hits at shared boundaries.
+Keep token classification, decoding and source mapping outside the matcher.
+
+### Incomplete input
+
+Feed contiguous chunks with absolute offsets and an explicit end signal.
+Return consumed bytes and one of hit, need input, yield, exhausted or
+error. With a positive work grant, each resume must consume bytes, advance
+bounded internal work, produce an answer or identify the missing input.
+A temporary empty read cannot settle absence. Carry bounded left
+context and defer assertions for missing right context. If history expired,
+request replay or surface unavailable context. Cancellation drops the cursor.
+
+| Trace | Required result |
+|---|---|
+| `(?<=id=)[0-9]{4}(?=;)` over `id=90`, then `21`, then `;` | Wait twice, then emit [3,7) exactly once. |
+| `a(?!b)` after `a` | Wait. A following `b` defeats it. EOF confirms [0,1). |
+| `ab\|a` after `a` | The preferred branch can still win. Reversing branch order allows immediate publication. |
+| `aba` over `ababa` | Starts 0 and 2 in forward order, 2 and 0 backwards. |
+| `(?<!x)id` at a retained floor | Require the prior byte or proof of true domain start. |
+
+Test every partition of the short traces, including a zero-byte feed,
+both directions, a cancelled draft, an exhausted grant and resume. Add
+nested empty repetitions and oversized counts. Charge each state at most
+once per closure at a position. Compare the whole ordered span stream,
+including no-match and error outcomes, before measuring throughput.
+
+Study [captureless lookbehind](https://systemf.epfl.ch/blog/re2-lookbehinds/)
+with concurrent assertion automata next. Evaluate [general lookaround](https://arxiv.org/abs/2311.17620)
+separately. A reverse pass with a fact per position spends input-sized
+storage. On a pipe, an unbounded negative lookahead can require EOF.
+
+## JSON and jq
+
+**Second usable change.** Expose nested value traversal and source return
+without a filter language. Compare a direct validated walk with a selective
+path over repeated lookups. Test duplicate keys, skipped invalid siblings,
+a giant string and an escaped key spanning windows. A malformed suffix
+invalidates every provisional result. On a seekable source, validate then
+replay by span. On a pipe, retain bounded input or fail explicitly before
+publishing a partial record.
+
+**Third usable change.** Run a compiled jq filter independently on a
+validated value. Start with identity, field and array access, iteration,
+optional access, literals, equality, `has`, `select`, comma and pipe.
+Keep jq's own pipe operator inside jq. Accept parsed values so another
+host need not serialise and reparse every record. Compare borrowed traversal
+against a simple owned tree. Make retention beyond the input lifetime
+explicit and charged.
+
+Follow [jq generator semantics](https://jqlang.org/manual/) for the supported
+subset. Missing field access yields null. Presence remains observable with
+`has`. Resolve duplicate names to their last value for jq lookup. Preserve
+all occurrences in the reader. Compare numbers exactly within a bounded
+decimal budget and reject arithmetic until its rounding policy is explicit.
+Keep syntax errors, zero outputs, null and errors after a valid output
+distinct. [R28](research/search.md#experiment-r28) supplies executable cases.
+
+## Composition
+
+**Fourth usable change.** Connect two standalone calls with a host loop.
+For each output of `.messages[] | select(.role == "assistant") | .content`,
+match `(?<=id=)[0-9]{4}(?=;)` on the decoded string. The host chooses whether
+to return spans or retain the containing record once. Clearing a filter
+restores the original selection where possible.
+
+- In JSON source `"id=\u0039021;"`, decoded bytes [3,7) correspond to
+  source bytes [4,13) including the escape. Preserve occurrence and input
+  generation. A computed value may have no exact source range.
+- Pull outputs on demand. When the caller requests one value, pause
+  before the next. Stopping the consumer cancels upstream work. Charge work,
+  retained bytes and outputs across the whole input, including fan-out.
+- Keep flags, field selection, deadlines, refusal codes, worker isolation
+  and allowed operations with the host. No new query grammar, runtime,
+  filesystem access or process execution is required. Test that invalid
+  queries fail before reading records and that an interrupted or expired
+  scan cannot report a global miss.
+
+Measure cold compile, time to first settled result, complete traversal,
+peak retained bytes, allocations and maximum work between cancellation
+points. Compare against direct calls and the [runtime reference](research/runtime.md#experiment-r13).
+Reject a shared layer that changes ordering, errors, source identity or
+resource bounds.

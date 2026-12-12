@@ -1,59 +1,50 @@
-# Engineering practice
+# Working on qat
 
-Start at the [project overview and current phase](README.md). Preserve byte-exact
-output by default when stdout is redirected. Keep [NORTH_STAR.md](NORTH_STAR.md)
-as the original discussion. Its proposals remain open until a decision is recorded.
+qat is a read-only terminal reader. Redirected output preserves every byte by
+default. Start with the relevant [outcome](SPEC.md) and its [progress
+row](docs/design.md#current-progress). Follow only the links needed for
+the task. [North Star](NORTH_STAR.md) preserves the original discussion
+verbatim. The [ledger](docs/decisions.md) records adopted decisions.
 
-## Design and implementation
+| Task | Open when needed |
+|---|---|
+| Change a command or crate | [Usage](README.md#use) · [boundaries](docs/design.md#workspace-layout) |
+| Design search or filters | [Query libraries](docs/queries.md) |
+| Reproduce a pager issue | [Session](docs/session.md) · [terminal skill](.agents/skills/qat-terminal/SKILL.md) |
+| Compare designs | [Lessons and experiments](docs/research.md) · [experiment skill](.agents/skills/qat-experiment/SKILL.md) |
+| Audit proof coverage or mutations | [Proof skill](.agents/skills/qat-proof/SKILL.md) |
 
-- Start from the [outcome](SPEC.md) under study. State the observable behaviour,
-  failure modes, resource bounds and rejection criteria before comparing designs.
-  Include the simplest viable reference. Record any change to the outcome.
-- Prefer small Rust crates named for one responsibility. Keep dependencies
-  explicit and one-way. Keep terminal and CLI policy out of parsers and indexes.
-- Keep production free of third-party dependencies. Bound working memory.
-  Justify heap use and other lint exceptions locally with a reasoned `#[expect]`.
-  Isolate unsafe code and document its safety invariants.
-- Block on events when idle. Use deadlines for outstanding work. Measure
-  idle wakeups and justify any periodic work.
+## Change and verify
 
-## Delegation
+- State the observable result, failures, budgets, reference and rejection
+  cases first. Reproduce bugs with a failing test. Exercise malformed
+  inputs and exhausted budgets. Keep changes independently verifiable.
+- Prefer small Rust crates with one-way dependencies. Keep CLI and terminal
+  policy outside parsers and indexes. No third-party production dependencies.
+  Bound memory. Justify heap use and lint exceptions locally with `#[expect]`.
+  Isolate unsafe code and document safety invariants.
+- Block when idle. Use deadlines for pending work. Measure wakeups and
+  justify periodic work. For terminal and concurrency tests drive public
+  behaviour, synchronise on events and verify output, exit and cleanup
+  independently. Demonstrate that a broken case fails.
+- Check optimisations against a simple reference. Compare time and memory
+  on identical workloads. Record revision, host, build, input and command.
+- Run `just check` before committing. Format in place with `cargo fmt --all`,
+  including CI and delegated work. `just all` adds Kani, Verus and mutations.
+  Verify actual coverage. Report failures, skips, bounds and unrun checks.
+- Delegate on the same model under these rules with explicit scope and
+  acceptance cases. Require results and limits. The lead reviews integration
+  and verifies affected release paths, including ordinary terminal access
+  when sandboxing changes device selection.
 
-Use the same model and engineering rules for delegated work. Give each agent
-an explicit scope and acceptance cases. Require results, limits and unrun
-checks in the handoff. The lead reviews the integration and verifies the
-release executable on the affected path, including ordinary terminal access
-when sandboxing changes device selection.
+## Maintain the record
 
-## Evidence
+Keep one impersonal account per subject. Omit personal names from notes
+and comments. Update usage, progress and contracts with the feature.
+Replace stale plans in place. Record changed outcomes in the spec.
+Append dated decisions with options, evidence, choice and reopening
+criteria. Link superseded entries forward. Retain negative results.
 
-- Work in independently verifiable changes. Reproduce bugs with a failing test
-  first. Test observable behaviour at boundaries, including malformed input and
-  exhausted budgets.
-- For terminal and concurrency tests, drive the public path. Synchronise on
-  observed events. Deadlines detect hangs. Check output, exit and cleanup
-  independently. Demonstrate that the oracle detects a deliberately broken case.
-- Check optimised paths against a simple reference. Measure time and memory on
-  the same workload before and after. Record the revision, machine, build,
-  inputs and command so the comparison can be repeated.
-- Run `just check` before committing. Apply formatting with `cargo fmt --all`
-  as the recipe does. Use write mode for all formatting, including CI
-  and delegated work. `just all` adds Kani, Verus and mutation testing.
-  Confirm the intended tests and proofs actually ran. Report failures,
-  skips and proof bounds explicitly.
-
-## Records
-
-- Use impersonal technical prose. Omit personal names from notes and comments.
-- Keep one current description per subject. Update it with the change. Remove
-  obsolete instructions and fold useful planning notes into the maintained record.
-- When a feature lands, reconcile [usage](README.md), [progress and next
-  work](docs/design.md#implementation-order) and the affected contract. Link
-  evidence in place. Preserve the [runtime reference](docs/research.md#experiment-r13)
-  when recording a new comparison.
-- Keep reproducible experiments under `research/` when they need a script.
-  Link each from the [research record](docs/research.md) with its question,
-  command, result and limits. Keep generated traces outside the repository.
-- For consequential decisions, append a dated entry with the question, options,
-  evidence, decision and conditions for reconsideration. Link superseded entries
-  to their replacements. Preserve negative results that ruled out an approach.
+Place drivers in `research/`, traces outside Git and evidence in the
+matching [topic](docs/research.md#experiment-index). Link the question,
+command, result and limits. Preserve [R13](docs/research/runtime.md#experiment-r13).
