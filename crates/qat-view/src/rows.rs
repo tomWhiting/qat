@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 mod cells;
-pub use cells::suffix;
 use cells::{Cells, Paint};
+pub use cells::{cell, suffix};
 
 /// Number shown on the first row. Subsequent rows reserve the same margin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

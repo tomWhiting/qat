@@ -97,12 +97,13 @@ fn read(path: &Path, required: bool, stderr: &mut impl Write) -> Result<Settings
 
 type Issue<'a> = (usize, &'a [u8], &'static str);
 
-const SHORTCUTS: [&[u8]; 5] = [
+const SHORTCUTS: [&[u8]; 6] = [
     b"toggle_numbers",
     b"search_forward",
     b"search_backward",
     b"next_match",
     b"previous_match",
+    b"toggle_table",
 ];
 
 fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
@@ -115,8 +116,9 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
         backward,
         next,
         previous,
+        table,
     } = Bindings::default();
-    let mut keys = [toggle, forward, backward, next, previous];
+    let mut keys = [toggle, forward, backward, next, previous, table];
     let mut assigned = [false; SHORTCUTS.len()];
     for (index, raw) in bytes.split(|&b| b == b'\n').enumerate() {
         let line = raw.trim_ascii();
@@ -182,7 +184,7 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
             }
         }
     }
-    let [toggle, forward, backward, next, previous] = keys;
+    let [toggle, forward, backward, next, previous, table] = keys;
     Ok(Settings {
         paging: paging.unwrap_or_default(),
         keys: Bindings {
@@ -191,6 +193,7 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
             backward,
             next,
             previous,
+            table,
         },
         max_query_bytes: limit.unwrap_or(DEFAULT_QUERY_BYTES),
         max_sources: sources.unwrap_or(DEFAULT_SOURCES),
@@ -228,6 +231,7 @@ mod tests {
             backward: b'n',
             next: b'[',
             previous: b']',
+            table: b't',
         };
         for config in [
             "toggle_numbers=/\nsearch_forward=?\nnext_match=[\nprevious_match=]",
@@ -238,6 +242,26 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn table_toggle_preserves_existing_configured_keys() {
+        let expected = Bindings {
+            toggle: b't',
+            table: b'n',
+            ..Bindings::default()
+        };
+        for config in [
+            "toggle_numbers=t",
+            "toggle_numbers=t\ntoggle_table=n",
+            "toggle_table=n\ntoggle_numbers=t",
+        ] {
+            assert_eq!(parse(config.as_bytes()).expect("valid swap").keys, expected);
+        }
+        let keys = parse(b"search_forward=t\ntoggle_table=h\nnext_match=l")
+            .expect("valid custom table binding")
+            .keys;
+        assert_eq!((keys.forward, keys.table, keys.next), (b't', b'h', b'l'));
     }
 
     #[test]
@@ -274,7 +298,8 @@ mod tests {
                 forward: b'f',
                 backward: b'F',
                 next: b'>',
-                previous: b'<'
+                previous: b'<',
+                table: b'n',
             }
         );
         assert_eq!(settings.max_query_bytes, 123);

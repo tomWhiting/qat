@@ -298,11 +298,48 @@ fn paging_does_not_take_over_redirected_output() {
 }
 
 #[test]
+fn table_view_leaves_redirected_source_bytes_intact() {
+    // A broken record, invalid UTF-8 and embedded controls must pass through.
+    let input = b"tag,tag\r\n001,\"a\nb\"\r\nq\t\x1b[2J\xff\0,\"unfinished";
+    for args in [
+        &["--table=csv", "--paging=always"][..],
+        &["--table", "tsv", "--paging=never"],
+        &["--plain", "--table=csv", "--number", "--color=always"],
+        &["--table", "tsv", "--plain", "--config=absent"],
+    ] {
+        let output = run(args, input);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(output.stderr, b"");
+        assert_eq!(output.stdout, input);
+    }
+}
+
+#[test]
+fn invalid_table_options_fail_before_reading_operands() {
+    for (args, error) in [
+        (&["Cargo.toml", "--table"][..], "needs a value"),
+        (&["Cargo.toml", "--table="], "expected csv or tsv, got ''"),
+        (
+            &["Cargo.toml", "--table", "js\x1bon"],
+            "expected csv or tsv, got 'js\\x1bon'",
+        ),
+    ] {
+        let output = run(args, b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.stdout, b"");
+        assert_eq!(output.stderr, format!("qat: --table {error}\n").as_bytes());
+    }
+}
+
+#[test]
 fn pager_controls_are_documented_and_missing_values_are_usage_errors() {
     let help = run(&["--help"], b"");
     assert_eq!(help.status.code(), Some(0));
     let text = std::str::from_utf8(&help.stdout).expect("help");
     assert!(text.contains("--paging"));
+    assert!(text.contains("--table <csv|tsv>"));
+    assert!(text.contains("toggle_table = t"));
+    assert!(text.contains("h/l"));
     assert!(text.contains("n toggles numbers"));
     assert!(text.contains("Ctrl-N and Ctrl-P"));
     let missing = run(&["--paging"], b"");

@@ -5,7 +5,9 @@ one request correctly. Measurements from other systems do not establish
 performance here. The experiments below distinguish models from executable
 measurements. Start with [R13](#experiment-r13) for the runtime baseline,
 [R12](#experiment-r12) for reverse scrolling and [R10](#experiment-r10)
-for streaming presentation.
+for streaming presentation. [R20](#experiment-r20) covers interactive
+search and jumps. [R22](#experiment-r22) covers tables. [R23](#experiment-r23)
+measures startup, footprint and allocation requests.
 
 ## Separate answers that have different lower bounds
 
@@ -581,13 +583,442 @@ passed all seven existing bounded harnesses during integration, before
 the final renderer refinements. Neither proves the search or terminal
 protocol. Linux and mutation testing were not run for this comparison.
 
+## Navigation, search and table experiments
+
+Start from `08fe966` on 2026-12-12. A cold first screen must remain
+independent of total input size. Reuse may save work only after observing
+the corresponding bytes. Pin the existing release separately and run
+each comparison with identical input, observable answers and key order.
+Treat a divergent byte, truncated match, stale selection or blocked quit
+as a rejection. Preserve byte copy, idle blocking and portable execution.
+
+Host for R15–R22 was Apple M5 Pro, macOS Darwin 25.6 arm64, rustc
+1.100.1, LLVM 23.1.5. The machine was shared. No cache flush or core
+pinning. Kernel results use resident generated data and exclude disk,
+syntax and terminal delivery. Use the commands in each driver from the
+repository root. R20 measures the public terminal path separately.
+
+## Experiment R15
+
+[Rank driver](../research/rank.rs), five medians on 1 MiB of 64-byte
+lines. Times in µs per trace include checking the answers. Each query
+trace starts with the prefix indexed and the two recent slots empty.
+
+| Strategy | Build | 37 byte ranks | 37 line starts | 32 alternating line starts |
+|---|---:|---:|---:|---:|
+| Scalar replay | 0 | 2252 | 9230 | 11910 |
+| Blocked replay | 0 | 158 | 437 | 561 |
+| Sparse blocked | 12.79 | 1.17 | 3.96 | 4.00 |
+| Grouped | 20.04 | 0.63 | 4.67 | 4.33 |
+| Paired | 15.63 | 0.75 | 3.75 | 3.42 |
+| Paired + two exact starts | 15.63 | 0.75 | 3.71 | 0.42 |
+
+On 8 MiB, three repetitions gave 15.83, 9.58 and 8.08 µs for 37 line
+starts with sparse, grouped and paired plus recent. Worst logical replay
+was 32,704, 16,320 and 16,320 bytes respectively. Two recent starts cut
+alternating replay from 523,264 to 32,704 bytes. Physical reads can include
+lookahead. Scalar replay won on nine bytes. Dense LF, long gaps and the
+unterminated case agreed with the reference. Large offsets use synthetic
+prefixes. Changing the binary search from strict to inclusive failed the
+equal-rank long-line case.
+
+Use the [4,088-byte paired grid](../crates/qat-index/src/lib.rs). The
+initial 256-byte spacing doubles at capacity. Widen 1,008 packed absolute
+counts to 504 full words before 32-bit overflow. Cached line starts require
+an exact ordinal. Equal counts alone can identify an interior point.
+
+## Experiment R16
+
+[Edit driver](../research/refine.rs), 512 KiB, seven alternating pairs
+with the original KMP scanner before R19 integration. The workload counts
+bytes consumed through a hit, independently of bytes offered or read.
+Rebuilding on the current tree uses the same filter on both paths.
+
+| Edit trace | Fresh forward → reuse | Fresh backward → reuse |
+|---|---:|---:|
+| Eight misses | 4,194,304 → 524,288 | 4,194,304 → 524,288 |
+| Far hit | 4,193,828 → 524,260 | 4,193,854 → 524,267 |
+| Seven interrupted edits then finish | 982,984 → 524,253 | 982,984 → 524,260 |
+| Delete and branch | 2,097,218 → 655,426 | 2,097,246 → 655,433 |
+| Immediate hits | 36 → 36 | 36 → 36 |
+
+Store exact prefix bytes and one excluded-start boundary per length in
+[336 bytes](../crates/qat-search/src/evidence.rs). Discard on scope change.
+A longer query cannot establish a miss for a shorter one. Resuming at the
+forward byte cursor lost a match at zero after one byte of a two-byte
+query. The [oracle](../crates/qat-search/src/evidence/tests.rs) caught
+that mutation. Eight forward misses took a median 2.741 → 0.333 ms,
+reverse 2.690 → 0.320 ms. Immediate reverse hits cost 279 → 400 ns per
+trace. Queries beyond 32 bytes resume full scans. This threshold costs
+reuse only. Keep the ordinary scan for rolling sources.
+
+## Experiment R17
+
+[Record driver](../research/records.rs). For each dialect, 19,531 inputs,
+513,916 ordered cut pairs, both associations and seven possible entry
+states agreed on transitions and counts. Production fields, byte spans
+and first errors agreed with an independent grammar. Treating a quoted
+LF as a record separator failed the one-byte continuation case.
+
+After the first byte, every surviving entry except the quoted state
+agrees with the record-start transition. The first class and two routes
+therefore encode all seven routes. The summaries still require replay to
+locate an error or reconstruct a field. A known entry, seven entries and
+two representatives use 192, 1,152 and 384 KiB per GiB at 32 KiB cuts.
+The scanner, field and decoder each occupy 24 bytes.
+
+Ten warm rotating rounds on the initial scanner (source SHA-256 prefix
+`774c382795e3`), about 4 MiB per input, median ns/byte. Peak
+RSS for the mixed harness including fixture creation was 14,319,616 bytes.
+
+| Input | Whole-slice grammar | Incremental fields | Known entry | Seven routes | Two routes |
+|---|---:|---:|---:|---:|---:|
+| Narrow | 0.560 | 1.159 | 1.661 | 5.386 | 2.104 |
+| Quoted | 0.347 | 0.673 | 1.662 | 3.877 | 1.645 |
+| TSV | 0.335 | 0.521 | 1.715 | 4.113 | 1.690 |
+| Wide | 0.236 | 0.237 | 0.478 | 1.835 | 0.890 |
+| Late error | 0.435 | 0.608 | 1.732 | 5.916 | 2.144 |
+
+Replacing two inner loops with slice position searches removed non-progress
+mutations. On a repeat of the same protocol, the current scanner gave
+1.184, 0.737, 0.495, 0.265 and 0.612 ns/byte in table order. Both dialect
+checks passed again. Use incremental framing for borrowed windows and live intake. The
+simple grammar is competitive when the complete input is already present.
+Independent summaries cost more on every input. No parallel-build
+speedup was measured.
+
+```sh
+d=$(mktemp -d)
+rustc --edition 2024 --crate-name qat_table --crate-type rlib -O -Ctarget-cpu=native -Ccodegen-units=1 -Cembed-bitcode=yes -o "$d/libqat_table.rlib" crates/qat-table/src/lib.rs
+rustc --edition 2024 -O -Ctarget-cpu=native -Ccodegen-units=1 -Clto=fat -Cpanic=abort --extern qat_table="$d/libqat_table.rlib" research/records.rs -o "$d/records"
+"$d/records" check
+"$d/records" bench 10
+```
+
+## Experiment R18
+
+[Classification driver and commands](../research/classify.rs). Warm,
+aligned 32 KiB repeating a 49-byte CSV pair, ten interleaved samples of
+256 calls. Median ns per call with observed range.
+
+| Kernel | LF count | Raw punctuation mask |
+|---|---:|---:|
+| Scalar, vectorisation off | 4309 (4288–6824) | 12149 (11453–13112) |
+| Iterator | 3728 (3698–4537) | 12372 (11636–14075) |
+| Blocked safe Rust | 252 (250–261) | 1440 (1429–1474) |
+| NEON | 242 (241–243) | 628 (625–648) |
+| Handwritten assembly | 253 (252–256) | 628 (625–665) |
+
+LLVM emitted four vector CMEQ/SUB pairs per 64 bytes for safe rank.
+Flush after 255 blocks to avoid byte overflow. NEON and assembly mask
+generation use a low-nibble table and pairwise addition. A punctuation
+mask cannot validate quoted fields. Keep assembly in the experiment,
+use safe rank, and require an end-to-end table gain before adopting masks.
+Whole harness peak RSS was 4,456,448–4,489,216 bytes with fixtures and
+two mask buffers.
+
+Five standalone tests in debug and optimised builds exercise every
+octet and lane, alignments 0–63, lengths 0–257, overflow boundaries and
+guarded memory. Changing the last ADDP from 16 to 8 bytes duplicated bit
+zero at bit 32 and failed the lane oracle. Kani 0.68.0 verified four
+[safe models](../research/classify/model.rs), including the 64-bit packed
+word from four arbitrary u16 masks. Reduction used unwind 9 and had one
+unreachable check. Intrinsics, registers, loads and assembly remain outside
+that proof.
+
+## Experiment R19
+
+Initial filter SHA-256 prefix `01413d8d`, before separating the work budget
+and measuring endpoint loads in tests. [Matcher driver and commands](../research/matcher.rs). Two invocations
+of nine rotating rounds, 512 KiB, normally 16 KiB cuts. Pooled median
+µs per first hit or exhaustion, forward / backward.
+
+| Input | Pinned KMP | Guarded NEON |
+|---|---:|---:|
+| Eight-byte miss | 231.21 / 248.19 | 25.53 / 24.40 |
+| Far hit | 258.55 / 246.90 | 25.67 / 24.41 |
+| Window seam | 7.67 / 9.08 | 0.79 / 0.75 |
+| status=500 over status=200 | 334.97 / 281.02 | 38.25 / 41.63 |
+| 512-byte dense false candidates | 367.99 / 368.26 | 421.08 / 381.81 |
+
+On the status trace, safe word and lane filters took 62.43 / 65.54 and
+62.71 / 60.58 µs. Two-Way with a membership word took 67.28 / 53.78 µs.
+It won on an absent 64-byte run of ff, 6.06 / 5.79 against 26.33 / 24.75,
+at 64 extra bytes and 339 versus 82 ns preparation. Unguarded NEON cost
+5,182 / 4,992 µs on dense failures. Charging at least eight bytes per
+failed comparison also bounds work for strided short false positives.
+Dense cases still cost up to 14% over KMP here. Revisit the guard if
+representative workloads spend substantial time on rejected candidates.
+
+A scan retained 40 bytes. A pattern retained 96 bytes plus four allocations
+totalling 80, 144 and 1,179,648 bytes at lengths 1, 8 and 65,536. All 360
+scan probes requested zero allocations. Exhaustive short partitions,
+random ranges, overlaps, seams, long queries and false candidates used an
+independent byte oracle. Removing proper-border recovery or the incoming
+partial-match pass failed the cursor tests.
+
+## Experiment R20
+
+[Interactive driver](../research/interactive.py), release builds against
+`08fe966e2a3d`. Four alternating rounds per 8 MiB fixture, 35 rows by
+70 columns, truecolour, no configuration. Measure from key write through
+a fresh status with expected top row. Verify all 34 body rows, selection
+and gutter independently. An intentionally wrong row failed. Each
+direction includes 108 extensions and 108 deletions. Each file has 32
+number resolutions, 16 hits per direction, four first and eight repeated
+jumps per destination. For fewer than 100 observations p99 is the maximum.
+
+```sh
+python3 -IB research/interactive.py "$before" target/release/qat > "$d/paired.jsonl"
+```
+
+First integration with rank and edit reuse only (binary SHA-256 prefix
+`156c0a87d52d`). On 16-byte lines, median repeated far jump 108.370 →
+0.175 ms, gutter 19.432 → 0.083 ms, forward extension 5.424 → 0.042 ms.
+The first forward search stayed near 5.4 ms. Shared load pushed one
+baseline reverse edit to 185 ms. Interpret medians separately from tails.
+
+To isolate endpoint filtering on Apple Silicon, build a disposable source
+copy with `filter::WIDTH` fixed to 8 and compare with the default 16.
+Early paired builds `9fac5e52c268` and `d79ec9c7364a` gave median next hit
+0.476 → 0.421 ms on 64-byte lines and 0.458 → 0.428 ms on 16-byte lines.
+Previous hits improved 0.470 → 0.439 and 0.460 → 0.434 ms. First reverse
+search improved 2.679 → 2.374 and 2.719 → 2.485 ms. First forward search
+was nearly tied on 16-byte lines. These are PTY delivery times on one
+Apple host. Linux builds retain a portable path.
+
+### Paired release results
+
+The baseline release SHA-256 starts with `37c991fcd0bc`. The comparison
+build `83279caa2ac6` grew from 502,576 to 535,648 bytes. Both used locked
+release builds, native Apple CPU, fat LTO and one codegen unit. Input
+SHA-256 prefixes for 64 and 16-byte lines were `8c059f4bf8f0` and
+`3a6cbf94cf8d`. The driver records full digests. Load averages at launch
+were 12.52, 13.22 and 12.90. Each cell gives p50 / p99 in ms.
+
+| Action | 64 B baseline | 64 B candidate | 16 B baseline | 16 B candidate |
+|---|---:|---:|---:|---:|
+| First forward | 8.367 / 14.787 | 4.478 / 10.894 | 6.837 / 46.212 | 3.718 / 16.204 |
+| Extend forward | 8.290 / 76.322 | 0.089 / 0.893 | 7.519 / 78.907 | 0.091 / 1.138 |
+| Delete forward | 8.266 / 19.542 | 0.096 / 1.287 | 7.546 / 63.014 | 0.087 / 2.252 |
+| First reverse | 8.979 / 12.964 | 4.601 / 7.810 | 8.210 / 43.440 | 2.185 / 4.977 |
+| Extend reverse | 10.131 / 27.011 | 0.104 / 1.113 | 8.903 / 71.514 | 0.070 / 0.220 |
+| Next hit | 1.692 / 7.295 | 0.713 / 2.430 | 1.143 / 1.953 | 0.566 / 1.423 |
+| Previous hit | 1.530 / 6.208 | 0.809 / 3.628 | 1.028 / 2.343 | 0.467 / 1.547 |
+| Show number | 14.031 / 90.235 | 0.144 / 15.754 | 22.542 / 60.828 | 0.083 / 9.838 |
+| First far jump | 40.545 / 163.492 | 4.537 / 20.580 | 123.711 / 155.117 | 2.961 / 6.224 |
+| Repeat far jump | 41.730 / 127.322 | 0.273 / 0.945 | 125.350 / 280.543 | 0.189 / 0.517 |
+
+On 16-byte lines, median summed CPU per complete trace in ms changed
+from 320.55 to 6.88 for forward editing, 360.35 to 5.64 for reverse,
+93.64 to 6.20 for hits and gutters, and 552.89 to 4.04 for jumps.
+End-of-trace footprint ranged from 2.16 to 2.18 MiB across both builds.
+RSS rose by 32–88 KiB. These snapshots include both processes and can
+double-count shared pages. Peak private allocation remains unmeasured.
+
+Repeat the [R13 protocol](#reproduce-r13) with the same pair. In three
+runs, median CPU was zero at idle for both files and the pipe. The large
+Rust file took 0.56% → 0.58% of one core at 30 rows/s. Its end footprint
+was 2.11 → 2.09 MiB and RSS 3.20 → 3.20 MiB. Pipe footprint was 3.05 MiB
+in both builds. Output remained 148.5 and 63.7 bytes/key. Nine redirected
+copies took median 17.53 → 17.04 ms wall and 15.62 → 15.59 ms CPU.
+
+Investigate the unpaced page trace separately. The initial three medians
+for 1,000 page moves rose from 159.58 to 176.10 ms CPU on the small file
+and 114.02 to 132.94 on the large one. Run
+`python3 -IB research/runtime.py --pages "$before" target/release/qat`
+to isolate 12 alternating pairs. Median **paired differences** were
++0.42 ms (−36.47 to +21.43) and +2.56 ms (−16.07 to +6.44).
+Seven and nine of twelve pairs respectively cost more CPU. No claim
+of faster page scrolling. Keep this trace alongside the search wins.
+
+## Experiment R21
+
+[Mask substitutions and commands](../research/punctuation.rs). Does the
+R18 punctuation win survive the actual CSV and TSV state machine? Generate
+a temporary copy of the current scanner with a second entry point. Compare
+field spans, residual input, errors including sticky failure and EOF across
+cuts. Altering the quoted predicate failed at offset 63. Page-edge probes
+also exercised the loads. The generator rejects changed scan expressions.
+
+Three processes of 18 rotating warm rounds each. About 512 KiB per input,
+16 KiB cuts and 4,096 fields per batch unless specified. Pooled median
+ns/byte. Cached variants add a 16-byte cache per read. Delayed variants
+start classification after 16 ordinary bytes, retaining no cache across
+fields. LLVM also vectorised the scalar-source mask builder.
+
+| Input | Current | Scalar mask source | Blocked | NEON | Delayed blocked | Delayed NEON |
+|---|---:|---:|---:|---:|---:|---:|
+| Narrow | 1.179 | 1.714 | 1.534 | 1.474 | 1.394 | 1.286 |
+| Empty fields | 2.119 | 3.047 | 2.886 | 2.806 | 2.720 | 2.398 |
+| R18 CSV | 0.697 | 1.015 | 0.821 | 0.767 | 0.741 | 0.696 |
+| TSV | 0.498 | 0.670 | 0.506 | 0.430 | 0.496 | 0.489 |
+| 1 KiB bare | 0.360 | 0.246 | 0.065 | 0.029 | 0.067 | 0.031 |
+| Dense quoted punctuation | 0.250 | 0.858 | 0.508 | 0.456 | 0.260 | 0.257 |
+| Doubled quotes | 0.378 | 1.473 | 1.373 | 1.311 | 0.373 | 0.372 |
+| One field per batch | 1.358 | 8.891 | 5.373 | 3.869 | 1.597 | 1.461 |
+
+With both vectorisation passes disabled on both final compiles, bare
+fields cost 0.364 versus 0.449 ns/byte for current versus scalar masks.
+Different inlining affects tiny reads. At 31 bytes there is no full mask
+to classify. Mixed harness peak RSS ranged from 2,244,608 to 2,768,896
+bytes. Keep the current scanner. Even delayed NEON regressed narrow rows,
+empty fields and single-field restarts. A gain on a synthetic long field
+alone cannot establish a benefit to the interactive reader.
+
+## Experiment R22
+
+[Table driver](../research/tables.py). Does retaining visible spans save
+work when moving horizontally? Compare the first table-capable release
+`36cfc327a5d4` with `83279caa2ac6`. The former reframed and shifted
+the view on each key. The latter moves the highlight in place until a
+column falls outside the viewport. Both verify field coordinates,
+selection and every row on a 35 × 80 PTY. An 8 MiB file of 131,072
+records and a single record containing an 8 MiB quoted field both
+include embedded LF. Run four alternating pairs, 24 horizontal moves
+per session plus end and start. Time from key write through fresh status.
+CPU covers the navigation trace. RSS and footprint are end samples.
+
+To reproduce the earlier **strategy** without that development binary,
+copy the workspace sources to a temporary directory. In the copy, remove
+the horizontal move shortcut at the end of `Grid::navigate` and set
+`self.left = self.column` in `Window::size`. Build both with
+`cargo build --locked --release`. Use the copy as the first argument.
+This restores the original per-key framing and left-edge selection with
+the current parser and toolchain.
+
+```sh
+python3 -IB research/tables.py "$first_table_build" target/release/qat
+```
+
+| Input | Method | Column p50 / max ms | Median bytes/key | CPU ms | RSS / footprint MiB |
+|---|---|---:|---:|---:|---:|
+| Many rows | Reframe | 0.064 / 0.176 | 1696 | 8.61 | 3.09 / 2.09 |
+| Many rows | Reuse | 0.043 / 0.220 | 137 | 8.39 | 3.09 / 2.08 |
+| Single row | Reframe | 4.691 / 12.777 | 170 | 98.94 | 3.08 / 2.09 |
+| Single row | Reuse | 0.048 / 0.229 | 142 | 12.09 | 3.12 / 2.11 |
+
+The maximum column latency on the many-row fixture increased slightly. On the single
+row, the first complete display still awaited the closing quote and took
+a median 7.32 ms after launching the process. Jumping to the end still
+requires verifying the tail. Retain visible spans and replay from a known
+record boundary when a requested column lies outside them.
+
+## Experiment R23
+
+Does opening a large file impose a startup or memory cost before the first
+action? Does navigation allocate after the first frame? Compare the R20
+baseline with the installed release on the same Apple host. The [driver](../research/residency.py)
+uses two Rust files with identical 512-line prefixes, extended with zeros
+to 32 KiB and a sparse 4 GiB. It verifies the style and contents of 34
+visible rows on a 35 × 80 terminal, including after three page round trips.
+
+```sh
+base=$(mktemp -d)
+git archive 08fe966e2a3d | tar -xf - -C "$base"
+(cd "$base" && cargo build --release --locked --target-dir target)
+cargo build --release --locked --target-dir target
+python3 -IB research/residency.py "$base" . > "$base/residency.jsonl"
+```
+
+Twelve alternating pairs per file using uninstrumented releases. Time
+from before PTY setup and process launch through receipt and validation
+of the first styled frame. Includes Python overhead. No cache flush.
+
+| First frame, median / maximum ms | 32 KiB | Sparse 4 GiB |
+|---|---:|---:|
+| Baseline `37c991fcd0bc` | 4.936 / 13.850 | 5.096 / 5.252 |
+| Installed `2b15effcf7aa` | 5.130 / 7.518 | 4.942 / 5.687 |
+
+On both files the median sum of owner and renderer high water marks
+rose by 16 KiB, from 2,195,960 to 2,212,344 bytes. The medians were the
+same at first display and after paging. Darwin's lifetime maximum physical
+footprint is per process. Peaks need not coincide and shared pages may
+count twice. These samples support keeping startup independent of file
+length for this prefix. They say little about a giant first record or
+cold storage.
+
+For the second pass, the driver builds disposable copies with the
+[allocation probe](../research/allocations.rs) and [R19 counters](../research/matcher/heap.rs).
+Sample both processes before each key. Require the complete key sequence,
+an allocation-free log write and a positive first-query control. Both
+builds made zero Rust allocation or reallocation requests over 32 row
+moves, 32 page moves, 16 gutter toggles, opening the prompt and extending
+`r` to `row`. Typing the first `r` made five renderer requests for 112
+bytes total. The new table view made zero requests over 32 horizontal
+moves between visible columns. These counts exclude startup, native
+library allocations, resize and growth beyond the initial scratch space.
+Keep lazy query allocation. Reassess growth on changing line lengths.
+
+## Verification scope
+
+On macOS arm64, `just check` ran 241 tests with none skipped.
+`just release-pty` ran all three public terminal scripts with ordinary
+device access. The 21 CLI tests also passed against the release binary.
+The [cancellation case](../tests/pager.py) caught publication of a numbered
+jump destination to the next key before lexical replay settled. A [multiline cell](../tests/table.py)
+caught lost inverse highlighting when CRLF extended the selected range
+past painted bytes. Redirected output retained opaque input bytes.
+
+The measured release preceded the addition of proof harnesses. The installed
+release SHA-256 starts with `2b15effcf7aa`. Its Mach-O instruction section
+matched the measured binary byte for byte in the `otool -s __TEXT __text`
+dump, excluding the filename. Both binaries passed the release checks.
+
+`just prove` completed all 11 workspace Kani harnesses and five Verus checks.
+Verus verified three source and two style functions. Kani 0.68.0 verified
+the seven existing highlighting and colour harnesses and four new properties.
+
+- Any pair of 32-bit ranks survives reuse of any packed index slot.
+- The portable filter selects precisely the matching endpoint lanes in
+  an arbitrary ten-byte slice for needle lengths one through three
+  (unwind 9). This property excludes NEON.
+- Given the previous verification allowance and an in-range next start,
+  one rejected comparison either preserves the linear bound or transfers
+  the remaining interval to KMP. The caller must advance through starts.
+- In any nonfailed CSV or TSV scanner state with ordered offsets and a
+  previously consumed byte for pending CR, offering two arbitrary bytes
+  together or singly gives the same first event, remaining length,
+  continuation and EOF result (unwind 4). The initial four-byte whole-trace
+  attempt was stopped during symbolic unwinding. R17 checks whole traces
+  independently. The local proof does not establish the grammar itself.
+
+The proof runs include unreachable checks and tool warnings about unsupported
+constructs. No proof covers terminal ownership or real instruction loads.
+The separate R18 models remain outside the workspace count.
+
+Run `cargo mutants -p qat-index -p qat-table -p qat-search -j 2` for the
+three affected libraries. The first run had 30 misses and 16 timeouts.
+After adding progress checks, bounded verification and coverage for cache
+and decoder behaviour, 435 mutations yielded 399 caught, 27 unviable,
+nine missed and zero timeouts. The subsequent search-only run
+(`cargo mutants -p qat-search -j 2`) counted endpoint loads and fallback
+bytes and caught all 168 runnable changes, with eight unviable.
+`cargo mutants -p qat-index -p qat-table -j 2` caught 239 of 259, with
+19 unviable and one miss. Neither rerun timed out. The surviving mutation
+replaces the old binary-search interval width with the sum of its endpoints
+in a debug assertion. Since `lo >= 0`, every valid step also satisfies
+the weaker bound. It cannot change the release result. The full workspace
+mutation suite did not run.
+
+All 22 optimised search tests also passed on macOS arm64 in a disposable
+build with `filter::WIDTH` fixed to eight. This exercises portable dispatch
+on a NEON host. Direct tests of NEON still run in that build.
+
+The locked workspace including test targets checked for x86-64 and Arm64
+GNU/Linux with rustc 1.100.1. Both release ELFs linked on macOS. The x86
+Zig linker ignored a deprecated optimisation setting. Arm64 used the
+Rust LLD driver with Zig startup objects and libraries, retaining the
+Cortex-A53 workaround. Native Linux execution and hosted workflow runs
+remain unverified. See the [Linux workflow](../.github/workflows/linux.yml).
+
 ## Next comparisons
 
 | Hypothesis | Comparator and rejection condition |
 |---|---|
 | Terminal writes account for much of the supervisor cost | Profile [R14](#experiment-r14) by operation. Isolate row preparation, frame indexing and delivery on varied pages. Reject lost typeahead, delayed cancellation, changed frames or impaired restoration. |
 | Block summaries improve random access | Compare against replay under the same budget, cold and warm. Reject on any divergent position, token or error. Record bytes read, rescanned and retained, including after eviction. |
-| Vector classification beats the simplest scan | Compare scalar Rust, compiler output, NEON intrinsics and only then assembly on identical inputs. Reject on tail overread, incorrect carry, or no repeatable end-to-end gain. [SIMD JSON scanning](https://arxiv.org/pdf/1902.08318) suggests a candidate stage for punctuation discovery. Validation remains necessary. |
+| Long runs can justify vector classification | [R21](#experiment-r21) rejected unconditional and delayed CSV masks. Require a win on ordinary records and wide fields, with no tail overreads or incorrect quoting. [SIMD JSON scanning](https://arxiv.org/pdf/1902.08318) suggests a candidate stage for punctuation discovery. Validation remains necessary. |
 | A small interactive query engine suffices | Test literal scans before a bounded Thompson machine. Account for compilation, state growth, output and cancellation. Compare against a simple matcher on short exhaustive cases. [RE2](https://github.com/google/re2#readme) provides a useful resource policy to study. |
 | A shared position model reaches columnar data | Map one selected cell through raw, projected and filtered views. Test missing columns, nulls and dictionaries. [Arrow IPC](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format) distinguishes stream access from file access. Treat both explicitly. |
 

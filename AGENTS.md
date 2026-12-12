@@ -37,7 +37,8 @@ when sandboxing changes device selection.
   the same workload before and after. Record the revision, machine, build,
   inputs and command so the comparison can be repeated.
 - Run `just check` before committing. Apply formatting with `cargo fmt --all`
-  as the recipe does. `just all` adds Kani, Verus and mutation testing.
+  as the recipe does. Use write mode for all formatting, including CI
+  and delegated work. `just all` adds Kani, Verus and mutation testing.
   Confirm the intended tests and proofs actually ran. Report failures,
   skips and proof bounds explicitly.
 

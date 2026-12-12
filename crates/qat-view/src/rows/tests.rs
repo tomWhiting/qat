@@ -1,4 +1,88 @@
-use super::{Label, Line, content_width};
+use super::{Label, Line, cell, content_width};
+
+fn field(data: &[u8], width: usize, more: bool) -> String {
+    let mut out = Vec::new();
+    cell(&mut out, data, width, more).expect("paint field");
+    let result = String::from_utf8(out).expect("valid UTF-8");
+    assert!(!result.chars().any(char::is_control));
+    result
+}
+
+#[test]
+fn fields_never_emit_raw_controls_or_style_changes() {
+    assert_eq!(
+        field(b"\x1b[0;31m\r\n\t\0\x7f\xff", 22, false),
+        "^[[0;31m\\r\\n\\t^@^?\\xff"
+    );
+    assert_eq!(
+        field("\u{9b}\u{202e}\u{2028}\u{2029}".as_bytes(), 6, false),
+        "??\\n\\n"
+    );
+    for byte in u8::MIN..=u8::MAX {
+        for width in 0..=6 {
+            let text = field(&[b'x', byte], width, false);
+            assert_eq!(text.chars().count(), width);
+        }
+    }
+}
+
+#[test]
+fn fields_preserve_complete_units_at_the_byte_and_column_limits() {
+    assert_eq!(field(b"abc", 3, false), "abc");
+    assert_eq!(field(b"abc", 3, true), "ab…");
+    assert_eq!(field(b"abcd", 3, false), "ab…");
+    assert_eq!(field(b"", 3, true), "…  ");
+    assert_eq!(field(b"", 129, false), " ".repeat(129));
+    assert_eq!(field("界".as_bytes(), 1, false), "…");
+    assert_eq!(field("e\u{301}".as_bytes(), 1, false), "e\u{301}");
+    assert_eq!(field("\u{301}a".as_bytes(), 2, false), "?a");
+    assert_eq!(field(b"a\xe7\x95", 9, false), "a\\xe7\\x95");
+    assert_eq!(field(b"a\xe7\x95", 9, true), "a…       ");
+    assert_eq!(field(b"\xe7!", 6, true), "\\xe7!…");
+    let mut short = std::io::Cursor::new([0; 2]);
+    assert!(cell(&mut short, b"ok", 3, false).is_err());
+}
+
+#[test]
+fn field_clipping_matches_independent_whole_unit_reference() {
+    let units: &[(&[u8], &str, usize)] = &[
+        (b"x", "x", 1),
+        (b"\n", "\\n", 2),
+        (b"\t", "\\t", 2),
+        (b"\x1b", "^[", 2),
+        (b"\xff", "\\xff", 4),
+        ("界".as_bytes(), "界", 2),
+        ("e\u{301}".as_bytes(), "e\u{301}", 1),
+        ("👩🏽‍💻".as_bytes(), "👩🏽‍💻", 2),
+        ("🇦🇺".as_bytes(), "🇦🇺", 2),
+    ];
+    for &a in units {
+        for &b in units {
+            for &c in units {
+                let data = [a.0, b.0, c.0].concat();
+                for width in 0..=13 {
+                    for more in [false, true] {
+                        let clipped = more || a.2 + b.2 + c.2 > width;
+                        let mut remaining = width.saturating_sub(usize::from(clipped));
+                        let mut text = String::new();
+                        for (_, unit, columns) in [a, b, c] {
+                            if columns > remaining {
+                                break;
+                            }
+                            text.push_str(unit);
+                            remaining -= columns;
+                        }
+                        if clipped && width != 0 {
+                            text.push('…');
+                        }
+                        text.push_str(&" ".repeat(remaining));
+                        assert_eq!(field(&data, width, more), text, "{data:?} {width} {more}");
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn selection_respects_ascii_edges_wraps_clipping_and_gutters() {

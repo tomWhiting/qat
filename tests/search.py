@@ -2,11 +2,8 @@
 
 import os
 from pathlib import Path
-import signal
 import sys
-import tempfile
 import termios
-import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pager
@@ -242,29 +239,18 @@ def cold():
         assert trial.frame(b"\x1b", marker=b"/ find") == original
         trial.finish()
 
+
+def run_all():
+    incremental()
+    exercise()
+    markdown()
+    boundaries()
+    config()
+    live()
+    cold()
+    retention()
+    operands()
+
+
 if __name__ == "__main__":
-    if not __debug__:
-        raise SystemExit("Assertions must be enabled")
-    pager.binary = str(Path(sys.argv[1]).resolve(strict=True))
-    report = os.dup(2)
-    pager.master, slave = os.openpty()
-    os.login_tty(slave)
-    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
-    try:
-        if sys.argv[2:] == ["--require-device"]:
-            for path in ("/dev/tty", os.ttyname(1)):
-                os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY))
-        with tempfile.TemporaryDirectory() as directory:
-            os.chdir(directory)
-            incremental()
-            exercise()
-            markdown()
-            boundaries()
-            config()
-            live()
-            cold()
-            retention()
-            operands()
-    except Exception:
-        os.write(report, traceback.format_exc().encode())
-        sys.exit(1)
+    pager.suite(run_all)

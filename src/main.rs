@@ -46,6 +46,7 @@ Options:
   -n, --number           Number physical lines from 1 in each file, even in a pipe
   -p, --plain            Copy bytes untouched, overriding colour and numbering
       --paging <WHEN>    Native pager: auto, always or never [default: auto]
+      --table <csv|tsv>  Read separated fields in the pager's table view
       --config <FILE>    Read pager settings from FILE
       --no-config        Ignore user settings
       --color <WHEN>     When to use colour: auto, always or never [default: auto]
@@ -54,9 +55,10 @@ Options:
   -V, --version          Print the version
 
 Settings: $XDG_CONFIG_HOME/qat/config or ~/.config/qat/config.
-Defaults: paging = auto, toggle_numbers = n.
+Defaults: paging = auto, toggle_numbers = n, toggle_table = t.
 In the pager: n toggles numbers, j/k or arrows move, Space/b page,
 g/G go to the start/end, 42g jumps to line 42 and q quits.
+In tables, h/l or left/right move by column. Press t to switch to source.
 / and ? search source text as you type. Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.
 ] and [ find later and earlier matches. Repeat at a boundary to wrap.
@@ -74,6 +76,7 @@ struct Options {
     plain: bool,
     number: bool,
     lang: Option<&'static Lang>,
+    table: Option<qat_table::Dialect>,
     files: usize,
 }
 
@@ -84,6 +87,7 @@ fn main() -> ExitCode {
         plain: false,
         number: false,
         lang: None,
+        table: None,
         files: 0,
     };
     let mut paging = None;
@@ -107,6 +111,14 @@ fn main() -> ExitCode {
                 paging = Some(when);
                 continue;
             }
+            Arg::Table(dialect) => {
+                options.table = Some(dialect);
+                continue;
+            }
+            Arg::BadTable(value) => usage(
+                &mut stderr,
+                format_args!("--table expected csv or tsv, got '{}'", value.display()),
+            ),
             Arg::Config(path) => {
                 config_path = Some(path);
                 no_config = false;

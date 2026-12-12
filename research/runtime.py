@@ -1,4 +1,7 @@
-"""R13. Sample both processes on macOS. Write JSON lines to the original stdout."""
+"""R13. Sample both processes on macOS. Write JSON lines to the original stdout.
+
+Pass --pages before the binaries to isolate 12 alternating page traces.
+"""
 
 import ctypes
 import gzip
@@ -23,6 +26,14 @@ if not __debug__ or sys.platform != "darwin" or len(sys.argv) < 2:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import pager
+
+pager.ensure_nonleader()
+
+PAGES_ONLY = sys.argv[1] == "--pages"
+if PAGES_ONLY:
+    del sys.argv[1]
+    if len(sys.argv) < 2:
+        raise SystemExit("Supply a binary after --pages")
 
 HEIGHT = 35
 ROW_KEYS = b"j" * 30 + b"k" * 30
@@ -98,11 +109,11 @@ def document(path, settings):
         first = trial.frame(height=HEIGHT)
         assert len(first) == HEIGHT - 1 and b"38;2;" in first[1]
         pair = processes(trial)
-        results = {
-            "idle": sample(pair, lambda: idle(trial, 2)),
-            "rows": sample(pair, lambda: scroll(trial, first, ROW_KEYS, 30)),
-            "pages": sample(pair, lambda: scroll(trial, first, b"    bbbb" * 125)),
-        }
+        results = {}
+        if not PAGES_ONLY:
+            results["idle"] = sample(pair, lambda: idle(trial, 2))
+            results["rows"] = sample(pair, lambda: scroll(trial, first, ROW_KEYS, 30))
+        results["pages"] = sample(pair, lambda: scroll(trial, first, b"    bbbb" * 125))
         trial.finish()
     return results
 
@@ -182,7 +193,7 @@ def benchmark(root, report):
          python=platform.python_version(), inputs=hashes, load=os.getloadavg(),
          binaries=[dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
                         size=p.stat().st_size) for p in binaries])
-    for run in range(3):
+    for run in range(12 if PAGES_ONLY else 3):
         order = list(range(len(binaries)))
         for index in order[::-1] if run % 2 else order:
             pager.binary = str(binaries[index])
@@ -194,6 +205,8 @@ def benchmark(root, report):
             for path in (small, large):
                 for name, result in document(path, settings).items():
                     record(f"{path.name}/{name}", result)
+            if PAGES_ONLY:
+                continue
             record("pipe/idle", live(settings))
             for _ in range(3):
                 record("copy", copy(large))

@@ -2,6 +2,8 @@
 
 use std::ffi::OsStr;
 
+use qat_table::Dialect;
+
 use crate::lang::{self, Lang};
 
 /// When to apply a terminal feature.
@@ -52,6 +54,8 @@ pub enum Arg<A> {
     Plain,
     Number,
     Paging(When),
+    Table(Dialect),
+    BadTable(Value<A>),
     Config(Value<A>),
     NoConfig,
     BadPaging(Value<A>),
@@ -90,6 +94,7 @@ enum Long {
     Plain,
     Number,
     Paging,
+    Table,
     Config,
     NoConfig,
     ListLanguages,
@@ -149,6 +154,7 @@ where
             b"plain" => Long::Plain,
             b"number" => Long::Number,
             b"paging" => Long::Paging,
+            b"table" => Long::Table,
             b"config" => Long::Config,
             b"no-config" => Long::NoConfig,
             b"list-languages" => Long::ListLanguages,
@@ -163,6 +169,8 @@ where
             (Long::Number, None) => Arg::Number,
             (Long::Paging, Some(e)) => paging(Value { arg, from: e + 1 }),
             (Long::Paging, None) => self.value().map_or(Arg::Missing("--paging"), paging),
+            (Long::Table, Some(e)) => table(Value { arg, from: e + 1 }),
+            (Long::Table, None) => self.value().map_or(Arg::Missing("--table"), table),
             (Long::Config, Some(e)) => Arg::Config(Value { arg, from: e + 1 }),
             (Long::Config, None) => self.value().map_or(Arg::Missing("--config"), Arg::Config),
             (Long::NoConfig, None) => Arg::NoConfig,
@@ -187,6 +195,14 @@ fn language<A: AsRef<OsStr>>(value: Value<A>) -> Arg<A> {
 
 fn paging<A: AsRef<OsStr>>(value: Value<A>) -> Arg<A> {
     When::parse(value.bytes()).map_or(Arg::BadPaging(value), Arg::Paging)
+}
+
+fn table<A: AsRef<OsStr>>(value: Value<A>) -> Arg<A> {
+    match value.bytes() {
+        b"csv" => Arg::Table(Dialect::Csv),
+        b"tsv" => Arg::Table(Dialect::Tsv),
+        _ => Arg::BadTable(value),
+    }
 }
 
 fn colour<A: AsRef<OsStr>>(value: Value<A>) -> Arg<A> {
@@ -292,6 +308,27 @@ mod tests {
             [Arg::BadColour(value("--color=often", 8))]
         );
         assert_eq!(parse(&["--color"]), [Arg::Missing("--color")]);
+    }
+
+    #[test]
+    fn table_dialects_consume_one_value() {
+        assert_eq!(
+            parse(&["--table=csv", "a", "--table", "tsv", "--", "--table"]),
+            [
+                Arg::Table(Dialect::Csv),
+                Arg::File("a"),
+                Arg::Table(Dialect::Tsv),
+                Arg::File("--table"),
+            ]
+        );
+        assert_eq!(parse(&["--table"]), [Arg::Missing("--table")]);
+        assert_eq!(
+            parse(&["--table=json", "--table", ""]),
+            [
+                Arg::BadTable(value("--table=json", 8)),
+                Arg::BadTable(value("", 0))
+            ]
+        );
     }
 
     #[test]

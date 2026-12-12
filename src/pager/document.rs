@@ -27,6 +27,7 @@ use super::search::Hit;
 pub(super) struct Document {
     pub pages: Pages,
     pub pipe: Option<File>,
+    pub floor: Option<super::table::Floor>,
     name: PathBuf,
     language: Option<&'static Lang>,
     history: History,
@@ -113,6 +114,10 @@ impl Inputs {
                 (Pages::file(file)?, None)
             };
             docs.push(Document {
+                floor: options
+                    .table
+                    .filter(|_| pipe.is_some())
+                    .map(super::table::Floor::new),
                 pages,
                 pipe,
                 name: name.into(),
@@ -136,6 +141,7 @@ impl Inputs {
 pub(super) struct Scratch {
     bytes: Vec<u8>,
     pub hit: Option<Hit>,
+    pub cell: Option<Hit>,
     pub locate: Option<usize>,
 }
 
@@ -176,6 +182,17 @@ impl Document {
         }
     }
 
+    pub fn dialect(&self) -> Option<qat_table::Dialect> {
+        let ext = self.name.extension()?.as_encoded_bytes();
+        if ext.eq_ignore_ascii_case(b"csv") {
+            Some(qat_table::Dialect::Csv)
+        } else if ext.eq_ignore_ascii_case(b"tsv") {
+            Some(qat_table::Dialect::Tsv)
+        } else {
+            None
+        }
+    }
+
     fn detect(&mut self) -> io::Result<()> {
         let pending = self.pages.is_live();
         if self.pages.start() == 0
@@ -191,6 +208,9 @@ impl Document {
     pub fn ingest(&mut self, protect: u64) -> io::Result<()> {
         let pipe = self.pipe.as_mut().ok_or(io::ErrorKind::InvalidInput)?;
         self.pages.ingest(pipe, protect)?;
+        if let Some(floor) = &mut self.floor {
+            floor.retain(&mut self.pages)?;
+        }
         self.detect()?;
         if let Some(lang) = self.language {
             self.history.retain(&mut self.pages, lang)?;
@@ -276,12 +296,16 @@ impl Document {
         } else {
             at.number.map_or(Label::Unknown, Label::Number)
         };
+        // Record spans may cross line endings, which occupy no painted
+        // cells. Map just the visible intersection of each source piece.
+        let painted_end = at.byte + content(bytes).len() as u64;
         let selection = buf
             .hit
-            .filter(|hit| hit.file == at.file && hit.start.max(at.byte) < hit.end.min(next.byte))
+            .or(buf.cell)
+            .filter(|hit| hit.file == at.file && hit.start.max(at.byte) < hit.end.min(painted_end))
             .map(|hit| {
                 let from = hit.start.saturating_sub(at.byte);
-                let to = hit.end.min(next.byte) - at.byte;
+                let to = hit.end.min(painted_end) - at.byte;
                 usize::try_from(from).expect("piece offset")
                     ..usize::try_from(to).expect("piece offset")
             });

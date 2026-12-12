@@ -8,21 +8,21 @@ work, and [R13](research.md#experiment-r13) for the runtime baseline.
 
 ## North Star review
 
-Reviewed the [original discussion](../NORTH_STAR.md) against the [R14](research.md#experiment-r14)
+Reviewed the [original discussion](../NORTH_STAR.md) against the [interactive](research.md#experiment-r20)
 implementation on 2026-12-12. The product boundary holds. One read-only
 command can copy, render or page without setup, a plugin runtime or
 third-party production libraries. The [first interaction](#first-interaction) now
-includes literal source search. Structural predicates still need verified
+includes literal search and a source-linked table. Structural predicates still need verified
 source spans.
 
 | Original aim | Evidence and consequence |
 |---|---|
-| Learn only what the current action needs | Positioned reads and [settled syntax restarts](../src/pager/syntax.rs) avoid a mandatory full scan. Line counts and lexical context still have [different costs](research.md#separate-answers-that-have-different-lower-bounds). Keep sparse ranks open. [R7](research.md#experiment-r7) gave little support for eager comment summaries. |
+| Learn only what the current action needs | Positioned reads and [settled syntax restarts](../src/pager/syntax.rs) avoid a mandatory full scan. Line counts and lexical context still have [different costs](research.md#separate-answers-that-have-different-lower-bounds). A [lazy grid](research.md#experiment-r15) accelerates repeated line jumps. [R7](research.md#experiment-r7) gave little support for eager comment summaries. |
 | Reuse the visible page | [Delivery](../crates/qat-view/src/screen.rs) compares complete styled rows and can reuse a shifted page. [R14](research.md#experiment-r14) measures terminal traffic and CPU. Layout and styling still run for visible rows. |
 | Separate bytes, logical records and presentation | Physical line starts have source offsets. The [wrap anchor](../crates/qat-view/src/rows.rs) addresses styled bytes. Escapes add bytes and Markdown hides some. Keep this anchor local to layout. Use source ranges for matches and map them to cells before adding overlays. |
-| Apply one navigation model to data | JSON and JSONL have lexical colouring. Trees, records and tables remain [further outcomes](../SPEC.md#further-outcomes). Exercise one multiline CSV record and a JSONL record with a missing field before generalising the line interface. Keep filtering distinct from moving to a match. Typed interchange remains exploratory. |
-| Make resource use explicit | The [source and query budgets](../README.md#configure) are adjustable. The history and frame caches have fixed capacities. [Scratch storage](../src/pager/document.rs) can grow when a longer styled line appears. Measure allocations during steady scrolling, peak private memory and first-screen work separately. |
-| Make specialised paths earn their place | Preserve the scalar reference. Compare compiler output, NEON and assembly on a measured bottleneck. Require differential tests across cuts and malformed inputs. Fuzz coverage, worst-case work and platform evidence remain incomplete. |
+| Apply one navigation model to data | JSON and JSONL have lexical colouring. The [table fixture](../tests/table.py) maps multiline records to source bytes and back. Exercise a JSONL record with a missing field before sharing the interface. Keep filtering distinct from moving to a match. Typed interchange remains exploratory. |
+| Make resource use explicit | The [source and query budgets](../README.md#configure) are adjustable. The history and frame caches have fixed capacities. [R23](research.md#experiment-r23) found no Rust allocation requests during steady scrolling. [Scratch storage](../src/pager/document.rs) can grow when a longer styled line appears. |
+| Make specialised paths earn their place | [R18](research.md#experiment-r18) compares generated code against NEON and assembly. [R19](research.md#experiment-r19) tests guarded endpoint filtering against KMP. Require differential tests across cuts and malformed inputs. Fuzz coverage, worst-case work and platform evidence remain incomplete. |
 
 The name, file grammar and keys were deliberate choices. [D1](decisions.md#2026-12-12--d1--name)
 adopts `qat`. [D9](decisions.md#2026-12-12--d9--device-readiness-idle-work-and-controls)
@@ -173,7 +173,7 @@ owns command dispatch, process exit and [executable tests](../tests/cli.rs).
 Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
 
-**Present.** The root wires together five libraries across three paths.
+**Present.** The root wires together seven libraries across three paths.
 
 - [Dispatch](../src/main.rs) skips reader configuration and the pager when
   stdout is redirected. The default [copy path](../src/out.rs) passes bytes
@@ -185,6 +185,7 @@ profiles. A future monorepo move should preserve independent package checks.
   at physical starts. Short unfinished styled lines can wait for more input.
 - The [pager](../src/pager.rs) combines [positioned and rolling sources](../crates/qat-source/src/pages.rs),
   [commands](../crates/qat-session/src/lib.rs), [literal scans](../crates/qat-search/src/lib.rs),
+  [physical ranks](../crates/qat-index/src/lib.rs), [records](../crates/qat-table/src/lib.rs),
   [row layout](../crates/qat-view/src/rows.rs)
   and the [terminal owner](../crates/qat-terminal/src/owner.rs).
   [Syntax checkpoints](../src/pager/syntax.rs) stay beside the root
@@ -198,7 +199,8 @@ Introduce another package when a caller and an independent test need it.
 | Package | Modules and responsibility | May depend on |
 |---|---|---|
 | `qat-source` | `lines`, `position`, `file`, `stream`, `history` own byte access and validity | Standard library |
-| `qat-index` | `rank`, `suffix`, `recent` resolve physical lines from supplied byte windows | source |
+| `qat-index` | Resolve physical lines from supplied byte windows | Standard library |
+| `qat-table` | Frame CSV and TSV records and decode field spans | Standard library |
 | `qat-code` | `lang`, `lex`, `checkpoint` recognise languages and classify code spans | source |
 | `qat-markdown` | `block`, `inline`, `fence` retain source mappings and nested code state | source, code |
 | `qat-search` | `literal`, `cursor` order matches and track covered intervals | source |
@@ -253,24 +255,26 @@ user action and a separate authority decision.
 | Outcome | Working path and evidence | Remaining work |
 |---|---|---|
 | P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
-| P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | Run on Linux and extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
-| N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research.md#experiment-r12) work. | Add lazy absolute ranks, source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Measure search latency independently of lexical recovery and line rank. |
-| C1 · Configuration | [Settings](../README.md#configure) control paging, the number and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| Q1–Q4 · Quality | [R13](research.md#experiment-r13) establishes process costs. The [session](session.md#implementation-status) lists explicit bounds. | Measure worst-case replay, peak private memory, allocations and first usable frame. |
+| P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | Both GNU/Linux targets cross-link. Exercise the [native runners](../.github/workflows/linux.yml) and extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
+| N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research.md#experiment-r12) work. | Exercise the [lazy index](research.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
+| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research.md#experiment-r20) on long code files. |
+| C1 · Configuration | [Settings](../README.md#configure) control paging, number, table and search keys and resource budgets. | Preserve remapped keys as actions grow. |
+| F4 · Tables | [CSV and TSV](../README.md#read-a-table) support logical movement, physical numbering, source reveal, live retention and malformed input. | [Span reuse](research.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
+| Q1–Q4 · Quality | [R13](research.md#experiment-r13) establishes process costs. [R23](research.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
 
-[R14](research.md#experiment-r14) records the release comparison and
-verification scope. Keep [R13](research.md#experiment-r13) as the original
-reference.
+Use [R20](research.md#experiment-r20) for the paired release comparison
+and [verification scope](research.md#verification-scope) for checks and
+proof bounds. Keep [R13](research.md#experiment-r13) as the original reference.
 
 ### Next work
 
-Measure the cost of resolving a cold match, its number and its lexical
-context separately. Compare sparse line ranks with the current delimiter
-walk on repeated jumps. Include dense newlines, long runs without a newline
-and an expired live prefix. Preserve cancellation and the first usable frame.
-
-Then carry verified source spans through the code and Markdown readers.
+Measure cold lexical recovery separately from [raw navigation](research.md#experiment-r20).
+Carry verified source spans through the code and Markdown readers.
 Exercise a comment-only literal before introducing regex or data predicates.
 A rendered colour cannot prove token membership. Keep the raw literal matcher
 as the independent reference for candidate positions.
+
+For data, use the existing span and source-return tests to challenge a JSONL
+projection with absent, malformed and explicitly empty values. Preserve
+duplicate names. Compare a direct record walk to any proposed shared index
+under the same memory budget.

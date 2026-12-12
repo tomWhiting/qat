@@ -88,10 +88,7 @@ impl<'a> Cells<'a> {
                     }
                 }
                 let prefix = &bytes[..limit];
-                let n = prefix
-                    .iter()
-                    .position(|c| !matches!(c, b' '..=b'~'))
-                    .unwrap_or(prefix.len());
+                let n = printable(prefix);
                 (n, n, Paint::Text(&prefix[..n]))
             }
             b'\t' => {
@@ -139,6 +136,85 @@ impl<'a> Iterator for Cells<'a> {
             paint,
         })
     }
+}
+
+fn printable(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|c| !matches!(c, b' '..=b'~'))
+        .unwrap_or(bytes.len())
+}
+
+/// Paint an untrusted field into exactly `width` columns, padding on the right.
+///
+/// Show embedded line endings and tabs as escapes. If the field overflows
+/// or `more` indicates omitted source bytes, reserve one column for an ellipsis.
+/// A zero-width cell emits nothing. Uses the same Unicode widths as [`Line`].
+///
+/// # Errors
+/// Propagates output failures.
+pub fn cell(out: &mut impl Write, mut bytes: &[u8], width: usize, more: bool) -> io::Result<()> {
+    if width == 0 {
+        return Ok(());
+    }
+    let mut room = width;
+    while let Some(&head) = bytes.first() {
+        let (n, columns, paint) = match head {
+            b' '..=b'~' => {
+                // Leave the last column separate until truncation is known.
+                let limit = bytes.len().min((room - 1).max(1));
+                let n = printable(&bytes[..limit]);
+                (n, n, Paint::Text(&bytes[..n]))
+            }
+            b'\t' => (1, 2, Paint::Text(b"\\t")),
+            b'\r' => (1, 2, Paint::Text(b"\\r")),
+            b'\n' => (1, 2, Paint::Text(b"\\n")),
+            0..=0x1f | 0x7f => (1, 2, Paint::Control(head)),
+            _ if matches!(bytes, [0xe2, 0x80, 0xa8 | 0xa9, ..]) => (3, 2, Paint::Text(b"\\n")),
+            // A byte budget can cut a valid scalar. Don't report corruption
+            // for a missing suffix when more source bytes are known to exist.
+            _ if more
+                && bytes.len() < 4
+                && str::from_utf8(bytes)
+                    .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none()) =>
+            {
+                break;
+            }
+            _ => unicode(bytes, room == width),
+        };
+        if columns >= room {
+            if columns == room && !more && only_marks(&bytes[n..]) {
+                paint.write(out)?;
+                return out.write_all(&bytes[n..]);
+            }
+            break;
+        }
+        paint.write(out)?;
+        room -= columns;
+        bytes = &bytes[n..];
+    }
+    if more || !bytes.is_empty() {
+        out.write_all("…".as_bytes())?;
+        room -= 1;
+    }
+    while room > 0 {
+        let n = room.min(64);
+        out.write_all(&[b' '; 64][..n])?;
+        room -= n;
+    }
+    Ok(())
+}
+
+// The only units allowed after an exact fit are intact zero-width text.
+fn only_marks(mut tail: &[u8]) -> bool {
+    while !tail.is_empty() {
+        let (n, width, paint) = unicode(tail, false);
+        if width != 0 || !matches!(paint, Paint::Text(_)) {
+            return false;
+        }
+        tail = &tail[n..];
+    }
+    true
 }
 
 /// Return a printable prompt suffix fitting `cols` display columns. Discard

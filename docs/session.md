@@ -32,9 +32,25 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   fragments or 64 KiB. A distant jump can show text with a `styling`
   indicator while context catches up. A pending live tail stays literal.
   Oversized lines retain lexer state across different display and lexer cuts.
+- [Number resolution](../src/pager/rank.rs) scans at most four 16 KiB
+  windows per batch. One 4,088-byte grid follows the last indexed regular
+  file. Live counts start at the retained physical line. A numbered jump
+  settles syntax before publication. A gutter request can show unknown
+  numbers while counting.
+- The [table projection](../src/pager/table.rs) bypasses the fit probe
+  only for an explicit dialect. Scan up to 64 KiB or 4,096 fields per input
+  check. Keep 64 recent and 64 sparse record starts, up to 8,192 visible
+  field spans and as many row descriptors, each bounded by terminal size.
+  Decode at most 128 bytes per preview. No row buffer grows with the
+  field count or payload length. A pipe retains a scanner at the eviction
+  boundary so an expired leading fragment cannot introduce a false row.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
+  [Endpoint filtering](research.md#experiment-r19) skips impossible starts.
+  A single regular file can reuse a [336-byte proof of misses](research.md#experiment-r16)
+  across edits up to 32 bytes at one origin. Longer queries, multiple
+  operands, repeat, wrapping and pipes retain full search semantics.
   The reusable prompt holds up to `max_query_bytes`. Each complete edit
   replaces the draft scan from the saved source origin. Each compiled
   direction stores a byte and a machine word per query byte, retaining
@@ -48,8 +64,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
 - [Mapping](../src/out/mapping.rs) tracks the selected source interval or
   looks up a wrapped row origin during encoding. The inverse overlay survives
   style changes and wrapping. Unmapped Markdown selections expose only the
-  affected piece as escaped source. General semantic mappings, lazy rank
-  indexes and complete grapheme segmentation remain open.
+  affected piece as escaped source. General semantic mappings and
+  complete grapheme segmentation remain open.
 - [Frame delivery](../crates/qat-view/src/screen.rs) compares complete styled
   rows using two 16 KiB images and 256 row spans each. It skips unchanged
   rows, erases replacements and can scroll by one row on the full alternate
@@ -73,7 +89,12 @@ producer, split UTF-8 and CRLF, typeahead, resize, suspension and termination.
 It also checks configuration precedence, key conflicts and exact styled
 rows after paging back across evicted checkpoints. The [search fixture](../tests/search.py)
 adds overlaps, hidden markers, multiple operands, short reads, expiry,
-cancellation and a cold jump across a 220,000-byte comment.
+cancellation and a cold jump across a 220,000-byte comment. The
+[table fixture](../tests/table.py) follows selected spans across quoted
+CRLF, an expired partial record, a million-byte field, malformed data,
+column 50,001, a changed file with a cached view and cancellation during
+a 1 GiB scan. Cold physical jumps exercise 300,000 blank lines
+and a 200,000-byte tail both with and without final LF.
 Use `cargo nextest run --locked -p qat --test pager`. Also run the
 [release fixture](../README.md#engineering) with device access. A sandbox
 may exercise only duplicated stdout. Release evidence covers macOS arm64.

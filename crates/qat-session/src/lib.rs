@@ -7,12 +7,15 @@
 pub enum Action {
     Quit,
     ToggleNumbers,
+    ToggleTable,
     SearchForward,
     SearchBackward,
     NextMatch,
     PreviousMatch,
     Up,
     Down,
+    Left,
+    Right,
     PageUp,
     PageDown,
     Start,
@@ -29,6 +32,7 @@ pub struct Bindings {
     pub backward: u8,
     pub next: u8,
     pub previous: u8,
+    pub table: u8,
 }
 
 impl Default for Bindings {
@@ -39,6 +43,7 @@ impl Default for Bindings {
             backward: b'?',
             next: b']',
             previous: b'[',
+            table: b't',
         }
     }
 }
@@ -57,6 +62,11 @@ impl Bindings {
             k if k == self.backward => Some(Action::SearchBackward),
             k if k == self.next => Some(Action::NextMatch),
             k if k == self.previous => Some(Action::PreviousMatch),
+            k if k == self.table => Some(Action::ToggleTable),
+            // Existing configurations may already use either key. Arrows
+            // remain available for moving between columns in that case.
+            b'h' => Some(Action::Left),
+            b'l' => Some(Action::Right),
             _ => None,
         }
     }
@@ -119,6 +129,8 @@ impl Keys {
                 return match key {
                     b'A' => Some(Action::Up),
                     b'B' => Some(Action::Down),
+                    b'C' => Some(Action::Right),
+                    b'D' => Some(Action::Left),
                     b'H' => Some(Action::Start),
                     b'F' => Some(Action::End),
                     b'5' | b'6' => {
@@ -174,6 +186,7 @@ mod tests {
             backward: b'F',
             next: b'>',
             previous: b'<',
+            table: b'T',
         };
         let mut ordinary = Keys::default();
         let mut rebound = Keys::new(custom);
@@ -183,11 +196,31 @@ mod tests {
             (b'?', b'F', Action::SearchBackward),
             (b']', b'>', Action::NextMatch),
             (b'[', b'<', Action::PreviousMatch),
+            (b't', b'T', Action::ToggleTable),
         ] {
             assert_eq!(ordinary.feed(default), Some(action));
             assert_eq!(rebound.feed(default), None);
             assert_eq!(ordinary.feed(replacement), None);
             assert_eq!(rebound.feed(replacement), Some(action));
+        }
+    }
+
+    #[test]
+    fn column_shortcuts_yield_to_configured_actions() {
+        let mut ordinary = Keys::default();
+        let mut custom = Keys::new(Bindings {
+            toggle: b'h',
+            table: b'l',
+            ..Bindings::default()
+        });
+        assert_eq!(ordinary.feed(b'h'), Some(Action::Left));
+        assert_eq!(ordinary.feed(b'l'), Some(Action::Right));
+        assert_eq!(custom.feed(b'h'), Some(Action::ToggleNumbers));
+        assert_eq!(custom.feed(b'l'), Some(Action::ToggleTable));
+        for (key, action) in [(b'D', Action::Left), (b'C', Action::Right)] {
+            assert_eq!(custom.feed(27), Some(Action::Cancel));
+            assert_eq!(custom.feed(b'['), None);
+            assert_eq!(custom.feed(key), Some(action));
         }
     }
 
@@ -205,6 +238,8 @@ mod tests {
         for (prefix, last, action) in [
             (&b"["[..], b'A', Action::Up),
             (&b"O"[..], b'B', Action::Down),
+            (&b"["[..], b'C', Action::Right),
+            (&b"O"[..], b'D', Action::Left),
             (&b"[5"[..], b'~', Action::PageUp),
             (&b"[6"[..], b'~', Action::PageDown),
             (&b"["[..], b'H', Action::Start),

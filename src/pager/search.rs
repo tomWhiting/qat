@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use qat_search::{Direction, Pattern, Scan};
+use qat_search::{Direction, Evidence, Pattern, Scan};
 use qat_session::Bindings;
 use qat_source::pages::LIMIT;
 use qat_view::rows::suffix;
@@ -23,10 +23,14 @@ pub(super) struct Bookmark {
     pub top: Place,
     pub end: Option<Place>,
     pub hit: Option<Hit>,
+    pub cell: Option<Hit>,
     pub origin: (usize, u64),
 }
 
 struct Prompt {
+    // Scoped to this fixed origin and its one open regular file. Dropping
+    // the prompt discards all observations, even on cancellation.
+    evidence: Evidence,
     direction: Direction,
     saved: Bookmark,
     previous: Option<Pattern>,
@@ -63,7 +67,12 @@ impl Job {
         Scan::new(direction, starts, len)
     }
 
-    fn step(&mut self, docs: &mut [Document], pattern: &Pattern) -> io::Result<Progress> {
+    fn step(
+        &mut self,
+        docs: &mut [Document],
+        pattern: &Pattern,
+        mut evidence: Option<&mut Evidence>,
+    ) -> io::Result<Progress> {
         let len = pattern.bytes().len();
         for _ in 0..4 {
             let pages = &mut docs[self.file].pages;
@@ -76,7 +85,11 @@ impl Job {
                     let count = usize::try_from(window.end.min(pages.end()) - window.start)
                         .expect("bounded source window");
                     let bytes = pages.window(window.start)?;
-                    if let Some(start) = self.cursor.feed(pattern, &bytes[..count]) {
+                    let found = self.cursor.feed(pattern, &bytes[..count]);
+                    if let Some(memory) = &mut evidence {
+                        memory.record(&self.cursor, found);
+                    }
+                    if let Some(start) = found {
                         if start < pages.start() {
                             return Ok(Progress::Stop("history expired"));
                         }
@@ -199,6 +212,7 @@ impl Search {
 
     pub fn prompt(&mut self, direction: Direction, saved: Bookmark) {
         self.editing = Some(Prompt {
+            evidence: Evidence::new(),
             saved,
             direction,
             previous: self.pattern.take(),
@@ -351,7 +365,20 @@ impl Search {
                 } else {
                     file + 1 != docs.len() || origin < pages.end().saturating_sub(1)
                 });
-        let cursor = if !wrapped
+        let preview = self
+            .editing
+            .as_mut()
+            .filter(|_| docs.len() == 1 && docs[file].pipe.is_none());
+        let cursor = if let Some(prompt) = preview
+            && !wrapped
+            && repeat.is_none()
+        {
+            // The prompt never crosses a file generation. File verification
+            // still runs before deriving a result, even for an empty scan.
+            prompt
+                .evidence
+                .scan(0, direction, origin, pages.end(), pattern)
+        } else if !wrapped
             && !forward
             && let Some(hit) = repeat
         {
@@ -359,6 +386,11 @@ impl Search {
         } else {
             Job::cursor(&docs[file], direction, from, pattern.bytes().len())
         };
+        if (wrapped || repeat.is_some())
+            && let Some(prompt) = &mut self.editing
+        {
+            prompt.evidence.clear();
+        }
         self.job = Some(Job {
             direction,
             file,
@@ -375,7 +407,8 @@ impl Search {
             return Ok(None);
         };
         let mut result = None;
-        self.message = match job.step(docs, pattern)? {
+        let evidence = self.editing.as_mut().map(|prompt| &mut prompt.evidence);
+        self.message = match job.step(docs, pattern, evidence)? {
             Progress::Pending => {
                 self.message = if job.waiting {
                     "waiting for input"

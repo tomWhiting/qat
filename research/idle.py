@@ -16,6 +16,8 @@ if not __debug__ or sys.platform != "darwin" or len(sys.argv) < 2:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import pager
 
+pager.ensure_nonleader()
+
 libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 
 

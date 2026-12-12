@@ -2,7 +2,7 @@
 
 Pronounced *cat*. A read-only terminal reader for source, prose and data.
 The native pager handles files and live pipes, with source highlighting,
-rendered Markdown, live literal search and optional line numbers. Redirected
+rendered Markdown, live literal search, line numbers and CSV/TSV tables. Redirected
 output preserves the original bytes by default.
 
 ## Use
@@ -13,6 +13,7 @@ target/release/qat src/main.rs
 target/release/qat --paging=always -n README.md
 printf 'first\n\nlast' | target/release/qat --number
 target/release/qat --plain README.md
+printf 'id,id\r\n001,"a\r\nb"' | target/release/qat --table=csv
 ```
 
 Short documents print once. Longer documents open the native pager on a
@@ -31,6 +32,8 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
+| `t` | Switch between table and source in a CSV or TSV document |
+| `h` / `l`, left / right | Move by column in a table |
 | Escape | Cancel a prompt, scan, count or jump, or clear the selection |
 | `q` | Restore the terminal and quit |
 
@@ -59,6 +62,35 @@ Space acts as a command. On a live input
 streaming mode. See [session limits](docs/session.md#implementation-status)
 for supported platforms, literal fallback and memory bounds.
 
+## Read a table
+
+Use `--table=csv` or `--table=tsv` to open even a short document as a table.
+In an existing pager, `t` recognises `.csv` and `.tsv` extensions. An explicit
+dialect overrides the extension. Plain output, redirected stdout and
+`--paging=never` bypass the table view.
+
+The highlighted cell in the top row is selected. Use the arrows to move, Space and
+`b` to page, `g` and `G` for the first and last available records, and
+`42g` for record 42. The status counts rows and columns from one and shows
+a zero-based byte range excluding the ending offset. The `n` gutter counts
+physical lines even inside quoted records. A table covers the current
+operand. Press `t` for source navigation, or `/` to search source bytes.
+Press `t` again to locate the selected cell or search hit in the table.
+Use `toggle_table` to change the shortcut. If another binding takes `h` or
+`l`, the arrows still move between columns.
+
+Comma and tab dialects both accept LF or CRLF. A quoted field starts with
+`"`, can span lines and uses `""` for a literal quote. Every row is data,
+including a possible header. Duplicate names, leading zeros and whitespace
+survive. The status distinguishes an empty field from a missing column.
+Previews escape controls and mark clipped text with `…`. Inspect the
+original field with `t`. If quoting or a line ending is malformed, the
+view stops before that record and reports the byte offset.
+
+A pipe publishes complete records as they arrive. If a single pending row
+fills retained history, inspect it as source or press Space to skip it.
+The reader follows quoting through the skipped bytes to the next record.
+
 ## Configure
 
 Use `~/.config/qat/config` or `$XDG_CONFIG_HOME/qat/config` when the latter
@@ -67,6 +99,7 @@ base directory is absolute. The file is optional. These are the defaults.
 ```ini
 paging = auto
 toggle_numbers = n
+toggle_table = t
 search_forward = /
 search_backward = ?
 next_match = ]
@@ -95,14 +128,12 @@ Redirected output and `--plain` skip configuration entirely.
 ## Engineering
 
 `just check` formats the workspace in place, runs Clippy and executes tests.
-The [pager](tests/pager.py) and [search](tests/search.py) PTY suites use
-Python 3.11 or newer with its standard library. Run both against a release
-build with ordinary terminal access.
-
-```sh
-python3 -IB tests/pager.py target/release/qat --require-device
-python3 -IB tests/search.py target/release/qat --require-device
-```
+On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
+terminal access to build and test the optimised executable. The
+[pager](tests/pager.py), [search](tests/search.py) and [table](tests/table.py)
+fixtures require Python 3.11 or newer. [Linux CI](.github/workflows/linux.yml)
+runs both recipes on native runners. `just setup-check` installs the test
+runner. `just setup` also installs the proof and mutation tools.
 
 `just all` adds proofs and mutation testing.
 The [process tests](tests/cli.rs) exercise the built executable.
@@ -115,7 +146,7 @@ the old name. Examples there are hypotheses unless adopted in the ledger.
 | Question | Record |
 |---|---|
 | How does the implementation compare with the original goals? | [North Star review](docs/design.md#north-star-review) |
-| What CPU and memory should a change be compared against? | [Baseline](docs/research.md#experiment-r13) and [paired comparison](docs/research.md#experiment-r14) |
+| What CPU and memory should a change be compared against? | [Baseline](docs/research.md#experiment-r13) and [interactive comparisons](docs/research.md#experiment-r20) |
 | How did the original binary behave under test? | [Original kat baseline](docs/baseline.md) |
 | Which ideas have evidence, and how can it be reproduced? | [Research and experiments](docs/research.md) |
 | Where do crates and modules belong? | [Workspace layout](docs/design.md#workspace-layout) |

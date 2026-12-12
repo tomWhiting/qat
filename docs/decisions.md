@@ -193,6 +193,7 @@ a large comment and expiry of its opener both exposed permanent colour loss.
 and the retained start. Keep visible history separate from lexer lookbehind.
 Reconsider the tables if measured preparation dominates short searches,
 and the mapping if a structured reader can emit verified source spans.
+[D16](#2026-12-12--d16--literal-candidates-and-edit-history) extends the scan.
 
 ## 2026-12-12 · D13 · Terminal updates
 
@@ -223,4 +224,67 @@ The [terminal tests](../tests/search.py) check preview before Enter,
 backtracking, direction changes, explicit wrap, cancellation during a
 1 GiB miss and a delayed pipe. [Pattern tests](../crates/qat-search/src/tests.rs)
 compare replacements with an independent scan and verify storage reuse.
-Reconsider reuse of scanned prefixes if distant matches make editing slow.
+See [D16](#2026-12-12--d16--literal-candidates-and-edit-history) for reuse of scanned prefixes.
+
+## 2026-12-12 · D15 · Physical ranks on demand
+
+Rank and syntax have separate costs. Use a single adaptive grid and two
+verified recent line starts for the last indexed regular file. Count from
+the retained boundary for a pipe. [R15](research.md#experiment-r15) compared
+replay, sparse, grouped and paired counts. Grouping helped some byte lookups
+but cost more to build. [R20](research.md#experiment-r20) shows the benefit
+for repeated jumps. Preserve the cheap suffix read without numbers. Revisit
+the grid if observed replay on large inputs or alternating files dominates.
+
+Use blocked safe Rust for LF counts. [R18](research.md#experiment-r18)
+found similar times with handwritten assembly and NEON. Keep those kernels
+as comparisons. Reconsider specialisation when the compiler fails to produce
+the measured loop and the effect survives input and terminal costs.
+
+## 2026-12-12 · D16 · Literal candidates and edit history
+
+Keep KMP for streaming state, short windows, long needles and dense
+verification. Filter complete candidate starts by both endpoints. Use
+checked 16-byte NEON loads on little-endian AArch64 with NEON enabled and
+eight-byte safe words elsewhere. [R19](research.md#experiment-r19) found
+a long-miss advantage for Two-Way but higher preparation costs. The
+[terminal comparison](research.md#experiment-r20) favoured NEON on repeated
+hits. Reconsider if the portable loop catches up or dense workloads regress.
+
+Reuse misses only for an exact common prefix in the same preview on one
+unchanged regular file. Retain a boundary per prefix to support deletion.
+[R16](research.md#experiment-r16) rules out the raw cursor and quantifies
+overhead on immediate hits. Keep verification before returning any result.
+Revisit the reuse budget with real edit-length distributions.
+
+## 2026-12-12 · D17 · Tables as source projections
+
+Adopt the [explicit dialects](../README.md#read-a-table). Keep values as
+byte ranges and every header as an ordinary record. A cell can be empty,
+missing or clipped without losing the distinction in source. A malformed
+quote makes a later physical LF unsafe as a restart. Show completed rows,
+report the byte and allow source inspection. At pipe expiry preserve enough
+scanner state to skip a partial record safely.
+
+[R17](research.md#experiment-r17) found a compact composable transition
+summary. It cost more to build than incremental framing on all five inputs.
+Use verified record boundaries for seeks. Reconsider summaries for parallel
+construction or frequent random access. Require a second structured reader
+before extracting a shared projection interface.
+
+[R21](research.md#experiment-r21) found that a punctuation mask can help
+long fields while slowing common short rows. Keep scalar framing. Revisit
+only after demonstrating a cheaper way to select long runs. Within a
+viewport, move the selection over retained spans. [R22](research.md#experiment-r22)
+shows the cost of parsing the same wide row for every column change.
+
+## 2026-12-12 · D18 · Target selection and terminal checks
+
+Keep native CPU tuning specific to Apple Silicon. Linux builds use the Rust
+target baseline. Select proof tool archives by host and verify pinned digests.
+[Linux CI](../.github/workflows/linux.yml) exercises the workspace and release
+PTY suites on x86-64 and Arm64. Cross-linking can catch missing symbols but
+cannot establish device behaviour. Revisit the platform list only with
+ABI checks and an executable terminal fixture. The inherited settings
+[regression](../tests/pager.py) demonstrated that ordinary line discipline
+could corrupt UTF-8 and intercept key bindings.

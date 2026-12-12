@@ -9,19 +9,20 @@ use qat_session::{Action, Keys};
 use qat_terminal::{Control, Event};
 use qat_view::screen::Screen;
 
+use super::rank::{Goal, Rank};
 use super::search::{Bookmark, Edit};
 use super::{Budget, Pager, Place};
 
 #[derive(Default)]
 struct Work {
     back: usize,
-    rank: Option<(Place, Option<u64>)>,
+    rank: Option<Rank>,
     dirty: bool,
     recovering: bool,
 }
 
 impl Pager {
-    fn origin(&mut self) -> io::Result<u64> {
+    pub(super) fn origin(&mut self) -> io::Result<u64> {
         let at = self.top;
         if at.header || at.anchor == 0 {
             return Ok(at.byte);
@@ -52,6 +53,9 @@ impl Pager {
     }
 
     fn search_origin(&mut self, direction: Direction) -> io::Result<(usize, u64)> {
+        if let Some(hit) = self.scratch.cell {
+            return Ok((hit.file, hit.start));
+        }
         if direction == Backward
             && let Some(end) = self.end_origin
         {
@@ -65,6 +69,7 @@ impl Pager {
             top: self.top,
             end: self.end_origin,
             hit: self.scratch.hit,
+            cell: self.scratch.cell,
             origin: self.search_origin(direction)?,
         };
         self.search.prompt(direction, saved);
@@ -96,8 +101,10 @@ impl Pager {
                 self.top = saved.top;
                 self.end_origin = saved.end;
                 self.scratch.hit = saved.hit;
+                self.scratch.cell = saved.cell;
                 if let Edit::Preview(_, direction) = edit {
                     self.scratch.hit = None;
+                    self.scratch.cell = None;
                     let (file, origin) = saved.origin;
                     self.search
                         .start(&self.inputs.docs, direction, file, origin, None);
@@ -123,9 +130,20 @@ impl Pager {
         let Some(action) = keys.feed(key) else {
             return Ok(false);
         };
+        if !self.table()
+            && (matches!(action, Action::Left | Action::Right)
+                || action == Action::ToggleTable
+                    && self.dialect.is_none()
+                    && self.inputs.docs[self.top.file].dialect().is_none())
+        {
+            return Ok(false);
+        }
         work.rank = None;
         work.back = 0;
         work.dirty = true;
+        if self.table_key(action)? {
+            return Ok(false);
+        }
         match action {
             Action::Quit => return Ok(true),
             Action::Cancel => {
@@ -165,6 +183,7 @@ impl Pager {
             }
             movement => {
                 self.end_origin = None;
+                self.scratch.cell = None;
                 self.scratch.hit = None;
                 self.search.cancel();
                 match movement {
@@ -179,10 +198,7 @@ impl Pager {
                         self.up(self.height(), true)?;
                     }
                     Action::Line(n) => {
-                        work.rank = Some((
-                            self.inputs.docs[self.top.file].first(self.top.file, false),
-                            Some(n),
-                        ));
+                        work.rank = Some(self.rank(Goal::Line(n)));
                         work.dirty = false;
                     }
                     _ => unreachable!(),
@@ -193,6 +209,10 @@ impl Pager {
     }
 
     fn advance(&mut self, work: &mut Work) -> io::Result<()> {
+        if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
+            work.dirty |= grid.advance(&mut self.inputs.docs[self.top.file], &mut self.top)?;
+            return Ok(());
+        }
         if work.back != 0 {
             work.back = self.up(work.back, false)?;
             if work.back != 0 {
@@ -203,6 +223,7 @@ impl Pager {
             let last = self.search.message;
             if let Some(hit) = self.search.tick(&mut self.inputs.docs)? {
                 self.end_origin = None;
+                self.scratch.cell = None;
                 self.scratch.hit = Some(hit);
                 let pages = &mut self.inputs.docs[hit.file].pages;
                 let byte = pages.containing(hit.start)?;
@@ -219,13 +240,10 @@ impl Pager {
             work.dirty |= last != self.search.message;
         }
         if work.dirty && self.numbers && self.top.number.is_none() && work.rank.is_none() {
-            work.rank = Some((
-                self.inputs.docs[self.top.file].first(self.top.file, false),
-                None,
-            ));
+            work.rank = Some(self.rank(Goal::Byte(self.top.byte)));
         }
-        if let Some((cursor, target)) = work.rank {
-            work.rank = self.resolve(cursor, target)?;
+        if let Some(job) = work.rank.take() {
+            work.rank = self.resolve(job)?;
             work.dirty |= work.rank.is_none();
         }
         Ok(())
@@ -240,9 +258,14 @@ impl Pager {
             dirty: true,
             ..Work::default()
         };
+        if self.dialect.is_some() {
+            self.open_table()?;
+            self.advance(&mut work)?;
+        }
         loop {
             if (work.dirty || work.recovering) && work.back == 0 {
-                work.recovering = !self.top.header
+                work.recovering = !self.table()
+                    && !self.top.header
                     && self.inputs.docs[self.top.file]
                         .recover(self.top.byte, &mut Budget::new())?;
                 if work.dirty || !work.recovering {
@@ -263,6 +286,13 @@ impl Pager {
                     std::cmp::Ordering::Greater => pages.start(),
                 };
                 let current = protect_at(self.top);
+                if let Some(grid) = self
+                    .grid
+                    .as_ref()
+                    .filter(|g| g.active && self.top.file == file)
+                {
+                    return grid.protect(current);
+                }
                 self.search
                     .saved_top()
                     .map_or(current, |saved| current.min(protect_at(saved)))
@@ -274,8 +304,11 @@ impl Pager {
                     .filter(|_| !doc.pages.paused(protect))
                     .map(AsRawFd::as_raw_fd)
             });
-            let busy =
-                work.back != 0 || work.recovering || work.rank.is_some() || self.search.active();
+            let busy = work.back != 0
+                || work.recovering
+                || work.rank.is_some()
+                || self.search.active()
+                || self.grid.as_ref().is_some_and(|g| g.active && g.busy);
             match control.poll(input, if busy { 0 } else { -1 })? {
                 Event::Key(key) => {
                     if self.key(key, &mut keys, &mut work, live)? {
@@ -285,6 +318,9 @@ impl Pager {
                 Event::Resize(size) => {
                     screen.invalidate();
                     self.size = size;
+                    if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
+                        grid.resize(size, &self.inputs.docs[self.top.file])?;
+                    }
                     work.dirty = true;
                 }
                 Event::Document => {
@@ -292,6 +328,13 @@ impl Pager {
                         let doc = &mut self.inputs.docs[file];
                         doc.ingest(protect)?;
                         self.search.wake();
+                        if let Some(grid) = self
+                            .grid
+                            .as_mut()
+                            .filter(|g| g.active && self.top.file == file)
+                        {
+                            grid.wake();
+                        }
                         work.dirty = true;
                     }
                 }

@@ -1,12 +1,17 @@
 //! Exact literal search over a bounded range of source byte positions.
 //!
-//! Knuth–Morris–Pratt in each direction takes linear time to prepare and
-//! scan. A cursor retains only its range and partial match between windows.
+//! A bounded endpoint filter accelerates Knuth–Morris–Pratt in either
+//! direction. Preparation and scanning take linear time. Only the range
+//! and partial match survive between windows.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::io;
 use std::ops::Range;
+
+mod evidence;
+mod filter;
+pub use evidence::Evidence;
 
 /// Order of candidate start positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +106,9 @@ impl Machine {
             if matched == 0 {
                 return 0;
             }
-            matched = self.fallback[matched - 1];
+            let shorter = self.fallback[matched - 1];
+            debug_assert!(shorter < matched);
+            matched = shorter;
         }
         matched + 1
     }
@@ -175,17 +182,12 @@ impl Scan {
         let matched = &mut self.matched;
         match self.direction {
             Direction::Forward => {
-                let hit = bytes
-                    .iter()
-                    .position(|&b| pattern.forward.accepts(matched, b));
+                let hit = filter::find::<false, { filter::WIDTH }>(pattern, matched, bytes);
                 self.remaining.start += hit.map_or(bytes.len(), |i| i + 1) as u64;
                 hit.map(|_| self.remaining.start - self.needle_len as u64)
             }
             Direction::Backward => {
-                let hit = bytes
-                    .iter()
-                    .rev()
-                    .position(|&b| pattern.backward.accepts(matched, b));
+                let hit = filter::find::<true, { filter::WIDTH }>(pattern, matched, bytes);
                 self.remaining.end -= hit.map_or(bytes.len(), |i| i + 1) as u64;
                 hit.map(|_| self.remaining.end)
             }

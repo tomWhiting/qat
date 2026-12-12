@@ -2,7 +2,7 @@
 test_heap := "-A clippy::disallowed_types -A clippy::disallowed_macros -A clippy::disallowed_methods"
 
 verus_version := "0.2026.11.29.f823b28"
-verus_sha256 := "ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d"
+kani_version := "0.68.0"
 verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
 source_args := "crates/qat-source/src/lib.rs --edition=2024 --crate-type lib --crate-name qat_source --no-cheating"
@@ -20,6 +20,16 @@ lint:
 
 test:
     cargo nextest run --locked --workspace
+
+# Require ordinary controlling-terminal access for the shipping executable.
+release-pty:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    output=${CARGO_TARGET_DIR:-target}
+    cargo build --release --locked --target-dir "$output"
+    for suite in pager search table; do
+        python3 -IB "tests/$suite.py" "$output/release/qat" --require-device
+    done
 
 prove: kani verus
 
@@ -41,27 +51,31 @@ verify report: verus-cfg
     trap 'rm -rf "$work"' EXIT
     prove() {
         if [[ '{{ report }}' == functions ]]; then
-            "{{ verus }}" "$@" --output-json | jq -r '."func-details" | keys[] | select(test("^(qat|qat_source)::"))'
+            {{ quote(verus) }} "$@" --output-json | jq -r '."func-details" | keys[] | select(test("^(qat|qat_source)::"))'
         else
-            "{{ verus }}" "$@"
+            {{ quote(verus) }} "$@"
         fi
     }
     prove {{ source_args }} --compile --out-dir "$work" --export "$work/qat_source.vir"
-    # Match the compiler bundled with Verus. The view has no Verus specs.
-    rustc +1.100.0 --edition=2024 crates/qat-view/src/lib.rs --crate-type lib --crate-name qat_view --out-dir "$work"
-    for package in search session terminal; do
+    # Build dependencies without specs with the compiler bundled with Verus.
+    deps=()
+    for package in index search session table terminal view; do
         rustc +1.100.0 --edition=2024 "crates/qat-$package/src/lib.rs" --crate-type lib --crate-name "qat_$package" --out-dir "$work"
+        deps+=(--extern "qat_$package=$work/libqat_$package.rlib")
     done
-    prove {{ verus_args }} --extern qat_search="$work/libqat_search.rlib" --extern qat_session="$work/libqat_session.rlib" --extern qat_terminal="$work/libqat_terminal.rlib" --extern qat_source="$work/libqat_source.rlib" --import qat_source="$work/qat_source.vir" --extern qat_view="$work/libqat_view.rlib"
+    prove {{ verus_args }} "${deps[@]}" --extern qat_source="$work/libqat_source.rlib" --import qat_source="$work/qat_source.vir"
 
 # A surviving mutant is behaviour no test pins down.
 mutants:
     cargo mutants --workspace
 
-# Once per machine.
-setup: verus-install
-    cargo install --locked cargo-nextest@0.9.146 cargo-mutants@27.1.0 kani-verifier@0.68.0
-    cargo kani setup
+# Install the test runner for just check.
+setup-check:
+    cargo install --locked cargo-nextest@0.9.146
+
+# Install all development tools once per machine.
+setup: proof-tools setup-check
+    cargo install --locked cargo-mutants@27.1.0
 
 # Code behind `verus_only` never ships, so it may add specs and proofs, never behaviour.
 [private]
@@ -82,17 +96,51 @@ verus-cfg:
         END { exit failed }
     '
 
-# Verus is a prebuilt bundle that needs Rust 1.100.0 beside it. This fetches the arm64 macOS one.
+# SHA-256 from verus-lang/verus release/<version> and model-checking/kani kani-<version>.
 [private]
-verus-install:
+proof-tools:
     #!/usr/bin/env bash
     set -euo pipefail
-    [ -x '{{ verus }}' ] && exit 0
-    dest="$(dirname '{{ verus }}')"
-    tmp="$(mktemp -d)"
-    curl -fsSL -o "$tmp/verus.zip" "https://github.com/verus-lang/verus/releases/download/release/{{ verus_version }}/verus-{{ verus_version }}-arm64-macos.zip"
-    echo "{{ verus_sha256 }}  $tmp/verus.zip" | shasum -a 256 -c -
-    unzip -q "$tmp/verus.zip" -d "$tmp"
+    host=$(rustc -vV | awk '$1 == "host:" {print $2}')
+    case "$host" in
+        aarch64-apple-darwin)
+            platform=arm64-macos
+            verus_sha=ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d
+            kani_sha=a5d39a5d5e748253a553aa62f295c6c397287927a28e5e32691d7ff2eda0c398 ;;
+        x86_64-apple-darwin)
+            platform=x86-macos
+            verus_sha=41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c
+            kani_sha=b1367f694c1350abcae133701f78b3be3fd6e9beb66681a22ea0bcac0cc34808 ;;
+        aarch64-unknown-linux-gnu)
+            platform=arm64-linux
+            verus_sha=04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09
+            kani_sha=0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c ;;
+        x86_64-unknown-linux-gnu)
+            platform=x86-linux
+            verus_sha=1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16
+            kani_sha=32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 ;;
+        *) echo "No pinned proof tools for $host" >&2; exit 1 ;;
+    esac
+    dest=$(dirname {{ quote(verus) }})
     mkdir -p "$(dirname "$dest")"
-    mv "$tmp/verus-arm64-macos" "$dest"
-    rustup toolchain install 1.100.0 --profile minimal
+    tmp=$(mktemp -d "$(dirname "$dest")/.setup.XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    sha=(shasum -a 256)
+    if command -v sha256sum >/dev/null; then sha=(sha256sum); fi
+    fetch() {
+        curl -q --proto '=https' -fsSL -o "$tmp/$1" "$2"
+        printf '%s  %s\n' "$3" "$tmp/$1" | "${sha[@]}" -c -
+    }
+    rustup toolchain install 1.100.0 --profile minimal --no-self-update
+    if [[ ! -x "$dest/verus" ]]; then
+        if [[ -e "$dest" ]]; then echo "Incomplete Verus installation at $dest" >&2; exit 1; fi
+        fetch verus.zip "https://github.com/verus-lang/verus/releases/download/release/{{ verus_version }}/verus-{{ verus_version }}-$platform.zip" "$verus_sha"
+        unzip -q "$tmp/verus.zip" -d "$tmp"
+        test -x "$tmp/verus-$platform/verus"
+        mv "$tmp/verus-$platform" "$dest"
+    fi
+    cargo install --locked kani-verifier@{{ kani_version }}
+    if [[ ! -x "${KANI_HOME:-$HOME/.kani}/kani-{{ kani_version }}/bin/kani-driver" ]]; then
+        fetch kani.tar.gz "https://github.com/model-checking/kani/releases/download/kani-{{ kani_version }}/kani-{{ kani_version }}-$host.tar.gz" "$kani_sha"
+        cargo kani setup --use-local-bundle "$tmp/kani.tar.gz"
+    fi

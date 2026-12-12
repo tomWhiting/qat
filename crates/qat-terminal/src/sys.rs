@@ -1,7 +1,7 @@
 //! Thin POSIX ABI layer. Only the single-threaded owner may install handlers
 //! or create a renderer. The renderer has no terminal-mode responsibilities.
 
-use std::ffi::{c_int, c_ulong};
+use std::ffi::c_int;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -15,12 +15,14 @@ use super::Size;
 mod abi {
     pub type Flag = u64;
     pub type Count = u32;
+    pub type Request = std::ffi::c_ulong;
     pub const CC: usize = 20;
     pub const MIN: usize = 16;
     pub const CANON_ECHO_SIGNAL: Flag = 0x100 | 8 | 16 | 0x80;
+    pub const IEXTEN: Flag = 0x400;
     pub const IXON: Flag = 0x200;
     pub const PENDIN: Flag = 0x2000_0000;
-    pub const WINSIZE: u64 = 0x4008_7468;
+    pub const WINSIZE: Request = 0x4008_7468;
     pub const OPEN_FLAGS: i32 = 4 | 0x20000;
     pub const STOP: i32 = 17;
     pub const TSTP: i32 = 18;
@@ -31,13 +33,20 @@ mod abi {
 #[cfg(target_os = "linux")]
 mod abi {
     pub type Flag = u32;
-    pub type Count = u64;
+    // Linux nfds_t follows C long, including on x32. The ioctl request
+    // parameter is unsigned long in glibc and int in musl.
+    pub type Count = std::ffi::c_ulong;
+    #[cfg(target_env = "musl")]
+    pub type Request = std::ffi::c_int;
+    #[cfg(not(target_env = "musl"))]
+    pub type Request = std::ffi::c_ulong;
     pub const CC: usize = 32;
     pub const MIN: usize = 6;
     pub const CANON_ECHO_SIGNAL: Flag = 2 | 8 | 64 | 1;
+    pub const IEXTEN: Flag = 0x8000;
     pub const IXON: Flag = 0x400;
     pub const PENDIN: Flag = 0x4000;
-    pub const WINSIZE: u64 = 0x5413;
+    pub const WINSIZE: Request = 0x5413;
     pub const OPEN_FLAGS: i32 = 0x800 | 0x100;
     pub const STOP: i32 = 19;
     pub const TSTP: i32 = 20;
@@ -47,6 +56,9 @@ mod abi {
 
 use abi::{CC, Count, Flag, MIN};
 pub use abi::{CONT, OPEN_FLAGS, STOP};
+
+const ISTRIP: Flag = 0x20;
+const IGNCR: Flag = 0x80;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -71,8 +83,10 @@ impl Attributes {
     }
 
     pub const fn keys(mut self) -> Self {
-        self.local &= !abi::CANON_ECHO_SIGNAL;
-        self.input &= !abi::IXON;
+        // Extended editing can intercept shortcuts even in noncanonical
+        // mode. Preserve UTF-8 bytes and let the renderer handle Enter.
+        self.local &= !(abi::CANON_ECHO_SIGNAL | abi::IEXTEN);
+        self.input &= !(abi::IXON | ISTRIP | IGNCR);
         self.cc[MIN] = 1;
         #[cfg(target_os = "macos")]
         {
@@ -312,7 +326,7 @@ unsafe extern "C" {
     fn tcsetattr(fd: c_int, action: c_int, term: *const Attributes) -> c_int;
     fn tcgetpgrp(fd: c_int) -> c_int;
     fn getpgrp() -> c_int;
-    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    fn ioctl(fd: c_int, request: abi::Request, ...) -> c_int;
     #[link_name = "poll"]
     fn c_poll(fds: *mut Watch, count: Count, timeout: c_int) -> c_int;
     pub fn fork() -> c_int;

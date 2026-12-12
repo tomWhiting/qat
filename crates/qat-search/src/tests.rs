@@ -170,3 +170,23 @@ fn edited_patterns_match_independent_scans_and_reuse_capacity() -> io::Result<()
     }
     Ok(())
 }
+
+#[test]
+fn reservation_checks_capacity_and_preserves_prepared_tables() -> io::Result<()> {
+    let mut pattern = Pattern::new(b"ababc")?;
+    for machine in [&mut pattern.forward, &mut pattern.backward] {
+        let bytes = machine.bytes.clone();
+        let fallback = machine.fallback.clone();
+        machine.reserve(17)?;
+        assert!(machine.bytes.capacity() >= 17);
+        assert!(machine.fallback.capacity() >= 17);
+        // An unrepresentable allocation fails before contacting the allocator.
+        let error = machine.reserve(usize::MAX).expect_err("capacity overflow");
+        assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
+        assert_eq!(machine.bytes, bytes);
+        assert_eq!(machine.fallback, fallback);
+    }
+    Ok(())
+}
+
+mod filter;

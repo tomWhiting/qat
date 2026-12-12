@@ -1,4 +1,4 @@
-# Compile for the machine doing the build. The binary is not portable to older
-# CPUs: delete this to ship one that is.
-[build]
+# Tune local Apple Silicon builds for this machine. Linux targets retain
+# rustc's CPU baseline even when cross-compiling from macOS.
+[target.aarch64-apple-darwin]
 rustflags = ["-C", "target-cpu=native"]

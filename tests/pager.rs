@@ -9,7 +9,7 @@
 ))]
 #[test]
 fn pager_on_a_controlling_terminal() {
-    for script in ["tests/pager.py", "tests/search.py"] {
+    for script in ["tests/pager.py", "tests/search.py", "tests/table.py"] {
         let status = std::process::Command::new("python3")
             .args(["-IB", script, env!("CARGO_BIN_EXE_qat")])
             .current_dir(env!("CARGO_MANIFEST_DIR"))

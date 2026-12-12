@@ -3,8 +3,10 @@
 
 mod document;
 mod interaction;
+mod rank;
 mod search;
 mod syntax;
+mod table;
 
 use std::io::{self, Write};
 
@@ -28,6 +30,9 @@ struct Place {
 
 struct Pager {
     inputs: Inputs,
+    cache: rank::Cache,
+    dialect: Option<qat_table::Dialect>,
+    grid: Option<table::Grid>,
     top: Place,
     size: Size,
     numbers: bool,
@@ -54,6 +59,9 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
     let mut pager = Pager {
         top: first.first(0, inputs.headers),
         inputs,
+        dialect: options.table,
+        grid: None,
+        cache: rank::Cache::default(),
         size: terminal.size(),
         numbers: options.number,
         end_origin: None,
@@ -62,7 +70,7 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
         scratch: Scratch::default(),
         column: None,
     };
-    if options.settings.paging == When::Auto {
+    if options.settings.paging == When::Auto && options.table.is_none() {
         let live = pager.inputs.docs.iter().any(|d| d.pages.is_live());
         if (live || pager.fits()?) && pager.publish(live)? {
             return Ok(Some(pager.inputs.failed));
@@ -289,6 +297,15 @@ impl Pager {
         for doc in &self.inputs.docs {
             doc.pages.verify()?;
         }
+        if let Some(grid) = self.grid.as_ref().filter(|g| g.active) {
+            return grid.paint(
+                &mut self.inputs.docs[self.top.file].pages,
+                self.size,
+                self.numbers,
+                self.search.keys.table,
+                output,
+            );
+        }
         let mut cursor = self.top;
         let mut painted = 0;
         let mut revealed = false;
@@ -344,7 +361,15 @@ impl Pager {
         let mut buffer = [0; 256];
         let mut label = &mut buffer[..];
         write!(label, "q quit  {} numbers  ", char::from(keys.toggle))?;
-        if self.search.message.is_empty() {
+        if let Some(hit) = self.scratch.cell.filter(|_| self.search.message.is_empty()) {
+            write!(
+                label,
+                "cell {}..{}  {} table  ",
+                hit.start,
+                hit.end,
+                char::from(keys.table)
+            )?;
+        } else if self.search.message.is_empty() {
             write!(label, "{} find  ", char::from(keys.forward))?;
         } else {
             write!(label, "{}", self.search.message)?;
@@ -373,62 +398,5 @@ impl Pager {
         }
         let len = 256 - label.len();
         output.write_all(&buffer[..len.min(self.size.cols)])
-    }
-
-    /// Bound replay per poll so a distant jump can be cancelled.
-    fn resolve(
-        &mut self,
-        mut cursor: Place,
-        target: Option<u64>,
-    ) -> io::Result<Option<(Place, Option<u64>)>> {
-        let initial = cursor.byte;
-        for _ in 0..256 {
-            if target.is_some_and(|n| cursor.number >= Some(n))
-                || (target.is_none() && cursor.byte >= self.top.byte)
-            {
-                if target.is_some() {
-                    self.top = cursor;
-                } else {
-                    self.top.number = cursor.number;
-                }
-                return Ok(None);
-            }
-            let doc = &mut self.inputs.docs[cursor.file];
-            if cursor.byte < doc.pages.start() {
-                return Ok(None);
-            }
-            if target.is_some() {
-                // A numbered jump needs syntax at its destination. Collect
-                // restart states during the same forward walk. Resolving
-                // just the gutter for a visible row needs only delimiters.
-                let Some(item) = doc.item(
-                    cursor,
-                    self.size.cols,
-                    self.numbers,
-                    self.depth,
-                    &mut self.scratch,
-                )?
-                else {
-                    return Ok(None);
-                };
-                if item.next.byte == doc.pages.end() {
-                    self.top = cursor;
-                    return Ok(None);
-                }
-                cursor = item.next;
-            } else {
-                let Some(piece) = doc.pages.at(cursor.byte)? else {
-                    return Ok(None);
-                };
-                cursor.byte += piece.bytes.len() as u64;
-                if piece.bytes.ends_with(b"\n") {
-                    cursor.number = cursor.number.and_then(|n| n.checked_add(1));
-                }
-            }
-            if cursor.byte - initial >= 65536 {
-                break;
-            }
-        }
-        Ok(Some((cursor, target)))
     }
 }

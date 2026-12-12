@@ -249,6 +249,8 @@ def exercise():
     long.write_text("".join(f"fn row_{n}() {{}}\n" for n in range(1, 61)))
     fit_and_eligibility(short, long)
     navigation(long)
+    physical_jumps()
+    inherited_key_settings()
     redraw()
     syntax_on_return()
     configuration(short, long)
@@ -340,6 +342,63 @@ def navigation(long):
         check_line(trial.frame(b"n")[1], 1, False)
         assert b"38;" not in trial.trace
         trial.finish()
+
+
+def physical_jumps():
+    path = Path("physical.txt")
+    # A blank run and a final multi-piece line force a cold prefix build,
+    # several coarsening steps, a backwards lookup and both EOF cases.
+    for final in (b"", b"\n"):
+        path.write_bytes(b"\n" * 300000 + b"start\r\nlast" + b"z" * 200000 + final)
+        with run("--paging=always", "-n", path) as trial:
+            trial.frame()
+            for n, wanted, text in [(900000, 300002, b"last"), (300001, 300001, b"start"),
+                                    (300002, 300002, b"last"), (1, 1, b""),
+                                    (300003, 300002, b"last")]:
+                frame = trial.frame(b"%dg" % n, marker=b"line %d" % wanted)
+                row = CSI.sub(b"", frame[1]).strip()
+                assert row.startswith(str(wanted).encode()) and text in row, row
+            trial.finish()
+    path.write_bytes(b"")
+    with run("--paging=always", path) as trial:
+        trial.frame()
+        assert not any(trial.frame(b"999g").values())
+        trial.finish()
+
+    # The requested LF is in the first scan window, while lexical replay
+    # needs many batches. Queue cancellation and the next command together.
+    code = Path("jump.rs")
+    code.write_bytes(b"fn original() {}\n" + b"\n" * 15000 + b"fn target() {}\n")
+    with run("--paging=always", code) as trial:
+        assert b"original" in trial.frame()[1]
+        row = trial.frame(b"15002g\x1bn", marker=b"n numbers")[1]
+        assert b"original" in row and b"1" in CSI.sub(b"", row), row
+        trial.finish()
+
+
+def inherited_key_settings():
+    path = Path("keys")
+    path.write_bytes("é first\né second\n".encode())
+    saved = termios.tcgetattr(1)
+    attrs = termios.tcgetattr(1)
+    # Strip high bits, drop Enter, and reserve Ctrl-N for literal input.
+    attrs[0] |= termios.ISTRIP | termios.IGNCR
+    attrs[3] |= termios.IEXTEN
+    attrs[6][termios.VLNEXT] = b"\x0e"
+    try:
+        termios.tcsetattr(1, termios.TCSANOW, attrs)
+        # ASCII and LF round-trip even under the restored line discipline.
+        with run("--paging=always", path, typeahead=b"next\n") as trial:
+            trial.frame()
+            trial.frame(b"/", marker=b"/ ")
+            prompt = "/ é".encode()
+            assert b"first" in trial.frame("é".encode(), marker=prompt)[1]
+            second = trial.frame(b"\x0e", marker=prompt)
+            assert b"second" in second[1], second
+            assert trial.frame(b"\r", marker=b"match") == second
+            trial.finish(b"qnext\n")
+    finally:
+        termios.tcsetattr(1, termios.TCSANOW, saved)
 
 
 def check_body(frame, expected):
@@ -576,9 +635,19 @@ def streams():
             raise AssertionError("document pipe still open")
 
 
-if __name__ == "__main__":
+def ensure_nonleader():
+    if os.getpid() == os.getpgrp():
+        # An interactive shell can launch the script as a process group
+        # leader. Only a nonleader can start the session for login_tty.
+        raise SystemExit(subprocess.call([sys.executable, *sys.orig_argv[1:]]))
+
+
+def suite(exercises):
+    """Run a fixture on a private controlling PTY in an empty directory."""
+    global binary, master
     if not __debug__:
         raise SystemExit("Assertions must be enabled")
+    ensure_nonleader()
     binary = str(Path(sys.argv[1]).resolve(strict=True))
     report = os.dup(2)
     master, slave = os.openpty()
@@ -594,7 +663,11 @@ if __name__ == "__main__":
             raise ValueError("expected BINARY [--require-device]")
         with tempfile.TemporaryDirectory() as directory:
             os.chdir(directory)
-            exercise()
+            exercises()
     except Exception:
         os.write(report, traceback.format_exc().encode())
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    suite(exercise)
