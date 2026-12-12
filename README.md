@@ -10,13 +10,14 @@ output preserves the original bytes by default.
 ```sh
 cargo build --release --locked
 target/release/qat src/main.rs
+target/release/qat measurements.csv
 target/release/qat --paging=always -n README.md
 printf 'first\n\nlast' | target/release/qat --number
 target/release/qat --plain README.md
 printf 'id,id\r\n001,"a\r\nb"' | target/release/qat --table=csv
 ```
 
-Short documents print once. Longer documents open the native pager on a
+Short text documents print once. Tables open interactively. Longer documents open the native pager on a
 foreground terminal. Use `--paging=always` to enter for a short file or
 `--paging=never` to stream. With redirected stdout, paging stays off.
 `--plain` copies raw bytes and overrides colour, numbering and paging.
@@ -34,6 +35,7 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
 | `t` | Switch between table and source in a CSV or TSV document |
 | `h` / `l`, left / right | Move by column in a table |
+| `H` / `C` | Toggle the pinned first row / first column |
 | Escape | Cancel a prompt, scan, count or jump, or clear the selection |
 | `q` | Restore the terminal and quit |
 
@@ -64,12 +66,20 @@ for supported platforms, literal fallback and memory bounds.
 
 ## Read a table
 
-Use `--table=csv` or `--table=tsv` to open even a short document as a table.
-In an existing pager, `t` recognises `.csv` and `.tsv` extensions. An explicit
-dialect overrides the extension. Plain output, redirected stdout and
-`--paging=never` bypass the table view.
+Run `qat measurements.csv` or `qat readings.tsv`. A single named file with
+either extension opens as a table even if it fits on one screen. Matching
+ignores case. Multiple operands and an explicit language start in source
+view. In the pager, `t` switches the current file between views.
 
-The highlighted cell in the top row is selected. Use the arrows to move, Space and
+Use `--table=csv` or `--table=tsv` for pipes, extensionless files or a
+different dialect. Use `--table=off` to start in source view, or
+`--table=auto` for extension detection. Plain output, redirected stdout
+and `--paging=never` bypass the table view.
+
+The first record stays above the fine rule and the first column stays on
+the left as you move. Both remain selectable data. Press `H` or `C` to
+unpin either. A very small window gives the selection priority.
+The highlighted cell marks the current position. Use the arrows to move, Space and
 `b` to page, `g` and `G` for the first and last available records, and
 `42g` for record 42. The status counts rows and columns from one and shows
 a zero-based byte range excluding the ending offset. The `n` gutter counts
@@ -99,7 +109,12 @@ base directory is absolute. The file is optional. These are the defaults.
 ```ini
 paging = auto
 toggle_numbers = n
+table = auto
+header_row = on
+header_column = on
 toggle_table = t
+toggle_header_row = H
+toggle_header_column = C
 search_forward = /
 search_backward = ?
 next_match = ]
@@ -109,6 +124,8 @@ max_sources = 16
 ```
 
 Set `paging = always` to page short files too, or `paging = never` to stream.
+Set `table = off` for source first. Set `header_row = off` or
+`header_column = off` to start with either pin disabled.
 Use one printable ASCII key per action. Digits, spaces and fixed navigation
 keys are reserved. Taking another action’s default swaps the keys. Two
 explicit assignments to the same key are errors. For the old number

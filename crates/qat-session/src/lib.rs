@@ -8,6 +8,8 @@ pub enum Action {
     Quit,
     ToggleNumbers,
     ToggleTable,
+    ToggleHeaderRow,
+    ToggleHeaderColumn,
     SearchForward,
     SearchBackward,
     NextMatch,
@@ -33,6 +35,8 @@ pub struct Bindings {
     pub next: u8,
     pub previous: u8,
     pub table: u8,
+    pub header_row: u8,
+    pub header_column: u8,
 }
 
 impl Default for Bindings {
@@ -44,6 +48,8 @@ impl Default for Bindings {
             next: b']',
             previous: b'[',
             table: b't',
+            header_row: b'H',
+            header_column: b'C',
         }
     }
 }
@@ -63,6 +69,8 @@ impl Bindings {
             k if k == self.next => Some(Action::NextMatch),
             k if k == self.previous => Some(Action::PreviousMatch),
             k if k == self.table => Some(Action::ToggleTable),
+            k if k == self.header_row => Some(Action::ToggleHeaderRow),
+            k if k == self.header_column => Some(Action::ToggleHeaderColumn),
             // Existing configurations may already use either key. Arrows
             // remain available for moving between columns in that case.
             b'h' => Some(Action::Left),
@@ -187,6 +195,8 @@ mod tests {
             next: b'>',
             previous: b'<',
             table: b'T',
+            header_row: b'R',
+            header_column: b'X',
         };
         let mut ordinary = Keys::default();
         let mut rebound = Keys::new(custom);
@@ -197,6 +207,8 @@ mod tests {
             (b']', b'>', Action::NextMatch),
             (b'[', b'<', Action::PreviousMatch),
             (b't', b'T', Action::ToggleTable),
+            (b'H', b'R', Action::ToggleHeaderRow),
+            (b'C', b'X', Action::ToggleHeaderColumn),
         ] {
             assert_eq!(ordinary.feed(default), Some(action));
             assert_eq!(rebound.feed(default), None);

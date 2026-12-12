@@ -100,10 +100,15 @@ def allocations(path, table):
                 frame = trial.frame(key, HEIGHT, marker)
                 assert frame[1].count(b"\x1b[7m") == frame[1].count(b"\x1b[27m") == 1
                 selected = frame[1].split(b"\x1b[7m")[1].split(b"\x1b[27m")[0]
-                assert selected == (b"col%d" % column).ljust(19), frame[1]
-                assert all(pager.CSI.sub(b"", text).split(b"|") ==
-                           [b"col1".ljust(19), b"col2".ljust(19), b"col3".ljust(19)]
-                           for text in frame.values())
+                styled = "│".encode() in frame[1]
+                separator, width = (" │ ".encode(), 24) if styled else (b"|", 19)
+                assert selected == (b"col%d" % column).ljust(width), frame[1]
+                for i, text in frame.items():
+                    if styled and i == 2:
+                        assert pager.CSI.sub(b"", text).decode() == "─┼─".join(["─" * width] * 3)
+                    else:
+                        assert pager.CSI.sub(b"", text).split(separator) == [
+                            name.ljust(width) for name in (b"col1", b"col2", b"col3")]
             cell(b"", 1)
             for _ in range(16):
                 cell(b"l", 2)

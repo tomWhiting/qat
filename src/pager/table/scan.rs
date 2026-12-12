@@ -82,6 +82,38 @@ impl History {
     }
 }
 
+/// The optional stub occupies slot zero. Other slots form a consecutive
+/// interval. A source hit can start that interval at any column.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Columns {
+    first: u64,
+    frozen: bool,
+    pub width: usize,
+}
+
+impl Columns {
+    pub fn new(width: usize, pin: bool, column: u64) -> Self {
+        let frozen = pin && width > 1;
+        let base = u64::from(frozen);
+        let stride = width as u64 - base;
+        let first = base + (column.saturating_sub(base) / stride) * stride;
+        Self {
+            first,
+            frozen,
+            width,
+        }
+    }
+
+    pub fn slot(self, column: u64) -> Option<usize> {
+        if self.frozen && column == 0 {
+            return Some(0);
+        }
+        let offset = column.checked_sub(self.first)?;
+        let n = offset.checked_add(u64::from(self.frozen))?;
+        (n < self.width as u64).then(|| usize::try_from(n).expect("visible column"))
+    }
+}
+
 pub(super) struct Row {
     pub at: Position,
     pub columns: u64,
@@ -98,9 +130,8 @@ pub(super) struct Window {
     pub fields: Vec<Field>,
     pub error: Option<Error>,
     pub column: u64,
-    left: u64,
+    pub columns: Columns,
     pub height: usize,
-    pub width: usize,
 }
 
 impl Window {
@@ -110,27 +141,27 @@ impl Window {
     }
 
     pub fn fits(&self, rows: usize, cols: usize) -> bool {
-        (self.height, self.width) == Self::dimensions(rows, cols)
+        (self.height, self.columns.width) == Self::dimensions(rows, cols)
     }
 
-    pub fn size(&mut self, rows: usize, cols: usize) -> io::Result<()> {
+    pub fn size(&mut self, rows: usize, cols: usize, pin: bool) -> io::Result<()> {
         self.rows.clear();
         self.fields.clear();
         self.error = None;
         // Include one incomplete row in the same budget as the viewport.
-        (self.height, self.width) = Self::dimensions(rows, cols);
-        self.left = self.column - self.column % self.width as u64;
+        let (height, width) = Self::dimensions(rows, cols);
+        self.height = height;
+        self.columns = Columns::new(width, pin, self.column);
         self.rows
             .try_reserve_exact(self.height)
             .map_err(io::Error::other)?;
         self.fields
-            .try_reserve_exact(self.width * self.height)
+            .try_reserve_exact(self.columns.width * self.height)
             .map_err(io::Error::other)
     }
 
     pub fn selected(&self) -> Option<usize> {
-        let offset = usize::try_from(self.column.checked_sub(self.left)?).ok()?;
-        (offset < self.width).then_some(offset)
+        self.columns.slot(self.column)
     }
 
     pub fn selection(&self) -> Option<&Field> {
@@ -264,14 +295,19 @@ impl Job {
             window.column = self.fields;
             // A byte seek may discover the column arbitrarily late in
             // a wide record. Its predecessors have already been released.
-            window.left = self.fields;
+            window.columns.first = self.fields.max(u64::from(window.columns.frozen));
             self.target = Target::Row(self.at.row);
         }
         let visible = !self.omit && matches!(self.target, Target::Row(n) if self.at.row >= n);
         let next = field.next_offset();
         let last = field.last();
-        if visible && self.fields >= window.left && window.fields.len() - self.start < window.width
-        {
+        // A byte seek discovers the selected column partway through
+        // the row. Keep its stub tentatively, discarding it at a miss.
+        let stub = window.columns.frozen
+            && self.fields == 0
+            && !self.omit
+            && matches!(self.target, Target::Byte(_));
+        if stub || visible && window.columns.slot(self.fields).is_some() {
             window.fields.push(field);
         }
         self.fields += 1;
@@ -283,6 +319,9 @@ impl Job {
             self.previous = Some(self.at);
         }
         self.omit = false;
+        if !visible {
+            window.fields.truncate(self.start);
+        }
         if visible {
             window.rows.push(Row {
                 at: self.at,

@@ -303,6 +303,8 @@ fn table_view_leaves_redirected_source_bytes_intact() {
     let input = b"tag,tag\r\n001,\"a\nb\"\r\nq\t\x1b[2J\xff\0,\"unfinished";
     for args in [
         &["--table=csv", "--paging=always"][..],
+        &["--table=auto"],
+        &["--table=off"],
         &["--table", "tsv", "--paging=never"],
         &["--plain", "--table=csv", "--number", "--color=always"],
         &["--table", "tsv", "--plain", "--config=absent"],
@@ -318,10 +320,13 @@ fn table_view_leaves_redirected_source_bytes_intact() {
 fn invalid_table_options_fail_before_reading_operands() {
     for (args, error) in [
         (&["Cargo.toml", "--table"][..], "needs a value"),
-        (&["Cargo.toml", "--table="], "expected csv or tsv, got ''"),
+        (
+            &["Cargo.toml", "--table="],
+            "expected auto, off, csv or tsv, got ''",
+        ),
         (
             &["Cargo.toml", "--table", "js\x1bon"],
-            "expected csv or tsv, got 'js\\x1bon'",
+            "expected auto, off, csv or tsv, got 'js\\x1bon'",
         ),
     ] {
         let output = run(args, b"");
@@ -337,7 +342,7 @@ fn pager_controls_are_documented_and_missing_values_are_usage_errors() {
     assert_eq!(help.status.code(), Some(0));
     let text = std::str::from_utf8(&help.stdout).expect("help");
     assert!(text.contains("--paging"));
-    assert!(text.contains("--table <csv|tsv>"));
+    assert!(text.contains("--table <MODE>"));
     assert!(text.contains("toggle_table = t"));
     assert!(text.contains("h/l"));
     assert!(text.contains("n toggles numbers"));

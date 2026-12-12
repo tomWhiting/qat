@@ -1012,6 +1012,38 @@ Rust LLD driver with Zig startup objects and libraries, retaining the
 Cortex-A53 workaround. Native Linux execution and hosted workflow runs
 remain unverified. See the [Linux workflow](../.github/workflows/linux.yml).
 
+## Experiment R24
+
+Compare default table presentation with `4d86558` on the R13 machine
+on 2026-12-13. Save that release as `$before`. Run
+`python3 -IB research/runtime.py "$before" target/release/qat` and
+`python3 -IB research/tables.py "$before" target/release/qat`.
+SHA-256 prefixes `2b15effcf7aa` and `882dff1bb5c3`. The latter includes
+automatic detection, the first-row rule, padded separators and pinned
+labels. Both use the explicit dialect in the table trace.
+
+- [R13](#experiment-r13), three alternating pairs. All samples with
+  thread counts showed one owner thread and one renderer thread. Median
+  idle CPU was zero for both files and stdin. At 30 rows/s the large
+  Rust file used 0.552% → 0.521% of one core and 2.125 → 2.110 MiB combined
+  footprint. The pipe used 3.079 → 3.063 MiB. Unpaced CPU ms per 1,000
+  pages changed 153.60 → 147.23 on the small file and 117.86 → 130.31
+  on the large one. The signs differ. Preserve the page comparison.
+- [R22](#experiment-r22), four alternating pairs. Median horizontal
+  latency in ms was 0.066 → 0.061 on 131,072 rows and 0.047 → 0.044 on
+  the single wide record. Median bytes per move increased 137 → 187
+  and 142 → 192. Median trace CPU was 9.91 → 9.74 ms and 11.86 → 12.43 ms.
+  End footprint was 2.102 → 2.094 and 2.094 → 2.094 MiB. The additional
+  50 bytes/key buy visual separation. No reliable latency win claimed.
+- `just check` passed 241 tests on macOS and `just release-pty` ran all
+  three suites with ordinary device access. The [table test](../tests/table.py)
+  rejected the previous source-first display. A six-row terminal,
+  single-cell resize, extension overrides, quoted multiline heading,
+  100,000-byte header continuation and live eviction exercise position
+  preservation. The [Linux run for 4d86558](https://github.com/tomWhiting/qat/actions/runs/49008485639)
+  passed both native architectures, superseding the earlier cross-link-only
+  evidence for that revision.
+
 ## Next comparisons
 
 | Hypothesis | Comparator and rejection condition |

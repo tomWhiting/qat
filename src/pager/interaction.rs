@@ -131,10 +131,12 @@ impl Pager {
             return Ok(false);
         };
         if !self.table()
-            && (matches!(action, Action::Left | Action::Right)
-                || action == Action::ToggleTable
-                    && self.dialect.is_none()
-                    && self.inputs.docs[self.top.file].dialect().is_none())
+            && (matches!(
+                action,
+                Action::Left | Action::Right | Action::ToggleHeaderRow | Action::ToggleHeaderColumn
+            ) || action == Action::ToggleTable
+                && self.dialect.is_none()
+                && self.inputs.docs[self.top.file].dialect().is_none())
         {
             return Ok(false);
         }

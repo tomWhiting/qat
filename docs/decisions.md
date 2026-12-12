@@ -259,7 +259,7 @@ Revisit the reuse budget with real edit-length distributions.
 
 ## 2026-12-12 · D17 · Tables as source projections
 
-Adopt the [explicit dialects](../README.md#read-a-table). Keep values as
+Adopt the [explicit dialects](../README.md#read-a-table). [D19](#2026-12-13--d19--automatic-tables-and-pinned-context) revises entry and presentation. Keep values as
 byte ranges and every header as an ordinary record. A cell can be empty,
 missing or clipped without losing the distinction in source. A malformed
 quote makes a later physical LF unsafe as a restart. Show completed rows,
@@ -288,3 +288,17 @@ cannot establish device behaviour. Revisit the platform list only with
 ABI checks and an executable terminal fixture. The inherited settings
 [regression](../tests/pager.py) demonstrated that ordinary line discipline
 could corrupt UTF-8 and intercept key bindings.
+
+## 2026-12-13 · D19 · Automatic tables and pinned context
+
+Extend [D17](#2026-12-12--d17--tables-as-source-projections). Open a
+single named CSV or TSV directly, including short files. A name supplies
+the dialect without sampling or consuming a stream. Keep multiple operands
+in source order and respect an explicit language. Allow a forced dialect
+or source-first preference. Revisit detection with ambiguous-file evidence.
+
+Use the first row and column as visual context by default. Keep them
+independently selectable, switchable and part of the original numbering.
+No schema inference. Prefer the active cell on small screens. [R24](research.md#experiment-r24)
+quantifies extra terminal bytes. Reconsider the layout if distant-column
+replay or terminal throughput becomes a measured bottleneck.

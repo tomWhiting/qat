@@ -18,6 +18,9 @@ const DEFAULT_QUERY_BYTES: usize = 65_536;
 #[derive(Debug)]
 pub struct Settings {
     pub paging: When,
+    pub auto_table: bool,
+    pub header_row: bool,
+    pub header_column: bool,
     pub keys: Bindings,
     pub max_query_bytes: usize,
     pub max_sources: usize,
@@ -27,6 +30,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             paging: When::default(),
+            auto_table: true,
+            header_row: true,
+            header_column: true,
             keys: Bindings::default(),
             max_query_bytes: DEFAULT_QUERY_BYTES,
             max_sources: DEFAULT_SOURCES,
@@ -97,19 +103,18 @@ fn read(path: &Path, required: bool, stderr: &mut impl Write) -> Result<Settings
 
 type Issue<'a> = (usize, &'a [u8], &'static str);
 
-const SHORTCUTS: [&[u8]; 6] = [
+const SHORTCUTS: [&[u8]; 8] = [
     b"toggle_numbers",
     b"search_forward",
     b"search_backward",
     b"next_match",
     b"previous_match",
     b"toggle_table",
+    b"toggle_header_row",
+    b"toggle_header_column",
 ];
 
-fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
-    let mut paging = None;
-    let mut limit = None;
-    let mut sources = None;
+fn default_keys() -> [u8; SHORTCUTS.len()] {
     let Bindings {
         toggle,
         forward,
@@ -117,8 +122,52 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
         next,
         previous,
         table,
+        header_row,
+        header_column,
     } = Bindings::default();
-    let mut keys = [toggle, forward, backward, next, previous, table];
+    [
+        toggle,
+        forward,
+        backward,
+        next,
+        previous,
+        table,
+        header_row,
+        header_column,
+    ]
+}
+
+const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
+    let [
+        toggle,
+        forward,
+        backward,
+        next,
+        previous,
+        table,
+        header_row,
+        header_column,
+    ] = keys;
+    Bindings {
+        toggle,
+        forward,
+        backward,
+        next,
+        previous,
+        table,
+        header_row,
+        header_column,
+    }
+}
+
+fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
+    let mut paging = None;
+    let mut auto_table = None;
+    let mut pin_row = None;
+    let mut pin_column = None;
+    let mut limit = None;
+    let mut sources = None;
+    let mut keys = default_keys();
     let mut assigned = [false; SHORTCUTS.len()];
     for (index, raw) in bytes.split(|&b| b == b'\n').enumerate() {
         let line = raw.trim_ascii();
@@ -136,6 +185,23 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
                 paging = Some(
                     When::parse(value).ok_or_else(|| error("expected auto, always or never"))?,
                 );
+            }
+            b"table" | b"header_row" | b"header_column" => {
+                let slot = match key {
+                    b"table" => &mut auto_table,
+                    b"header_row" => &mut pin_row,
+                    _ => &mut pin_column,
+                };
+                if slot.is_some() {
+                    return Err(error("duplicate setting"));
+                }
+                *slot = Some(match (key, value) {
+                    (_, b"off") => false,
+                    (b"table", b"auto") => true,
+                    (b"table", _) => return Err(error("expected auto or off")),
+                    (_, b"on") => true,
+                    _ => return Err(error("expected on or off")),
+                });
             }
             b"max_query_bytes" | b"max_sources" => {
                 let slot = if key == b"max_sources" {
@@ -184,17 +250,12 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
             }
         }
     }
-    let [toggle, forward, backward, next, previous, table] = keys;
     Ok(Settings {
         paging: paging.unwrap_or_default(),
-        keys: Bindings {
-            toggle,
-            forward,
-            backward,
-            next,
-            previous,
-            table,
-        },
+        auto_table: auto_table.unwrap_or(true),
+        header_row: pin_row.unwrap_or(true),
+        header_column: pin_column.unwrap_or(true),
+        keys: bindings(keys),
         max_query_bytes: limit.unwrap_or(DEFAULT_QUERY_BYTES),
         max_sources: sources.unwrap_or(DEFAULT_SOURCES),
     })
@@ -232,6 +293,7 @@ mod tests {
             next: b'[',
             previous: b']',
             table: b't',
+            ..Bindings::default()
         };
         for config in [
             "toggle_numbers=/\nsearch_forward=?\nnext_match=[\nprevious_match=]",
@@ -300,6 +362,7 @@ mod tests {
                 next: b'>',
                 previous: b'<',
                 table: b'n',
+                ..Bindings::default()
             }
         );
         assert_eq!(settings.max_query_bytes, 123);
@@ -343,6 +406,11 @@ mod tests {
     fn bad_settings_report_the_offending_line() {
         for bad in [
             "paging = yes",
+            "header_column=yes",
+            "header_row=auto",
+            "header_row=off\nheader_row=on",
+            "table=on",
+            "table=auto\ntable=off",
             "missing",
             "foo = x",
             "toggle_numbers=q",

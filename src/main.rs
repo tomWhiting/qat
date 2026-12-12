@@ -46,7 +46,7 @@ Options:
   -n, --number           Number physical lines from 1 in each file, even in a pipe
   -p, --plain            Copy bytes untouched, overriding colour and numbering
       --paging <WHEN>    Native pager: auto, always or never [default: auto]
-      --table <csv|tsv>  Read separated fields in the pager's table view
+      --table <MODE>     auto (default), off, csv or tsv. Auto uses .csv and .tsv
       --config <FILE>    Read pager settings from FILE
       --no-config        Ignore user settings
       --color <WHEN>     When to use colour: auto, always or never [default: auto]
@@ -56,6 +56,7 @@ Options:
 
 Settings: $XDG_CONFIG_HOME/qat/config or ~/.config/qat/config.
 Defaults: paging = auto, toggle_numbers = n, toggle_table = t.
+Tables: header_row = on, header_column = on. H and C toggle these pins.
 In the pager: n toggles numbers, j/k or arrows move, Space/b page,
 g/G go to the start/end, 42g jumps to line 42 and q quits.
 In tables, h/l or left/right move by column. Press t to switch to source.
@@ -70,6 +71,7 @@ COLORTERM is truecolor or 24bit, and otherwise uses the 256-colour palette.
 ";
 
 /// What the command line asked for.
+#[derive(Default)]
 struct Options {
     colour: When,
     settings: config::Settings,
@@ -81,21 +83,14 @@ struct Options {
 }
 
 fn main() -> ExitCode {
-    let mut options = Options {
-        colour: When::Auto,
-        settings: config::Settings::default(),
-        plain: false,
-        number: false,
-        lang: None,
-        table: None,
-        files: 0,
-    };
+    let mut options = Options::default();
     let mut paging = None;
+    let mut auto_table = None;
     let mut config_path = None;
     let mut no_config = false;
     let mut stderr = io::stderr().lock();
     for arg in Parser::new(std::env::args_os().skip(1)) {
-        let done = match arg {
+        return match arg {
             Arg::Help => print(&[HELP.as_bytes()]),
             Arg::Version => print(&[b"qat ", VERSION.as_bytes(), b"\n"]),
             Arg::ListLanguages => list_languages(),
@@ -111,14 +106,15 @@ fn main() -> ExitCode {
                 paging = Some(when);
                 continue;
             }
+            Arg::AutoTable(auto) => {
+                options.table = None;
+                auto_table = Some(auto);
+                continue;
+            }
             Arg::Table(dialect) => {
                 options.table = Some(dialect);
                 continue;
             }
-            Arg::BadTable(value) => usage(
-                &mut stderr,
-                format_args!("--table expected csv or tsv, got '{}'", value.display()),
-            ),
             Arg::Config(path) => {
                 config_path = Some(path);
                 no_config = false;
@@ -128,13 +124,6 @@ fn main() -> ExitCode {
                 no_config = true;
                 continue;
             }
-            Arg::BadPaging(value) => usage(
-                &mut stderr,
-                format_args!(
-                    "--paging takes auto, always or never, not '{}'",
-                    value.display()
-                ),
-            ),
             Arg::Colour(when) => {
                 options.colour = when;
                 continue;
@@ -166,8 +155,21 @@ fn main() -> ExitCode {
                 &mut stderr,
                 format_args!("unknown option '{}'; see --help", flag.display()),
             ),
+            Arg::BadTable(value) => usage(
+                &mut stderr,
+                format_args!(
+                    "--table expected auto, off, csv or tsv, got '{}'",
+                    value.display()
+                ),
+            ),
+            Arg::BadPaging(value) => usage(
+                &mut stderr,
+                format_args!(
+                    "--paging takes auto, always or never, not '{}'",
+                    value.display()
+                ),
+            ),
         };
-        return done;
     }
     if !no_config && !options.plain && io::stdout().is_terminal() {
         let path = config_path.as_ref().map(args::Value::bytes);
@@ -176,9 +178,8 @@ fn main() -> ExitCode {
             Err(code) => return code,
         };
     }
-    if let Some(when) = paging {
-        options.settings.paging = when;
-    }
+    options.settings.auto_table = auto_table.unwrap_or(options.settings.auto_table);
+    options.settings.paging = paging.unwrap_or(options.settings.paging);
     run(&options, &mut stderr)
 }
 

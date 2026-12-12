@@ -1,6 +1,7 @@
 //! A projection of one operand. Navigation uses logical records. Source
 //! positions and the number gutter always refer to the original file.
 
+mod header;
 mod paint;
 mod scan;
 
@@ -13,7 +14,15 @@ use super::{Pager, Place, document::Document, search::Hit};
 pub(super) use scan::Floor;
 use scan::{History, Job, Position, Step, Target, Window};
 
+#[derive(Clone, Copy)]
+pub(super) struct Pins {
+    pub row: bool,
+    pub column: bool,
+}
+
 pub(super) struct Grid {
+    pins: Pins,
+    header: header::Header,
     file: usize,
     dialect: Dialect,
     pub active: bool,
@@ -25,8 +34,10 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    fn new(file: usize, dialect: Dialect) -> Self {
+    fn new(file: usize, dialect: Dialect, pins: Pins) -> Self {
         Self {
+            pins,
+            header: header::Header::default(),
             file,
             dialect,
             active: false,
@@ -39,7 +50,8 @@ impl Grid {
     }
 
     fn seek(&mut self, target: Target, doc: &Document, size: Size) -> io::Result<()> {
-        self.window.size(size.rows - 1, size.cols)?;
+        self.window
+            .size(size.rows - 1, size.cols, self.pins.column)?;
         self.active = true;
         self.job = if let Some(at) = self.history.restart(target, doc.pages.start(), self.at) {
             Some(Job::new(self.dialect, target, at))
@@ -63,7 +75,7 @@ impl Grid {
     }
 
     pub const fn wake(&mut self) {
-        self.busy = self.job.is_some();
+        self.busy = self.job.is_some() || self.pins.row && self.header.pending();
     }
 
     pub fn protect(&self, byte: u64) -> u64 {
@@ -82,7 +94,20 @@ impl Grid {
         if !self.busy {
             return Ok(false);
         }
+        let changed = self.advance_rows(doc, top)?;
+        if self.pins.row && !self.window.rows.is_empty() {
+            let ready = self
+                .header
+                .update(&self.window, self.dialect, &mut doc.pages)?;
+            self.busy |= self.header.pending();
+            return Ok(changed || ready);
+        }
+        Ok(changed)
+    }
+
+    fn advance_rows(&mut self, doc: &mut Document, top: &mut Place) -> io::Result<bool> {
         let Some(job) = &mut self.job else {
+            self.busy = false;
             return Ok(false);
         };
         let old = self.window.rows.len();
@@ -113,7 +138,7 @@ impl Grid {
 
     fn navigate(&mut self, key: Action, doc: &Document, size: Size) -> io::Result<()> {
         let row = self.at.row;
-        let page = self.window.height as u64;
+        let page = self.body_rows() as u64;
         if key == Action::PageDown
             && doc.pages.paused(self.at.byte)
             && let Some(job) = self.job.as_mut()
@@ -130,6 +155,15 @@ impl Grid {
             return Ok(());
         }
         let n = match key {
+            Action::ToggleHeaderRow => {
+                self.pins.row = !self.pins.row;
+                self.busy = self.pins.row || self.job.is_some();
+                return Ok(());
+            }
+            Action::ToggleHeaderColumn => {
+                self.pins.column = !self.pins.column;
+                row
+            }
             Action::Up => row.saturating_sub(1),
             Action::Down => row.saturating_add(1),
             Action::PageUp => row.saturating_sub(page),
@@ -180,7 +214,7 @@ impl Pager {
             self.origin()?
         };
         if self.grid.as_ref().is_none_or(|g| g.file != file) {
-            self.grid = Some(Grid::new(file, dialect));
+            self.grid = Some(Grid::new(file, dialect, self.pins));
         }
         let grid = self.grid.as_mut().expect("current source");
         let same_cell = grid
@@ -264,10 +298,9 @@ impl Pager {
             }
             _ => {
                 let doc = &self.inputs.docs[self.top.file];
-                self.grid
-                    .as_mut()
-                    .expect("active table")
-                    .navigate(action, doc, self.size)?;
+                let grid = self.grid.as_mut().expect("active table");
+                grid.navigate(action, doc, self.size)?;
+                self.pins = grid.pins;
             }
         }
         Ok(true)

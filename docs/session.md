@@ -38,12 +38,20 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   settles syntax before publication. A gutter request can show unknown
   numbers while counting.
 - The [table projection](../src/pager/table.rs) bypasses the fit probe
-  only for an explicit dialect. Scan up to 64 KiB or 4,096 fields per input
+  for an explicit dialect or [single-file detection](../README.md#read-a-table).
+  Scan up to 64 KiB or 4,096 fields per input
   check. Keep 64 recent and 64 sparse record starts, up to 8,192 visible
   field spans and as many row descriptors, each bounded by terminal size.
   Decode at most 128 bytes per preview. No row buffer grows with the
   field count or payload length. A pipe retains a scanner at the eviction
   boundary so an expired leading fragment cannot introduce a false row.
+  [Pinned headers](../src/pager/table/header.rs) cache one decoded preview
+  per visible column. A new set of columns can require replay from byte
+  zero, yielding after 16 KiB or 4,096 fields. The cache survives live
+  eviction. If a different range needs expired bytes, hide the heading
+  and report `header expired`. The first column uses one existing span
+  per row. At one visible column or one available body row, prioritise
+  the selected data over the corresponding pin.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.

@@ -33,6 +33,7 @@ struct Pager {
     cache: rank::Cache,
     dialect: Option<qat_table::Dialect>,
     grid: Option<table::Grid>,
+    pins: table::Pins,
     top: Place,
     size: Size,
     numbers: bool,
@@ -56,10 +57,22 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
     let Some(first) = inputs.docs.first() else {
         return Ok(Some(inputs.failed));
     };
+    // Never infer one dialect for a list of unrelated operands.
+    let dialect = options.table.or_else(|| {
+        if options.settings.auto_table && options.files == 1 && options.lang.is_none() {
+            first.dialect()
+        } else {
+            None
+        }
+    });
     let mut pager = Pager {
         top: first.first(0, inputs.headers),
         inputs,
-        dialect: options.table,
+        dialect,
+        pins: table::Pins {
+            row: options.settings.header_row,
+            column: options.settings.header_column,
+        },
         grid: None,
         cache: rank::Cache::default(),
         size: terminal.size(),
@@ -70,7 +83,7 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
         scratch: Scratch::default(),
         column: None,
     };
-    if options.settings.paging == When::Auto && options.table.is_none() {
+    if options.settings.paging == When::Auto && dialect.is_none() {
         let live = pager.inputs.docs.iter().any(|d| d.pages.is_live());
         if (live || pager.fits()?) && pager.publish(live)? {
             return Ok(Some(pager.inputs.failed));
@@ -303,6 +316,7 @@ impl Pager {
                 self.size,
                 self.numbers,
                 self.search.keys.table,
+                self.depth,
                 output,
             );
         }

@@ -43,13 +43,22 @@ def run(source, lib, unit):
             frame = trial.frame(key, height=35, marker=marker + b"  t source")
             times[case].append((time.monotonic_ns() - stamp) / 1e6)
             written[case].append(len(trial.trace) - before)
+            styled = "│".encode() in frame[1]
+            pinned = styled and row != 0
             for i, content in frame.items():
-                n = row + i - 1
+                if styled and i == 2 and count > 1:
+                    assert pager.CSI.sub(b"", content).decode() == "─┼─".join(["─" * 24] * 3)
+                    continue
+                if pinned and i == 1:
+                    n = 0
+                else:
+                    n = row + i - 1 - int(pinned) - int(styled and count > 1 and i > 2)
                 if n < count:
                     assert b"v%07d" % n in content, (i, content)
                 else:
                     assert not content, (i, content)
-            selected = frame[1].split(b"\x1b[7m")[1].split(b"\x1b[27m")[0]
+            active = frame[3 if pinned else 1]
+            selected = active.split(b"\x1b[7m")[1].split(b"\x1b[27m")[0]
             assert selected.startswith([b"%07d" % row, b"xxx", b"v%07d" % row][column])
 
         step(b"", 0, 0, "opened")
