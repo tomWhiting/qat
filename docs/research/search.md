@@ -378,6 +378,14 @@ decoded text confused a newline with a literal backslash followed by
 [Two equal decoded IDs](../../tests/selection.rs) retain different
 source spellings and yield two matches in one retained record.
 
+The follow-up field test uses two direct callers. One walks children
+and applies a predicate. The other selects in three-byte chunks and
+maps each occurrence to its original record offset. Run
+`cargo test --locked --test selection`. In separate scratch copies,
+removing the field filter, matching raw token bytes and decoding the
+string twice each failed the new assertion. These controls exercise
+the library boundary. Worker execution and pipeline resume remain open.
+
 `just check` passed 288 tests with zero skipped. All six `just release-pty`
 suites and 21 CLI tests passed against the 601,840-byte release.
 `just verus` passed five existing obligations outside JSON. Both R34

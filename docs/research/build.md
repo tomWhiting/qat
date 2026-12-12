@@ -70,6 +70,11 @@ git archive 701495f | tar -x -C "$checkout"
 python3 -IB research/fuck2_leaf.py "$native_fuck2" "$checkout"
 ```
 
+Keep the explicit cell in the driver. Before switching to generated
+files, use the exact binary under test to initialise a scratch project,
+load both generated rules and build the sample target. A template change
+in source does not establish which templates an installed binary emits.
+
 Cargo metadata supplies the leaf entry and edition. The scratch cell
 declares the Rust inputs, invokes rustc for a test harness and uses local
 execution without a persistent daemon or remote cache. Compare the exact

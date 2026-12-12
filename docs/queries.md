@@ -156,6 +156,11 @@ restores the original selection where possible.
   opening quote. A record predicate retains one record. Compare each
   policy with its own direct loop. Include the escaped-only case above
   so a raw search cannot pass on the first spelling alone.
+- [Select the field and decode once](../tests/selection.rs). The JSON
+  string `"id=\\u0039021;"` yields a literal backslash. A second decode
+  would invent an ID. Require zero hits and zero retained records for
+  this case and for an ID found only in a different field, whether the
+  requested field is missing or present with a near miss.
 - Pull outputs on demand. When the caller requests one value, pause
   before the next. Stopping the consumer cancels upstream work. Charge work,
   retained bytes and outputs across the whole input, including fan-out.
