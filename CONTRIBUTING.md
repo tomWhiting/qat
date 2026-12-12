@@ -64,7 +64,9 @@ while the affected decision is open.
 Treat the way we collaborate as an experiment too. The [first trial](docs/research/collaboration.md#experiment-r36)
 asks whether a fresh contributor can both reproduce a claim and challenge
 it. Improving the instructions is useful only if it also preserves room for
-independent judgement.
+independent judgement. A [second trial](docs/research/collaboration.md#experiment-r37)
+asks when telling contributors about overlapping edits actually helps them
+bring their work together.
 
 At the next handoff, ask whether a contributor could reproduce the result
 from the linked material alone. If they needed a missing flag, input,
