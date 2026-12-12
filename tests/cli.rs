@@ -304,6 +304,7 @@ fn table_view_leaves_redirected_source_bytes_intact() {
     for args in [
         &["--table=csv", "--paging=always"][..],
         &["--table=auto"],
+        &["--table=jsonl"],
         &["--table=off"],
         &["--table", "tsv", "--paging=never"],
         &["--plain", "--table=csv", "--number", "--color=always"],
@@ -322,11 +323,11 @@ fn invalid_table_options_fail_before_reading_operands() {
         (&["Cargo.toml", "--table"][..], "needs a value"),
         (
             &["Cargo.toml", "--table="],
-            "expected auto, off, csv or tsv, got ''",
+            "expected auto, off, csv, tsv or jsonl, got ''",
         ),
         (
             &["Cargo.toml", "--table", "js\x1bon"],
-            "expected auto, off, csv or tsv, got 'js\\x1bon'",
+            "expected auto, off, csv, tsv or jsonl, got 'js\\x1bon'",
         ),
     ] {
         let output = run(args, b"");

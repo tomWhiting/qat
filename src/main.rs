@@ -46,7 +46,7 @@ Options:
   -n, --number           Number physical lines from 1 in each file, even in a pipe
   -p, --plain            Copy bytes untouched, overriding colour and numbering
       --paging <WHEN>    Native pager: auto, always or never [default: auto]
-      --table <MODE>     auto (default), off, csv or tsv. Auto uses .csv and .tsv
+      --table <MODE>     auto (default), off, csv, tsv or jsonl. Auto uses .csv and .tsv
       --config <FILE>    Read pager settings from FILE
       --no-config        Ignore user settings
       --color <WHEN>     When to use colour: auto, always or never [default: auto]
@@ -79,6 +79,7 @@ struct Options {
     number: bool,
     lang: Option<&'static Lang>,
     table: Option<qat_table::Dialect>,
+    json_table: bool,
     files: usize,
 }
 
@@ -106,12 +107,19 @@ fn main() -> ExitCode {
                 paging = Some(when);
                 continue;
             }
+            Arg::JsonLines => {
+                options.json_table = true;
+                options.table = None;
+                continue;
+            }
             Arg::AutoTable(auto) => {
+                options.json_table = false;
                 options.table = None;
                 auto_table = Some(auto);
                 continue;
             }
             Arg::Table(dialect) => {
+                options.json_table = false;
                 options.table = Some(dialect);
                 continue;
             }
@@ -158,7 +166,7 @@ fn main() -> ExitCode {
             Arg::BadTable(value) => usage(
                 &mut stderr,
                 format_args!(
-                    "--table expected auto, off, csv or tsv, got '{}'",
+                    "--table expected auto, off, csv, tsv or jsonl, got '{}'",
                     value.display()
                 ),
             ),
@@ -171,8 +179,19 @@ fn main() -> ExitCode {
             ),
         };
     }
+    let path = config_path.as_ref().map(args::Value::bytes);
+    configured(options, path, no_config, auto_table, paging)
+}
+
+fn configured(
+    mut options: Options,
+    path: Option<&[u8]>,
+    no_config: bool,
+    auto_table: Option<bool>,
+    paging: Option<When>,
+) -> ExitCode {
+    let mut stderr = io::stderr().lock();
     if !no_config && !options.plain && io::stdout().is_terminal() {
-        let path = config_path.as_ref().map(args::Value::bytes);
         options.settings = match config::load(path, &mut stderr) {
             Ok(settings) => settings,
             Err(code) => return code,

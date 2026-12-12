@@ -9,6 +9,8 @@ for streaming presentation. [R20](#experiment-r20) covers interactive
 search and jumps. [R22](#experiment-r22) covers tables. [R23](#experiment-r23)
 measures startup, footprint and allocation requests. [R24](#experiment-r24)
 covers pinned tables. [R25](#experiment-r25) tests extreme JSONL inputs.
+[R26](#experiment-r26) separates projection, counting and validation.
+[R27](#experiment-r27) compares NEON and assembly for fixed assertions.
 
 ## Separate answers that have different lower bounds
 
@@ -953,7 +955,7 @@ Keep lazy query allocation. Reassess growth on changing line lengths.
 
 ## Verification scope
 
-On macOS arm64, `just check` ran 241 tests with none skipped.
+For the R23 build on macOS arm64, `just check` ran 241 tests with none skipped.
 `just release-pty` ran all three public terminal scripts with ordinary
 device access. The 21 CLI tests also passed against the release binary.
 The [cancellation case](../tests/pager.py) caught publication of a numbered
@@ -1109,6 +1111,146 @@ No consistent page regression established.
 three public terminal scripts on macOS. The [Linux jobs for the table
 build](https://github.com/tomWhiting/qat/actions/runs/49009516447) passed
 on x86-64 and Arm64.
+
+## Experiment R26
+
+How much of an 8 GB JSONL file must a reader touch? Compare three
+different questions on the R13 host, Apple M5 Pro, macOS 26.6.2,
+rustc 1.100.1. Use the release profile with native Apple Silicon tuning
+and a 35 × 80 private PTY. The [driver](../research/records.py) reads
+an existing input without writing it. Count LF and locate the final
+start independently before timing. Check file identity, size and mtime
+afterwards. The private corpus had about 3.51 million records, final LF
+and a longest record of 6.23 MB. No corpus, trace or path is published.
+Repeat on a local file of similar shape. Absolute timings will vary.
+
+```sh
+python3 -IB research/records.py "$before" target/release/qat "$input"
+QAT_PAIR_TABLE=1 python3 -IB research/records.py "$centred" "$directional" "$input"
+```
+
+Three alternating runs per build, warm reads, no cache flush. First view
+includes process creation. Time to the status write includes the PTY
+observer. Source `G` paints the last screen, table `G` selects just the
+last record. Do not compare the two as equivalent work. Medians below
+include both processes for CPU and the point-in-time memory sums. Shared
+pages can count twice.
+
+| Build and action | First view ms | G ms | G CPU ms | Footprint MiB after G | RSS MiB after G |
+|---|---:|---:|---:|---:|---:|
+| Source at `b2607ff`, SHA-256 `20e17ad0a8f1` | 7.69 | 0.432 | 0.299 | 2.25 | 3.34 |
+| Source at `042e4dde4f25` | 8.26 | 0.441 | 0.305 | 2.25 | 3.42 |
+| JSONL table at `042e4dde4f25` | 5.67 | 0.145 | 0.087 | 2.22 | 3.30 |
+
+The table opened in 4.97–6.45 ms. Resolving the final number with `n`
+took 1.66–2.03 s, median 1.85 s with 0.79 s CPU. The result had to
+equal the independent count. The executable grew from 535,680 to 568,736
+bytes. These samples establish neither a tail-latency percentile nor a
+source-mode speedup.
+
+**Cache placement.** The [raw window test](../crates/qat-source/src/pages.rs)
+first failed on the fourth 16 KiB window. Centring the 64 KiB buffer with
+extra context for piece boundaries made a sequential scan reload overlapping
+bytes. Isolate this one change with three alternating table pairs before
+the schema rollover fix. Build the centred comparator with the previous
+`b2607ff` version of `pages.rs` in an otherwise identical disposable tree.
+
+| Placement and binary digest prefix | Line number ms, median (range) | CPU ms | Footprint MiB after count |
+|---|---:|---:|---:|
+| Centred `56a38beb26da` | 2352 (2255–2508) | 1413 | 2.19 |
+| Directional `9a835af86a1d` | 1525 (1447–1555) | 687 | 2.20 |
+
+Keep the same allocation and verification policy. Specialise the requested
+interval. Rerun before attributing differences between independent sessions
+to a code change.
+
+**Full pass.** Run the [standalone grammar driver](../research/validate.rs)
+on the same input. This visits every value and discards emitted spans.
+It excludes key alignment, rendering and value materialisation.
+
+```sh
+work=$(mktemp -d)
+rustc --edition 2024 -O -C target-cpu=native --crate-type rlib --crate-name qat_json crates/qat-json/src/lib.rs --out-dir "$work"
+rustc --edition 2024 -O -C target-cpu=native -C lto=fat --extern qat_json="$work/libqat_json.rlib" research/validate.rs -o "$work/validate"
+python3 -IB research/json_oracle.py "$work/validate"
+/usr/bin/time -l "$work/validate" < "$input"
+```
+
+The four-line F3 control produced one syntax error. Both full runs counted
+the expected records with zero syntax or depth errors. Wall times were
+12.63 and 10.80 s. Only the second run had full system counters, with
+10.22 s user, 0.44 s system, 1.52 MiB maximum RSS and 1.06 MiB peak
+footprint. These are results from one parser. Independent verification of
+every private record remains outside this comparison.
+
+**Correctness.** Use [JSON Lines](https://jsonlines.org/) framing and
+[RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) token grammar.
+[Split tests](../crates/qat-json/src/tests.rs) caught an excluded closing
+bracket. [Terminal tests](../tests/records.py) caught old keys permanently
+exhausting the schema. Compare valid and damaged samples with strict UTF-8
+decoding followed by the Python JSON reader. The [differential
+driver](../research/json_oracle.py) classified 5,247 valid and 60,293
+invalid inputs identically. Cases include prefixes, deletions and
+single-byte insertions and replacements excluding LF on four seeds.
+Compare acceptance independently in each group. Include source return, escaped
+duplicate names, live history eviction and a late syntax error. On macOS
+`just check` ran 247 tests with no skips. `just release-pty` passed all four
+suites. The installed binary passed the JSONL suite. All 11 existing Kani
+harnesses and five Verus checks passed within their [existing scope](#verification-scope).
+They do not verify the new grammar. No mutation run for this change.
+
+Both GNU/Linux targets passed all-target workspace compilation checks
+and release cross-linking with rustc 1.100.1. The local Zig 0.17.1 driver
+rejected the Cortex-A53 erratum flag. Use Rust LLD with the original
+target flags and Zig's glibc 2.17 startup objects and libraries for both
+architectures. Native Linux execution remains unverified for this build.
+
+## Experiment R27
+
+Can a fixed assertion pair cheaply reject candidate starts? For
+`(?<=id=)[0-9]{4}(?=;)`, compare a scalar eight-byte window with a NEON
+mask for two punctuation positions followed by identical scalar
+verification. Emit the start of the four digits. A 23-byte input covers
+16 candidate starts. Test every tail length from zero through 64 at
+48 start positions. Compare all offsets with the scalar reference before
+timing. The [standalone experiment](../research/assertions.rs) has no
+production dependency. Use the R26 host.
+
+```sh
+work=$(mktemp -d)
+rustc --edition 2024 -O -C target-cpu=native research/assertions.rs -o "$work/assertions"
+"$work/assertions"
+```
+
+Median microseconds per warm MiB, seven rotating trials of 32 scans.
+The false case places `xx=abcd;` every eight bytes.
+
+| Input | Scalar | NEON intrinsics | Hand assembly |
+|---|---:|---:|---:|
+| One hit per 1,009 bytes | 267.68 | 23.53 | 23.51 |
+| One hit per eight bytes | 441.53 | 201.37 | 204.27 |
+| Dense false candidates | 277.28 | 63.64 | 64.41 |
+
+The filter helps this pattern. Intrinsics and assembly overlap on every
+shape. Retain the portable reference and revisit code generation only
+after a real matcher can extract mandatory tests safely. This experiment
+excludes compilation, cross-chunk state, general assertions and the pager.
+
+## Transferable engineering lessons
+
+For each proposal record the observable answer, cheapest reference,
+counterexample, caller measurement, decision and condition for reopening.
+Use the same tests against the replacement and the current implementation.
+
+| Question | Falsifier and evidence | Transfer rule |
+|---|---|---|
+| Can work be skipped? | A distant LF changes an absolute number without changing the last record. A quoted CSV newline defeats a JSONL restart. [R25](#experiment-r25), [R26](#experiment-r26) | Name the fact needed for each answer. Publish independent results separately. Require a verified restart for context-dependent work. |
+| Can a parser feed multiple hosts? | Valid fields before trailing garbage must disappear. A duplicate key, decimal spelling or escape can be lost in a map. [Record tests](../tests/records.py) | Keep byte identity, committed values and host policy separate. Differential tests must check errors, output order and cancellation as well as successful values. |
+| Which layer should change? | A fast count still reread most of its input. [R26](#experiment-r26) | Count requested and transferred bytes at the caller. Try eliminating redundant work before accelerating a loop. |
+| Should a CPU-specific path ship? | Dense candidates change the gain. Intrinsics match assembly here. [R21](#experiment-r21), [R27](#experiment-r27) | Test sparse, dense, adversarial and short inputs. Require equal outputs on every seam, a portable fallback and a repeatable caller win. |
+| Can a result be reused? | Eviction invalidates an otherwise correct source span. An undecided suffix can change a negative assertion. [Session](session.md#implementation-status) | Carry input identity, validity interval and completion state. Test expiry, replacement, short reads and interruption at the public boundary. |
+
+Apply these criteria to the [query library experiments](design.md#query-library-experiments).
 
 ## Next comparisons
 

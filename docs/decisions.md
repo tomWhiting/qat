@@ -316,3 +316,26 @@ steps to a verified boundary or a retained restart. Prefer this reduction
 in work to a faster whole-prefix lexer. Reconsider specialised scanning
 for costly within-record recovery after measuring representative traces.
 A structural projection needs its own validator and field mappings.
+
+## 2026-12-13 · D21 · JSONL record projection
+
+Extend [D20](#2026-12-13--d20--json-lines-lexical-restart). Preserve fast
+source-first access for heterogeneous logs. Offer a table on demand or
+by explicit flag. A file-wide schema pass would delay the first view and
+cannot settle on a live pipe. A map of decoded values would discard duplicate
+names and spelling. Use a streaming grammar, commit spans only at record
+completion and align keys by decoded name and occurrence. Keep the grammar
+independent of the terminal and the projection budget. [R26](research.md#experiment-r26)
+separates tail access, exact numbering and full validation. Revisit the
+projection layout for very wide records or selective nested queries.
+
+## 2026-12-13 · D22 · Raw file window placement
+
+Use the full existing cache in the scan direction for raw byte requests.
+Retain the centred neighbourhood for piece boundaries and the same file
+change checks. [R26](research.md#experiment-r26) exposed repeated reads of
+the same bytes during numbering. Reconsider placement if alternating
+directions or scattered cell previews show a regression. Keep assembly
+out of the shipping matcher until it improves on intrinsics at the caller
+with the same semantics and portable fallback. [R27](research.md#experiment-r27)
+found no consistent advantage for the isolated filter.

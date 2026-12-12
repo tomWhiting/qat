@@ -198,12 +198,15 @@ impl Grid {
 
 impl Pager {
     pub(super) fn table(&self) -> bool {
-        self.grid.as_ref().is_some_and(|g| g.active)
+        self.records() || self.grid.as_ref().is_some_and(|g| g.active)
     }
 
     pub(super) fn open_table(&mut self) -> io::Result<()> {
         let file = self.top.file;
         let doc = &self.inputs.docs[file];
+        if self.json_table || self.dialect.is_none() && doc.records() {
+            return self.open_records();
+        }
         let Some(dialect) = self.dialect.or_else(|| doc.dialect()) else {
             return Ok(());
         };
@@ -275,6 +278,9 @@ impl Pager {
 
     /// Return false for commands shared with source mode.
     pub(super) fn table_key(&mut self, action: Action) -> io::Result<bool> {
+        if self.records() {
+            return self.record_key(action);
+        }
         match action {
             Action::ToggleTable => {
                 if self.table() {

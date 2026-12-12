@@ -17,6 +17,7 @@ use super::{Budget, Pager, Place};
 struct Work {
     back: usize,
     rank: Option<Rank>,
+    jumping: bool,
     dirty: bool,
     recovering: bool,
 }
@@ -130,11 +131,18 @@ impl Pager {
         let Some(action) = keys.feed(key) else {
             return Ok(false);
         };
+        let action = if self.records() && matches!(key, b'\n' | b'\r') {
+            Action::ToggleTable
+        } else {
+            action
+        };
         if !self.table()
             && (matches!(
                 action,
                 Action::Left | Action::Right | Action::ToggleHeaderRow | Action::ToggleHeaderColumn
             ) || action == Action::ToggleTable
+                && !self.json_table
+                && !self.inputs.docs[self.top.file].records()
                 && self.dialect.is_none()
                 && self.inputs.docs[self.top.file].dialect().is_none())
         {
@@ -142,6 +150,7 @@ impl Pager {
         }
         work.rank = None;
         work.back = 0;
+        work.jumping = false;
         work.dirty = true;
         if self.table_key(action)? {
             return Ok(false);
@@ -200,6 +209,7 @@ impl Pager {
                         self.up(self.height(), true)?;
                     }
                     Action::Line(n) => {
+                        work.jumping = self.records();
                         work.rank = Some(self.rank(Goal::Line(n)));
                         work.dirty = false;
                     }
@@ -214,6 +224,31 @@ impl Pager {
         if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
             work.dirty |= grid.advance(&mut self.inputs.docs[self.top.file], &mut self.top)?;
             return Ok(());
+        }
+        if self.records() {
+            if work.jumping {
+                if let Some(job) = work.rank.take() {
+                    work.rank = self.resolve(job)?;
+                }
+                if work.rank.is_some() {
+                    return Ok(());
+                }
+                work.jumping = false;
+                let view = self.records.as_mut().expect("active records");
+                view.anchor = None;
+                view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)?;
+                work.dirty = true;
+            }
+            let view = self.records.as_mut().expect("active records");
+            let old = self.top.byte;
+            work.dirty |= view.advance(
+                &mut self.inputs.docs[self.top.file].pages,
+                &mut self.top,
+                self.size,
+            )?;
+            if old != self.top.byte {
+                work.rank = None;
+            }
         }
         if work.back != 0 {
             work.back = self.up(work.back, false)?;
@@ -251,6 +286,28 @@ impl Pager {
         Ok(())
     }
 
+    fn protect(&self, file: usize) -> u64 {
+        let pages = &self.inputs.docs[file].pages;
+        // Moving a preview must not authorise eviction of the
+        // location Escape will restore.
+        let protect_at = |at: Place| match file.cmp(&at.file) {
+            std::cmp::Ordering::Equal => at.byte,
+            std::cmp::Ordering::Less => pages.end(),
+            std::cmp::Ordering::Greater => pages.start(),
+        };
+        let current = protect_at(self.top);
+        if let Some(grid) = self
+            .grid
+            .as_ref()
+            .filter(|g| g.active && self.top.file == file)
+        {
+            return grid.protect(current);
+        }
+        self.search
+            .saved_top()
+            .map_or(current, |saved| current.min(protect_at(saved)))
+    }
+
     pub(super) fn interact(&mut self, control: &mut Control) -> io::Result<bool> {
         self.size = control.size();
         let mut keys = Keys::new(self.search.keys);
@@ -260,7 +317,7 @@ impl Pager {
             dirty: true,
             ..Work::default()
         };
-        if self.dialect.is_some() {
+        if self.dialect.is_some() || self.json_table {
             self.open_table()?;
             self.advance(&mut work)?;
         }
@@ -278,27 +335,7 @@ impl Pager {
                 }
             }
             let live = self.inputs.docs.iter().position(|d| d.pages.is_live());
-            let protect = live.map_or(0, |file| {
-                let pages = &self.inputs.docs[file].pages;
-                // Moving a preview must not authorise eviction of the
-                // location Escape will restore.
-                let protect_at = |at: Place| match file.cmp(&at.file) {
-                    std::cmp::Ordering::Equal => at.byte,
-                    std::cmp::Ordering::Less => pages.end(),
-                    std::cmp::Ordering::Greater => pages.start(),
-                };
-                let current = protect_at(self.top);
-                if let Some(grid) = self
-                    .grid
-                    .as_ref()
-                    .filter(|g| g.active && self.top.file == file)
-                {
-                    return grid.protect(current);
-                }
-                self.search
-                    .saved_top()
-                    .map_or(current, |saved| current.min(protect_at(saved)))
-            });
+            let protect = live.map_or(0, |file| self.protect(file));
             let input = live.and_then(|file| {
                 let doc = &self.inputs.docs[file];
                 doc.pipe
@@ -310,6 +347,7 @@ impl Pager {
                 || work.recovering
                 || work.rank.is_some()
                 || self.search.active()
+                || self.records.as_ref().is_some_and(|v| v.active && v.busy)
                 || self.grid.as_ref().is_some_and(|g| g.active && g.busy);
             match control.poll(input, if busy { 0 } else { -1 })? {
                 Event::Key(key) => {
@@ -320,6 +358,9 @@ impl Pager {
                 Event::Resize(size) => {
                     screen.invalidate();
                     self.size = size;
+                    if let Some(v) = self.records.as_mut().filter(|v| v.active) {
+                        v.busy = true;
+                    }
                     if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
                         grid.resize(size, &self.inputs.docs[self.top.file])?;
                     }
@@ -330,6 +371,13 @@ impl Pager {
                         let doc = &mut self.inputs.docs[file];
                         doc.ingest(protect)?;
                         self.search.wake();
+                        if let Some(v) = self
+                            .records
+                            .as_mut()
+                            .filter(|v| v.active && self.top.file == file)
+                        {
+                            v.busy = true;
+                        }
                         if let Some(grid) = self
                             .grid
                             .as_mut()

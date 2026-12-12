@@ -95,6 +95,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "qat-index",
+ "qat-json",
  "qat-search",
  "qat-session",
  "qat-source",
@@ -105,6 +106,10 @@ dependencies = [
 
 [[package]]
 name = "qat-index"
+version = "0.1.0"
+
+[[package]]
+name = "qat-json"
 version = "0.1.0"
 
 [[package]]

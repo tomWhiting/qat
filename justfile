@@ -27,7 +27,7 @@ release-pty:
     set -euo pipefail
     output=${CARGO_TARGET_DIR:-target}
     cargo build --release --locked --target-dir "$output"
-    for suite in pager search table; do
+    for suite in pager search table records; do
         python3 -IB "tests/$suite.py" "$output/release/qat" --require-device
     done
 
@@ -59,7 +59,7 @@ verify report: verus-cfg
     prove {{ source_args }} --compile --out-dir "$work" --export "$work/qat_source.vir"
     # Build dependencies without specs with the compiler bundled with Verus.
     deps=()
-    for package in index search session table terminal view; do
+    for package in index json search session table terminal view; do
         rustc +1.100.0 --edition=2024 "crates/qat-$package/src/lib.rs" --crate-type lib --crate-name "qat_$package" --out-dir "$work"
         deps+=(--extern "qat_$package=$work/libqat_$package.rlib")
     done

@@ -55,6 +55,7 @@ pub enum Arg<A> {
     Number,
     Paging(When),
     Table(Dialect),
+    JsonLines,
     AutoTable(bool),
     BadTable(Value<A>),
     Config(Value<A>),
@@ -202,6 +203,7 @@ fn table<A: AsRef<OsStr>>(value: Value<A>) -> Arg<A> {
     match value.bytes() {
         b"auto" => Arg::AutoTable(true),
         b"off" => Arg::AutoTable(false),
+        b"jsonl" => Arg::JsonLines,
         b"csv" => Arg::Table(Dialect::Csv),
         b"tsv" => Arg::Table(Dialect::Tsv),
         _ => Arg::BadTable(value),

@@ -1,0 +1,358 @@
+//! JSON Lines projection. LF is an unconditional restart, including after
+//! syntax errors. Only complete records are visible. All offsets are source
+//! bytes, so searching and leaving this view need no coordinate conversion.
+mod paint;
+mod project;
+
+use super::{Pager, Place, search::Hit, table::Pins};
+use project::{Pending, ROWS, Row, Schema};
+use qat_session::Action;
+use qat_source::pages::{LIMIT, Pages};
+use qat_terminal::Size;
+use std::io;
+
+struct Back {
+    before: u64,
+    lines: usize,
+    number: Option<u64>,
+}
+
+pub(super) struct View {
+    file: usize,
+    pub active: bool,
+    pub busy: bool,
+    pins: Pins,
+    schema: Schema,
+    column: usize,
+    pub anchor: Option<u64>,
+    #[expect(
+        clippy::disallowed_types,
+        reason = "128 viewport records at most, reserved before scanning"
+    )]
+    rows: Vec<Row>,
+    pending: Pending,
+    back: Option<Back>,
+    start: u64,
+    cursor: u64,
+}
+
+impl View {
+    fn new(file: usize, pins: Pins) -> io::Result<Self> {
+        let mut schema = Schema::default();
+        schema.reserve()?;
+        let mut pending = Pending::default();
+        pending.reserve()?;
+        Ok(Self {
+            file,
+            active: false,
+            busy: false,
+            pins,
+            schema,
+            column: 0,
+            anchor: None,
+            #[expect(
+                clippy::disallowed_types,
+                reason = "empty until the first bounded viewport reservation"
+            )]
+            rows: Vec::new(),
+            pending,
+            back: None,
+            start: 0,
+            cursor: 0,
+        })
+    }
+
+    fn height(&self, size: Size) -> usize {
+        let room = size.rows - 1;
+        (if self.pins.row && room >= 2 {
+            room - 1 - usize::from(room >= 3)
+        } else {
+            room
+        })
+        .min(ROWS)
+    }
+
+    pub fn reset(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
+        self.back = None;
+        self.rows.clear();
+        self.start = byte;
+        self.cursor = byte;
+        self.pending
+            .reset(byte == pages.start() && pages.at(byte)?.is_some_and(|s| s.continued));
+        self.busy = true;
+        Ok(())
+    }
+
+    const fn backward(&mut self, before: u64, lines: usize, number: Option<u64>) {
+        self.back = Some(Back {
+            before,
+            lines,
+            number,
+        });
+        self.busy = true;
+    }
+
+    fn rewind(&mut self, pages: &mut Pages, top: &mut Place) -> io::Result<bool> {
+        let job = self.back.as_mut().expect("pending rewind");
+        let low = job.before.saturating_sub(LIMIT as u64).max(pages.start());
+        let n = usize::try_from(job.before.saturating_sub(low)).expect("one window");
+        let bytes = &pages.window(low)?[..n];
+        let mut start = low;
+        for (i, &b) in bytes.iter().enumerate().rev() {
+            if b == b'\n' {
+                job.lines -= 1;
+                if job.lines == 0 {
+                    start += i as u64 + 1;
+                    break;
+                }
+            }
+        }
+        if job.lines > 0 && low > pages.start() {
+            job.before = low;
+            return Ok(false);
+        }
+        top.byte = start;
+        top.number = if start == pages.start() {
+            Some(pages.first_line())
+        } else {
+            job.number
+        };
+        self.reset(start, pages)?;
+        Ok(true)
+    }
+
+    fn forward(
+        &mut self,
+        page: bool,
+        count: usize,
+        pages: &mut Pages,
+        top: &mut Place,
+    ) -> io::Result<()> {
+        let steps = count.min(
+            self.rows
+                .iter()
+                .take_while(|r| r.next < pages.end() || page && pages.paused(top.byte))
+                .count(),
+        );
+        if steps > 0 {
+            self.back = None;
+            top.byte = self.rows[steps - 1].next;
+            top.number = top.number.map(|n| n + steps as u64);
+            self.rows.drain(..steps);
+            if self
+                .rows
+                .first()
+                .is_some_and(|row| row.notice == Some(project::REBASE))
+            {
+                self.reset(top.byte, pages)?;
+            }
+            self.busy = true;
+        } else if page && pages.paused(top.byte) && self.rows.is_empty() && !self.busy {
+            // Space releases the retained prefix of an oversized live row.
+            // Leave the last byte available for piece alignment in source mode.
+            let at = pages.containing(pages.end() - 1)?;
+            if at > top.byte {
+                top.byte = at;
+                top.number = None;
+                self.reset(at, pages)?;
+                self.pending.reset(true);
+            }
+        }
+        Ok(())
+    }
+
+    fn navigate(
+        &mut self,
+        key: Action,
+        pages: &mut Pages,
+        top: &mut Place,
+        size: Size,
+    ) -> io::Result<()> {
+        self.anchor = None;
+        let height = self.height(size);
+        match key {
+            Action::Left => self.column = self.column.saturating_sub(1),
+            Action::Right => {
+                self.column = (self.column + 1).min(self.schema.len().saturating_sub(1));
+            }
+            Action::ToggleHeaderColumn => self.pins.column = !self.pins.column,
+            Action::ToggleHeaderRow => {
+                self.pins.row = !self.pins.row;
+                self.busy = true;
+            }
+            Action::Start => {
+                top.byte = pages.start();
+                top.number = Some(pages.first_line());
+                self.reset(top.byte, pages)?;
+            }
+            Action::End if pages.end() > pages.start() => self.backward(pages.end() - 1, 1, None),
+            Action::Up | Action::PageUp if top.byte > pages.start() => {
+                let steps = if key == Action::Up { 1 } else { height };
+                self.backward(
+                    top.byte - 1,
+                    steps,
+                    top.number.map(|n| n.saturating_sub(steps as u64)),
+                );
+            }
+            Action::Down => self.forward(false, 1, pages, top)?,
+            Action::PageDown => self.forward(true, height, pages, top)?,
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, pages: &mut Pages) -> io::Result<()> {
+        self.pending.feed(None);
+        let mut row = self
+            .pending
+            .commit(self.start, self.cursor, &mut self.schema, pages)?;
+        // A union of unrelated shapes can fill the name budget even
+        // when each record fits alone. Rebase only at the selected row.
+        if self.rows.is_empty() && row.notice == Some(project::REBASE) {
+            self.schema.clear();
+            self.column = 0;
+            row = self
+                .pending
+                .commit(self.start, self.cursor, &mut self.schema, pages)?;
+        }
+        if self.rows.is_empty()
+            && let Some(at) = self.anchor.take()
+            && let Some(col) = row.cells.iter().position(|s| s.start <= at && at < s.end)
+        {
+            self.column = col;
+        }
+        self.rows.push(row);
+        self.start = self.cursor;
+        self.pending.reset(false);
+        Ok(())
+    }
+
+    /// Yield to the input owner between byte batches, even inside a string.
+    pub fn advance(&mut self, pages: &mut Pages, top: &mut Place, size: Size) -> io::Result<bool> {
+        if !self.busy {
+            return Ok(false);
+        }
+        if self.back.is_some() && !self.rewind(pages, top)? {
+            return Ok(false);
+        }
+        let height = self.height(size);
+        if height > self.rows.len() {
+            self.rows
+                .try_reserve_exact(height - self.rows.len())
+                .map_err(io::Error::other)?;
+        }
+        let old = self.rows.len();
+        let stop = pages
+            .end()
+            .min(self.cursor.saturating_add(4 * LIMIT as u64));
+        while self.rows.len() < height && self.cursor < stop {
+            let bytes = pages.window(self.cursor)?;
+            let n =
+                usize::try_from((stop - self.cursor).min(bytes.len() as u64)).expect("one window");
+            let lf = bytes[..n].iter().position(|&b| b == b'\n');
+            let len = lf.unwrap_or(n);
+            self.pending.feed(Some(&bytes[..len]));
+            self.cursor += len as u64;
+            if lf.is_some() {
+                self.cursor += 1;
+                self.commit(pages)?;
+            }
+        }
+        if self.cursor == pages.end()
+            && self.cursor > self.start
+            && !pages.is_live()
+            && self.rows.len() < height
+        {
+            self.commit(pages)?;
+        }
+        self.busy = self.rows.len() < height && self.cursor < pages.end();
+        Ok(!self.busy || self.rows.len() != old)
+    }
+}
+
+impl Pager {
+    pub(super) fn records(&self) -> bool {
+        self.records.as_ref().is_some_and(|v| v.active)
+    }
+
+    pub(super) fn open_records(&mut self) -> io::Result<()> {
+        let file = self.top.file;
+        if self.records.as_ref().is_none_or(|v| v.file != file) {
+            self.records = Some(View::new(file, self.pins)?);
+        }
+        let at = self
+            .scratch
+            .hit
+            .or(self.scratch.cell)
+            .filter(|h| h.file == file)
+            .map_or(self.top.byte, |h| h.start);
+        let pages = &mut self.inputs.docs[file].pages;
+        let view = self.records.as_mut().expect("current view");
+        view.active = true;
+        view.anchor = Some(at);
+        self.top.header = false;
+        self.top.anchor = 0;
+        let at = at.clamp(
+            pages.start(),
+            pages.end().saturating_sub(1).max(pages.start()),
+        );
+        view.reset(self.top.byte, pages)?;
+        view.backward(at, 1, self.top.number);
+        self.search.cancel();
+        self.scratch.hit = None;
+        self.scratch.cell = None;
+        self.end_origin = None;
+        Ok(())
+    }
+
+    fn reveal_record(&mut self) -> io::Result<()> {
+        let view = self.records.as_mut().expect("active projection");
+        view.active = false;
+        let pages = &mut self.inputs.docs[view.file].pages;
+        self.scratch.cell = view
+            .rows
+            .first()
+            .and_then(|r| r.selected(view.column))
+            .map(|span| Hit {
+                file: view.file,
+                start: span.start,
+                end: span.end,
+            });
+        if let Some(hit) = self.scratch.cell {
+            self.top.byte = pages.containing(hit.start)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_key(&mut self, key: Action) -> io::Result<bool> {
+        match key {
+            Action::Quit | Action::Line(_) => return Ok(false),
+            Action::ToggleTable => self.reveal_record()?,
+            Action::ToggleNumbers => self.numbers = !self.numbers,
+            Action::SearchBackward
+            | Action::SearchForward
+            | Action::NextMatch
+            | Action::PreviousMatch => {
+                self.reveal_record()?;
+                return Ok(false);
+            }
+            Action::Cancel => {
+                let view = self.records.as_mut().expect("active projection");
+                if view.busy {
+                    view.active = false;
+                }
+            }
+            _ => {
+                let view = self.records.as_mut().expect("active projection");
+                view.navigate(
+                    key,
+                    &mut self.inputs.docs[self.top.file].pages,
+                    &mut self.top,
+                    self.size,
+                )?;
+                self.pins = view.pins;
+            }
+        }
+        Ok(true)
+    }
+}

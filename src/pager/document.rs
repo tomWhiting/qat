@@ -121,7 +121,9 @@ impl Inputs {
                 pages,
                 pipe,
                 name: name.into(),
-                language: options.lang,
+                language: options
+                    .lang
+                    .or_else(|| options.json_table.then_some(&lang::JSONL)),
                 history: History::new(),
             });
         }
@@ -180,6 +182,12 @@ impl Document {
             header,
             anchor: 0,
         }
+    }
+
+    pub fn records(&self) -> bool {
+        self.language
+            .unwrap_or_else(|| lang::detect(Some(&self.name), b""))
+            .has(lang::RECORD_LINES)
     }
 
     pub fn dialect(&self) -> Option<qat_table::Dialect> {

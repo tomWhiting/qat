@@ -4,6 +4,7 @@
 mod document;
 mod interaction;
 mod rank;
+mod records;
 mod search;
 mod syntax;
 mod table;
@@ -33,6 +34,8 @@ struct Pager {
     cache: rank::Cache,
     dialect: Option<qat_table::Dialect>,
     grid: Option<table::Grid>,
+    json_table: bool,
+    records: Option<records::View>,
     pins: table::Pins,
     top: Place,
     size: Size,
@@ -59,7 +62,11 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
     };
     // Never infer one dialect for a list of unrelated operands.
     let dialect = options.table.or_else(|| {
-        if options.settings.auto_table && options.files == 1 && options.lang.is_none() {
+        if !options.json_table
+            && options.settings.auto_table
+            && options.files == 1
+            && options.lang.is_none()
+        {
             first.dialect()
         } else {
             None
@@ -74,6 +81,8 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
             column: options.settings.header_column,
         },
         grid: None,
+        json_table: options.json_table,
+        records: None,
         cache: rank::Cache::default(),
         size: terminal.size(),
         numbers: options.number,
@@ -83,7 +92,7 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
         scratch: Scratch::default(),
         column: None,
     };
-    if options.settings.paging == When::Auto && dialect.is_none() {
+    if options.settings.paging == When::Auto && dialect.is_none() && !options.json_table {
         let live = pager.inputs.docs.iter().any(|d| d.pages.is_live());
         if (live || pager.fits()?) && pager.publish(live)? {
             return Ok(Some(pager.inputs.failed));
@@ -309,6 +318,9 @@ impl Pager {
     fn draw(&mut self, output: &mut impl Write, recovering: bool) -> io::Result<()> {
         for doc in &self.inputs.docs {
             doc.pages.verify()?;
+        }
+        if self.records() {
+            return self.paint_records(output);
         }
         if let Some(grid) = self.grid.as_ref().filter(|g| g.active) {
             return grid.paint(

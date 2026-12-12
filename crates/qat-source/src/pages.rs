@@ -180,17 +180,31 @@ impl Pages {
         Ok(())
     }
 
-    fn prepare(&mut self, offset: u64) -> io::Result<()> {
+    fn prepare(&mut self, offset: u64, raw: bool) -> io::Result<()> {
         if !(self.start()..=self.end).contains(&offset) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let Source::Disk { base, .. } = self.source else {
             return Ok(());
         };
-        let wanted = offset.saturating_add(REACH).min(self.end);
-        if base
-            .is_some_and(|b| b <= offset.saturating_sub(REACH) && wanted - b <= FILE_BYTES as u64)
-        {
+        // Only piece lookups need context on both sides. A raw walk can
+        // use the entire cache in its current direction, even at a seam.
+        let (first, wanted, lo) = if raw {
+            let end = offset.saturating_add(LIMIT as u64).min(self.end);
+            let lo = if base.is_some_and(|b| offset < b) {
+                end.saturating_sub(FILE_BYTES as u64)
+            } else {
+                offset
+            };
+            (offset, end, lo)
+        } else {
+            (
+                offset.saturating_sub(REACH),
+                offset.saturating_add(REACH).min(self.end),
+                offset.saturating_sub(FILE_BYTES as u64 / 2),
+            )
+        };
+        if base.is_some_and(|b| b <= first && wanted - b <= FILE_BYTES as u64) {
             return Ok(());
         }
         self.verify()?;
@@ -198,7 +212,6 @@ impl Pages {
             return Ok(());
         };
         *base = None;
-        let lo = offset.saturating_sub(FILE_BYTES as u64 / 2);
         let size = small((self.end - lo).min(FILE_BYTES as u64));
         file.read_exact_at(&mut self.buf[..size], lo)?;
         *base = Some(lo);
@@ -266,7 +279,7 @@ impl Pages {
     /// # Errors
     /// Reports expired or out-of-range positions, reads and file changes.
     pub fn window(&mut self, offset: u64) -> io::Result<&[u8]> {
-        self.prepare(offset)?;
+        self.prepare(offset, true)?;
         Ok(self.span(offset..offset.saturating_add(LIMIT as u64).min(self.end)))
     }
 
@@ -290,7 +303,7 @@ impl Pages {
     /// # Errors
     /// Reports expired or out-of-range positions, reads and file changes.
     pub fn at(&mut self, offset: u64) -> io::Result<Option<Slice<'_>>> {
-        self.prepare(offset)?;
+        self.prepare(offset, false)?;
         if offset == self.end {
             return Ok(None);
         }
@@ -328,7 +341,7 @@ impl Pages {
     /// # Errors
     /// Reports expired or out-of-range positions, reads and file changes.
     pub fn containing(&mut self, offset: u64) -> io::Result<u64> {
-        self.prepare(offset)?;
+        self.prepare(offset, false)?;
         if offset == self.end {
             return Ok(offset);
         }
@@ -611,6 +624,18 @@ mod tests {
         }
         file.write_all(&bytes).expect("populate input");
         let mut pages = Pages::file(file.try_clone().expect("shared handle")).expect("cache");
+        // A raw sequential pass consumes every window from each cache fill.
+        for i in 0..16 {
+            let at = i * LIMIT;
+            assert_eq!(
+                pages.window(at as u64).expect("read"),
+                &bytes[at..at + LIMIT]
+            );
+            let Source::Disk { base, .. } = pages.source else {
+                unreachable!()
+            };
+            assert_eq!(base, Some((at / FILE_BYTES * FILE_BYTES) as u64));
+        }
         raw_windows(&mut pages, &bytes);
         walk(&mut pages, &bytes);
         assert!(!pages.is_live());

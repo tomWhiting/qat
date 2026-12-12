@@ -57,6 +57,19 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   and report `header expired`. The first column uses one existing span
   per row. At one visible column or one available body row, prioritise
   the selected data over the corresponding pin.
+- The [JSONL projection](../src/pager/records.rs) seeks backwards by
+  at most 16 KiB and feeds up to 64 KiB forward per input check. Reading
+  names and painting can require additional positioned reads. The
+  [validator](../crates/qat-json/src/lib.rs) holds 1,024 nesting levels
+  and constant token state. The view reserves up to 128 member spans
+  provisionally and 128 rows of 128 value spans, with a shared 16 KiB
+  name pool. Only a validated record can introduce columns. When the
+  union fills, a row marked `new columns` rebuilds the schema on selection.
+  An individual record exceeding those budgets shows `wide` or `depth`
+  with source access. This is distinct from malformed JSON. No fixed
+  value length applies on disk. A live row commits at LF or EOF.
+  If it fills history, Space can release its prefix. Report that prefix
+  as expired until the next LF. No suffix can introduce a new column.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.

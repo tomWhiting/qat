@@ -2,8 +2,8 @@
 
 Pronounced *cat*. A read-only terminal reader for source, prose and data.
 The native pager handles files and live pipes, with source highlighting,
-rendered Markdown, live literal search, line numbers and CSV/TSV tables. Redirected
-output preserves the original bytes by default.
+rendered Markdown, live literal search, line numbers and tables for CSV,
+TSV and JSONL. Redirected output preserves the original bytes by default.
 
 ## Use
 
@@ -11,6 +11,7 @@ output preserves the original bytes by default.
 cargo build --release --locked
 target/release/qat src/main.rs
 target/release/qat measurements.csv
+target/release/qat --table=jsonl events.jsonl
 target/release/qat --paging=always -n README.md
 printf 'first\n\nlast' | target/release/qat --number
 target/release/qat --plain README.md
@@ -33,7 +34,7 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
-| `t` | Switch between table and source in a CSV or TSV document |
+| `t` | Switch between table and source in CSV, TSV, JSONL or NDJSON |
 | `h` / `l`, left / right | Move by column in a table |
 | `H` / `C` | Toggle the pinned first row / first column |
 | Escape | Cancel a prompt, scan, count or jump, or clear the selection |
@@ -71,8 +72,28 @@ Each physical line starts with fresh JSON highlighting. Press `G` to
 inspect the tail of a file or `?` to search backwards. A cold jump into
 the middle of a long record can require reading earlier bytes in that
 record. An escaped `\n` inside a string stays part of the same record.
-The view displays source text. It does not validate JSON or infer columns.
 Use `-l json` for ordinary multiline JSON.
+
+Press `t` in the pager to compare records as a table. To start in the
+table, including on short inputs and pipes, use `qat --table=jsonl FILE`.
+Try this example and press `n` to show physical record numbers.
+
+```sh
+printf '%s\n' '{"v":null}' bad '{}' '{"v":""}' | qat --table=jsonl
+```
+
+Each complete line is validated independently. The four rows show
+`null`, `malformed`, `missing` and `""`. Object keys become columns in
+discovery order. Repeated keys get occurrence numbers. The `$` column
+holds arrays and scalars. Values keep their original spelling.
+
+Use `j/k` for records and `h/l` for fields. `G` selects the last record.
+`H` and `C` control the headings and first column. Press Enter or `t`
+to read the original record with the selected value highlighted. Press
+`t` to return. Search operates on source bytes. A hit inside a value
+selects that column when you return. Long records scan in batches.
+If an unusually wide or deeply nested record exceeds the [projection
+budget](docs/session.md#implementation-status), press `t` to inspect it in source.
 
 ## Read a table
 
@@ -157,7 +178,8 @@ Redirected output and `--plain` skip configuration entirely.
 `just check` formats the workspace in place, runs Clippy and executes tests.
 On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
 terminal access to build and test the optimised executable. The
-[pager](tests/pager.py), [search](tests/search.py) and [table](tests/table.py)
+[pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py)
+and [JSONL](tests/records.py)
 fixtures require Python 3.11 or newer. [Linux CI](.github/workflows/linux.yml)
 runs both recipes on native runners. `just setup-check` installs the test
 runner. `just setup` also installs the proof and mutation tools.
@@ -176,6 +198,7 @@ the old name. Examples there are hypotheses unless adopted in the ledger.
 | What CPU and memory should a change be compared against? | [Baseline](docs/research.md#experiment-r13) and [interactive comparisons](docs/research.md#experiment-r20) |
 | How did the original binary behave under test? | [Original kat baseline](docs/baseline.md) |
 | Which ideas have evidence, and how can it be reproduced? | [Research and experiments](docs/research.md) |
+| Which results transfer to another project? | [Engineering lessons](docs/research.md#transferable-engineering-lessons) |
 | Where do crates and modules belong? | [Workspace layout](docs/design.md#workspace-layout) |
 | When does it page, and who owns the terminal? | [Session contract and test cases](docs/session.md) |
 | Where should work resume? | [Implementation order](docs/design.md#implementation-order) |
