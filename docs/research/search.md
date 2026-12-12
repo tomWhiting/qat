@@ -330,3 +330,56 @@ All 21 redirected CLI cases passed against that executable. `just verus`
 checked the five existing obligations. These do not prove the matcher.
 Both R34 Linux targets passed the same cross-check. Native Linux execution,
 Kani, mutations and end-to-end search latency remain unmeasured for D31.
+
+## Experiment R39
+
+**When should a reader retain JSON structure?** Run
+`sh research/json_select.sh` at the repository root. The [build script](../../research/json_select.sh)
+compiles the previous projection from `b98a786` and the D32 working tree
+with rustc 1.100.1, edition 2024, `-O`, on the [R31 host](build.md#experiment-r31).
+The [driver](../../research/json_select.rs) binary SHA-256 was
+`76d94803360357197aba430f1bd4b056d09e087f1ae0ac8798d7d56c15f166b9`.
+
+Select `messages`, each child, then `content` in one generated record.
+The sparse and dense records each have 2,048 entries. Half the selected
+keys use a Unicode escape. The giant record has a single entry with
+1 MiB of unrelated string data. Compare all ordered spans and their
+number spellings before timing. Warm each operation once. Alternate the
+order across six runs on resident bytes with uncontrolled competing load.
+The table gives median microseconds with minimum and maximum in parentheses.
+
+| Source bytes / hits | Validate then walk | Select during validation | Validate once, walk eight times | Select eight times | Select once, visit saved spans eight times |
+|---|---:|---:|---:|---:|---:|
+| 150,496 / 16 | 423 (414–455) | 272 (264–314) | 1,714 (1,620–1,971) | 2,343 (2,137–2,419) | 273 (268–348) |
+| 155,576 / 2,048 | 462 (454–509) | 309 (297–322) | 1,972 (1,883–2,048) | 2,475 (2,417–2,765) | 317 (311–337) |
+| 1,048,613 / 1 | 1,972 (1,954–2,238) | 1,245 (1,224–1,291) | 8,181 (7,232–9,451) | 10,136 (9,960–10,629) | 1,254 (1,229–1,355) |
+
+A single known path favoured the selector. Revalidating eight times
+lost to walking a borrowed value. Saving the answer wins for an identical
+path on an immutable source. This measures visiting spans, excluding
+replay I/O, result rendering, changing paths and jq execution. The old
+and new top-level projections took median 270/244, 284/261 and 1,305/1,247
+µs respectively. Those short runs do not establish a general speedup.
+
+The top-level scanner grew from 1,096 to 1,104 bytes. The selector
+occupied 1,208 bytes plus the borrowed path and a capped vector of
+16-byte ranges. Both paths returned vectors with capacities of 16, 2,048
+and 4 respectively. These are type sizes and requested output storage,
+excluding allocator overhead and process footprint. The driver holds
+the full input for both paths. A selector can also use 16 KiB reads
+and seek back for results. The direct walk borrows the entire input.
+
+[Tests](../../lodestone/crates/lodestone-json/tests/nested.rs) cover
+1,555 paths of length zero through four on a mixed tree, every two-way
+split of hand-labelled cases, byte-at-a-time feeds, malformed suffixes,
+output and depth exhaustion. Comparing a key's raw interior directly to
+decoded text confused a newline with a literal backslash followed by
+`n`. The fast equality path now requires an escape-free interior.
+[Two equal decoded IDs](../../tests/selection.rs) retain different
+source spellings and yield two matches in one retained record.
+
+`just check` passed 288 tests with zero skipped. All six `just release-pty`
+suites and 21 CLI tests passed against the 601,840-byte release.
+`just verus` passed five existing obligations outside JSON. Both R34
+Linux targets passed the cross-check. Native Linux execution, Kani
+and mutations were not run for D32.

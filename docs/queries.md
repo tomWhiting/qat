@@ -9,7 +9,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 | Independent caller | Responsibility | Status |
 |---|---|---|
 | [`lodestone-search`](../lodestone/crates/lodestone-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
-| [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
+| [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate and select source spans, preserve duplicates and map decoded strings | [Nested selection](../lodestone/README.md#try-nested-selection) |
 | [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
 | `lodestone-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
 | `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
@@ -97,13 +97,31 @@ storage. On a pipe, an unbounded negative lookahead can require EOF.
 
 [Roadmap through functions, updates, generators and modules](queries/jq.md)
 
-**Second usable change.** Expose nested value traversal and source return
-without a filter language. Compare a direct validated walk with a selective
-path over repeated lookups. Test duplicate keys, skipped invalid siblings,
-a giant string and an escaped key spanning windows. A malformed suffix
-invalidates every provisional result. On a seekable source, validate then
-replay by span. On a pipe, retain bounded input or fail explicitly before
-publishing a partial record.
+**Available independently.** [Try a nested selection](../lodestone/README.md#try-nested-selection).
+Choose the access pattern before deciding what to retain.
+
+- `Value::parse` borrows one complete record. `children()` walks immediate
+  children in source order with quoted key tokens where present. Every
+  child has its original spelling and record-relative span. A walk can
+  rescan nested containers when descending. No tree or index is built.
+- `Selector::new(steps, limit)` accepts up to 1,024 typed steps. `Key`
+  matches decoded object names, `Index` a zero-based array position and
+  `Each` every immediate value. Preserve duplicate occurrences. Missing
+  steps or incompatible containers yield no output. An empty path selects
+  the root. Feed consecutive chunks. Only `finish()` releases ordered spans.
+  A malformed sibling invalidates the entire selection and takes precedence
+  over output exhaustion. The table projection still uses provisional
+  `Scanner` events. All three callers share one grammar.
+- `Value::decode` visits provisional UTF-8 runs with their original ranges.
+  An isolated surrogate fails strict decoding. The display preview can
+  preserve its spelling. `source_span` walks the string again to translate
+  decoded byte boundaries, rejecting an interval that splits one escape.
+  [Combined tests](../tests/selection.rs) compare decoded regex hits and
+  source spellings, including the escaped-only control.
+- [R39](research/search.md#experiment-r39) compares one selection and
+  repeated use of the same path. Retain spans only within a source
+  generation and a caller budget. For replay, the host owns an immutable
+  source or sufficient retained input.
 
 **Third usable change.** Run a compiled jq filter independently on a
 validated value. Start with identity, field and array access, iteration,

@@ -474,3 +474,22 @@ tail hit. Reversing the expression can change its preferred end. The
 long failures, both wraps, empty EOF and pending negative lookahead.
 Revisit the strategy if repeated overlapping matches spend substantial
 work replaying the same suffix. Require identical start, end and priority.
+
+## 2026-12-13 · D32 · Nested JSON selection
+
+Use a shared grammar with separate observers for provisional table
+members and complete paths. Offer an independent child iterator over
+validated bytes for callers that need to explore a value. A typed path
+selects every matching occurrence, including escaped duplicates. Keep
+last-key resolution and missing-field coercion in the future jq caller.
+
+A selector holds only bounded result spans until validation succeeds.
+An invalid suffix takes precedence over a spent output budget. Preserve
+source spelling when a decoded match crosses an escape. If a byte boundary
+would cut the expansion of one escape, reject that mapping explicitly.
+
+[R39](research/search.md#experiment-r39) favours selecting while parsing
+for one known path and reusing the same spans for repeated reads on a
+stable source. Revisit a shared structural index when changing paths or
+deep traversal justify its cost. Require identical ordered spans, failure
+timing and measured retention under the same caller budget.

@@ -16,8 +16,8 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 | N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
 | N2 · Source search | [Scalar comparisons](../lodestone/crates/lodestone-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
 | C1 · Configuration | [Settings](../README.md#configure) control paging, number, view and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| F1, F2, F5 · Structural search, JSON and filters | [Streaming regex](research/search.md#experiment-r38) powers [interactive search](../tests/search.py). [Reference cases](research/search.md#experiment-r28) cover jq output. | Verify token containment and nested JSON selection. |
-| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. [Cell previews](../tests/detail.py) decode JSON strings on demand. | Compare selective nested paths with direct record traversal. |
+| F1, F2, F5 · Structural search, JSON and filters | [Streaming regex](research/search.md#experiment-r38) powers [interactive search](../tests/search.py). [Nested selection](research/search.md#experiment-r39) preserves source spans. | Verify token containment and compare jq against [reference cases](research/search.md#experiment-r28). |
+| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. [Cell previews](../tests/detail.py) decode JSON strings on demand. | Use validated spans to explore nested values from a selected cell. |
 | F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering, [wrapped previews](../README.md#inspect-a-cell) and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
 | F6 · Pipelines | [Demand](research/search.md#experiment-r30) and [mid-record resume](research/search.md#experiment-r33) agree with direct iterators in bounded models. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
 | Q1–Q4 · Quality | [R13](research/runtime.md#experiment-r13) establishes process costs. [R23](research/interactive.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
@@ -33,9 +33,9 @@ proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original ref
    Carry verified source spans through code and Markdown. Demonstrate a
    comment-only literal before accepting a structural regex. Colour alone
    cannot prove token membership.
-2. Compare [nested JSON selection and jq filters](queries.md#json-and-jq)
-   with direct record traversal. Revisit shared indexing only after
-   measuring repeated selection under equal budgets.
+2. Compare [ordered jq filters](queries.md#json-and-jq) with the
+   [validated walk](research/search.md#experiment-r39). Require equivalent
+   duplicate handling, missing values, error timing and output order.
 3. Compare a [pipeline](queries/pipeline.md) against the same direct
    calls. Check source demand, errors, output order and cancellation
    before measuring cost.
@@ -244,7 +244,7 @@ Introduce another package when a caller and an independent test need it.
 |---|---|---|
 | `qat-source` | `lines`, `position`, `file`, `stream`, `history` own byte access and validity | Standard library |
 | `qat-index` | Resolve physical lines from supplied byte windows | Standard library |
-| `lodestone-json` | Validate a JSON value across chunks and expose provisional member spans | Standard library |
+| `lodestone-json` | Validate a JSON value across chunks, walk children, select nested spans and map decoded text | Standard library |
 | `qat-table` | Frame CSV and TSV records and decode field spans | Standard library |
 | `qat-code` | `lang`, `lex`, `checkpoint` recognise languages and classify code spans | source |
 | `qat-markdown` | `block`, `inline`, `fence` retain source mappings and nested code state | source, code |

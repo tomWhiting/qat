@@ -3,9 +3,17 @@
 //! if the record fails validation, including at end of input.
 #![forbid(unsafe_code)]
 
+mod grammar;
+mod select;
+mod text;
 mod token;
+mod value;
+
+use grammar::{Grammar, Observer};
+pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
-use token::{Lex, Progress};
+pub use text::TextError;
+pub use value::{Child, Children, Value};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
@@ -21,31 +29,54 @@ pub enum Error {
     Depth(u64),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Want {
-    Value,
-    Done,
-    FirstKey,
-    Key,
-    Colon,
-    Member,
-    MoreKeys,
-    FirstItem,
-    Item,
-    MoreItems,
-}
-
 /// One byte per container. No recursion or input-sized allocation.
 pub const DEPTH: usize = 1024;
 
 pub struct Scanner {
-    stack: [Want; DEPTH + 1],
-    level: usize,
-    lex: Lex,
-    pos: u64,
+    grammar: Grammar,
+    top: Top,
+}
+
+struct Top {
     key: Range<u64>,
     start: u64,
     object: bool,
+}
+
+struct Projection<'a, F>(&'a mut Top, F);
+
+impl<F: FnMut(Event)> Observer for Projection<'_, F> {
+    fn key_start(&mut self, level: usize, pos: u64) {
+        if level == 1 {
+            self.0.key.start = pos;
+        }
+    }
+
+    fn key_end(&mut self, level: usize, end: u64) {
+        if level == 1 {
+            self.0.key.end = end;
+        }
+    }
+
+    fn begin(&mut self, level: usize, member: bool, b: u8, pos: u64) {
+        if level == 0 || level == 1 && member {
+            self.0.start = pos;
+        }
+        if level == 0 {
+            self.0.object = b == b'{';
+        }
+    }
+
+    fn end(&mut self, level: usize, end: u64) {
+        if level == 1 && self.0.object {
+            (self.1)(Event::Member {
+                key: self.0.key.clone(),
+                value: self.0.start..end,
+            });
+        } else if level == 0 && !self.0.object {
+            (self.1)(Event::Other(self.0.start..end));
+        }
+    }
 }
 
 impl Default for Scanner {
@@ -58,122 +89,26 @@ impl Scanner {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            stack: [Want::Value; DEPTH + 1],
-            level: 0,
-            lex: Lex::Idle,
-            pos: 0,
-            key: 0..0,
-            start: 0,
-            object: false,
+            grammar: Grammar::new(),
+            top: Top {
+                key: 0..0,
+                start: 0,
+                object: false,
+            },
         }
     }
 
     /// # Errors
     /// On failure discard this scanner and all events for the record.
-    pub fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(Event)) -> Result<(), Error> {
-        for &b in bytes {
-            match self.lex.step(b).ok_or(Error::Syntax(self.pos))? {
-                Progress::Inside => (),
-                Progress::End => {
-                    self.pos += 1;
-                    self.complete(self.pos, &mut emit);
-                    continue;
-                }
-                Progress::Delimiter => {
-                    self.complete(self.pos, &mut emit);
-                    self.structural(b, &mut emit)?;
-                }
-                Progress::Start => self.structural(b, &mut emit)?,
-            }
-            self.pos += 1;
-        }
-        Ok(())
+    pub fn feed(&mut self, bytes: &[u8], emit: impl FnMut(Event)) -> Result<(), Error> {
+        self.grammar
+            .feed(bytes, &mut Projection(&mut self.top, emit))
     }
 
     /// # Errors
     /// Reject empty, truncated or incomplete input at its exclusive end.
-    pub fn finish(mut self, mut emit: impl FnMut(Event)) -> Result<(), Error> {
-        if self.lex.number_complete() {
-            self.complete(self.pos, &mut emit);
-        }
-        if self.level == 0 && self.stack[0] == Want::Done && matches!(self.lex, Lex::Idle) {
-            Ok(())
-        } else {
-            Err(Error::Syntax(self.pos))
-        }
-    }
-
-    fn complete(&mut self, end: u64, emit: &mut impl FnMut(Event)) {
-        self.lex = Lex::Idle;
-        let want = &mut self.stack[self.level];
-        match *want {
-            Want::FirstKey | Want::Key => {
-                if self.level == 1 {
-                    self.key.end = end;
-                }
-                *want = Want::Colon;
-            }
-            Want::Member => {
-                if self.level == 1 {
-                    emit(Event::Member {
-                        key: self.key.clone(),
-                        value: self.start..end,
-                    });
-                }
-                *want = Want::MoreKeys;
-            }
-            Want::FirstItem | Want::Item => *want = Want::MoreItems,
-            Want::Value => {
-                if !self.object {
-                    emit(Event::Other(self.start..end));
-                }
-                *want = Want::Done;
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn structural(&mut self, b: u8, emit: &mut impl FnMut(Event)) -> Result<(), Error> {
-        let want = &mut self.stack[self.level];
-        match (*want, b) {
-            (_, b' ' | b'\t' | b'\r' | b'\n') => (),
-            (Want::FirstKey | Want::MoreKeys, b'}') | (Want::FirstItem | Want::MoreItems, b']') => {
-                self.level -= 1;
-                self.complete(self.pos + 1, emit);
-            }
-            (Want::FirstKey | Want::Key, b'"') => {
-                if self.level == 1 {
-                    self.key.start = self.pos;
-                }
-                self.lex = Lex::Text;
-            }
-            (Want::Colon, b':') => *want = Want::Member,
-            (Want::MoreKeys, b',') => *want = Want::Key,
-            (Want::MoreItems, b',') => *want = Want::Item,
-            (Want::Value | Want::Member | Want::FirstItem | Want::Item, _) => {
-                if self.level == 0 || self.level == 1 && self.object {
-                    self.start = self.pos;
-                }
-                if self.level == 0 {
-                    self.object = b == b'{';
-                }
-                if matches!(b, b'{' | b'[') {
-                    if self.level == DEPTH {
-                        return Err(Error::Depth(self.pos));
-                    }
-                    self.level += 1;
-                    self.stack[self.level] = if b == b'{' {
-                        Want::FirstKey
-                    } else {
-                        Want::FirstItem
-                    };
-                } else {
-                    self.lex = Lex::start(b).ok_or(Error::Syntax(self.pos))?;
-                }
-            }
-            _ => return Err(Error::Syntax(self.pos)),
-        }
-        Ok(())
+    pub fn finish(mut self, emit: impl FnMut(Event)) -> Result<(), Error> {
+        self.grammar.finish(&mut Projection(&mut self.top, emit))
     }
 }
 
