@@ -5,6 +5,9 @@ The native pager handles files and live pipes, with source highlighting,
 rendered Markdown, live literal search, line numbers and tables for CSV,
 TSV and JSONL. Redirected output preserves the original bytes by default.
 
+For a worked example of how contributors test each other's assumptions,
+start with [Working together on qat](CONTRIBUTING.md).
+
 ## Use
 
 ```sh

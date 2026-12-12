@@ -1,0 +1,77 @@
+# Working together on qat
+
+The aim is to make a claim that another engineer can challenge, reproduce
+and improve without needing the original conversation. Humans and agents
+use the same evidence and the same [engineering checks](AGENTS.md).
+
+## Start with a disagreement
+
+The first regex implementation passed 54,250 comparisons after a fix.
+A second comparison varied how repetitions nest and found 935 disagreements.
+One attempted fix left eight. This small case explains why those eight
+mattered.
+
+```sh
+cargo run --quiet -p lodestone-regex --example find -- '(?:(?:b|a??)*|a)*?b' aabb
+```
+
+The correct span is `0..4`. The earlier implementation returned `0..3`.
+Both answers start in the same place. A test that asked only whether a
+match existed would have passed. The order of retries after an empty
+iteration changes which bytes a reader selects.
+
+Read the [experiment](docs/research/search.md#experiment-r34), then the
+[permanent test](lodestone/crates/lodestone-regex/tests/oracle.rs).
+Try the same exercise in another project. Pick one observable result the
+current test discards and find two implementations it cannot distinguish.
+
+## Divide the work
+
+1. **Agree on the question.** Pick one [outcome](SPEC.md) and its
+   [current evidence](docs/design.md#current-progress). State what the
+   caller sees, the budget, and one answer that would rule out the design.
+2. **Split by uncertainty.** One contributor owns the implementation.
+   Another can build a reference independently, vary the input grammar,
+   or exercise a real caller. Agree on file ownership and who integrates.
+   Keep a single owner for a shared edit. Small changes can use the same
+   steps with one contributor.
+3. **Exchange the smallest failing case directly.** Include the revision,
+   command, expected and observed results, and remaining uncertainty.
+   Share synthetic inputs when the original data is private. A source
+   reading, a model and a run against a real service establish different
+   things. Say which one produced the result.
+4. **Close the loop.** The integrator reproduces the failure, retains a
+   regression test, and checks the combined change at the caller. Run
+   `just check` before committing and `just release-pty` for terminal
+   changes. Report what passed, failed, was skipped or remains untested.
+
+## Keep the project owner in the loop
+
+Use an agreed channel for direct technical discussion. Contributors can
+compare hypotheses and run reversible experiments within their remit
+without waiting for a relay. At a decision or handoff, send the owner a
+short summary of what changed, the evidence, the remaining risk and who
+owns the next check. Link the durable record. Keep routine exchanges out
+of the ledger.
+
+Raise a conflict over product behaviour, permissions, private data or an
+irreversible change before acting on it. Give the smallest example on
+which the options differ and a recommendation. Continue independent work
+while the affected decision is open.
+
+## Learn from the handoff
+
+At the next handoff, ask whether a contributor could reproduce the result
+from the linked material alone. If they needed a missing flag, input,
+assumption or decision, fix the command, fixture or contract where the
+next person will look. Try the corrected instructions from a clean checkout.
+If the same question keeps coming up, turn the answer into a test where
+possible.
+
+Keep a result in its [research topic](docs/research.md#experiment-index),
+a consequential choice in the [decision ledger](docs/decisions.md), and
+the next open case in [current progress](docs/design.md#current-progress).
+Promote a [transferable lesson](docs/research.md#transferable-engineering-lessons)
+when another project can tell where it applies and what would disprove it.
+The [reader North Star](NORTH_STAR.md) and [Lodestar](lodestone/NORTH_STAR.md)
+preserve the original design intent.

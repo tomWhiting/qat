@@ -7,7 +7,7 @@ Find a decision by subject. The numbers are stable search terms.
 
 | Subject | Decisions |
 |---|---|
-| Product and practice | D1–D5, D23, D25, D27–D28 |
+| Product and practice | D1–D5, D23, D25, D27–D29 |
 | Crates, input and terminal | D6–D10, D13, D18 |
 | Search, indexing and performance | D11–D12, D14–D16, D22 |
 | Tables and JSON | D17, D19–D21, D24, D26 |
@@ -434,3 +434,14 @@ migration now would confound changes to the toolchain, graph and program.
 Reconsider after parity of inputs, test selection, proofs and release
 behaviour on both platforms, plus repeatable end-to-end gains including
 analysis, memory and idle cost.
+
+## 2026-12-13 · D29 · Collaborative practice
+
+Use [direct technical exchange and a named integration role](../CONTRIBUTING.md)
+within agreed scope. Routing each exchange through the project owner
+adds a dependency to every experiment. Leaving conclusions in chat loses
+the evidence needed to challenge them. [R34](research/search.md#experiment-r34)
+shows why an independent reference and a small witness are valuable.
+Keep the owner informed at decisions and handoffs. Revisit this practice
+if ownership overlaps, a result cannot be reproduced independently or a
+consequential decision reaches the owner too late.

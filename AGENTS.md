@@ -8,6 +8,7 @@ verbatim. The [ledger](docs/decisions.md) records adopted decisions.
 
 | Task | Open when needed |
 |---|---|
+| Coordinate work or hand off a finding | [Working together](CONTRIBUTING.md) |
 | Change a command or crate | [Usage](README.md#use) · [boundaries](docs/design.md#workspace-layout) |
 | Design search or filters | [Lodestone](lodestone/README.md) · [Query libraries](docs/queries.md) |
 | Reproduce a pager issue | [Session](docs/session.md) · [terminal skill](.agents/skills/qat-terminal/SKILL.md) |
