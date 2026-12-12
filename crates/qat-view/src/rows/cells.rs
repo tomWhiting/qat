@@ -116,6 +116,17 @@ impl<'a> Iterator for Cells<'a> {
         if rest.is_empty() {
             return None;
         }
+        if self.line.breaks && rest[0] == b'\n' {
+            self.row += 1;
+            self.column = 0;
+            self.offset += 1;
+            return Some(Cell {
+                selected: false,
+                row: self.row,
+                offset,
+                paint: Paint::Text(b""),
+            });
+        }
         let (n, mut width, mut paint) = self.unit(rest);
         if width > self.line.width {
             width = 1;

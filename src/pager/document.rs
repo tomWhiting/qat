@@ -142,9 +142,27 @@ impl Inputs {
 #[derive(Default)]
 pub(super) struct Scratch {
     bytes: Vec<u8>,
+    pub pretty: bool,
     pub hit: Option<Hit>,
     pub cell: Option<Hit>,
     pub locate: Option<usize>,
+}
+
+impl Scratch {
+    fn selection(&self, at: Place, bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+        // Record spans may cross line endings, which occupy no painted
+        // cells. Map just the visible intersection of each source piece.
+        let painted_end = at.byte + content(bytes).len() as u64;
+        self.hit
+            .or(self.cell)
+            .filter(|hit| hit.file == at.file && hit.start.max(at.byte) < hit.end.min(painted_end))
+            .map(|hit| {
+                let from = hit.start.saturating_sub(at.byte);
+                let to = hit.end.min(painted_end) - at.byte;
+                usize::try_from(from).expect("piece offset")
+                    ..usize::try_from(to).expect("piece offset")
+            })
+    }
 }
 
 impl Write for Scratch {
@@ -288,6 +306,7 @@ impl Document {
         if bytes.is_empty() {
             return Ok(None);
         }
+        let piece_continued = piece.continued;
         let newline = bytes.ends_with(b"\n");
         let mut next = Place {
             byte: at.byte + bytes.len() as u64,
@@ -304,21 +323,16 @@ impl Document {
         } else {
             at.number.map_or(Label::Unknown, Label::Number)
         };
-        // Record spans may cross line endings, which occupy no painted
-        // cells. Map just the visible intersection of each source piece.
-        let painted_end = at.byte + content(bytes).len() as u64;
-        let selection = buf
-            .hit
-            .or(buf.cell)
-            .filter(|hit| hit.file == at.file && hit.start.max(at.byte) < hit.end.min(painted_end))
-            .map(|hit| {
-                let from = hit.start.saturating_sub(at.byte);
-                let to = hit.end.min(painted_end) - at.byte;
-                usize::try_from(from).expect("piece offset")
-                    ..usize::try_from(to).expect("piece offset")
-            });
+        let selection = buf.selection(at, bytes);
+        let pretty = buf.pretty
+            && self
+                .language
+                .is_some_and(|lang| lang.has(lang::RECORD_LINES));
         let locate = buf.locate.take();
         let mut out = Out::terminal(&mut *buf, depth);
+        if pretty {
+            out.layout = Some(crate::out::Layout::default());
+        }
         if let Some(offset) = locate {
             out.locate(bytes, offset);
         } else if let Some(range) = &selection {
@@ -338,13 +352,16 @@ impl Document {
             &mut out,
         )? {
             let raw = self.literal(at.byte, next.byte)?;
+            if piece_continued {
+                out.layout = None;
+            }
             out.clip(0, raw.len());
             out.paint(Style::PLAIN, raw)?;
         }
         out.reset()?;
         out.flush()?;
         let source = out.source_offset();
-        let mut mapped = out.mapped();
+        let mut mapped = out.mapped().filter(|range| !range.is_empty());
         let revealed = locate.is_none() && mapped.is_none() && selection.is_some();
         if revealed && let Some(range) = selection {
             // Markdown may hide the bytes or replace them with generated
@@ -358,6 +375,9 @@ impl Document {
             mapped = literal.mapped();
         }
         let mut row = Line::new(&buf.bytes, columns, label);
+        if pretty {
+            row = row.with_breaks();
+        }
         let selected = mapped.as_ref().map(|range| range.start);
         if let Some(range) = mapped {
             row.select(range);

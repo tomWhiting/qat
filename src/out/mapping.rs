@@ -48,7 +48,7 @@ impl Mapping {
     }
 
     /// The encoder supplies either a literal byte run or one expanded
-    /// control byte. Clipped replays preserve source order across allocations.
+    /// control byte or collapsed JSON whitespace. Clipped replays preserve source order across allocations.
     /// Return false as soon as the mapping becomes ambiguous.
     pub(super) fn observe(
         &mut self,
@@ -85,10 +85,10 @@ impl Mapping {
                     return false;
                 }
                 if (at..through).contains(&selection.start) {
-                    styled.start = position + (selection.start - at);
+                    styled.start = position + (selection.start - at).min(length);
                 }
                 if at < selection.end && selection.end <= through {
-                    styled.end = end - (through - selection.end);
+                    styled.end = end - (through - selection.end).min(length);
                 }
             }
             Query::Reverse { offset, source } => {

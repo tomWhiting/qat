@@ -20,6 +20,31 @@ pub(super) struct Pins {
     pub column: bool,
 }
 
+#[derive(Default)]
+struct Scroll {
+    rows: i64,
+    pages: i64,
+}
+
+impl Scroll {
+    const fn queue(&mut self, key: Action) -> bool {
+        match key {
+            Action::Up => self.rows = self.rows.saturating_sub(1),
+            Action::Down => self.rows = self.rows.saturating_add(1),
+            Action::PageUp => self.pages = self.pages.saturating_sub(1),
+            Action::PageDown => self.pages = self.pages.saturating_add(1),
+            _ => return false,
+        }
+        true
+    }
+
+    fn target(self, row: u64, page: usize) -> Option<u64> {
+        let page = i64::try_from(page).expect("screen height");
+        let delta = self.rows.saturating_add(self.pages.saturating_mul(page));
+        (delta != 0).then(|| row.saturating_add_signed(delta).max(1))
+    }
+}
+
 pub(super) struct Grid {
     pins: Pins,
     header: header::Header,
@@ -28,6 +53,7 @@ pub(super) struct Grid {
     pub active: bool,
     pub busy: bool,
     at: Position,
+    scroll: Scroll,
     history: History,
     window: Window,
     job: Option<Job>,
@@ -43,6 +69,7 @@ impl Grid {
             active: false,
             busy: false,
             at: Position::FIRST,
+            scroll: Scroll::default(),
             history: History::new(),
             window: Window::default(),
             job: None,
@@ -50,6 +77,7 @@ impl Grid {
     }
 
     fn seek(&mut self, target: Target, doc: &Document, size: Size) -> io::Result<()> {
+        self.scroll = Scroll::default();
         self.window
             .size(size.rows - 1, size.cols, self.pins.column)?;
         self.active = true;
@@ -90,11 +118,19 @@ impl Grid {
 
     /// Finish at most one batch before polling for another key. Incomplete
     /// live records sleep until the source produces more data or closes.
-    pub fn advance(&mut self, doc: &mut Document, top: &mut Place) -> io::Result<bool> {
+    pub fn advance(&mut self, doc: &mut Document, top: &mut Place, size: Size) -> io::Result<bool> {
         if !self.busy {
             return Ok(false);
         }
         let changed = self.advance_rows(doc, top)?;
+        // Pinned headings only occupy space once a row has committed.
+        if !self.window.rows.is_empty()
+            && let Some(row) =
+                std::mem::take(&mut self.scroll).target(self.at.row, self.body_rows())
+        {
+            self.seek(Target::Row(row), doc, size)?;
+            return Ok(true);
+        }
         if self.pins.row && !self.window.rows.is_empty() {
             let ready = self
                 .header
@@ -139,6 +175,12 @@ impl Grid {
     fn navigate(&mut self, key: Action, doc: &Document, size: Size) -> io::Result<()> {
         let row = self.at.row;
         let page = self.body_rows() as u64;
+        // Until the first record commits, `at` still names the previous
+        // selection. Starting a new seek here would lose both the pending
+        // movement and the quote state accumulated so far.
+        if self.busy && self.window.rows.is_empty() && self.scroll.queue(key) {
+            return Ok(());
+        }
         if key == Action::PageDown
             && doc.pages.paused(self.at.byte)
             && let Some(job) = self.job.as_mut()

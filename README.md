@@ -34,6 +34,7 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
+| `p` | Switch between indented JSON and original lines in JSONL or NDJSON |
 | `t` | Switch between table and source in CSV, TSV, JSONL or NDJSON |
 | `h` / `l`, left / right | Move by column in a table |
 | `H` / `C` | Toggle the pinned first row / first column |
@@ -73,6 +74,13 @@ inspect the tail of a file or `?` to search backwards. A cold jump into
 the middle of a long record can require reading earlier bytes in that
 record. An escaped `\n` inside a string stays part of the same record.
 Use `-l json` for ordinary multiline JSON.
+
+Press `p` to indent each record, then `p` again for the original lines.
+For a short file, open with `qat --paging=always events.jsonl`. From the
+table, `p` opens the whole current record. Numbers and `42g` still count
+physical lines. Search matches the original bytes. The layout leaves
+escapes, duplicate keys and number spelling intact. It does no validation.
+Indented output stays in the pager.
 
 Press `t` in the pager to compare records as a table. To start in the
 table, including on short inputs and pipes, use `qat --table=jsonl FILE`.
@@ -144,6 +152,7 @@ table = auto
 header_row = on
 header_column = on
 toggle_table = t
+toggle_pretty = p
 toggle_header_row = H
 toggle_header_column = C
 search_forward = /
@@ -178,8 +187,8 @@ Redirected output and `--plain` skip configuration entirely.
 `just check` formats the workspace in place, runs Clippy and executes tests.
 On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
 terminal access to build and test the optimised executable. The
-[pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py)
-and [JSONL](tests/records.py)
+[pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py),
+[JSONL](tests/records.py) and [pretty view](tests/pretty.py)
 fixtures require Python 3.11 or newer. [Linux CI](.github/workflows/linux.yml)
 runs both recipes on native runners. `just setup-check` installs the test
 runner. `just setup` also installs the proof and mutation tools.

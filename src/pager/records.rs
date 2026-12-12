@@ -31,6 +31,7 @@ pub(super) struct View {
     )]
     rows: Vec<Row>,
     pending: Pending,
+    ahead: usize,
     back: Option<Back>,
     start: u64,
     cursor: u64,
@@ -56,6 +57,7 @@ impl View {
             )]
             rows: Vec::new(),
             pending,
+            ahead: 0,
             back: None,
             start: 0,
             cursor: 0,
@@ -73,6 +75,7 @@ impl View {
     }
 
     pub fn reset(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
+        self.ahead = 0;
         self.back = None;
         self.rows.clear();
         self.start = byte;
@@ -117,7 +120,9 @@ impl View {
         } else {
             job.number
         };
+        let ahead = self.ahead;
         self.reset(start, pages)?;
+        self.ahead = ahead;
         Ok(true)
     }
 
@@ -128,6 +133,11 @@ impl View {
         pages: &mut Pages,
         top: &mut Place,
     ) -> io::Result<()> {
+        let count = self.ahead.saturating_add(count);
+        if self.back.is_some() {
+            self.ahead = count;
+            return Ok(());
+        }
         let steps = count.min(
             self.rows
                 .iter()
@@ -135,7 +145,6 @@ impl View {
                 .count(),
         );
         if steps > 0 {
-            self.back = None;
             top.byte = self.rows[steps - 1].next;
             top.number = top.number.map(|n| n + steps as u64);
             self.rows.drain(..steps);
@@ -158,6 +167,9 @@ impl View {
                 self.pending.reset(true);
             }
         }
+        // Keep traversing incomplete records in bounded batches. Drop
+        // outstanding moves at EOF or when waiting for new live input.
+        self.ahead = if self.busy { count - steps } else { 0 };
         Ok(())
     }
 
@@ -185,14 +197,21 @@ impl View {
                 top.number = Some(pages.first_line());
                 self.reset(top.byte, pages)?;
             }
-            Action::End if pages.end() > pages.start() => self.backward(pages.end() - 1, 1, None),
-            Action::Up | Action::PageUp if top.byte > pages.start() => {
+            Action::End if pages.end() > pages.start() => {
+                self.ahead = 0;
+                self.backward(pages.end() - 1, 1, None);
+            }
+            Action::Up | Action::PageUp => {
                 let steps = if key == Action::Up { 1 } else { height };
-                self.backward(
-                    top.byte - 1,
-                    steps,
-                    top.number.map(|n| n.saturating_sub(steps as u64)),
-                );
+                let remaining = steps.saturating_sub(self.ahead);
+                self.ahead = self.ahead.saturating_sub(steps);
+                let rank = |n: u64| n.saturating_sub(remaining as u64);
+                if let Some(job) = &mut self.back {
+                    job.lines = job.lines.saturating_add(remaining);
+                    job.number = job.number.map(rank);
+                } else if remaining > 0 && top.byte > pages.start() {
+                    self.backward(top.byte - 1, remaining, top.number.map(rank));
+                }
             }
             Action::Down => self.forward(false, 1, pages, top)?,
             Action::PageDown => self.forward(true, height, pages, top)?,
@@ -266,7 +285,11 @@ impl View {
             self.commit(pages)?;
         }
         self.busy = self.rows.len() < height && self.cursor < pages.end();
-        Ok(!self.busy || self.rows.len() != old)
+        let changed = !self.busy || self.rows.len() != old;
+        if changed && self.ahead > 0 {
+            self.forward(false, 0, pages, top)?;
+        }
+        Ok(changed)
     }
 }
 
@@ -276,6 +299,7 @@ impl Pager {
     }
 
     pub(super) fn open_records(&mut self) -> io::Result<()> {
+        self.scratch.pretty = false;
         let file = self.top.file;
         if self.records.as_ref().is_none_or(|v| v.file != file) {
             self.records = Some(View::new(file, self.pins)?);

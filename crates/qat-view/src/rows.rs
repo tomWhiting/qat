@@ -72,6 +72,7 @@ pub struct Line<'a> {
     margin: usize,
     width: usize,
     styled: bool,
+    breaks: bool,
     selection: Range<usize>,
 }
 
@@ -87,8 +88,17 @@ impl<'a> Line<'a> {
             width,
             margin: columns.saturating_sub(width),
             styled: true,
+            breaks: false,
             selection: 0..0,
         }
+    }
+
+    /// Interpret renderer-inserted LFs as hard row breaks. All other
+    /// controls retain their usual escaping, including in plain text.
+    #[must_use]
+    pub const fn with_breaks(mut self) -> Self {
+        self.breaks = true;
+        self
     }
 
     /// Treat every byte as document data, even a well-formed SGR sequence.

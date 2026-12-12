@@ -103,13 +103,14 @@ fn read(path: &Path, required: bool, stderr: &mut impl Write) -> Result<Settings
 
 type Issue<'a> = (usize, &'a [u8], &'static str);
 
-const SHORTCUTS: [&[u8]; 8] = [
+const SHORTCUTS: [&[u8]; 9] = [
     b"toggle_numbers",
     b"search_forward",
     b"search_backward",
     b"next_match",
     b"previous_match",
     b"toggle_table",
+    b"toggle_pretty",
     b"toggle_header_row",
     b"toggle_header_column",
 ];
@@ -122,6 +123,7 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         next,
         previous,
         table,
+        pretty,
         header_row,
         header_column,
     } = Bindings::default();
@@ -132,6 +134,7 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         next,
         previous,
         table,
+        pretty,
         header_row,
         header_column,
     ]
@@ -145,6 +148,7 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         next,
         previous,
         table,
+        pretty,
         header_row,
         header_column,
     ] = keys;
@@ -155,6 +159,7 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         next,
         previous,
         table,
+        pretty,
         header_row,
         header_column,
     }

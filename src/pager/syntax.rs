@@ -10,7 +10,7 @@ use qat_source::pages::{LIMIT, Pages};
 use crate::highlight::Highlighter;
 use crate::lang::{Kind, Lang, RECORD_LINES};
 use crate::markdown::Markdown;
-use crate::out::Out;
+use crate::out::{Layout, Out};
 use crate::style::{Depth, Style};
 
 #[derive(Clone)]
@@ -58,6 +58,7 @@ pub(super) fn content(bytes: &[u8]) -> &[u8] {
 /// the first *unconsumed* byte, so the next window sees all deferred input.
 #[derive(Clone)]
 struct Restart {
+    layout: Option<Layout>,
     at: u64,
     starts_line: bool,
     syntax: Syntax,
@@ -101,6 +102,13 @@ impl Restart {
             }
             if open { n } else { raw.len() }
         };
+        if let Some(layout) = &mut self.layout {
+            if open {
+                layout.advance(&raw[..used]);
+            } else {
+                *layout = Layout::default();
+            }
+        }
         self.at += used as u64;
         self.starts_line = newline.is_some();
         Ok(true)
@@ -150,6 +158,7 @@ impl History {
         let mut cursor = self.after.take().unwrap_or_else(|| Restart {
             at: 0,
             starts_line: true,
+            layout: lang.has(RECORD_LINES).then(Layout::default),
             syntax: Syntax::initial(lang).expect("code or Markdown"),
         });
         if cursor.at < pages.start() {
@@ -192,6 +201,7 @@ impl History {
                 Some(Restart {
                     at: 0,
                     starts_line: true,
+                    layout: lang.has(RECORD_LINES).then(Layout::default),
                     syntax: Syntax::initial(lang)?,
                 })
             })
@@ -244,6 +254,7 @@ impl History {
             Restart {
                 at: next,
                 starts_line: true,
+                layout: None,
                 syntax,
             },
         );
@@ -276,6 +287,14 @@ impl History {
         self.recent[self.newest] = Some(restart);
     }
 
+    fn remember_piece(&mut self, start: u64, cursor: &Restart) {
+        // A repaint often traverses the very same two windows. Repeated
+        // insertions could evict the only restart before this piece.
+        if !self.recent.iter().flatten().any(|p| p.at == cursor.at) {
+            self.remember(start, cursor.clone());
+        }
+    }
+
     /// Render one display piece. Return false before writing anything if its
     /// entry state is unavailable or the producer may still change the line.
     pub(super) fn render(
@@ -306,11 +325,19 @@ impl History {
         }
         let take = content(piece.bytes).len();
         let mut cursor = if lang.has(RECORD_LINES) && !piece.continued {
-            Restart {
+            let start = Restart {
                 at: range.start,
                 starts_line: true,
+                layout: Some(Layout::default()),
                 syntax: Syntax::Code(Highlighter::new(lang)),
+            };
+            // Complete JSONL records skip history. The first lexer window
+            // can run past the display cut, so the next piece still needs
+            // the restart at the preceding LF.
+            if range.start != 0 {
+                self.remember_piece(range.start - 1, &start);
             }
+            start
         } else if let Some(previous) = self.predecessor(lang, pages.start(), range.start) {
             previous
         } else {
@@ -321,8 +348,14 @@ impl History {
             return Ok(false);
         }
         let skip = usize::try_from(gap).expect("bounded by window");
+        if out.layout.is_some() {
+            out.layout = cursor.layout;
+        }
         if skip > 0 {
             let first = pages.context_window(cursor.at)?;
+            if let Some(layout) = &mut out.layout {
+                layout.advance(&first[..skip]);
+            }
             // A live prefix may already have been published literally.
             // Normal Markdown lines can hide bytes, so never clip those.
             if first[..skip].contains(&b'\n')
@@ -343,12 +376,8 @@ impl History {
                 out.paint(Style::PLAIN, pages.window(at)?)?;
                 break;
             }
-            // A repaint often traverses the very same two windows. Repeated
-            // insertions could evict the only restart before this piece.
-            if (cursor.at < end || cursor.starts_line)
-                && !self.recent.iter().flatten().any(|p| p.at == cursor.at)
-            {
-                self.remember(at, cursor.clone());
+            if cursor.at < end || cursor.starts_line {
+                self.remember_piece(at, &cursor);
             }
         }
         Ok(true)
@@ -384,6 +413,7 @@ impl History {
                 *cursor = Restart {
                     at,
                     starts_line: true,
+                    layout: Some(Layout::default()),
                     syntax: Syntax::Code(Highlighter::new(lang)),
                 };
                 self.remember(at - 1, cursor.clone());

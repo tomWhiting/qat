@@ -271,8 +271,59 @@ def record_restarts():
         trial.finish()
 
 
+def record_scroll():
+    # Put the display cut four rows into the second record. The first
+    # continuation enters at the bottom before it becomes the top row.
+    path = Path("scroll.jsonl")
+    prefix = b'"' + b'p' * (16380 - 4 * 80 - 3) + b'"\n'
+    labels = [bytes([ch]) * 80 for ch in b"abcdefg"]
+    path.write_bytes(prefix + b'"' + b'x' * 79 + b"".join(labels) + b'x' * 25000 + b'"\n')
+    with run(path) as trial:
+        trial.frame()
+        initial = trial.frame(b"2g")
+        sample = initial[2]
+        assert CSI.sub(b"", sample) == labels[0] and b"38;2;" in sample, sample
+        expected = [sample.replace(labels[0], label) for label in labels]
+        for key, offsets in [(b"\x1b[B", range(4)), (b"\x1b[A", range(2, -1, -1))]:
+            for index in offsets:
+                rows = trial.frame(key)
+                assert list(rows.values()) == expected[index:index + 4], rows
+        assert trial.frame(b"\x1b[A") == initial
+        trial.finish()
+
+    # The final piece of a cold record needs multiple replay batches.
+    # A provisional plain row has a different anchor once SGR is present.
+    path.write_bytes(b'"' + b'x' * (80 * 16380 - 1) + b"".join(labels[:3])
+                     + b'last"\n{}\nnull\ntrue\nfalse\n')
+    with run(path) as trial:
+        sample = trial.frame()[2]
+        assert CSI.sub(b"", sample) == b"x" * 80 and b"38;2;" in sample, sample
+        following = trial.frame(b"2g", marker=b"line 2")
+        assert CSI.sub(b"", following[1]) == b"{}"
+        start = len(trial.trace)
+        rows = trial.frame(b"\x1b[A", marker=b"find  file")
+        assert b"styling" not in trial.trace[start:], trial.trace[start:]
+        assert rows[1] == sample.replace(b"x" * 80, b'last"'), rows
+        assert list(rows.values())[1:] == list(following.values())[:3], rows
+        assert trial.frame(b"\x1b[B") == following
+        trial.finish()
+
+    # A burst may arrive while an earlier movement is still replaying.
+    # Wait for the selected source row, independent of frame coalescing.
+    with run(path) as trial:
+        trial.frame()
+        assert trial.frame(b"2g", marker=b"line 2") == following
+        start = len(trial.trace)
+        os.write(master, b"\x1b[A" * 4)
+        trial.observe(lambda: trial.screen.body[1] == expected[0])
+        assert list(trial.screen.body.values()) == [*expected[:3], rows[1]]
+        assert b"styling" not in trial.trace[start:]
+        trial.finish()
+
+
 def exercise():
     record_restarts()
+    record_scroll()
     short, long = Path("short"), Path("long.rs")
     short.write_bytes(FOUR)
     long.write_text("".join(f"fn row_{n}() {{}}\n" for n in range(1, 61)))

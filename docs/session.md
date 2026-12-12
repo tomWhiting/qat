@@ -36,7 +36,21 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   a fresh lexer. For a jump inside a record, search backwards for LF
   as far as the nearest checkpoint or the live floor. Retain the target
   and scanned edge and charge the reverse pass to the replay byte budget.
-  An expired prefix cannot establish a new record.
+  An expired prefix cannot establish a new record. For JSONL keep the last
+  frame during cold replay. Save the initial state even when the record
+  starts partway into a window. Replaying an arrow burst retains the
+  remaining distance and checks input at least once per viewport.
+- [Indented JSONL](../src/out/pretty.rs) shares lexer checkpoints. Carry
+  quote, escape, nesting and separator state across cuts. Only generated
+  LF creates a hard row. Insert two spaces per level up to 24 spaces to
+  bound expansion in the same scratch buffer. Preserve source mapping
+  across hidden whitespace. A hit entirely in hidden bytes reveals the raw
+  piece. Malformed input gets best-effort layout, reset at the next LF.
+- While a table scans or reverse navigation waits for a restart, defer
+  Escape for up to 50 ms to distinguish a lone cancel from the CSI or SS3
+  prefix of a cursor key. Pause that work while waiting. Other idle input
+  still blocks indefinitely. Retain outstanding vertical movement in
+  counters, including across partial table records.
 - [Number resolution](../src/pager/rank.rs) scans at most four 16 KiB
   windows per batch. One 4,088-byte grid follows the last indexed regular
   file. Live counts start at the retained physical line. A numbered jump

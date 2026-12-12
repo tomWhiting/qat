@@ -4,7 +4,9 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 mod mapping;
+mod pretty;
 use mapping::{Mapping, Query};
+pub use pretty::Layout;
 
 use crate::style::{Depth, SGR_MAX, Style, sgr};
 
@@ -30,6 +32,7 @@ pub struct Out<W: Write> {
     sent: usize,
     clip: Option<Clip>,
     mapping: Option<Mapping>,
+    pub(crate) layout: Option<Layout>,
 }
 
 impl<W: Write> Out<W> {
@@ -44,6 +47,7 @@ impl<W: Write> Out<W> {
             sent: 0,
             clip: None,
             mapping: None,
+            layout: None,
         }
     }
 
@@ -165,6 +169,15 @@ impl<W: Write> Out<W> {
                 return Ok(());
             }
         }
+        if let Some(mut layout) = self.layout {
+            layout.paint(self, style, bytes)?;
+            self.layout = Some(layout);
+            return Ok(());
+        }
+        self.styled(style, bytes)
+    }
+
+    fn styled(&mut self, style: Style, bytes: &[u8]) -> io::Result<()> {
         if self.depth == Depth::None {
             return self.text(bytes);
         }

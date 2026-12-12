@@ -157,6 +157,45 @@ def entry_and_cancellation():
         assert not any(table(trial, b"", b"CSV scanning"))
         trial.frame(b"\x1b", marker=b"n numbers")
         trial.finish()
+    with pager.run("--table=csv", path) as trial:
+        table(trial, b"", b"CSV scanning")
+        # A non-prefix byte after Escape must execute in source mode.
+        rows = table(trial, b"\x1bn", b"n numbers")
+        assert rows[0].lstrip().startswith(b"1 "), rows
+        trial.finish()
+
+
+def scroll_burst():
+    # A single write crosses a record longer than one scan batch. CSI and
+    # SS3 directions must not cancel the scan or collapse into one move.
+    for kind in ("jsonl", "csv", "tsv"):
+        path = Path(f"scroll.{kind}")
+        data = [str(n).encode() for n in range(1, 11)]
+        data[4] = b'"' + b"x" * (8 << 20) + b'"'
+        if kind == "jsonl":
+            data = [b'{"v":' + value + b'}' for value in data]
+        path.write_bytes(b"\n".join(data))
+
+        def marker(n):
+            if kind == "jsonl":
+                start = sum(len(record) + 1 for record in data[:n-1])
+                return b"JSONL byte %d col 1" % start
+            return b"%s row %d col 1" % (kind.upper().encode(), n)
+
+        with pager.run("--table", kind, path) as trial:
+            table(trial, b"", marker(1))
+            rows = table(trial, b"4g" + b"\x1b[B" * 3, marker(7))
+            assert rows[2:] == [b"7", b"8"], rows
+            rows = table(trial, b"\x1bOA" * 4, marker(3))
+            assert rows[2:] == [b"3", b"4"], rows
+            rows = table(trial, b"\x1b[6~" * 2, marker(7))
+            assert rows[2:] == [b"7", b"8"], rows
+            rows = table(trial, b"3g" + b"\x1b[B" * 12, marker(10))
+            assert rows[2:] == [b"10", b""], rows
+            rows = table(trial, b"k", marker(9))
+            assert rows[2:] == [b"9", b"10"], rows
+            assert b"n numbers" not in trial.trace
+            trial.finish()
 
 
 def automatic():
@@ -280,6 +319,7 @@ def live_header():
 
 
 def exercise():
+    scroll_burst()
     automatic()
     wide_header()
     entry_and_cancellation()

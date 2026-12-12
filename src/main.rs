@@ -59,6 +59,7 @@ Defaults: paging = auto, toggle_numbers = n, toggle_table = t.
 Tables: header_row = on, header_column = on. H and C toggle these pins.
 In the pager: n toggles numbers, j/k or arrows move, Space/b page,
 g/G go to the start/end, 42g jumps to line 42 and q quits.
+In JSONL, p toggles indented records (toggle_pretty = p), t opens the table.
 In tables, h/l or left/right move by column. Press t to switch to source.
 / and ? search source text as you type. Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.

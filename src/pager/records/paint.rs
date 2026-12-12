@@ -187,7 +187,12 @@ impl Pager {
         } else if pages.is_live() {
             write!(label, " live {}..{}", pages.start(), pages.end())?;
         }
-        write!(label, "  {} source", char::from(self.search.keys.table))?;
+        write!(
+            label,
+            "  {} source  {} pretty",
+            char::from(self.search.keys.table),
+            char::from(self.search.keys.pretty)
+        )?;
         let len = 256 - label.len();
         out.write_all(&buf[..len.min(size.cols)])
     }

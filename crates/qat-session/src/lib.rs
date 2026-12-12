@@ -8,6 +8,7 @@ pub enum Action {
     Quit,
     ToggleNumbers,
     ToggleTable,
+    TogglePretty,
     ToggleHeaderRow,
     ToggleHeaderColumn,
     SearchForward,
@@ -35,6 +36,7 @@ pub struct Bindings {
     pub next: u8,
     pub previous: u8,
     pub table: u8,
+    pub pretty: u8,
     pub header_row: u8,
     pub header_column: u8,
 }
@@ -48,6 +50,7 @@ impl Default for Bindings {
             next: b']',
             previous: b'[',
             table: b't',
+            pretty: b'p',
             header_row: b'H',
             header_column: b'C',
         }
@@ -68,6 +71,7 @@ impl Bindings {
             k if k == self.backward => Some(Action::SearchBackward),
             k if k == self.next => Some(Action::NextMatch),
             k if k == self.previous => Some(Action::PreviousMatch),
+            k if k == self.pretty => Some(Action::TogglePretty),
             k if k == self.table => Some(Action::ToggleTable),
             k if k == self.header_row => Some(Action::ToggleHeaderRow),
             k if k == self.header_column => Some(Action::ToggleHeaderColumn),
@@ -120,6 +124,12 @@ impl Keys {
         }
     }
 
+    /// CSI and SS3 both introduce navigation keys after Escape.
+    #[must_use]
+    pub const fn introduces_sequence(key: u8) -> bool {
+        matches!(key, b'[' | b'O')
+    }
+
     /// Decode one key byte. Always feed Escape here, even when it also
     /// dismisses a prompt. The next byte may introduce an arrow sequence.
     pub fn feed(&mut self, key: u8) -> Option<Action> {
@@ -129,7 +139,7 @@ impl Keys {
             return Some(Action::Cancel);
         }
         match std::mem::take(&mut self.escape) {
-            Escape::Prefix if matches!(key, b'[' | b'O') => {
+            Escape::Prefix if Self::introduces_sequence(key) => {
                 self.escape = Escape::Csi;
                 return None;
             }
@@ -195,6 +205,7 @@ mod tests {
             next: b'>',
             previous: b'<',
             table: b'T',
+            pretty: b'P',
             header_row: b'R',
             header_column: b'X',
         };
@@ -207,6 +218,7 @@ mod tests {
             (b']', b'>', Action::NextMatch),
             (b'[', b'<', Action::PreviousMatch),
             (b't', b'T', Action::ToggleTable),
+            (b'p', b'P', Action::TogglePretty),
             (b'H', b'R', Action::ToggleHeaderRow),
             (b'C', b'X', Action::ToggleHeaderColumn),
         ] {

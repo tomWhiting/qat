@@ -278,6 +278,12 @@ impl Pager {
             }
             if pos.byte > doc.pages.start() {
                 let previous = doc.pages.previous(pos.byte)?;
+                // A wrapped row anchor includes style bytes. Settle the
+                // final step before painting it, just as for earlier steps.
+                // An explicit end jump may still show provisional text.
+                if !from_end && steps == 1 && doc.recover(previous, &mut budget)? {
+                    return Ok(steps);
+                }
                 let mut number = pos.number;
                 if doc
                     .pages
@@ -386,7 +392,19 @@ impl Pager {
         let keys = self.search.keys;
         let mut buffer = [0; 256];
         let mut label = &mut buffer[..];
-        write!(label, "q quit  {} numbers  ", char::from(keys.toggle))?;
+        label.write_all(b"q quit  ")?;
+        if doc.records() && self.search.message.is_empty() {
+            let target = if self.scratch.pretty {
+                "source"
+            } else {
+                "pretty"
+            };
+            write!(label, "{} {target}  ", char::from(keys.pretty))?;
+            if self.scratch.cell.is_none() {
+                write!(label, "{} table  ", char::from(keys.table))?;
+            }
+        }
+        write!(label, "{} numbers  ", char::from(keys.toggle))?;
         if let Some(hit) = self.scratch.cell.filter(|_| self.search.message.is_empty()) {
             write!(
                 label,

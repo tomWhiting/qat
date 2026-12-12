@@ -27,7 +27,7 @@ release-pty:
     set -euo pipefail
     output=${CARGO_TARGET_DIR:-target}
     cargo build --release --locked --target-dir "$output"
-    for suite in pager search table records; do
+    for suite in pager search table records pretty; do
         python3 -IB "tests/$suite.py" "$output/release/qat" --require-device
     done
 

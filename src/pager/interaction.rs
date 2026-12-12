@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant};
 
 use qat_search::Direction::{self, Backward, Forward};
 use qat_session::{Action, Keys};
@@ -15,6 +16,7 @@ use super::{Budget, Pager, Place};
 
 #[derive(Default)]
 struct Work {
+    escape: Option<Instant>,
     back: usize,
     rank: Option<Rank>,
     jumping: bool,
@@ -51,6 +53,35 @@ impl Pager {
             .and_then(|item| item.source)
             .unwrap_or(0);
         Ok(at.byte + offset as u64)
+    }
+
+    fn toggle_pretty(&mut self) -> io::Result<()> {
+        if let Some(view) = self.records.as_mut().filter(|view| view.active) {
+            view.active = false;
+            self.scratch.pretty = true;
+            return Ok(());
+        }
+        let byte = self.origin()?;
+        self.scratch.pretty = !self.scratch.pretty;
+        self.top.anchor = 0;
+        if byte > self.top.byte && self.scratch.cell.is_none() && self.scratch.hit.is_none() {
+            // Reflow around the same source byte without leaving a selection.
+            self.scratch.hit = Some(super::search::Hit {
+                file: self.top.file,
+                start: byte,
+                end: byte + 1,
+            });
+            let item = self.inputs.docs[self.top.file].item(
+                self.top,
+                self.size.cols,
+                self.numbers,
+                self.depth,
+                &mut self.scratch,
+            )?;
+            self.top.anchor = item.and_then(|item| item.selected).unwrap_or(0);
+            self.scratch.hit = None;
+        }
+        Ok(())
     }
 
     fn search_origin(&mut self, direction: Direction) -> io::Result<(usize, u64)> {
@@ -117,6 +148,21 @@ impl Pager {
         Ok(())
     }
 
+    fn ignores(&self, action: Action) -> bool {
+        if action == Action::TogglePretty {
+            return self.table() && !self.records() || !self.inputs.docs[self.top.file].records();
+        }
+        !self.table()
+            && (matches!(
+                action,
+                Action::Left | Action::Right | Action::ToggleHeaderRow | Action::ToggleHeaderColumn
+            ) || action == Action::ToggleTable
+                && !self.json_table
+                && !self.inputs.docs[self.top.file].records()
+                && self.dialect.is_none()
+                && self.inputs.docs[self.top.file].dialect().is_none())
+    }
+
     fn key(
         &mut self,
         key: u8,
@@ -131,27 +177,28 @@ impl Pager {
         let Some(action) = keys.feed(key) else {
             return Ok(false);
         };
+        if action == Action::Cancel && (work.back != 0 || self.scanning_table()) {
+            // An arrow prefix must not discard a pending movement or a
+            // projection. Pause until the owner forwards the next byte.
+            work.escape = Some(Instant::now() + Duration::from_millis(50));
+            return Ok(false);
+        }
         let action = if self.records() && matches!(key, b'\n' | b'\r') {
             Action::ToggleTable
         } else {
             action
         };
-        if !self.table()
-            && (matches!(
-                action,
-                Action::Left | Action::Right | Action::ToggleHeaderRow | Action::ToggleHeaderColumn
-            ) || action == Action::ToggleTable
-                && !self.json_table
-                && !self.inputs.docs[self.top.file].records()
-                && self.dialect.is_none()
-                && self.inputs.docs[self.top.file].dialect().is_none())
-        {
+        if self.ignores(action) {
             return Ok(false);
         }
         work.rank = None;
-        work.back = 0;
+        let pending = std::mem::take(&mut work.back);
         work.jumping = false;
         work.dirty = true;
+        if action == Action::TogglePretty {
+            self.toggle_pretty()?;
+            return Ok(false);
+        }
         if self.table_key(action)? {
             return Ok(false);
         }
@@ -198,15 +245,19 @@ impl Pager {
                 self.scratch.hit = None;
                 self.search.cancel();
                 match movement {
-                    Action::Up => work.back = 1,
+                    Action::Up => work.back = pending.saturating_add(1),
                     Action::Down => self.down(1)?,
-                    Action::PageUp => work.back = self.height(),
+                    Action::PageUp => work.back = pending.saturating_add(self.height()),
                     Action::PageDown => self.down(self.height())?,
                     Action::Start => self.top = self.inputs.docs[0].first(0, self.inputs.headers),
                     Action::End => {
                         self.top = self.end(live.unwrap_or(self.inputs.docs.len() - 1));
                         self.end_origin = Some(self.top);
-                        self.up(self.height(), true)?;
+                        if self.inputs.docs[self.top.file].records() {
+                            work.back = self.height();
+                        } else {
+                            self.up(self.height(), true)?;
+                        }
                     }
                     Action::Line(n) => {
                         work.jumping = self.records();
@@ -222,7 +273,11 @@ impl Pager {
 
     fn advance(&mut self, work: &mut Work) -> io::Result<()> {
         if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
-            work.dirty |= grid.advance(&mut self.inputs.docs[self.top.file], &mut self.top)?;
+            work.dirty |= grid.advance(
+                &mut self.inputs.docs[self.top.file],
+                &mut self.top,
+                self.size,
+            )?;
             return Ok(());
         }
         if self.records() {
@@ -251,7 +306,11 @@ impl Pager {
             }
         }
         if work.back != 0 {
-            work.back = self.up(work.back, false)?;
+            // Many arrows can arrive during one cold replay. Keep the
+            // distance, but walk at most a viewport per input check.
+            let rows = work.back.min(self.height().max(1));
+            let remaining = self.up(rows, false)?;
+            work.back -= rows - remaining;
             if work.back != 0 {
                 return Ok(());
             }
@@ -308,6 +367,48 @@ impl Pager {
             .map_or(current, |saved| current.min(protect_at(saved)))
     }
 
+    fn scanning_table(&self) -> bool {
+        self.records.as_ref().is_some_and(|v| v.active && v.busy)
+            || self.grid.as_ref().is_some_and(|g| g.active && g.busy)
+    }
+
+    fn event(
+        &mut self,
+        control: &mut Control,
+        input: Option<i32>,
+        work: &mut Work,
+        keys: &mut Keys,
+    ) -> io::Result<Event> {
+        let Some(deadline) = work.escape else {
+            let busy = work.back != 0
+                || work.recovering
+                || work.rank.is_some()
+                || self.search.active()
+                || self.scanning_table();
+            return control.poll(input, if busy { 0 } else { -1 });
+        };
+        // No document read can settle the ambiguous prefix. A resize or
+        // interrupted wait must not renew the deadline or consume a key.
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let ms = wait.as_nanos().div_ceil(1_000_000);
+        let event = control.poll(None, i32::try_from(ms).expect("short Escape deadline"))?;
+        match event {
+            Event::Resize(_) | Event::Document => return Ok(event),
+            Event::Timeout if Instant::now() < deadline => return Ok(event),
+            Event::Key(byte) if Keys::introduces_sequence(byte) => {}
+            Event::Key(_) | Event::Timeout => {
+                *keys = Keys::new(self.search.keys);
+                work.rank = None;
+                work.back = 0;
+                work.jumping = false;
+                work.dirty = true;
+                self.table_key(Action::Cancel)?;
+            }
+        }
+        work.escape = None;
+        Ok(event)
+    }
+
     pub(super) fn interact(&mut self, control: &mut Control) -> io::Result<bool> {
         self.size = control.size();
         let mut keys = Keys::new(self.search.keys);
@@ -327,7 +428,7 @@ impl Pager {
                     && !self.top.header
                     && self.inputs.docs[self.top.file]
                         .recover(self.top.byte, &mut Budget::new())?;
-                if work.dirty || !work.recovering {
+                if !work.recovering || (work.dirty && !self.inputs.docs[self.top.file].records()) {
                     let mut frame = screen.begin(&mut output, self.size.rows);
                     self.draw(&mut frame, work.recovering)?;
                     frame.finish()?;
@@ -343,13 +444,7 @@ impl Pager {
                     .filter(|_| !doc.pages.paused(protect))
                     .map(AsRawFd::as_raw_fd)
             });
-            let busy = work.back != 0
-                || work.recovering
-                || work.rank.is_some()
-                || self.search.active()
-                || self.records.as_ref().is_some_and(|v| v.active && v.busy)
-                || self.grid.as_ref().is_some_and(|g| g.active && g.busy);
-            match control.poll(input, if busy { 0 } else { -1 })? {
+            match self.event(control, input, &mut work, &mut keys)? {
                 Event::Key(key) => {
                     if self.key(key, &mut keys, &mut work, live)? {
                         return Ok(self.inputs.failed);
@@ -390,7 +485,9 @@ impl Pager {
                 }
                 Event::Timeout => {}
             }
-            self.advance(&mut work)?;
+            if work.escape.is_none() {
+                self.advance(&mut work)?;
+            }
         }
     }
 }

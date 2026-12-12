@@ -53,8 +53,11 @@ def measure(path, giant, lib, unit):
         assert pager.CSI.sub(b"", first[1]).startswith(b'{"huge":"' if giant else record(10000000))
         pair = processes(lib, trial)
         before = usage(lib, pair)[0]
-        prefix = b"q quit  n numbers  / find  "
+        prefixes = (b"q quit  n numbers  / find  ",
+                    b"q quit  p pretty  t table  n numbers  / find  ")
         status = b"file  0..%d" % path.stat().st_size
+        settled = {p + status for p in prefixes}
+        valid = settled | {p + b"styling  " + status for p in prefixes}
         expected = [record(20000000 + i) for i in range(HEIGHT-1)]
         screen = trial.screen
         stamp = time.monotonic_ns()
@@ -70,11 +73,11 @@ def measure(path, giant, lib, unit):
             trial.trace.extend(chunk)
             assert len(trial.trace) < 1 << 20
             screen.feed(chunk)
-            if screen.pending not in (prefix + status, prefix + b"styling  " + status):
+            if screen.pending not in valid:
                 continue
             elapsed = (time.monotonic_ns() - stamp) / 1e6
             assert [pager.CSI.sub(b"", row) for row in screen.body.values()] == expected
-            if screen.pending == prefix + status:
+            if screen.pending in settled:
                 assert all(b"38;2;" in row for row in screen.body.values())
                 break
             provisional = elapsed
