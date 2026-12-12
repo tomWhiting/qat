@@ -1,0 +1,621 @@
+//! Bounded byte access for a regular file or a rolling live source.
+//!
+//! Each file cache miss reads a constant-size neighbourhood. Live data uses a
+//! circular buffer with a mirrored prefix so a returned slice is contiguous.
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::ops::Range;
+use std::os::unix::fs::FileExt;
+use std::time::SystemTime;
+
+/// Maximum bytes per delivered piece, including any line ending.
+pub const LIMIT: usize = 1 << 14;
+const REACH: u64 = LIMIT as u64 + 8;
+const FILE_BYTES: usize = 4 * LIMIT;
+const LIVE_BYTES: usize = 1 << 20;
+// Reserve a seam mirror, one pending read and the byte before the retained
+// range. The pending read cannot overwrite bytes before their LF count is known.
+const RING: usize = LIVE_BYTES - LIMIT - 8;
+const HISTORY: u64 = (RING - LIMIT - 1) as u64;
+
+// Up to three bytes of slack for moving a cut left across a UTF-8 scalar.
+const GRID: u64 = LIMIT as u64 - 4;
+
+/// One physical line or part of a long line.
+pub struct Slice<'a> {
+    pub bytes: &'a [u8],
+    /// True even at the retained boundary if the previous byte was not LF.
+    pub continued: bool,
+}
+
+enum Source {
+    Disk {
+        file: File,
+        modified: SystemTime,
+        base: Option<u64>,
+    },
+    Pipe {
+        eof: bool,
+    },
+}
+
+/// A single source with absolute byte positions and fixed storage.
+pub struct Pages {
+    source: Source,
+    end: u64,
+    first_line: u64,
+    #[expect(
+        clippy::disallowed_types,
+        reason = "one fallible allocation per source, capped at 1 MiB"
+    )]
+    buf: Vec<u8>,
+}
+
+impl Pages {
+    fn new(source: Source, end: u64, size: usize) -> io::Result<Self> {
+        #[expect(
+            clippy::disallowed_types,
+            reason = "reserve the fixed cache once without a large stack temporary"
+        )]
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(size)
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        buf.resize(size, 0);
+        Ok(Self {
+            source,
+            end,
+            first_line: 1,
+            buf,
+        })
+    }
+
+    /// Open a positioned cache. No data reads occur before the first lookup.
+    ///
+    /// # Errors
+    /// Fails on non-regular inputs, metadata errors or allocation failure.
+    pub fn file(file: File) -> io::Result<Self> {
+        let stat = file.metadata()?;
+        if !stat.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let source = Source::Disk {
+            file,
+            modified: stat.modified()?,
+            base: None,
+        };
+        Self::new(source, stat.len(), FILE_BYTES)
+    }
+
+    /// Create an empty rolling history.
+    ///
+    /// # Errors
+    /// Fails if the fixed storage cannot be reserved.
+    pub fn live() -> io::Result<Self> {
+        Self::new(Source::Pipe { eof: false }, 0, LIVE_BYTES)
+    }
+
+    /// Absolute offset of the earliest available byte.
+    #[must_use]
+    pub const fn start(&self) -> u64 {
+        match self.source {
+            Source::Disk { .. } => 0,
+            Source::Pipe { .. } => self.end.saturating_sub(HISTORY),
+        }
+    }
+
+    /// One-based physical line containing the retained start, even when
+    /// eviction splits the line. A CR on its own never advances the rank.
+    #[must_use]
+    pub const fn first_line(&self) -> u64 {
+        self.first_line
+    }
+
+    /// Exclusive extent. Live inputs can grow.
+    #[must_use]
+    pub const fn end(&self) -> u64 {
+        self.end
+    }
+
+    /// True until the input reports EOF.
+    #[must_use]
+    pub const fn is_live(&self) -> bool {
+        matches!(self.source, Source::Pipe { eof: false })
+    }
+
+    /// Reading another byte would evict the protected position.
+    #[must_use]
+    pub const fn paused(&self, protect: u64) -> bool {
+        self.is_live() && self.end.saturating_sub(protect) >= HISTORY
+    }
+
+    /// Perform one ready read. Returns false without reading if paused.
+    ///
+    /// # Errors
+    /// Reports read failures, invalid positions, closed inputs and overflow.
+    pub fn ingest(&mut self, reader: &mut impl Read, protect: u64) -> io::Result<bool> {
+        if !self.is_live() || protect < self.start() || protect > self.end {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if self.paused(protect) {
+            return Ok(false);
+        }
+        let room = HISTORY - (self.end - protect);
+        let index = ring_index(self.end);
+        let take = (RING - index).min(LIMIT).min(small(room));
+        let n = reader.read(&mut self.buf[index..index + take])?;
+        if n > take {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if n == 0 {
+            self.source = Source::Pipe { eof: true };
+        } else {
+            let before = self.start();
+            self.end = self
+                .end
+                .checked_add(n as u64)
+                .ok_or(io::ErrorKind::InvalidData)?;
+            let discarded = self.span(before..self.start());
+            self.first_line += discarded.iter().fold(0, |n, &b| n + u64::from(b == b'\n'));
+            let mirror = (LIVE_BYTES - RING).saturating_sub(index).min(n);
+            if mirror > 0 {
+                self.buf.copy_within(index..index + mirror, RING + index);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Check the open file before reusing cached positions across frames.
+    /// Equal length and timestamp cannot guarantee a consistent snapshot.
+    ///
+    /// # Errors
+    /// Reports detected changes or failures reading file metadata.
+    pub fn verify(&self) -> io::Result<()> {
+        if let Source::Disk { file, modified, .. } = &self.source {
+            let stat = file.metadata()?;
+            if stat.len() != self.end || stat.modified()? != *modified {
+                return Err(io::Error::other("file changed while reading"));
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare(&mut self, offset: u64) -> io::Result<()> {
+        if !(self.start()..=self.end).contains(&offset) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let Source::Disk { base, .. } = self.source else {
+            return Ok(());
+        };
+        let wanted = offset.saturating_add(REACH).min(self.end);
+        if base
+            .is_some_and(|b| b <= offset.saturating_sub(REACH) && wanted - b <= FILE_BYTES as u64)
+        {
+            return Ok(());
+        }
+        self.verify()?;
+        let Source::Disk { file, base, .. } = &mut self.source else {
+            return Ok(());
+        };
+        *base = None;
+        let lo = offset.saturating_sub(FILE_BYTES as u64 / 2);
+        let size = small((self.end - lo).min(FILE_BYTES as u64));
+        file.read_exact_at(&mut self.buf[..size], lo)?;
+        *base = Some(lo);
+        self.verify()
+    }
+
+    // Calls are within the prepared neighbourhood. Ring reads are no longer
+    // than the mirrored prefix, even when including one byte of lookbehind.
+    fn span(&self, range: Range<u64>) -> &[u8] {
+        let index = match self.source {
+            Source::Disk { base, .. } => small(range.start - base.unwrap_or_default()),
+            Source::Pipe { .. } => ring_index(range.start),
+        };
+        &self.buf[index..index + small(range.end - range.start)]
+    }
+
+    fn continued(&self, offset: u64) -> bool {
+        offset > 0 && self.span(offset - 1..offset) != b"\n"
+    }
+
+    // A short line must have its head within one window of the target.
+    // Missing history cannot establish that a retained suffix is a whole line.
+    fn nearby_head(&self, offset: u64) -> Option<u64> {
+        let lo = offset.saturating_sub(LIMIT as u64).max(self.start());
+        self.span(lo..offset)
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map(|i| lo + i as u64 + 1)
+            .or_else(|| (lo == self.start() && !self.continued(lo)).then_some(lo))
+    }
+
+    // Both directions use the same absolute grid, independent of read cuts.
+    fn cut(&self, raw: u64) -> u64 {
+        if raw <= self.start() || raw >= self.end {
+            return raw;
+        }
+        if self.span(raw - 1..raw + 1) == b"\r\n" {
+            return raw - 1;
+        }
+        for back in 1..=3 {
+            if raw - self.start() < back {
+                break;
+            }
+            let pos = raw - back;
+            let len = match self.span(pos..pos + 1)[0] {
+                0xc2..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf4 => 4,
+                _ => continue,
+            };
+            if len > back
+                && len <= self.end - pos
+                && std::str::from_utf8(self.span(pos..pos + len)).is_ok()
+            {
+                return pos;
+            }
+            break;
+        }
+        raw
+    }
+
+    /// Borrow up to [`LIMIT`] consecutive source bytes without interpreting
+    /// line endings or grid boundaries. The exclusive end yields an empty window.
+    ///
+    /// # Errors
+    /// Reports expired or out-of-range positions, reads and file changes.
+    pub fn window(&mut self, offset: u64) -> io::Result<&[u8]> {
+        self.prepare(offset)?;
+        Ok(self.span(offset..offset.saturating_add(LIMIT as u64).min(self.end)))
+    }
+
+    /// A lexer may need one earlier window to restart inside the first
+    /// retained piece. The pending read area still contains these bytes
+    /// between reads. Never use them as searchable or navigable history.
+    ///
+    /// # Errors
+    /// As for [`Self::window`], allowing at most one window of lookbehind
+    /// on a pipe. A failed read invalidates the session.
+    pub fn context_window(&mut self, offset: u64) -> io::Result<&[u8]> {
+        if offset < self.start() && self.start() - offset <= LIMIT as u64 {
+            return Ok(self.span(offset..offset + LIMIT as u64));
+        }
+        self.window(offset)
+    }
+
+    /// Look up a line from an available offset. Short lines cross grid cuts
+    /// intact. Only oversized lines and continuations require subdivision.
+    ///
+    /// # Errors
+    /// Reports expired or out-of-range positions, reads and file changes.
+    pub fn at(&mut self, offset: u64) -> io::Result<Option<Slice<'_>>> {
+        self.prepare(offset)?;
+        if offset == self.end {
+            return Ok(None);
+        }
+        let continued = self.continued(offset);
+        let available = (self.end - offset).min(LIMIT as u64);
+        let data = self.span(offset..offset + available);
+        let lf = data.iter().position(|&b| b == b'\n');
+        let mut n = lf.map_or(data.len(), |i| i + 1);
+        let end = offset + n as u64;
+        if (lf.is_none() && end < self.end)
+            || (continued
+                && self
+                    .nearby_head(offset)
+                    .is_none_or(|head| end - head > LIMIT as u64))
+        {
+            let grid = offset - offset % GRID;
+            let mut cut = self.cut(grid.saturating_add(GRID));
+            if cut <= offset {
+                cut = self.cut(grid.saturating_add(2 * GRID));
+            }
+            n = n.min(small(cut - offset));
+        }
+        Ok(Some(Slice {
+            bytes: &data[..n],
+            continued,
+        }))
+    }
+
+    /// Locate the piece that a forward walk would use for this byte.
+    ///
+    /// Delimiters belong to the preceding line. The exclusive end maps to
+    /// itself. The lookup examines at most one window on each side of the
+    /// target plus a few bytes of lookahead at a grid cut.
+    ///
+    /// # Errors
+    /// Reports expired or out-of-range positions, reads and file changes.
+    pub fn containing(&mut self, offset: u64) -> io::Result<u64> {
+        self.prepare(offset)?;
+        if offset == self.end {
+            return Ok(offset);
+        }
+        let head = self.nearby_head(offset);
+        if let Some(line) = head
+            && offset - line < LIMIT as u64
+            && (self.end - line <= LIMIT as u64
+                || self.span(offset..line + LIMIT as u64).contains(&b'\n'))
+        {
+            return Ok(line);
+        }
+        // A grid boundary as far as three bytes ahead can move left to
+        // the target when it would otherwise divide a UTF-8 scalar.
+        let top = offset.saturating_add(3);
+        let raw = top - top % GRID;
+        let mut cut = self.cut(raw);
+        if cut > offset {
+            cut = self.cut(raw.saturating_sub(GRID));
+        }
+        Ok(head.unwrap_or_else(|| self.start()).max(cut))
+    }
+
+    /// Walk back one line or piece, clamping at the retained boundary.
+    ///
+    /// # Errors
+    /// Reports expired or out-of-range positions, reads and file changes.
+    pub fn previous(&mut self, offset: u64) -> io::Result<u64> {
+        if offset == self.start() {
+            return Ok(offset);
+        }
+        if offset < self.start() || offset > self.end {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.containing(offset - 1)
+    }
+}
+
+const fn ring_index(offset: u64) -> usize {
+    small(offset % RING as u64)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "only cache-relative lengths and offsets strictly below 1 MiB"
+)]
+const fn small(value: u64) -> usize {
+    value as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn raw_windows(pages: &mut Pages, source: &[u8]) {
+        let start = usize::try_from(pages.start()).expect("test offset");
+        let end = usize::try_from(pages.end()).expect("test offset");
+        let offsets =
+            (start..end)
+                .step_by(LIMIT - 1)
+                .chain([start, end.saturating_sub(1).max(start), end]);
+        for i in offsets {
+            assert_eq!(
+                pages.window(i as u64).expect("raw window"),
+                &source[i..(i + LIMIT).min(end)]
+            );
+        }
+        assert_eq!(pages.containing(pages.end()).expect("end"), pages.end());
+        assert!(pages.window(pages.end() + 1).is_err());
+        assert!(pages.containing(pages.end() + 1).is_err());
+        if start != 0 {
+            assert!(pages.window(pages.start() - 1).is_err());
+            assert!(pages.containing(pages.start() - 1).is_err());
+        }
+    }
+
+    fn walk(pages: &mut Pages, source: &[u8]) {
+        let mut starts = Vec::new();
+        let mut pos = pages.start();
+        while let Some(piece) = pages.at(pos).expect("lookup") {
+            starts.push(pos);
+            let i = usize::try_from(pos).expect("test offset");
+            let n = piece.bytes.len();
+            assert!((1..=LIMIT).contains(&n));
+            assert_eq!(piece.bytes, &source[i..i + n]);
+            assert_eq!(piece.continued, i != 0 && source[i - 1] != b'\n');
+            assert!(!piece.bytes[..n - 1].contains(&b'\n'));
+            assert!(std::str::from_utf8(piece.bytes).is_ok());
+            assert!(!(piece.bytes.ends_with(b"\r") && source.get(i + n) == Some(&b'\n')));
+            if n >= 8 || i.is_multiple_of(1024) {
+                for delta in [0, n / 2, n - 1] {
+                    let byte = pos + delta as u64;
+                    assert_eq!(pages.containing(byte).expect("locate match"), pos);
+                }
+            }
+            pos += n as u64;
+        }
+        assert_eq!(pos, pages.end());
+        for expected in starts.into_iter().rev() {
+            pos = pages.previous(pos).expect("previous");
+            assert_eq!(pos, expected);
+        }
+        assert_eq!(pages.previous(pos).expect("at retained start"), pos);
+    }
+
+    #[test]
+    fn match_positions_on_delimiters_and_shifted_cuts() {
+        let mut pages = Pages::live().expect("history");
+        raw_windows(&mut pages, &[]);
+        let mut data = vec![b'x'; small(3 * GRID + 3)];
+        data[..5].copy_from_slice(b"\n\0\r\n\n");
+        let scalar = small(GRID) - 3;
+        data[scalar..scalar + 4].copy_from_slice("🌏".as_bytes());
+        let cr = small(2 * GRID) - 1;
+        data[cr..cr + 2].copy_from_slice(b"\r\n");
+        let mut input = data.as_slice();
+        while !input.is_empty() {
+            pages.ingest(&mut input, 0).expect("ingest");
+        }
+        raw_windows(&mut pages, &data);
+        for (range, head) in [
+            (0..1, 0),
+            (1..4, 1),
+            (4..5, 4),
+            (5..9, 5),
+            (scalar - 2..scalar, 5),
+            (scalar..scalar + 4, scalar),
+            (cr - 2..cr, scalar),
+            (cr..cr + 2, cr),
+            (cr + 2..cr + 5, cr + 2),
+            // The final line fits, even though it crosses a grid.
+            (data.len() - 6..data.len(), cr + 2),
+        ] {
+            for i in range {
+                assert_eq!(
+                    pages.containing(i as u64).expect("hit"),
+                    head as u64,
+                    "at {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lexer_lookbehind_survives_short_reads_and_ring_reuse() {
+        let mut pages = Pages::live().expect("history");
+        let data: Vec<_> = (0..=250_u8).cycle().take(3 * RING).collect();
+        let mut input = data.as_slice();
+        for size in [LIMIT, 7, 361, LIMIT - 13].into_iter().cycle() {
+            if input.is_empty() {
+                break;
+            }
+            let n = input.len().min(size);
+            let mut chunk = &input[..n];
+            pages.ingest(&mut chunk, pages.end()).expect("read");
+            input = &input[n - chunk.len()..];
+            let start = pages.start();
+            if start <= LIMIT as u64 {
+                continue;
+            }
+            let floor = start - LIMIT as u64;
+            assert!(pages.window(start - 1).is_err());
+            assert!(pages.context_window(floor - 1).is_err());
+            for at in [floor, floor + 1, start - 1, start] {
+                let i = usize::try_from(at).expect("test offset");
+                assert_eq!(
+                    pages.context_window(at).expect("context"),
+                    &data[i..i + LIMIT]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn raw_window_crosses_mirrored_seam_after_eviction() {
+        let mut pages = Pages::live().expect("history");
+        let data: Vec<_> = (0..=255_u8).cycle().take(RING + LIMIT).collect();
+        let mut input = data.as_slice();
+        while pages.is_live() {
+            pages.ingest(&mut input, pages.end()).expect("ingest");
+        }
+        raw_windows(&mut pages, &data);
+        for index in RING - 2..=RING + 2 {
+            let window = pages.window(index as u64).expect("seam");
+            assert_eq!(window, &data[index..(index + LIMIT).min(data.len())]);
+            let expected = data[..index]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .expect("earlier LF")
+                + 1;
+            assert_eq!(
+                pages.containing(index as u64).expect("seam hit"),
+                expected as u64
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_suffix_crosses_an_interior_grid_in_one_piece() {
+        let mut pages = Pages::live().expect("history");
+        let grid = small(GRID);
+        let mut data = vec![b'x'; grid - 1];
+        data[grid - 4] = b'\n';
+        pages.ingest(&mut data.as_slice(), 0).expect("prefix");
+        let frontier = pages.end();
+        pages.ingest(&mut b"tail\n".as_slice(), 0).expect("suffix");
+        let suffix = pages.at(frontier).expect("lookup").expect("suffix");
+        assert!(suffix.continued);
+        assert_eq!(suffix.bytes, b"tail\n");
+    }
+
+    #[test]
+    fn previous_from_a_split_live_line_ignores_an_interior_grid() {
+        let mut pages = Pages::live().expect("history");
+        let grid = small(GRID);
+        let mut data = vec![b'x'; grid + 2];
+        data[grid - 4] = b'\n';
+        let mut input = data.as_slice();
+        pages.ingest(&mut input, 0).expect("prefix");
+        let frontier = pages.end();
+        pages.ingest(&mut b"tail\n".as_slice(), 0).expect("suffix");
+        assert_eq!(pages.previous(frontier).expect("inside line"), GRID - 3);
+    }
+
+    #[test]
+    fn retained_history_pauses_without_reading_and_resumes_across_the_seam() {
+        let source = b"abc\r\n\nx\n".repeat(3 * LIVE_BYTES / 8);
+        let mut input = source.as_slice();
+        let mut pages = Pages::live().expect("history");
+        while pages.ingest(&mut input, 0).expect("ingest") {}
+        assert_eq!(pages.end(), HISTORY);
+        assert_eq!(pages.start(), 0);
+        assert_eq!(pages.first_line(), 1);
+        let left = input.len();
+        assert!(!pages.ingest(&mut input, 0).expect("paused"));
+        assert_eq!(input.len(), left);
+        assert!(pages.is_live());
+        while pages.is_live() {
+            assert!(pages.ingest(&mut input, pages.end()).expect("advance"));
+        }
+        assert_eq!(pages.end(), source.len() as u64);
+        assert_eq!(pages.start(), pages.end() - HISTORY);
+        let dropped = &source[..usize::try_from(pages.start()).expect("test offset")];
+        assert_eq!(
+            pages.first_line(),
+            dropped.split(|&b| b == b'\n').count() as u64
+        );
+        assert!(pages.at(pages.start() - 1).is_err());
+        assert!(pages.previous(pages.end() + 1).is_err());
+        assert!(pages.ingest(&mut input, pages.end()).is_err());
+        walk(&mut pages, &source);
+    }
+
+    #[test]
+    fn grid_cuts_are_reversible_across_crlf_and_multibyte_scalars() {
+        let mut pages = Pages::live().expect("history");
+        let mut source = vec![b'a'; 6 * LIMIT + 37];
+        let stride = small(GRID);
+        source[stride - 1..=stride].copy_from_slice(b"\r\n");
+        for i in 1..=3 {
+            let begin = (i + 1) * stride - i;
+            source[begin..begin + 4].copy_from_slice("🌏".as_bytes());
+        }
+        source[5 * stride - 1..=5 * stride].copy_from_slice(b"\r\n");
+        let mut input = source.as_slice();
+        while pages.is_live() {
+            assert!(pages.ingest(&mut input, 0).expect("ingest"));
+        }
+        walk(&mut pages, &source);
+    }
+
+    #[test]
+    fn file_cache_crosses_windows_and_reports_truncation() {
+        let path = std::env::temp_dir().join(format!("qat-pages-{}", std::process::id()));
+        let mut file = File::create_new(&path).expect("private input");
+        std::fs::remove_file(&path).expect("unlink owned test input");
+        let mut bytes = vec![b'a'; LIMIT * 19 + 1];
+        for i in (0..bytes.len()).step_by(LIMIT + 1) {
+            bytes[i] = b'\n';
+        }
+        file.write_all(&bytes).expect("populate input");
+        let mut pages = Pages::file(file.try_clone().expect("shared handle")).expect("cache");
+        raw_windows(&mut pages, &bytes);
+        walk(&mut pages, &bytes);
+        assert!(!pages.is_live());
+        file.set_len(0).expect("truncate test input");
+        assert!(pages.verify().is_err());
+        assert!(pages.at(pages.end() - 1).is_err());
+    }
+}

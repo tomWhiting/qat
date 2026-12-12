@@ -1,0 +1,441 @@
+//! Keep mode transitions in the supervisor. No document parsing here.
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::{fs::OpenOptionsExt, net::UnixStream};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use super::sys::{self, Attributes, BAD, IN, OUT, Watch};
+use super::{Event, Size, io};
+
+const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
+const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
+const REDRAW: u8 = 0xff; // Not a UTF-8 input byte.
+
+/// The candidate controlling terminal. Probing never changes its modes.
+pub struct Terminal {
+    tty: File,
+    size: Size,
+    original: Option<Attributes>,
+    screen: bool,
+}
+
+/// Try opening the controlling terminal for a foreground stdout.
+///
+/// # Errors
+/// An unavailable terminal is a normal streaming fallback.
+pub fn probe() -> io::Result<Option<Terminal>> {
+    if !sys::foreground(1) {
+        return Ok(None);
+    }
+    let mut options = File::options();
+    options.read(true).write(true).custom_flags(sys::OPEN_FLAGS);
+    // Darwin accepts termios calls on /dev/tty but poll reports POLLNVAL
+    // for the alias. Open stdout's concrete PTY so nonblocking I/O cannot
+    // change the shell's flags. A sandbox may permit only the inherited fd.
+    let mut name = [0; 1024];
+    let tty = sys::tty_name(&mut name)
+        .and_then(|path| options.open(path).ok())
+        .or_else(|| {
+            if cfg!(target_os = "linux") {
+                options.open("/dev/tty").ok()
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            if !sys::duplex_stdout() {
+                return None;
+            }
+            io::stdout()
+                .as_fd()
+                .try_clone_to_owned()
+                .ok()
+                .map(File::from)
+        });
+    let Some(tty) = tty else {
+        return Ok(None);
+    };
+    let fd = tty.as_raw_fd();
+    // Reject unpollable descriptors before consuming input or changing modes.
+    let mut watch = [Watch::new(fd, IN | OUT)];
+    sys::poll(&mut watch, 0)?;
+    if watch[0].has(BAD) || !sys::foreground(fd) {
+        return Ok(None);
+    }
+    let Ok(size) = sys::size(fd) else {
+        return Ok(None);
+    };
+    if !size.usable() || sys::size(1).ok() != Some(size) {
+        return Ok(None);
+    }
+    Ok(Some(Terminal {
+        tty,
+        size,
+        original: None,
+        screen: false,
+    }))
+}
+
+/// Poll a document descriptor before promotion. EOF counts as ready.
+///
+/// # Errors
+/// Reports system polling failures.
+pub fn readable(fd: i32, timeout_ms: i32) -> io::Result<bool> {
+    let mut fds = [Watch::new(fd, IN)];
+    sys::poll(&mut fds, timeout_ms)?;
+    Ok(fds[0].has(IN | BAD))
+}
+
+/// Renderer-side endpoint. Only the supervisor touches the keyboard.
+pub struct Control {
+    socket: UnixStream,
+    ack: io::PipeWriter,
+    received_key: bool,
+    tty: i32,
+    size: Size,
+}
+
+impl Control {
+    #[must_use]
+    pub const fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Prefer keys to document readiness. Negative timeouts wait indefinitely.
+    ///
+    /// # Errors
+    /// Reports polling failures, a lost owner or a failed size query.
+    pub fn poll(&mut self, document: Option<i32>, timeout_ms: i32) -> io::Result<Event> {
+        // A request for another event acknowledges the previous key. A
+        // renderer that exits on quit never reads ahead into shell input.
+        if self.received_key {
+            self.ack.write_all(&[1])?;
+            self.received_key = false;
+        }
+        let mut fds = [
+            Watch::new(self.socket.as_raw_fd(), IN),
+            Watch::new(document.unwrap_or(-1), IN),
+        ];
+        match sys::poll(&mut fds, timeout_ms) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(Event::Timeout),
+            result => result?,
+        }
+        if fds[0].has(IN | BAD) {
+            let mut key = [0];
+            self.socket.read_exact(&mut key)?;
+            if key[0] == REDRAW {
+                let size = sys::size(self.tty)?;
+                if size.usable() {
+                    self.size = size;
+                }
+                return Ok(Event::Resize(self.size));
+            }
+            self.received_key = true;
+            return Ok(Event::Key(key[0]));
+        }
+        if fds[1].has(IN | BAD) {
+            return Ok(Event::Document);
+        }
+        Ok(Event::Timeout)
+    }
+}
+
+impl Terminal {
+    #[must_use]
+    pub const fn size(&self) -> Size {
+        self.size
+    }
+
+    #[must_use]
+    pub fn is_foreground(&self) -> bool {
+        sys::foreground(self.tty.as_raw_fd()) && sys::foreground(1)
+    }
+
+    fn enter(&mut self) -> io::Result<bool> {
+        let fd = self.tty.as_raw_fd();
+        if !self.is_foreground() {
+            return Ok(false);
+        }
+        self.size = sys::size(fd)?;
+        if !self.size.usable() {
+            return Ok(false);
+        }
+        let original = Attributes::get(fd)?;
+        self.original = Some(original);
+        if original.keys().apply(fd).is_err() {
+            self.restore()?;
+            return Ok(false);
+        }
+        self.screen = true;
+        self.tty.write_all(ENTER)?;
+        Ok(true)
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        let Some(saved) = self.original.take() else {
+            return Ok(());
+        };
+        if !sys::foreground(self.tty.as_raw_fd()) {
+            return Err(io::Error::other(
+                "lost terminal foreground before restoration",
+            ));
+        }
+        let screen = if std::mem::take(&mut self.screen) {
+            self.tty.write_all(LEAVE)
+        } else {
+            Ok(())
+        };
+        saved.apply(self.tty.as_raw_fd())?;
+        screen
+    }
+
+    /// Run the renderer under a supervisor and return its failure flag.
+    /// `None` means setup was refused before consuming any document input.
+    ///
+    /// # Safety
+    /// The calling program must be single-threaded through fork, with no
+    /// outstanding mutable stdout borrow or external child reaper. Only
+    /// call from a CLI process with standard signal dispositions.
+    ///
+    /// # Errors
+    /// Reports setup, worker, job control and restoration failures.
+    pub unsafe fn run(
+        mut self,
+        worker: impl FnOnce(&mut Control) -> io::Result<bool>,
+    ) -> io::Result<Option<bool>> {
+        let (mut receipt, ack) = io::pipe()?;
+        let (mut owner, socket) = UnixStream::pair()?;
+        owner.set_nonblocking(true)?;
+        let mut handlers = sys::Handlers::install()?;
+        let result = (|| {
+            if !self.enter()? {
+                return Ok(None);
+            }
+            // SAFETY: run requires a single-threaded caller. The child exits
+            // via _exit, bypassing inherited terminal restoration guards.
+            let pid = unsafe { sys::fork() };
+            if pid < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if pid == 0 {
+                // A debug unwind in the renderer must never restore modes.
+                self.original = None;
+                drop(receipt);
+                drop(owner);
+                drop(handlers);
+                if sys::redirect(socket.as_raw_fd()).is_err() {
+                    sys::exit(2);
+                }
+                let mut control = Control {
+                    socket,
+                    ack,
+                    received_key: false,
+                    tty: self.tty.as_raw_fd(),
+                    size: self.size,
+                };
+                let result = worker(&mut control);
+                if io::stdout().flush().is_err() {
+                    sys::exit(2);
+                }
+                sys::exit(result.map_or(2, i32::from));
+            }
+            drop(socket);
+            drop(ack);
+            let mut child = Child(pid);
+            self.pump(&mut owner, &mut receipt, &mut handlers.wake, &mut child)
+                .map(Some)
+        })();
+        self.restore()?;
+        result
+    }
+
+    fn pause(&mut self, child: &mut Child) -> io::Result<()> {
+        sys::send(child.0, sys::STOP)?;
+        let Some(status) = sys::wait(child.0, sys::UNTRACED)? else {
+            return Err(io::ErrorKind::Interrupted.into());
+        };
+        if status & 0xff != 0x7f {
+            child.0 = 0;
+            return Err(io::Error::other("renderer exited during suspend"));
+        }
+        self.restore()?;
+        loop {
+            if sys::END.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            sys::suspend()?;
+            if sys::END.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if self.is_foreground() {
+                break;
+            }
+            // A group-wide SIGCONT may have woken the child in the
+            // background. Keep producers paused until foreground entry.
+            sys::send(child.0, sys::STOP)?;
+        }
+        if !self.enter()? {
+            return Err(io::Error::other("terminal unavailable on resume"));
+        }
+        sys::send(child.0, sys::CONT)
+    }
+
+    fn pump(
+        &mut self,
+        socket: &mut UnixStream,
+        receipt: &mut io::PipeReader,
+        wake: &mut UnixStream,
+        child: &mut Child,
+    ) -> io::Result<bool> {
+        let fd = self.tty.as_raw_fd();
+        let mut buffer = [0_u8; 8192];
+        let mut bytes = &[][..];
+        let mut redraw = false;
+        let mut pending = false;
+        let mut stalled = None;
+        loop {
+            if sys::END.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if sys::PAUSE.swap(false, Ordering::Relaxed) {
+                self.pause(child)?;
+                bytes = &[];
+                redraw = true;
+                stalled = None;
+            }
+            if !self.is_foreground() {
+                return Err(io::Error::other("lost terminal foreground"));
+            }
+            let now = sys::size(fd)?;
+            if now.usable() && self.size != now {
+                self.size = now;
+                redraw = true;
+            }
+            if redraw {
+                match socket.write(&[REDRAW]) {
+                    Ok(1) => redraw = false,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+                    Err(e) => return Err(e),
+                    _ => return Err(io::ErrorKind::WriteZero.into()),
+                }
+            }
+            // Sleep indefinitely at rest. Only undelivered terminal bytes
+            // have a deadline. Progress starts a new two-second interval.
+            let timeout = if bytes.is_empty() {
+                -1
+            } else {
+                let elapsed = stalled.get_or_insert_with(Instant::now).elapsed();
+                if elapsed >= Duration::from_secs(2) {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                2000 - i32::try_from(elapsed.as_millis()).unwrap_or(2000)
+            };
+            let input = if pending { 0 } else { IN };
+            let frames = if bytes.is_empty() { IN } else { 0 };
+            let mut watches = [
+                Watch::new(fd, if bytes.is_empty() { input } else { input | OUT }),
+                Watch::new(
+                    if frames != 0 || redraw {
+                        socket.as_raw_fd()
+                    } else {
+                        -1
+                    },
+                    if redraw { frames | OUT } else { frames },
+                ),
+                Watch::new(if pending { receipt.as_raw_fd() } else { -1 }, IN),
+                Watch::new(wake.as_raw_fd(), IN),
+            ];
+            match sys::poll(&mut watches, timeout) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            }
+            if watches[3].has(IN | BAD) {
+                if wake.read(&mut [0; 256])? == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                continue;
+            }
+            if watches[0].has(BAD) {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if watches[2].has(IN | BAD) {
+                let mut ack = [0];
+                if receipt.read(&mut ack)? == 0 {
+                    return child.finish();
+                }
+                pending = false;
+            }
+            if watches[0].has(OUT) {
+                match self.tty.write(bytes) {
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(n) => {
+                        bytes = &bytes[n..];
+                        stalled = None;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+                    Err(e) => return Err(e),
+                }
+            }
+            if bytes.is_empty() && watches[1].has(IN | BAD) {
+                let n = socket.read(&mut buffer)?;
+                if n == 0 {
+                    return child.finish();
+                }
+                bytes = &buffer[..n];
+            }
+            if watches[0].has(IN) {
+                pending = self.forward_key(socket)?;
+            }
+        }
+    }
+
+    /// A forwarded key needs an acknowledgement before the next read.
+    fn forward_key(&mut self, socket: &mut UnixStream) -> io::Result<bool> {
+        let mut key = [0];
+        match self.tty.read(&mut key) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) => match key[0] {
+                3 | 28 => return Err(io::ErrorKind::Interrupted.into()),
+                26 => sys::PAUSE.store(true, Ordering::Relaxed),
+                REDRAW => (),
+                _ => {
+                    socket.write_all(&key)?;
+                    return Ok(true);
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e),
+        }
+        Ok(false)
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        drop(self.restore());
+    }
+}
+
+struct Child(i32);
+impl Child {
+    fn finish(&mut self) -> io::Result<bool> {
+        let status = sys::wait(self.0, 0)?;
+        self.0 = 0;
+        match status {
+            Some(0) => Ok(false),
+            Some(256) => Ok(true),
+            _ => Err(io::Error::other("pager renderer failed")),
+        }
+    }
+}
+impl Drop for Child {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            drop(sys::send(self.0, sys::KILL));
+            drop(sys::wait(self.0, 0));
+        }
+    }
+}

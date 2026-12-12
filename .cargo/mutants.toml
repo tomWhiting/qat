@@ -1,0 +1,4 @@
+test_tool = "nextest"
+# Kani harnesses live in `#[cfg(kani)] mod proofs`. Tests never compile them,
+# so every mutant there would be a false survivor.
+exclude_re = ["proofs::"]

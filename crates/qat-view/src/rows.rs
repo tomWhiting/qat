@@ -1,0 +1,296 @@
+//! Hard wrapping for one rendered source line.
+//!
+//! Offsets address bytes in the
+//! supplied line, including style transitions. Layout, anchors and painting
+//! all walk the same cells and require constant auxiliary space.
+
+use std::io::{self, Write};
+use std::ops::Range;
+
+mod cells;
+pub use cells::suffix;
+use cells::{Cells, Paint};
+
+/// Number shown on the first row. Subsequent rows reserve the same margin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Label {
+    Off,
+    Unknown,
+    Number(u64),
+    /// A later fragment of an oversized physical line.
+    Continuation(u64),
+}
+
+impl Label {
+    fn digits(self) -> usize {
+        match self {
+            Self::Number(n) | Self::Continuation(n) => {
+                n.checked_ilog10().map_or(1, |d| d as usize + 1)
+            }
+            Self::Unknown => 1,
+            Self::Off => 0,
+        }
+    }
+
+    /// Write the label into a reserved margin or pad a continuation row.
+    /// The margin is the screen width less [`content_width`].
+    ///
+    /// # Errors
+    /// Rejects margins wider than a decimal `u64` and one separator.
+    /// Propagates device errors.
+    pub fn write(self, out: &mut impl Write, margin: usize, first: bool) -> io::Result<()> {
+        if margin == 0 || self == Self::Off {
+            return Ok(());
+        }
+        if margin > 21 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if !first || matches!(self, Self::Continuation(_)) {
+            return out.write_all(&[b' '; 21][..margin]);
+        }
+        let width = margin - 1;
+        match self {
+            Self::Number(n) if self.digits() <= width => write!(out, "{n:>width$} "),
+            _ => write!(out, "{:>width$} ", '?'),
+        }
+    }
+}
+
+/// Reserve at least one content cell. Below three columns omit the margin.
+#[must_use]
+pub fn content_width(columns: usize, label: Label) -> usize {
+    if columns < 3 || label == Label::Off {
+        return columns.max(1);
+    }
+    columns.saturating_sub(label.digits().max(4) + 1).max(1)
+}
+
+/// A physical line without its terminating newline. Empty lines occupy one row.
+pub struct Line<'a> {
+    bytes: &'a [u8],
+    label: Label,
+    margin: usize,
+    width: usize,
+    styled: bool,
+    selection: Range<usize>,
+}
+
+impl<'a> Line<'a> {
+    /// Accept the renderer's trusted, self-contained SGR style changes.
+    /// Escape document controls before mixing them with generated styles.
+    #[must_use]
+    pub fn new(bytes: &'a [u8], columns: usize, label: Label) -> Self {
+        let width = content_width(columns, label);
+        Self {
+            bytes,
+            label,
+            width,
+            margin: columns.saturating_sub(width),
+            styled: true,
+            selection: 0..0,
+        }
+    }
+
+    /// Treat every byte as document data, even a well-formed SGR sequence.
+    #[must_use]
+    pub fn plain(bytes: &'a [u8], columns: usize, label: Label) -> Self {
+        Self {
+            styled: false,
+            ..Self::new(bytes, columns, label)
+        }
+    }
+
+    /// Highlight cells touching this byte range, including style bytes in
+    /// the offsets. Only screen paint uses the selection. Empty clears it.
+    pub const fn select(&mut self, styled_bytes: Range<usize>) {
+        self.selection = styled_bytes;
+    }
+
+    /// Total number of display rows.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.count_up_to(usize::MAX)
+    }
+
+    /// Stop as soon as `limit` rows have been found.
+    #[must_use]
+    pub fn count_up_to(&self, limit: usize) -> usize {
+        if limit <= 1 {
+            return limit;
+        }
+        let mut count = 1;
+        for cell in Cells::new(self) {
+            count = cell.row + 1;
+            if count == limit {
+                break;
+            }
+        }
+        count
+    }
+
+    /// Byte offset of a zero-based wrapped row, or line length past the end.
+    #[must_use]
+    pub fn offset(&self, row: usize) -> usize {
+        if row == 0 {
+            return 0;
+        }
+        Cells::new(self)
+            .find(|c| c.row == row)
+            .map_or(self.bytes.len(), |c| c.offset)
+    }
+
+    /// Zero-based wrapped row containing this byte. EOF maps to the last row.
+    #[must_use]
+    pub fn row(&self, offset: usize) -> usize {
+        Cells::new(self)
+            .take_while(|c| c.offset <= offset)
+            .last()
+            .map_or(0, |c| c.row)
+    }
+
+    /// Paint at most `max_rows` rows after skipping `skip` wrapped rows.
+    /// Screen coordinates begin at one. Returns the number of rows written.
+    ///
+    /// # Errors
+    /// Returns write failures and rejects unrepresentable screen coordinates.
+    pub fn paint(
+        &self,
+        out: &mut impl Write,
+        skip: usize,
+        first_screen_row: usize,
+        max_rows: usize,
+    ) -> io::Result<usize> {
+        self.draw(out, skip, Some(first_screen_row), max_rows)
+    }
+
+    /// Append to a partially published line. The previous column excludes
+    /// the gutter. Return new rows and column, or publish nothing on overflow.
+    ///
+    /// # Errors
+    /// Propagates output failures.
+    pub fn append_stream(
+        &self,
+        out: &mut impl Write,
+        previous: Option<usize>,
+        limit: usize,
+    ) -> io::Result<Option<(usize, usize)>> {
+        let first = usize::from(previous.is_none());
+        if first > limit {
+            return Ok(None);
+        }
+        let start = previous.unwrap_or(0);
+        let mut cells = Cells::resume(self, start);
+        let mut rows = first;
+        for cell in cells.by_ref() {
+            rows = first + cell.row;
+            if rows > limit {
+                return Ok(None);
+            }
+        }
+        if previous.is_none() {
+            self.begin(out, None, 0, true)?;
+        }
+        let mut row = 0;
+        for cell in Cells::resume(self, start) {
+            if cell.row > row {
+                self.begin(out, None, cell.row, false)?;
+                row = cell.row;
+            }
+            cell.paint.write(out)?;
+        }
+        Ok(Some((rows, cells.column())))
+    }
+
+    /// Paint in normal scrollback with LF between wrapped rows.
+    /// The caller supplies the final line ending, if present.
+    ///
+    /// # Errors
+    /// Propagates device errors.
+    pub fn paint_stream(&self, out: &mut impl Write) -> io::Result<()> {
+        self.draw(out, 0, None, usize::MAX).map(drop)
+    }
+
+    fn draw(
+        &self,
+        out: &mut impl Write,
+        skip: usize,
+        screen: Option<usize>,
+        max_rows: usize,
+    ) -> io::Result<usize> {
+        if max_rows == 0 {
+            return Ok(0);
+        }
+        let mut style: &[u8] = b"";
+        let mut painted = if skip == 0 {
+            self.begin(out, screen, 0, true)?;
+            1
+        } else {
+            0
+        };
+        let mut inverse = false;
+        for cell in Cells::painting(self, screen.is_some()) {
+            let visible = cell.row >= skip;
+            let new_row = visible && cell.row - skip >= painted;
+            if inverse && (new_row || !cell.selected) {
+                out.write_all(NORMAL)?;
+                inverse = false;
+            }
+            if new_row {
+                if painted != 0 && !style.is_empty() {
+                    out.write_all(RESET)?;
+                }
+                if painted == max_rows {
+                    return Ok(painted);
+                }
+                self.begin(out, screen, painted, false)?;
+                out.write_all(style)?;
+                painted += 1;
+            }
+            if let Paint::Style(seq) = cell.paint {
+                style = if seq == RESET { b"" } else { seq };
+            }
+            if visible {
+                if cell.selected && !inverse {
+                    out.write_all(INVERSE)?;
+                    inverse = true;
+                }
+                cell.paint.write(out)?;
+            }
+        }
+        if inverse {
+            out.write_all(NORMAL)?;
+        }
+        if painted != 0 && !style.is_empty() {
+            out.write_all(RESET)?;
+        }
+        Ok(painted)
+    }
+
+    fn begin(
+        &self,
+        out: &mut impl Write,
+        screen: Option<usize>,
+        painted: usize,
+        start_of_line: bool,
+    ) -> io::Result<()> {
+        match screen {
+            Some(0) => return Err(io::ErrorKind::InvalidInput.into()),
+            Some(first) => {
+                let row = first
+                    .checked_add(painted)
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                write!(out, "\x1b[{row};1H")?;
+            }
+            None if painted > 0 => out.write_all(b"\n")?,
+            None => {}
+        }
+        self.label.write(out, self.margin, start_of_line)
+    }
+}
+
+const RESET: &[u8] = b"\x1b[0m";
+const INVERSE: &[u8] = b"\x1b[7m";
+const NORMAL: &[u8] = b"\x1b[27m";
+
+#[cfg(test)]
+mod tests;

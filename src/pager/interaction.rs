@@ -1,0 +1,260 @@
+//! The renderer owns the event loop. Work is resumed in bounded batches
+//! between input checks. An idle renderer, including a waiting search, sleeps.
+
+use std::io;
+use std::os::fd::AsRawFd;
+
+use qat_search::Direction::{self, Backward, Forward};
+use qat_session::{Action, Keys};
+use qat_terminal::{Control, Event};
+use qat_view::screen::Screen;
+
+use super::{Budget, Pager, Place};
+
+#[derive(Default)]
+struct Work {
+    back: usize,
+    rank: Option<(Place, Option<u64>)>,
+    dirty: bool,
+    recovering: bool,
+}
+
+impl Pager {
+    fn origin(&mut self) -> io::Result<u64> {
+        let at = self.top;
+        if at.header || at.anchor == 0 {
+            return Ok(at.byte);
+        }
+        let doc = &mut self.inputs.docs[at.file];
+        let Some(item) = doc.item(
+            at,
+            self.size.cols,
+            self.numbers,
+            self.depth,
+            &mut self.scratch,
+        )?
+        else {
+            return Ok(at.byte);
+        };
+        self.scratch.locate = Some(item.line.offset(item.line.row(at.anchor)));
+        let offset = doc
+            .item(
+                at,
+                self.size.cols,
+                self.numbers,
+                self.depth,
+                &mut self.scratch,
+            )?
+            .and_then(|item| item.source)
+            .unwrap_or(0);
+        Ok(at.byte + offset as u64)
+    }
+
+    fn find(&mut self, direction: Direction, repeat: bool) -> io::Result<()> {
+        let hit = self.scratch.hit.filter(|_| repeat);
+        let (file, origin) = if direction == Backward
+            && let Some(end) = self.end_origin
+        {
+            (end.file, end.byte)
+        } else {
+            (self.top.file, self.origin()?)
+        };
+        if !repeat {
+            self.scratch.hit = None;
+        }
+        self.search
+            .start(&self.inputs.docs, direction, file, origin, hit);
+        Ok(())
+    }
+
+    fn key(
+        &mut self,
+        key: u8,
+        keys: &mut Keys,
+        work: &mut Work,
+        live: Option<usize>,
+    ) -> io::Result<bool> {
+        if let Some(direction) = self.search.editing
+            && key != 27
+        {
+            if self.search.edit(key)? {
+                self.find(direction, false)?;
+            }
+            work.dirty = true;
+            return Ok(false);
+        }
+        let Some(action) = keys.feed(key) else {
+            return Ok(false);
+        };
+        work.rank = None;
+        work.back = 0;
+        work.dirty = true;
+        match action {
+            Action::Quit => return Ok(true),
+            Action::Cancel => {
+                if self.search.editing.is_none() && self.search.message.is_empty() {
+                    // Wait for the final byte of an arrow or paging sequence.
+                    work.dirty = false;
+                }
+                self.search.cancel();
+                self.scratch.hit = None;
+            }
+            Action::ToggleNumbers => self.numbers = !self.numbers,
+            Action::SearchForward => self.search.prompt(Forward),
+            Action::SearchBackward => self.search.prompt(Backward),
+            Action::NextMatch => self.find(Forward, true)?,
+            Action::PreviousMatch => self.find(Backward, true)?,
+            Action::PageDown
+                if let Some((file, keep)) = self.search.paused(&self.inputs.docs, self.top) =>
+            {
+                // Space authorises expiry of the old viewport. Preserve
+                // every byte that could still begin the pending match.
+                let pages = &mut self.inputs.docs[file].pages;
+                let byte = pages.containing(keep)?;
+                if byte <= pages.start() {
+                    self.search.cancel();
+                    self.search.message = "query exceeds live history";
+                } else {
+                    self.top = Place {
+                        file,
+                        byte,
+                        header: false,
+                        number: None,
+                        anchor: 0,
+                    };
+                }
+                self.scratch.hit = None;
+                self.end_origin = None;
+            }
+            movement => {
+                self.end_origin = None;
+                self.scratch.hit = None;
+                self.search.cancel();
+                match movement {
+                    Action::Up => work.back = 1,
+                    Action::Down => self.down(1)?,
+                    Action::PageUp => work.back = self.height(),
+                    Action::PageDown => self.down(self.height())?,
+                    Action::Start => self.top = self.inputs.docs[0].first(0, self.inputs.headers),
+                    Action::End => {
+                        self.top = self.end(live.unwrap_or(self.inputs.docs.len() - 1));
+                        self.end_origin = Some(self.top);
+                        self.up(self.height(), true)?;
+                    }
+                    Action::Line(n) => {
+                        work.rank = Some((
+                            self.inputs.docs[self.top.file].first(self.top.file, false),
+                            Some(n),
+                        ));
+                        work.dirty = false;
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn advance(&mut self, work: &mut Work) -> io::Result<()> {
+        if work.back != 0 {
+            work.back = self.up(work.back, false)?;
+            if work.back != 0 {
+                return Ok(());
+            }
+        }
+        if self.search.active() {
+            let last = self.search.message;
+            if let Some(hit) = self.search.tick(&mut self.inputs.docs)? {
+                self.end_origin = None;
+                self.scratch.hit = Some(hit);
+                let pages = &mut self.inputs.docs[hit.file].pages;
+                let byte = pages.containing(hit.start)?;
+                self.top = Place {
+                    file: hit.file,
+                    header: false,
+                    byte,
+                    anchor: 0,
+                    number: (byte == pages.start()).then(|| pages.first_line()),
+                };
+                work.rank = None;
+                work.dirty = true;
+            }
+            work.dirty |= last != self.search.message;
+        }
+        if work.dirty && self.numbers && self.top.number.is_none() && work.rank.is_none() {
+            work.rank = Some((
+                self.inputs.docs[self.top.file].first(self.top.file, false),
+                None,
+            ));
+        }
+        if let Some((cursor, target)) = work.rank {
+            work.rank = self.resolve(cursor, target)?;
+            work.dirty |= work.rank.is_none();
+        }
+        Ok(())
+    }
+
+    pub(super) fn interact(&mut self, control: &mut Control) -> io::Result<bool> {
+        self.size = control.size();
+        let mut keys = Keys::new(self.search.keys);
+        let mut screen = Screen::default();
+        let mut output = io::BufWriter::with_capacity(8192, io::stdout().lock());
+        let mut work = Work {
+            dirty: true,
+            ..Work::default()
+        };
+        loop {
+            if (work.dirty || work.recovering) && work.back == 0 {
+                work.recovering = !self.top.header
+                    && self.inputs.docs[self.top.file]
+                        .recover(self.top.byte, &mut Budget::new())?;
+                if work.dirty || !work.recovering {
+                    let mut frame = screen.begin(&mut output, self.size.rows);
+                    self.draw(&mut frame, work.recovering)?;
+                    frame.finish()?;
+                    work.dirty = false;
+                }
+            }
+            let live = self.inputs.docs.iter().position(|d| d.pages.is_live());
+            let protect = live.map_or(0, |file| {
+                let pages = &self.inputs.docs[file].pages;
+                match file.cmp(&self.top.file) {
+                    std::cmp::Ordering::Equal => self.top.byte,
+                    std::cmp::Ordering::Less => pages.end(),
+                    std::cmp::Ordering::Greater => pages.start(),
+                }
+            });
+            let input = live.and_then(|file| {
+                let doc = &self.inputs.docs[file];
+                doc.pipe
+                    .as_ref()
+                    .filter(|_| !doc.pages.paused(protect))
+                    .map(AsRawFd::as_raw_fd)
+            });
+            let busy =
+                work.back != 0 || work.recovering || work.rank.is_some() || self.search.active();
+            match control.poll(input, if busy { 0 } else { -1 })? {
+                Event::Key(key) => {
+                    if self.key(key, &mut keys, &mut work, live)? {
+                        return Ok(self.inputs.failed);
+                    }
+                }
+                Event::Resize(size) => {
+                    screen.invalidate();
+                    self.size = size;
+                    work.dirty = true;
+                }
+                Event::Document => {
+                    if let Some(file) = live {
+                        let doc = &mut self.inputs.docs[file];
+                        doc.ingest(protect)?;
+                        self.search.wake();
+                        work.dirty = true;
+                    }
+                }
+                Event::Timeout => {}
+            }
+            self.advance(&mut work)?;
+        }
+    }
+}

@@ -1,0 +1,4 @@
+# Compile for the machine doing the build. The binary is not portable to older
+# CPUs: delete this to ship one that is.
+[build]
+rustflags = ["-C", "target-cpu=native"]

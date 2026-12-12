@@ -1,0 +1,24 @@
+# The heap is opt-in. Each use needs `#[expect(clippy::disallowed_*, reason = "...")]`.
+disallowed-types = [
+    "std::boxed::Box",
+    "std::vec::Vec",
+    "std::string::String",
+    "std::rc::Rc",
+    "std::sync::Arc",
+    "std::collections::VecDeque",
+    "std::collections::BinaryHeap",
+    "std::collections::LinkedList",
+    "std::collections::BTreeMap",
+    "std::collections::BTreeSet",
+    "std::collections::HashMap",
+    "std::collections::HashSet",
+    "std::path::PathBuf",
+    "std::ffi::OsString",
+    "std::ffi::CString",
+]
+disallowed-macros = ["std::vec", "std::format"]
+disallowed-methods = [
+    "std::borrow::ToOwned::to_owned",
+    "std::string::ToString::to_string",
+    "slice::to_vec",
+]

@@ -1,0 +1,108 @@
+# qat · product outcomes
+
+Open a file or stream, understand its structure, find a detail and leave.
+The same command should be useful in a pipeline, on a short snippet and
+halfway through a file much larger than memory.
+
+This is the target for design work. The [implementation record](docs/design.md#implementation-order)
+tracks what works and what remains open. **Core** defines the first complete reading experience.
+**Further outcomes** guide research beyond it. Neither list fixes an
+implementation or a release date.
+
+## Core
+
+### Read
+
+- **P1 · Copy faithfully.** With redirected stdout and default options,
+  concatenate files and stdin in argument order. Preserve every byte,
+  including invalid UTF-8, NUL and a missing final newline. No prompts,
+  styling, headers or configuration side effects. Keep diagnostics on stderr.
+  Explicit plain mode offers that byte path even to a terminal.
+- **P2 · Show the document.** Present source with syntax colouring and
+  Markdown as readable prose with highlighted fences. Keep plain text legible.
+  Offer a language override and a way back to the source. Default to clean
+  text without numbers, frames or a permanent gutter. Document bytes and
+  names cannot issue terminal commands through a rendered view.
+- **P3 · Page when useful.** An ordinary short file that fits prints once
+  and returns to the shell. A longer document on an eligible terminal opens
+  a native keyboard reader. Allow paging to be requested or suppressed.
+  Keep keyboard navigation available in monochrome.
+- **P4 · Make progress.** A live producer can send useful text and wait.
+  Show it without requiring EOF. Never interpret document bytes as keys.
+  If a separate control channel is unavailable, keep reading without taking
+  over the terminal. State how far back the reader can still go. If keeping
+  the current view pauses intake, give the reader an explicit way to advance.
+
+### Navigate and find
+
+- **N1 · Keep the place.** Move by line or page, jump to the beginning,
+  end or a numbered source line, and toggle numbers while reading. Wrapping,
+  resizing and changing views preserve the selected source location where
+  it exists. Count physical source lines from one. Wrapping never increments
+  a number. Show unknown numbers as unknown. Distinguish the received
+  end of a stream from final EOF.
+- **N2 · Find literal text.** Start, repeat, reverse and cancel a keyboard
+  search in either direction. Show the match without losing syntax information.
+  Make the searched representation clear. A hit hidden by formatting must
+  be inspectable. A truncated history or cancelled scan cannot establish
+  absence from the entire document.
+- **N3 · Leave cleanly.** Permit cancellation and quit while waiting for
+  data or resolving a distant position. Preserve earlier input errors.
+  Restore terminal state on normal and handled error exits and before a
+  handled suspension. On resume respect changed shell settings and geometry.
+  State exactly which failures the chosen ownership model can recover from.
+
+### Configure
+
+- **C1 · Work out of the box.** No setup, external pager, VM or project
+  configuration is required. One optional user configuration controls
+  presentation, paging, keys and search defaults. Allow explicit overrides
+  and a bypass. Diagnose invalid settings precisely. Opening a document
+  must never activate executable configuration from its directory.
+
+## Further outcomes
+
+| Goal | A successful interaction |
+|---|---|
+| **F1 · Structural search** | Find a word only in comments, a key only in JSON or a value in a selected column. Distinguish literal, regular expression and structural constraints. Reject unsupported or over-budget queries explicitly. |
+| **F2 · Structured documents** | Expand a minified JSON subtree, locate a value in its original source and return to the same selection. In `{"k":1,"k":2.0}`, retain both occurrences and the original spelling of the second value. |
+| **F3 · Record streams** | Inspect JSONL as records or a table, expand a record and return. In `{"v":null}\nbad\n{}\n{"v":""}\n`, distinguish null, malformed line 2, missing and empty. Retain physical identities as fields appear. |
+| **F4 · Tables** | Navigate CSV and TSV by row and column and reveal the source for a cell. With a CSV header, `id,id\r\n001,"a\r\nb"` retains both columns, leading zeros and one multiline cell. State the dialect, escaping and malformed-record policy. |
+| **F5 · Filter** | Narrow a collection and clear the filter without losing the selected item if it still exists. Search moves within a collection. Filtering changes membership. |
+
+Typed dataframe interchange, directory exploration, live following and
+optional scripted or external views remain candidates. They can be evaluated
+against these outcomes without committing to Arrow, an extension ABI or a
+file manager. Editing, mutating files and general command execution are
+outside the reader's scope.
+
+## Quality and acceptance
+
+Correctness and bounded resource use constrain every experiment. Minimise
+time to useful text, interaction latency and memory together. Measure the
+cost of fully resolving a view separately from the cost of first displaying it.
+
+| Invariant | Evidence required |
+|---|---|
+| **Q1 · Stable meaning** | On unchanged input, vary read cuts, seek order and cache pressure. Settled bytes, spans, numbers, matches and record boundaries agree with independent expected answers. Mark provisional or unavailable context explicitly. |
+| **Q2 · Bounded work and space** | At fixed settings and viewport, grow the document and longest line beyond the working budget. Account for retained memory and any temporary storage. Preserve useful access, allow interruption and report limits without silent corruption, unbounded queues, panics or hangs. |
+| **Q3 · Immediate use** | Display a useful prefix without mandatory whole-file preprocessing. Measure first output, first usable screen, complete context, worst-case replay, bytes touched and written, allocations and peak private memory on the same trace. Aim for zero steady-state scrolling allocations. |
+| **Q4 · Honest failure** | Exercise malformed data, missing files, a closed consumer, stale results, lost history and failed terminal setup. A closed consumer alone ends quietly. Verify exit status, final terminal state and released resources independently. |
+
+Keep [engineering constraints](AGENTS.md) in force, including zero third-party
+production dependencies. Use the [measurement protocol](docs/research.md#next-comparisons) to establish
+numerical targets on representative hardware. Reject a faster candidate that
+changes a required answer. Compare remaining candidates against the simplest
+correct reference under equal budgets. Record regressions as well as wins.
+Where no candidate dominates, keep the trade-off visible in the
+[ledger](docs/decisions.md) before choosing.
+
+## What experiments may change
+
+The [first implementation choices](docs/decisions.md) are revisable.
+Key bindings, fit, pipe handling, retention, regex subset, configuration
+syntax, indexes, parser checkpoints, SIMD, ownership and crate boundaries
+can evolve without changing the outcomes.
+Change a proposed mechanism when evidence favours another. If a result
+challenges an outcome, record the counterexample and resolve the contract
+explicitly before relaxing its acceptance criteria.

@@ -1,0 +1,223 @@
+# Terminal session
+
+This design addresses [P1–P4 and N1–N3](../SPEC.md#core).
+The [decision ledger](decisions.md) records the initial choices.
+The contract below includes acceptance targets beyond the shipped behaviour.
+
+## Implementation status
+
+The [pager](../src/pager.rs) uses [command bindings](../crates/qat-session/src/lib.rs),
+[layout](../crates/qat-view/src/rows.rs) and a [terminal supervisor](../crates/qat-terminal/src/owner.rs).
+The backend targets macOS and Linux x86-64 and AArch64. Other platforms
+stream. Skip acquisition for missing or dumb TERM, a shared document and
+command terminal, uncertain device ownership, named special files or more
+than the configured `max_sources` operands (default 16). Forced paging still respects these exclusions.
+
+- [Source storage](../crates/qat-source/src/pages.rs) uses 64 KiB per regular
+  file and a 1 MiB ring allocation for stdin, including boundary and pending
+  input space. Regular files use positioned reads. Size and modification
+  time detect some changes. Stdin is sequential even when redirected from
+  a regular file. Old pipe bytes can expire. Pause intake before displacing
+  the top anchor. No disk spool or whole-document allocation.
+- Probe regular files for fit with a 64 KiB budget, allowing the current
+  fragment to finish. Live promotion also limits normal publication to a
+  256 KiB threshold per source. With a stalled partial line, keep up to three
+  incomplete UTF-8 bytes or a trailing CR pending. Publish settled text once.
+- The [document renderer](../src/pager/document.rs) reuses a scratch buffer
+  capped at 1 MiB of styled content. [Syntax recovery](../src/pager/syntax.rs)
+  keeps 16 recent states, 16 nearby 512-byte intervals, 32 intervals that
+  double from 1 KiB, one active replay and two cuts bracketing pipe expiry.
+  Lexer lookbehind uses the ring's pending read area between reads. Search
+  and navigation cannot access expired bytes. Replay yields after 256
+  fragments or 64 KiB. A distant jump can show text with a `styling`
+  indicator while context catches up. A pending live tail stays literal.
+  Oversized lines retain lexer state across different display and lexer cuts.
+- [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
+  input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
+  It carries a prefix length across reads and resets at each operand.
+  The reusable prompt holds up to `max_query_bytes`. Each compiled direction
+  uses a byte and a machine word per query byte. A replacement can coexist
+  with the old pattern during construction. A live forward scan blocks at
+  the frontier. At backpressure, Space advances the protected anchor while
+  keeping possible starts. Report an oversized overlap or expired history
+  explicitly. A negative answer after eviction refers only to retained bytes.
+- [Mapping](../src/out/mapping.rs) tracks the selected source interval or
+  looks up a wrapped row origin during encoding. The inverse overlay survives
+  style changes and wrapping. Unmapped Markdown selections expose only the
+  affected piece as escaped source. General semantic mappings, lazy rank
+  indexes and complete grapheme segmentation remain open.
+- [Frame delivery](../crates/qat-view/src/screen.rs) compares complete styled
+  rows using two 16 KiB images and 256 row spans each. It skips unchanged
+  rows, erases replacements and can scroll by one row on the full alternate
+  screen using CSI S/T. It writes status last. Larger frames stream a full
+  redraw. Resize, resume and failed publication invalidate reuse.
+- The single-threaded CLI starts the renderer only on interactive entry.
+  The owner handles keyboard reads, frame delivery, mode changes and reaping.
+  Probe the concrete terminal for poll support before entry. Wait indefinitely
+  for events at rest. A nonblocking socket wakes the owner on resize, stop
+  and termination signals. Only pending terminal output carries a two-second
+  no-progress deadline. [R11](research.md#experiment-r11) measures the
+  change in idle work. [R13](research.md#experiment-r13) covers both processes.
+  Each key needs acknowledgement before another read. Renderer failure can
+  be recovered while the owner and foreground terminal remain available.
+  Forced loss of the owner can strand the terminal.
+
+The [executable fixture](../tests/pager.py) exercises real PTYs, terminal
+settings, output, process groups and exit status. It includes short and long
+inputs, forced and suppressed entry, aliases, wrapping, monochrome, a live
+producer, split UTF-8 and CRLF, typeahead, resize, suspension and termination.
+It also checks configuration precedence, key conflicts and exact styled
+rows after paging back across evicted checkpoints. The [search fixture](../tests/search.py)
+adds overlaps, hidden markers, multiple operands, short reads, expiry,
+cancellation and a cold jump across a 220,000-byte comment.
+Use `cargo nextest run --locked -p qat --test pager`. Also run the
+[release fixture](../README.md#engineering) with device access. A sandbox
+may exercise only duplicated stdout. Release evidence covers macOS arm64.
+Linux execution, a full emulator model and independent failure injection
+at every setup and restoration step remain open.
+
+## Decide once for the invocation
+
+Choose the first applicable row. Document input and command input must be
+distinct for the **entire** invocation. Opening the same device twice provides
+two descriptors and one input queue.
+
+| Condition | Output | Keys and state |
+|---|---|---|
+| Help, version, list or usage error | Immediate response, preserve existing exit codes | No session |
+| Explicit plain | Original document bytes even on a terminal, regardless of colour | No session |
+| Redirected stdout | Byte copy unless colour was explicitly forced. Then the existing styled stream. | Never page. Skip reader configuration on the default path. |
+| Dumb terminal, unusable dimensions, background job, missing control terminal, or control terminal different from stdout | Stream terminal-safe text. Suppress styling on dumb terminals by default. | No key reads or mode changes. Respect shell output restrictions. |
+| Any operand may consume the command terminal, including implicit stdin, a later `-` or a device alias | Stream all operands in order | No mode changes. Never pre-open a FIFO to classify it. |
+| Paging disabled | Stream terminal-safe text | No session |
+| Paging forced and eligible | Enter immediately, even for one line | Use the foreground control terminal |
+| Automatic, all regular files | Probe for fit over the combined presentation | Print once if short, otherwise enter |
+| Automatic, live or mixed input | Use the bounded transition below | Read keys only after entry succeeds |
+
+An unused terminal stdin is fine for `qat file.rs`. For `qat file.rs -` with
+terminal stdin, reserve it for data. For `producer | qat`, open the control
+terminal separately. Check foreground ownership and that stdout refers to
+that terminal. A successful [tcgetpgrp](https://man7.org/linux/man-pages/man3/tcgetpgrp.3p.html)
+alone does not establish that every operand is independent. Revalidate the
+opened device before reading it. If an operand changes into a control alias,
+restore before allowing it to supply data. On unresolved identity, stream.
+
+Treat colour independently. Use monochrome paging when `NO_COLOR` is
+nonempty or colour is disabled.
+Explicit colour overrides the environment. Plain still wins. In terminal
+views display controls as data, including in paths, errors and queries.
+Preserve raw bytes in the document. Only the backend emits terminal commands.
+
+## First screen and live input
+
+Let H and W be validated rows and columns. Use H−1 content rows for H ≥ 2,
+leaving room for a prompt or status. Stream if H < 2 or W < 1.
+Count tabs, wrapping, wide cells, escaped
+controls and headers. A final LF completes its row without inventing another
+content row. Count an unterminated final row once. An empty file uses none.
+Test W−1, W and W+1 with and without final LF. Decide right-margin behaviour
+from actual terminal traces before freezing a width policy.
+
+**Regular files.** Stop at EOF, overflow or probe budget, whichever comes
+first. Output a short presentation once in normal scrollback without entering
+a mode. On overflow or unresolved fit at the byte cap, page from the original
+anchor. In multi-file terminal presentation show headers on their own rows.
+Separate an unterminated tail from the next header in layout only. Restart
+the parser and search scope per source. Preserve argument order, report an
+unreadable operand once and retain status 1 through a later quit.
+
+**Live input.** A producer may wait for the reader before sending another byte.
+The same prefix may be followed by EOF or a terabyte. Waiting for proof of fit,
+displaying immediately and leaving no trace in normal scrollback for long input
+cannot all be guaranteed. Use the following compromise.
+
+1. Show settled rows in normal scrollback as they arrive. For an unfinished
+   line, show a safe literal prefix as soon as input stalls. An incomplete
+   code point or ambiguous control must never reach the terminal unescaped.
+   Once published, do not rewrite that prefix. Mark the line literal for the
+   remainder of the stream view. Preserve its source range for the pager.
+2. Retain the published prefix and pending fragment within the probe budget.
+   At EOF while short, finish once. At overflow or before exhausting retention,
+   freeze the published frontier. Try the alternate screen once. Start with
+   the first unshown span in view and allow navigation back through retained
+   data. On clean setup refusal, stream from the first unshown span.
+3. On quit, leave the normal prefix in place. Never print it again. A resize
+   before promotion changes future fit only. Already published rows remain.
+   Avoid this policy on terminals without a usable alternate screen. The
+   [xterm controls](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+   distinguish normal and alternate buffers. Issuing a sequence alone cannot
+   prove what a particular emulator displayed.
+4. In the pager alternate bounded input, key and paint work. Service quit
+   even while a writer is idle or flooding. Pause reads when accepting more
+   would displace the visible anchor. Show the retained interval and pause
+   reason. Advancing past the retained end authorises eviction of the old
+   anchor to resume intake. Quit remains available while paused.
+   On a pipe, `G` goes to the received end and labels it live until EOF.
+   Following future writes is a separate operation.
+
+Reject promotion if it loses or duplicates normal output, requires unbounded
+retention, makes colour or search depend on arbitrary read cuts, or strands
+the shell. Compare equal arrival schedules separately from actual stalls.
+A stall can change provisional styling. Settled source classifications must
+agree for identical complete bytes. Before promotion normal shell interruption
+applies. A literal `q` is never a command until the reader owns the terminal.
+
+## Ownership transitions
+
+```text
+inspect ── ineligible or short ──> stream ──> done
+   │
+   └── eligible ──> save ──> apply ──> verify ──> active
+                      │         │         │          │
+                   no change    └─────────┴──────────┤
+                      │                              v
+                    stream                       restore
+                                            /       │       \
+                                  setup failure   quit      suspend
+                                        │           │          │
+                                    stream*       reap       stopped
+                                                    │          │
+                                                   done     inspect again
+```
+
+- One owner controls terminal I/O. Save fresh attributes, size and foreground
+  identity. Track every mode attempted. Defer handled termination and stop
+  requests across transitions, then act on them before reading keys.
+  [tcsetattr](https://man7.org/linux/man-pages/man3/tcsetattr.3p.html) can
+  succeed partially. Read back required bits. Unwind partial setup too.
+- Stop producing frames before rollback. Undo owned screen modes, restore
+  attributes and verify independently. Never flush typeahead to disguise a
+  failure. A failed screen write must not skip attribute restoration.
+  `stream*` requires verified rollback and a known publication boundary.
+  Otherwise report failure and avoid further document output. Preserve the
+  original error alongside any cleanup error.
+- Before a handled job-control stop, restore and pause all producers. Background
+  continuation must not reacquire or read keys. On foreground resume take a
+  fresh snapshot, remeasure and repaint from the saved source anchor. If
+  ownership was lost unexpectedly, avoid terminal writes from the background
+  and surface any unverified restoration. Forced stop can bypass preparation.
+- Use a minimal terminal owner supervising a renderer on interactive entry.
+  It can recover after renderer abort only if the owner survives,
+  owns all terminal changes and detects the exit independently. Keep control
+  and cancellation independent of blocked document I/O. Close unused pipe
+  ends promptly and reap every child before final exit. Compare first-screen
+  and per-frame overhead. No design guarantees cleanup after all owners die.
+
+## Acceptance traces and remaining evidence
+
+Record ordered input writes and source ranges, EOF, terminal identity,
+foreground group, key events, sizes, writes, interpreted cells, terminal
+settings, child status and remaining open endpoints. A PTY captures bytes.
+Use an independent screen model for cells and real emulator checks for width
+and screen transitions. Trigger actions on observed state. A deadline can
+fail an experiment but never establishes readiness.
+
+| Fixture or intervention | Required observation |
+|---|---|
+| H=5, W=40, rows `a\nb\nc\nd\n`, then EOF or `e\n` | Four rows print once. Fifth requires paging when eligible. In the live trial the first four stay in normal history, `e` is visible in the pager, and quit adds no document rows. |
+| Pipe carries `q\n`, then stalls after entry | Document shows q. A control-side q exits 0, restores modes and closes every read copy. Producer observes closed reader. Repeat with continuous data and blocked output. |
+| Control A, stdout B, then control A plus a late stdin operand on A | No keyboard consumption or mode changes. Retain sentinels on unused input queues. Repeat with no controlling terminal. |
+| Missing first operand, valid long second operand, quit | Diagnostic once, no dropped valid prefix, status 1. Bad option exits 2 before acquisition. Ordinary downstream broken pipe is quiet. |
+| Fail each setup step or interrupt after the first mode change | Rollback precedes fallback or exit. Record any unrecovered state. Never replay committed bytes. |
+| Suspend, resize and change shell settings, background and foreground resume | Restore before observed stop. No background reads. Repaint at new size and restore the **new** shell settings on exit. |
+| Terminate renderer while active, then repeat with owner loss | Check actual attributes and control sequences independently of exit. Record recovery boundary. A pipe closing alone does not prove reaping. |

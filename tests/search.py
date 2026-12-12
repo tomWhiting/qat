@@ -1,0 +1,223 @@
+"""Public literal search and context recovery on a private command PTY."""
+
+import os
+from pathlib import Path
+import signal
+import sys
+import tempfile
+import termios
+import traceback
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pager
+
+INVERSE = b"\x1b[7m"
+
+
+def search(trial, key, query, marker=b"match"):
+    trial.frame(key, marker=key + b" ")
+    return trial.frame(query + b"\r", marker=marker)
+
+
+def exercise():
+    path = Path("code.rs")
+    path.write_bytes(b"fn first() {}\n" * 6 + b"fn banana() {}\n" + b"fn last() {}\n" * 6)
+    with pager.run(path) as trial:
+        original = trial.frame()
+        row = search(trial, b"/", b"ana")[1]
+        assert INVERSE + b"ana" in row and b"38;2;" in row, row
+        assert pager.CSI.sub(b"", row) == b"fn banana() {}"
+        second = trial.frame(b"]", marker=b"match")[1]
+        assert second != row and INVERSE + b"ana" in second, second
+        trial.frame(b"]", marker=b"end")
+        assert trial.frame(b"]", marker=b"wrapped")[1] == row
+        trial.frame(b"[", marker=b"start")
+        assert trial.frame(b"[", marker=b"wrapped")[1] == second
+        assert trial.frame(b"n", marker=b"match")[1].startswith(b"   7 ")
+        trial.frame(b"n", marker=b"match")
+        trial.frame(b"\x1b")
+        assert INVERSE not in trial.frame(b"g")[1]
+        trial.frame(b"/", marker=b"/ ")
+        assert trial.frame(b"cancel\x1b") == original
+        trial.frame(b"G")
+        assert INVERSE + b"last" in search(trial, b"?", b"last")[1]
+        assert f"byte {path.read_bytes().rfind(b'last')}".encode() in trial.screen.pending, trial.screen.pending
+        trial.frame(b"G")
+        assert INVERSE + b"banana" in search(trial, b"?", b"bananx\x7fa")[1]
+        trial.finish()
+
+
+
+def markdown():
+    path = Path("notes.md")
+    path.write_bytes(b"**aaa**\n" + b"trailer\n" * 6)
+    with pager.run(path) as trial:
+        original = trial.frame()
+        assert pager.CSI.sub(b"", original[1]) == b"aaa"
+        hit = search(trial, b"/", b"**", b"raw source")
+        assert INVERSE + b"**" in hit[1] and pager.CSI.sub(b"", hit[1]) == b"**aaa**"
+        assert trial.frame(b"]", marker=b"raw source")[1] != hit[1]
+        assert trial.frame(b"\x1b") == original
+        hit = search(trial, b"/", b"aa")
+        assert pager.CSI.sub(b"", hit[1]) == b"aaa" and INVERSE + b"aa" in hit[1]
+        assert trial.frame(b"\x1b") == original
+        trial.finish()
+
+
+def boundaries():
+    first, second = Path("one"), Path("two")
+    first.write_bytes(b"alpha\nsplit")
+    second.write_bytes(b"here\nalphabet\n")
+    with pager.run("--paging=always", first, second) as trial:
+        trial.frame()
+        search(trial, b"/", b"splithere", b"no match")
+        assert INVERSE + b"alpha" in search(trial, b"/", b"alpha")[1]
+        assert b"bet" in trial.frame(b"]", marker=b"match")[1]
+        assert b"bet" not in trial.frame(b"[", marker=b"match")[1]
+        trial.finish()
+
+    path = Path("wrapped")
+    path.write_bytes(b"token" + b"z" * 90 + b"token" + b"w" * 340)
+    with pager.run(path) as trial:
+        trial.frame()
+        trial.frame(b"j")
+        row = search(trial, b"/", b"token")[1]
+        assert INVERSE + b"token" in row and row.startswith(b"z"), row
+        termios.tcsetwinsize(1, (7, 39))
+        assert INVERSE + b"token" in trial.frame(height=7, marker=b"match")[1]
+        assert INVERSE + b"token" in trial.frame(b"n", height=7, marker=b"match")[1]
+        trial.finish()
+
+    # Both the display grid (16380) and the scan window (16384) cut this hit.
+    path.write_bytes(b"z" * 16378 + b"abcdefghij" + b"z" * 400)
+    with pager.run(path) as trial:
+        trial.frame()
+        hit = search(trial, b"/", b"abcdefghij")
+        assert INVERSE + b"ab" in hit[1] and INVERSE + b"cdefghij" in hit[2], hit
+        trial.frame(b"G")
+        assert search(trial, b"?", b"abcdefghij") == hit
+        trial.finish()
+
+
+def config():
+    settings = Path("config")
+    settings.write_text("toggle_numbers=/\nnext_match=+\nprevious_match=-\nmax_query_bytes=4\n")
+    path = Path("utf8")
+    path.write_text("q n\né\né\nline\nline\n")
+    with pager.run("--config", settings, path) as trial:
+        trial.frame()
+        trial.frame(b"n", marker=b"n ")
+        trial.frame(b"12345\r", marker=b"too long")
+        hit = trial.frame(b"\x15" + "😀".encode() + b"\x7f" + b"q n\r", marker=b"match")
+        assert INVERSE + b"q n" in hit[1], hit
+        assert INVERSE + "é".encode() in search(trial, b"n", "é".encode())[1]
+        trial.frame(b"/", marker=b"match")
+        assert trial.frame(b"+", marker=b"match")[1].startswith(b"   3 ")
+        assert trial.frame(b"-", marker=b"match")[1].startswith(b"   2 ")
+        trial.finish()
+
+
+def live():
+    with pager.run("--paging=always", pipe=True) as trial:
+        trial.frame()
+        trial.child.stdin.write(b"first\nprefix ne")
+        trial.frame(marker=b"0..15")
+        search(trial, b"/", b"needle", b"waiting")
+        trial.child.stdin.write(b"edle\n")
+        assert INVERSE + b"needle" in trial.frame(marker=b"match")[1]
+        trial.frame(b"]", marker=b"waiting")
+        trial.frame(b"\x1b", marker=b"live")
+        trial.child.stdin.write(b"needle\n")
+        assert INVERSE not in trial.frame(marker=b"0..27")[1]
+        trial.child.stdin.close()
+        trial.frame(marker=b"EOF")
+        trial.finish()
+
+
+def retention():
+    # Force expiry and backpressure. The next match begins in the
+    # protected suffix and finishes after the user releases the old view.
+    history = (1 << 20) - 2 * (1 << 14) - 9
+    with pager.run("--paging=always", "-lrs", pipe=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"needle", b"waiting")
+        remaining = memoryview(b"/*old\n" + b"x" * (history - 9) + b"nee")
+        while remaining:
+            n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+            remaining = remaining[n:]
+            trial.frame(marker=f"0..{history - len(remaining)}".encode())
+        assert b"paused" in trial.screen.pending
+        trial.frame(b" ", marker=b"waiting")
+        trial.child.stdin.write(b"dle\n*/\nfn tail() {}\n")
+        hit = trial.frame(marker=b"match")
+        assert INVERSE + b"need" in hit[1] and INVERSE + b"le" in hit[2], hit
+        trial.observe(lambda: b"38;2;" in trial.screen.body[1] and b"38;2;" in trial.screen.body[4])
+        trial.child.stdin.close()
+        trial.frame(marker=b"EOF")
+        expired = trial.frame(b"g")
+        assert b"38;2;" in expired[1], expired
+        search(trial, b"/", b"old", b"no match in retained")
+        trial.finish()
+
+
+def operands():
+    settings = Path("settings")
+    settings.write_text("max_sources=17\n")
+    path = Path("part")
+    path.write_text("line\n")
+    final = Path("final")
+    final.write_text("finis\n")
+    with pager.run("--config", settings, *([path] * 16), final) as trial:
+        trial.frame()
+        assert INVERSE + b"finis" in search(trial,b"/", b"finis")[1]
+        trial.finish()
+
+
+def cold():
+    path = Path("cold.rs")
+    path.write_bytes(b"/*" + b"a" * 220000 + b"\nneedle\n*/\nfn tail() {}\nend\n")
+    with pager.run(path) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        trial.observe(lambda: b"38;2;" in trial.screen.body[1] and b"needle" in trial.screen.body[1])
+        trial.frame(b"g")
+        search(trial, b"/", b"needle")
+        trial.observe(lambda: INVERSE + b"needle" in trial.screen.body[1]
+                      and b"38;2;" in trial.screen.body[1] and b"38;2;" in trial.screen.body[3])
+        trial.finish()
+
+    # A sparse file makes a complete miss expensive enough to distinguish
+    # cancellation from completing the search before reading the next key.
+    with path.open("wb") as f:
+        f.truncate(1 << 30)
+    with pager.run(path) as trial:
+        original = trial.frame()
+        search(trial, b"/", b"absent", b"searching")
+        assert trial.frame(b"\x1b", marker=b"/ find") == original
+        trial.finish()
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions must be enabled")
+    pager.binary = str(Path(sys.argv[1]).resolve(strict=True))
+    report = os.dup(2)
+    pager.master, slave = os.openpty()
+    os.login_tty(slave)
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        if sys.argv[2:] == ["--require-device"]:
+            for path in ("/dev/tty", os.ttyname(1)):
+                os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY))
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            exercise()
+            markdown()
+            boundaries()
+            config()
+            live()
+            cold()
+            retention()
+            operands()
+    except Exception:
+        os.write(report, traceback.format_exc().encode())
+        sys.exit(1)

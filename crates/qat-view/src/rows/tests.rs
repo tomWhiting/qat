@@ -1,0 +1,200 @@
+use super::{Label, Line, content_width};
+
+#[test]
+fn selection_respects_ascii_edges_wraps_clipping_and_gutters() {
+    let mut line = Line::plain(b"abcdefghi", 8, Label::Number(1));
+    line.select(1..8);
+    assert_eq!(
+        painted(&line, 0, 3),
+        b"\x1b[3;1H   1 a\x1b[7mbc\x1b[27m\x1b[4;1H     \x1b[7mdef\x1b[27m\x1b[5;1H     \x1b[7mgh\x1b[27mi"
+    );
+    assert_eq!(painted(&line, 1, 1), b"\x1b[3;1H     \x1b[7mdef\x1b[27m");
+    assert_eq!(line.offset(1), 3);
+    assert_eq!(line.row(7), 2);
+    let mut stream = Vec::new();
+    line.paint_stream(&mut stream).expect("stream");
+    assert_eq!(stream, b"   1 abc\n     def\n     ghi");
+    let mut appended = Vec::new();
+    assert_eq!(
+        line.append_stream(&mut appended, None, 3).expect("append"),
+        Some((3, 3))
+    );
+    assert_eq!(appended, stream);
+}
+
+#[test]
+fn clipped_selection_replays_style_after_the_gutter() {
+    let mut line = Line::new(b"\x1b[0;31mabcdefg\x1b[0m", 8, Label::Number(42));
+    line.select(8..13);
+    assert_eq!(
+        painted(&line, 1, 1),
+        b"\x1b[3;1H     \x1b[0;31m\x1b[7mdef\x1b[27m\x1b[0m"
+    );
+    assert_eq!(painted(&line, 2, 1), b"\x1b[3;1H     \x1b[0;31mg\x1b[0m");
+}
+
+#[test]
+fn selection_uses_styled_offsets_and_survives_resets() {
+    let mut line = Line::new(b"ab\x1b[0;31mcd\x1b[0mef", 10, Label::Off);
+    line.select(1..16);
+    assert_eq!(
+        painted(&line, 0, 1),
+        b"\x1b[3;1Ha\x1b[7mb\x1b[27m\x1b[0;31m\x1b[7mcd\x1b[27m\x1b[0m\x1b[7me\x1b[27mf"
+    );
+    line.select(2..9);
+    assert_eq!(painted(&line, 0, 1), b"\x1b[3;1Hab\x1b[0;31mcd\x1b[0mef");
+}
+
+#[test]
+fn selection_keeps_control_replacements_and_unicode_units_intact() {
+    let mut line = Line::plain(b"a\t\x1b\xffb", 20, Label::Off);
+    line.select(1..4);
+    assert_eq!(
+        painted(&line, 0, 1),
+        b"\x1b[3;1Ha\x1b[7m       ^[\\xff\x1b[27mb"
+    );
+    let mut line = Line::plain("a界b".as_bytes(), 5, Label::Off);
+    line.select(2..3);
+    assert_eq!(
+        painted(&line, 0, 1),
+        "\x1b[3;1Ha\x1b[7m界\x1b[27mb".as_bytes()
+    );
+    line.select(2..2);
+    assert_eq!(painted(&line, 0, 1), "\x1b[3;1Ha界b".as_bytes());
+}
+
+#[test]
+fn prompt_suffix_preserves_display_units_and_rejects_controls() {
+    for (text, width, want) in [
+        ("abc", 2, "bc"),
+        ("e\u{301}x", 1, "x"),
+        ("e\u{301}x", 2, "e\u{301}x"),
+        ("x界", 1, ""),
+        ("x界", 2, "界"),
+        ("x👩🏽‍💻", 2, "👩🏽‍💻"),
+        ("a🇦🇺", 1, ""),
+        ("a\u{301}", 0, ""),
+        ("\u{301}a", 5, "a"),
+        ("a\x1b[2J", 5, "[2J"),
+        ("a\u{9b}x", 5, "x"),
+        ("a\tb\nc", 9, "c"),
+        ("a\u{202e}b", 9, "b"),
+    ] {
+        assert_eq!(super::suffix(text, width), want, "{text:?} {width}");
+    }
+}
+
+fn painted(line: &Line<'_>, skip: usize, max_rows: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let n = line.paint(&mut out, skip, 3, max_rows).expect("paint");
+    assert_eq!(n, line.count().saturating_sub(skip).min(max_rows));
+    out
+}
+
+#[test]
+fn printable_ascii_agrees_with_a_fixed_slice_reference() {
+    for n in 0..=73 {
+        for width in 1..=20 {
+            let text = &[b'a'; 73][..n];
+            let line = Line::plain(text, width, Label::Off);
+            assert_eq!(line.count(), n.div_ceil(width).max(1));
+            for row in 0..line.count() {
+                assert_eq!(line.offset(row), row * width);
+                assert_eq!(line.row(row * width), row);
+                assert_eq!(line.count_up_to(row), row);
+            }
+            assert_eq!(line.offset(line.count()), n);
+            assert_eq!(line.row(n), line.count() - 1);
+            assert_eq!(line.count_up_to(n + 1), line.count());
+        }
+    }
+}
+
+#[test]
+fn clipped_paint_restores_style_after_the_margin() {
+    let line = Line::new(b"\x1b[0;31mabcdefg\x1b[0m", 8, Label::Number(42));
+    assert_eq!(line.count(), 3);
+    assert_eq!(painted(&line, 0, 1), b"\x1b[3;1H  42 \x1b[0;31mabc\x1b[0m");
+    assert_eq!(
+        painted(&line, 1, 2),
+        b"\x1b[3;1H     \x1b[0;31mdef\x1b[0m\x1b[4;1H     \x1b[0;31mg\x1b[0m"
+    );
+    assert_eq!(painted(&line, 0, 0), b"");
+    assert_eq!(painted(&line, 3, 1), b"");
+    assert_eq!(line.row(line.offset(1)), 1);
+}
+
+#[test]
+fn numbering_keeps_the_selected_byte_in_view() {
+    let text = b"abcde0123456789";
+    let narrow = Line::plain(text, 8, Label::Unknown);
+    let wide = Line::plain(text, 8, Label::Off);
+    let anchor = wide.offset(1);
+    assert_eq!(narrow.row(anchor), 2);
+    assert_eq!(narrow.offset(2), 6);
+    assert_eq!(wide.row(anchor), 1);
+    assert_eq!(painted(&narrow, 0, 1), b"\x1b[3;1H   ? abc");
+}
+
+#[test]
+fn blank_rows_tabs_and_tiny_margins() {
+    assert_eq!(
+        painted(&Line::plain(b"", 8, Label::Number(2)), 0, 1),
+        b"\x1b[3;1H   2 "
+    );
+    let next = Line::plain(b"a\tb", 8, Label::Continuation(2));
+    assert_eq!(painted(&next, 0, 2), b"\x1b[3;1H     a  \x1b[4;1H     b");
+    assert_eq!(content_width(1, Label::Number(u64::MAX)), 1);
+    assert_eq!(
+        painted(&Line::plain(b"a", 3, Label::Number(123)), 0, 1),
+        b"\x1b[3;1H? a"
+    );
+    assert_eq!(
+        painted(&Line::plain(b"x", 22, Label::Number(u64::MAX)), 0, 1),
+        b"\x1b[3;1H18446744073709551615 x"
+    );
+}
+
+#[test]
+fn controls_invalid_bytes_and_malformed_sgr_stay_inert() {
+    let line = Line::plain(b"\x1b[0;3m\r\x00\x7f\x9b\xff", 40, Label::Off);
+    assert_eq!(painted(&line, 0, 2), b"\x1b[3;1H^[[0;3m^M^@^?\\x9b\\xff");
+    let line = Line::new(b"\x1b[0;2J\x1b]8;link\x07", 40, Label::Off);
+    assert_eq!(painted(&line, 0, 1), b"\x1b[3;1H^[[0;2J^[]8;link^G");
+}
+
+#[test]
+fn combining_wide_and_emoji_units_preserve_byte_anchors() {
+    let line = Line::plain("ab\u{301}界👩🏽‍💻🇦🇺".as_bytes(), 2, Label::Off);
+    assert_eq!(line.count(), 4);
+    assert_eq!(line.offset(1), 4);
+    assert_eq!(line.offset(2), 7);
+    assert_eq!(line.offset(3), 22);
+    assert_eq!(painted(&line, 2, 1), "\x1b[3;1H👩🏽‍💻".as_bytes());
+    assert_eq!(
+        painted(&Line::plain("界".as_bytes(), 1, Label::Off), 0, 1),
+        b"\x1b[3;1H?"
+    );
+}
+
+#[test]
+fn malformed_geometry_and_writes_fail_explicitly() {
+    let line = Line::plain(b"ab", 1, Label::Off);
+    assert!(line.paint(&mut std::io::sink(), 0, 0, 1).is_err());
+    assert!(line.paint(&mut std::io::sink(), 0, usize::MAX, 2).is_err());
+    let mut tiny = std::io::Cursor::new([0; 2]);
+    assert!(line.paint(&mut tiny, 0, 1, 1).is_err());
+    assert!(Label::Number(1).write(&mut tiny, 22, false).is_err());
+}
+
+#[test]
+fn scrollback_omits_cursor_motion_and_final_line_ending() {
+    let line = Line::new(b"\x1b[0;31mabcde\x1b[0m", 8, Label::Number(7));
+    let mut out = Vec::new();
+    line.paint_stream(&mut out).expect("paint scrollback");
+    assert_eq!(out, b"   7 \x1b[0;31mabc\x1b[0m\n     \x1b[0;31mde\x1b[0m");
+    out.clear();
+    let line = Line::plain(b"short", 5, Label::Off);
+    line.paint_stream(&mut out).expect("paint short line");
+    assert_eq!(out, b"short");
+}

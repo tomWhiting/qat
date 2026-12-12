@@ -1,0 +1,7 @@
+/target
+/mutants.out*
+
+.DS_Store
+/.claude/
+/.local-notes/
+__pycache__/

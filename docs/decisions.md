@@ -1,0 +1,210 @@
+# Decision ledger
+
+Append consequential decisions in date order. Keep the current contract in
+one place. Link a superseded entry to its successor and retain the reasons.
+
+## 2026-12-12 · D1 · Name
+
+Adopt **qat**, pronounced *cat*. Of kat, qat, qax and cax, qat keeps the
+pronunciation and command-line association without the unwanted spelling.
+The choice is editorial. Registry availability remains unchecked. Revisit if
+a concrete distribution conflict arises. Preserve historical material as written.
+
+## 2026-12-12 · D2 · Reader boundary
+
+Own paging and presentation natively. A delegated pager could supply navigation
+quickly, but field-aware search, raw-to-structured positions and terminal work
+per action need access to the underlying document. Keep redirected output
+byte-exact by default. The current conversion to terminal bytes loses token
+identity before a downstream pager could use it. Revisit delegation if it can
+preserve those semantics and meet the same resource budget.
+
+Keep the core useful on its own. Optional extensions and directory collections
+are research questions. Any proposal to grant effects beyond reading requires
+a separate decision about authority, failure and recovery.
+
+## 2026-12-12 · D3 · Engineering and records
+
+Adopt [engineering practice](../AGENTS.md). The existing Rust package already
+enforces lint and allocation discipline. Preserve it across small, cohesive
+crates with explicit dependencies so each can be checked in isolation and
+eventually moved into a larger build. Prefer this to growing a single binary
+crate. Reconsider a boundary if it forces duplicate logic or measurable
+overhead without an independently testable contract.
+
+Keep current guidance separate from historical evidence. Use one maintained
+description per subject and dated decisions instead of accumulating plans,
+transcripts and per-session reports. Revisit the layout if a reader can no
+longer locate the active decision and its evidence together.
+
+## 2026-12-12 · D4 · Outcomes before mechanisms
+
+Use [SPEC.md](../SPEC.md) as the single target for evaluating designs.
+The original discussion combines goals with candidate mechanisms. The
+[pipe observations](research.md#experiment-r2) show why a convenient fit
+test can conflict with immediate output. Preserve the required interaction
+and vary the mechanism. Keep model results separate from shipping evidence.
+Revisit the core scope when a counterexample makes an outcome unattainable
+or a product priority changes. Record the trade-off here.
+
+## 2026-12-12 · D5 · First implementation
+
+Close the initial design pass. Use the following defaults for the first
+implementation. Reopen a choice on a failing acceptance case, an unmet
+resource bound or a measured advantage under the same work and space limits.
+
+- **Navigation.** Give seekable inputs a direct suffix read and lazy byte
+  checkpoints plus a small recent-position cache. Resolve absolute numbers
+  and syntax independently. [R4](research.md#experiment-r4) and
+  [R6](research.md#experiment-r6) expose the worst-case cost of relying on
+  line stride or recency alone. Retain sequential replay as the reference.
+  Cache sizes and packing remain tunable.
+- **Interpretation.** Resume from settled checkpoints. Preserve pending
+  input or replay. Defer eager nested-comment summaries. [R7](research.md#experiment-r7)
+  found no qualifying 4 KiB block even though [R5](research.md#experiment-r5)
+  established the shortcut for known context.
+- **Presentation.** Use bounded live promotion where eligible. Stream if
+  a safe transition is unavailable. [R2](research.md#experiment-r2) and
+  [R9](research.md#experiment-r9) favour preserving progress and short output.
+  Use a minimal terminal owner supervising an interactive renderer. [R8](research.md#experiment-r8)
+  demonstrated the value and limit of recovery after renderer loss. Keep
+  both processes off the ordinary copy path.
+- **Search.** Start with exact source literals, overlapping matches ordered
+  by start, paired forward and backward navigation and a visible wrap boundary.
+  [R3](research.md#experiment-r3) shows why independent block searches fail.
+  Keep query syntax and semantic extensions outside the first slice.
+
+## 2026-12-12 · D6 · First crate boundary
+
+Keep the root executable and extract physical framing first. Moving the
+existing splitter unchanged would preserve its [false line breaks](baseline.md#executed-observations)
+as a library contract. Instead, expose borrowed fragments with explicit
+line starts, endings and EOF. Keep the current binary as the comparison
+until the readers handle continuations. Retire the original splitter at
+that point. Revisit the interface if a reader needs unbounded buffering
+or cannot resume after a read cut. The remaining [package layout](design.md#workspace-layout)
+is provisional.
+
+## 2026-12-12 · D7 · Streaming presentation
+
+Adopt the [window driver](../crates/qat-source/src/stream.rs) and retire
+the carry array from D6. A single 16 KiB buffer holds input and replay.
+Allow a consumer to defer a suffix on a full window. Require progress,
+consume an entire settled ending and keep EOF distinct from read failure.
+A full window without LF cannot restart a token or advance the gutter.
+
+Offer explicit physical numbering in the stream before interactive navigation.
+Count per source to preserve source coordinates. Keep default pipes byte-exact
+and give plain mode precedence over every decoration. The [process tests](../tests/cli.rs)
+cover these choices and detect the previous false breaks. Revisit the window
+size or delivery interface if [measurements](research.md#experiment-r10)
+or the stalled-prefix contract require it.
+
+Render oversized prose literally until the physical line ends. Carry fence
+recognition separately so even a late disqualifying byte affects the next
+line correctly. Oversized delimiters may already have been painted as text
+or code. In code, classification requiring distant lookahead can retain
+the initial style of a long identifier or string. Do not use these paint
+decisions as evidence for semantic search. Keep the product name from D1
+for the executable, Cargo package, diagnostics and proof discovery.
+
+## 2026-12-12 · D8 · Pager entry and key ownership
+
+[D9](#2026-12-12--d9--device-readiness-idle-work-and-controls) revises the
+device probe, idle wait and number shortcut.
+
+Use the [native session](session.md#implementation-status) for eligible
+interactive output. Reserve one row for status and start numbering from the
+CLI choice. Reflow on `#` and resize. A measured short file stays in normal
+scrollback. Pipes publish a bounded prefix before promotion. The [PTY suite](../tests/pager.py)
+reproduced a false extra row when one numbered line arrived in separate
+writes. Carry the display column across publications. Retain provisional
+encoding bytes independently of the physical line count.
+
+The supervisor reads one key at a time. Eager reads consumed shell typeahead
+after quit. Preserve the acknowledgement boundary unless a replacement
+passes the queued-input and renderer-loss cases. Revisit the owner model
+if latency, resource bounds or restoration evidence rule it out.
+
+For the [stream window](../crates/qat-source/src/stream.rs), keep the
+decision to move a displaced suffix independently testable. The surviving
+logical-OR mutation left bytes unchanged but requested empty or self
+copies. The new test checks the requested range, including both no-work
+cases. This measures the decision, not the machine instructions emitted.
+
+## 2026-12-12 · D9 · Device readiness, idle work and controls
+
+Amend D8. On macOS the controlling alias `/dev/tty` accepted mode changes
+but returned `POLLNVAL` on the first wait. The supervisor reported a broken
+pipe. Both device opens were denied under sandboxing, hiding the failure.
+Open the concrete terminal and check readiness support before entry.
+Exercise [both paths](session.md#implementation-status) on release builds.
+
+Keep the small blocking descriptor set. Replace the 50 ms idle timeout with
+a signal wakeup socket. [R11](research.md#experiment-r11) measures the cost
+removed. Revisit if signal delivery, restoration or descriptor pressure
+invalidates this choice.
+
+Replace the fixed `#` shortcut with `n` for keyboard accessibility. Allow
+rebinding and paging defaults in a [bounded user file](../README.md#configure).
+Keep the grammar to scalar assignments until a concrete setting needs more.
+The [search bindings in D12](#2026-12-12--d12--source-search-and-live-continuity) preserve configured keys.
+
+## 2026-12-12 · D10 · Syntax on reverse navigation
+
+The 64-entry FIFO discarded the state needed for the first rows on return.
+Restarting a lexer in neutral state would misclassify multiline tokens.
+Recover from an earlier settled boundary before measuring wrapped rows or
+painting. Keep the same slot count. Reserve both nearby and progressively
+wider intervals so repainting a tall screen cannot evict all local context.
+[R12](research.md#experiment-r12) compares the FIFO and two replay policies.
+Revisit the split if long reverse walks or sparse jumps dominate interaction
+time. Keep literal fallback when the required prefix is unavailable.
+[D12](#2026-12-12--d12--source-search-and-live-continuity) extends recovery across long lines and pipe expiry.
+
+## 2026-12-12 · D11 · Runtime comparisons
+
+Use [R13](research.md#experiment-r13) as the initial reference for CPU and
+memory. Owner-only RSS omits the renderer. Unpaced utilisation also varies
+with delivery speed. Retain fixed inputs, account for both processes and
+compare CPU time per trace alongside elapsed time and memory. Keep the
+original observations when adding a new baseline. Link any replacement to
+the reason for changing the workload or method.
+
+The same binary produced different timings across runs. Defer numerical
+pass thresholds until repeated measurements establish host variability.
+Preserve exact output, idle blocking and terminal restoration as independent
+acceptance criteria.
+
+## 2026-12-12 · D12 · Source search and live continuity
+
+Use two prefix tables for forward and backward literal search. Independent
+window scans missed crossing matches in [R3](research.md#experiment-r3).
+An incremental cursor carries the matched prefix across arbitrary cuts and
+resets per operand. Count source bytes, order overlaps by start and require
+a second action at wrap. The keys in [D9](#2026-12-12--d9--device-readiness-idle-work-and-controls)
+remain usable through validated swaps. Expose the query and open file
+budgets in [configuration](../README.md#configure).
+
+Extend [D10](#2026-12-12--d10--syntax-on-reverse-navigation) with an active
+replay cursor and adjacent lexer states around pipe expiry. A jump across
+a large comment and expiry of its opener both exposed permanent colour loss.
+[Terminal tests](../tests/search.py) require recovery at the destination
+and the retained start. Keep visible history separate from lexer lookbehind.
+Reconsider the tables if measured preparation dominates short searches,
+and the mapping if a structured reader can emit verified source spans.
+
+## 2026-12-12 · D13 · Terminal updates
+
+[R13](research.md#terminal-output-per-row) measured repeated transmission
+of unchanged rows. Compare complete styled bytes. A hash alone risks stale
+cells, and an unbounded back buffer would violate the working space goal.
+Use a one-row scroll only for an exact overlap that saves output. Clear
+and write the complete image when cheaper than individual replacements.
+Invalidate reuse on resize, resume or incomplete delivery. Larger screens
+retain full display through the streaming path.
+
+The [paired runs](research.md#experiment-r14) include the cost of comparing
+unrelated pages. Reconsider frame indexing or row preparation if varied
+page moves dominate. Revisit scroll controls for a terminal with different
+alternate-screen behaviour.
