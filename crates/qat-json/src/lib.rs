@@ -180,34 +180,101 @@ impl Scanner {
 #[cfg(test)]
 mod tests;
 
+fn unit(input: &mut impl Iterator<Item = u16>) -> Option<u16> {
+    let x = input.next()?;
+    if x != u16::from(b'\\') {
+        return Some(x);
+    }
+    Some(match u8::try_from(input.next()?).ok()? {
+        b'u' => {
+            let mut value = 0;
+            for _ in 0..4 {
+                let digit = char::from_u32(input.next()?.into())?.to_digit(16)?;
+                value = (value << 4) | u16::try_from(digit).ok()?;
+            }
+            value
+        }
+        b'b' => 8,
+        b'f' => 12,
+        b'n' => 10,
+        b'r' => 13,
+        b't' => 9,
+        byte @ (b'"' | b'\\' | b'/') => u16::from(byte),
+        _ => return None,
+    })
+}
+
 /// Compare the interiors of two validated JSON string tokens. UTF-16 units
 /// preserve even isolated surrogate escapes without replacement or folding.
 #[must_use]
 pub fn same_name(a: &str, b: &str) -> bool {
     fn units(s: &str) -> impl Iterator<Item = u16> + '_ {
         let mut input = s.encode_utf16();
-        std::iter::from_fn(move || {
-            let x = input.next()?;
-            if x != 92 {
-                return Some(x);
-            }
-            Some(match input.next()? {
-                117 => {
-                    let mut value = 0;
-                    for _ in 0..4 {
-                        let digit = char::from_u32(input.next()?.into())?.to_digit(16)?;
-                        value = (value << 4) | u16::try_from(digit).ok()?;
-                    }
-                    value
-                }
-                98 => 8,
-                102 => 12,
-                110 => 10,
-                114 => 13,
-                116 => 9,
-                other => other,
-            })
-        })
+        std::iter::from_fn(move || unit(&mut input))
     }
     a == b || (a.contains('\\') || b.contains('\\')) && units(a).eq(units(b))
+}
+
+// Escapes are ASCII. A lone surrogate has no UTF-8 encoding, so retain
+// its six source bytes, including the case of the hexadecimal digits.
+fn escape<'a>(input: &'a [u8], more: bool, buf: &'a mut [u8; 4]) -> Option<(&'a [u8], usize)> {
+    let mut bytes = input.iter().copied().map(u16::from);
+    let first = unit(&mut bytes)?;
+    let used = input.len() - bytes.len();
+    if let Some(c) = char::from_u32(first.into()) {
+        return Some((c.encode_utf8(buf).as_bytes(), used));
+    }
+    if first < 0xdc00 {
+        // Withhold a high surrogate only while a low one is possible.
+        let tail = &input[used..];
+        if more
+            && tail.len() < 6
+            && matches!(tail,
+            [] | [b'\\'] | [b'\\', b'u'] | [b'\\', b'u', b'd' | b'D']
+            | [b'\\', b'u', b'd' | b'D', b'c'..=b'f' | b'C'..=b'F', ..])
+        {
+            return None;
+        }
+        if let Some(low @ 0xdc00..=0xdfff) = unit(&mut bytes) {
+            let c = char::decode_utf16([first, low]).next()?.ok()?;
+            return Some((c.encode_utf8(buf).as_bytes(), input.len() - bytes.len()));
+        }
+    }
+    Some((&input[..used], used))
+}
+
+/// Decode a prefix of a validated JSON string interior, excluding quotes.
+///
+/// Set `more` if the slice omits a suffix, even inside an escape or scalar.
+/// Returns the written UTF-8 length and whether any input remains, including
+/// an omitted suffix, malformed input or an item that did not fit. Isolated
+/// surrogate escapes stay intact. Decoded controls need escaping for display.
+#[must_use]
+pub fn decode_prefix(mut input: &[u8], more: bool, output: &mut [u8]) -> (usize, bool) {
+    let mut n = 0;
+    while !input.is_empty() && n < output.len() {
+        let room = output.len() - n;
+        let mut buf = [0; 4];
+        let (part, used) = if input[0] == b'\\' {
+            let Some(pair) = escape(input, more, &mut buf) else {
+                break;
+            };
+            pair
+        } else {
+            let head = &input[..input.len().min(room)];
+            let end = head
+                .iter()
+                .position(|&b| matches!(b, 0..=31 | b'"' | b'\\'))
+                .unwrap_or(head.len());
+            let len = std::str::from_utf8(&head[..end]).map_or_else(|e| e.valid_up_to(), str::len);
+            (&head[..len], len)
+        };
+        if part.is_empty() || part.len() > room {
+            break;
+        }
+        output[n..n + part.len()].copy_from_slice(part);
+        n += part.len();
+        input = &input[used..];
+    }
+    (n, more || !input.is_empty())
 }

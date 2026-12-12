@@ -1,3 +1,4 @@
+use super::super::detail::Value;
 use super::{Pager, Row, View};
 use crate::style::{self, Depth, Style, theme};
 use qat_source::pages::Pages;
@@ -133,11 +134,11 @@ impl Pager {
             width: ((room + 3) / count - 3).min(40),
             gutter,
             skip: (view.column + 1).saturating_sub(count),
-            fixed: view.pins.column && count > 1,
+            fixed: view.prefs.column && count > 1,
             depth: self.depth,
         };
         let mut y = 1;
-        if view.pins.row && size.rows >= 3 {
+        if view.prefs.row && size.rows >= 3 {
             let rule = size.rows >= 4;
             layout.header(view, out, rule)?;
             y += 1 + usize::from(rule);
@@ -158,6 +159,15 @@ impl Pager {
                 }
             }
             layout.row(row, (i == 0).then_some(view.column), pages, out)?;
+        }
+        let detail = view.prefs.detail;
+        let reserved = detail.height(view.room(size));
+        if let Some(row) = view.rows.first() {
+            let value = row.selected(view.column).map_or_else(
+                || Value::Note(row.notice.unwrap_or("missing")),
+                |span| Value::Json(span.start..span.end),
+            );
+            detail.paint(out, pages, value, size, reserved, self.search.keys)?;
         }
         write!(out, "\x1b[{};1H", size.rows)?;
         let mut buf = [0; 256];
@@ -187,12 +197,9 @@ impl Pager {
         } else if pages.is_live() {
             write!(label, " live {}..{}", pages.start(), pages.end())?;
         }
-        write!(
-            label,
-            "  {} source  {} pretty",
-            char::from(self.search.keys.table),
-            char::from(self.search.keys.pretty)
-        )?;
+        write!(label, "  {} source", char::from(self.search.keys.table))?;
+        detail.hint(self.search.keys, &mut label, reserved)?;
+        write!(label, "  {} pretty", char::from(self.search.keys.pretty))?;
         let len = 256 - label.len();
         out.write_all(&buf[..len.min(size.cols)])
     }

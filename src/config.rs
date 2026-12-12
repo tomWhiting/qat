@@ -12,8 +12,16 @@ use crate::{args::When, usage};
 
 const LIMIT: usize = 4 * 1024;
 
+const DEFAULT_PREVIEW_ROWS: usize = 4;
 const DEFAULT_SOURCES: usize = 16;
 const DEFAULT_QUERY_BYTES: usize = 65_536;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Detail {
+    pub open: bool,
+    pub decode: bool,
+    pub limit: usize,
+}
 
 #[derive(Debug)]
 pub struct Settings {
@@ -21,6 +29,7 @@ pub struct Settings {
     pub auto_table: bool,
     pub header_row: bool,
     pub header_column: bool,
+    pub detail: Detail,
     pub keys: Bindings,
     pub max_query_bytes: usize,
     pub max_sources: usize,
@@ -33,6 +42,11 @@ impl Default for Settings {
             auto_table: true,
             header_row: true,
             header_column: true,
+            detail: Detail {
+                open: false,
+                decode: true,
+                limit: DEFAULT_PREVIEW_ROWS,
+            },
             keys: Bindings::default(),
             max_query_bytes: DEFAULT_QUERY_BYTES,
             max_sources: DEFAULT_SOURCES,
@@ -103,7 +117,7 @@ fn read(path: &Path, required: bool, stderr: &mut impl Write) -> Result<Settings
 
 type Issue<'a> = (usize, &'a [u8], &'static str);
 
-const SHORTCUTS: [&[u8]; 9] = [
+const SHORTCUTS: [&[u8]; 11] = [
     b"toggle_numbers",
     b"search_forward",
     b"search_backward",
@@ -111,6 +125,8 @@ const SHORTCUTS: [&[u8]; 9] = [
     b"previous_match",
     b"toggle_table",
     b"toggle_pretty",
+    b"toggle_wrap",
+    b"toggle_decode",
     b"toggle_header_row",
     b"toggle_header_column",
 ];
@@ -124,6 +140,8 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         previous,
         table,
         pretty,
+        wrap,
+        decode,
         header_row,
         header_column,
     } = Bindings::default();
@@ -135,6 +153,8 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         previous,
         table,
         pretty,
+        wrap,
+        decode,
         header_row,
         header_column,
     ]
@@ -149,6 +169,8 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         previous,
         table,
         pretty,
+        wrap,
+        decode,
         header_row,
         header_column,
     ] = keys;
@@ -160,14 +182,52 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         previous,
         table,
         pretty,
+        wrap,
+        decode,
         header_row,
         header_column,
     }
 }
 
+fn bind(
+    keys: &mut [u8; SHORTCUTS.len()],
+    assigned: &mut [bool; SHORTCUTS.len()],
+    key: &[u8],
+    value: &[u8],
+) -> Result<(), &'static str> {
+    let slot = SHORTCUTS
+        .iter()
+        .position(|&name| name == key)
+        .ok_or("unknown setting")?;
+    if assigned[slot] {
+        return Err("duplicate setting");
+    }
+    let [byte] = value else {
+        return Err("expected one printable ASCII key");
+    };
+    if !Bindings::can_bind(*byte) {
+        return Err("expected an unbound printable ASCII key");
+    }
+    if let Some(other) = keys.iter().position(|k| k == byte) {
+        if assigned[other] {
+            return Err("key already assigned to another action");
+        }
+        // An explicit shortcut can displace an implicit default.
+        // Give that action the vacated key, keeping it reachable.
+        keys.swap(slot, other);
+    } else {
+        keys[slot] = *byte;
+    }
+    assigned[slot] = true;
+    Ok(())
+}
+
 fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
     let mut paging = None;
     let mut auto_table = None;
+    let mut wrap = None;
+    let mut decode = None;
+    let mut preview = None;
     let mut pin_row = None;
     let mut pin_column = None;
     let mut limit = None;
@@ -191,9 +251,11 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
                     When::parse(value).ok_or_else(|| error("expected auto, always or never"))?,
                 );
             }
-            b"table" | b"header_row" | b"header_column" => {
+            b"table" | b"header_row" | b"header_column" | b"table_wrap" | b"table_decode" => {
                 let slot = match key {
                     b"table" => &mut auto_table,
+                    b"table_wrap" => &mut wrap,
+                    b"table_decode" => &mut decode,
                     b"header_row" => &mut pin_row,
                     _ => &mut pin_column,
                 };
@@ -208,11 +270,11 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
                     _ => return Err(error("expected on or off")),
                 });
             }
-            b"max_query_bytes" | b"max_sources" => {
-                let slot = if key == b"max_sources" {
-                    &mut sources
-                } else {
-                    &mut limit
+            b"max_query_bytes" | b"max_sources" | b"preview_rows" => {
+                let slot = match key {
+                    b"preview_rows" => &mut preview,
+                    b"max_sources" => &mut sources,
+                    _ => &mut limit,
                 };
                 if slot.is_some() {
                     return Err(error("duplicate setting"));
@@ -223,35 +285,12 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
                         .filter(|_| value.iter().all(u8::is_ascii_digit))
                         .and_then(|s| s.parse::<usize>().ok())
                         .filter(|&n| n > 0)
-                        .ok_or_else(|| error("expected a positive decimal byte count"))?,
+                        .ok_or_else(|| error("expected a positive decimal count"))?,
                 );
             }
             b"paging" => return Err(error("duplicate setting")),
             _ => {
-                let slot = SHORTCUTS
-                    .iter()
-                    .position(|&name| name == key)
-                    .ok_or_else(|| error("unknown setting"))?;
-                if assigned[slot] {
-                    return Err(error("duplicate setting"));
-                }
-                let [byte] = value else {
-                    return Err(error("expected one printable ASCII key"));
-                };
-                if !Bindings::can_bind(*byte) {
-                    return Err(error("expected an unbound printable ASCII key"));
-                }
-                if let Some(other) = keys.iter().position(|k| k == byte) {
-                    if assigned[other] {
-                        return Err(error("key already assigned to another action"));
-                    }
-                    // An explicit shortcut can displace an implicit default.
-                    // Give that action the vacated key, keeping it reachable.
-                    keys.swap(slot, other);
-                } else {
-                    keys[slot] = *byte;
-                }
-                assigned[slot] = true;
+                bind(&mut keys, &mut assigned, key, value).map_err(error)?;
             }
         }
     }
@@ -260,6 +299,11 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
         auto_table: auto_table.unwrap_or(true),
         header_row: pin_row.unwrap_or(true),
         header_column: pin_column.unwrap_or(true),
+        detail: Detail {
+            open: wrap.unwrap_or(false),
+            decode: decode.unwrap_or(true),
+            limit: preview.unwrap_or(DEFAULT_PREVIEW_ROWS),
+        },
         keys: bindings(keys),
         max_query_bytes: limit.unwrap_or(DEFAULT_QUERY_BYTES),
         max_sources: sources.unwrap_or(DEFAULT_SOURCES),
@@ -415,6 +459,10 @@ mod tests {
             "header_row=auto",
             "header_row=off\nheader_row=on",
             "table=on",
+            "table_wrap=yes",
+            "table_decode=on\ntable_decode=off",
+            "preview_rows=0",
+            "preview_rows=2\npreview_rows=3",
             "table=auto\ntable=off",
             "missing",
             "foo = x",

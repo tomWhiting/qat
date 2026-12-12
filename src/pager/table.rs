@@ -15,7 +15,8 @@ pub(super) use scan::Floor;
 use scan::{History, Job, Position, Step, Target, Window};
 
 #[derive(Clone, Copy)]
-pub(super) struct Pins {
+pub(super) struct TablePrefs {
+    pub detail: super::detail::Detail,
     pub row: bool,
     pub column: bool,
 }
@@ -46,7 +47,7 @@ impl Scroll {
 }
 
 pub(super) struct Grid {
-    pins: Pins,
+    prefs: TablePrefs,
     header: header::Header,
     file: usize,
     dialect: Dialect,
@@ -60,9 +61,9 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    fn new(file: usize, dialect: Dialect, pins: Pins) -> Self {
+    fn new(file: usize, dialect: Dialect, prefs: TablePrefs) -> Self {
         Self {
-            pins,
+            prefs,
             header: header::Header::default(),
             file,
             dialect,
@@ -79,7 +80,7 @@ impl Grid {
     fn seek(&mut self, target: Target, doc: &Document, size: Size) -> io::Result<()> {
         self.scroll = Scroll::default();
         self.window
-            .size(size.rows - 1, size.cols, self.pins.column)?;
+            .size(size.rows - 1, size.cols, self.prefs.column)?;
         self.active = true;
         self.job = if let Some(at) = self.history.restart(target, doc.pages.start(), self.at) {
             Some(Job::new(self.dialect, target, at))
@@ -103,7 +104,7 @@ impl Grid {
     }
 
     pub const fn wake(&mut self) {
-        self.busy = self.job.is_some() || self.pins.row && self.header.pending();
+        self.busy = self.job.is_some() || self.prefs.row && self.header.pending();
     }
 
     pub fn protect(&self, byte: u64) -> u64 {
@@ -131,7 +132,7 @@ impl Grid {
             self.seek(Target::Row(row), doc, size)?;
             return Ok(true);
         }
-        if self.pins.row && !self.window.rows.is_empty() {
+        if self.prefs.row && !self.window.rows.is_empty() {
             let ready = self
                 .header
                 .update(&self.window, self.dialect, &mut doc.pages)?;
@@ -198,12 +199,12 @@ impl Grid {
         }
         let n = match key {
             Action::ToggleHeaderRow => {
-                self.pins.row = !self.pins.row;
-                self.busy = self.pins.row || self.job.is_some();
+                self.prefs.row = !self.prefs.row;
+                self.busy = self.prefs.row || self.job.is_some();
                 return Ok(());
             }
             Action::ToggleHeaderColumn => {
-                self.pins.column = !self.pins.column;
+                self.prefs.column = !self.prefs.column;
                 row
             }
             Action::Up => row.saturating_sub(1),
@@ -259,9 +260,10 @@ impl Pager {
             self.origin()?
         };
         if self.grid.as_ref().is_none_or(|g| g.file != file) {
-            self.grid = Some(Grid::new(file, dialect, self.pins));
+            self.grid = Some(Grid::new(file, dialect, self.prefs));
         }
         let grid = self.grid.as_mut().expect("current source");
+        grid.prefs = self.prefs;
         let same_cell = grid
             .window
             .selection()
@@ -320,6 +322,22 @@ impl Pager {
 
     /// Return false for commands shared with source mode.
     pub(super) fn table_key(&mut self, action: Action) -> io::Result<bool> {
+        if matches!(action, Action::ToggleWrap | Action::ToggleDecode) {
+            let detail = &mut self.prefs.detail;
+            if action == Action::ToggleWrap {
+                detail.open = !detail.open;
+            } else {
+                detail.decode = !detail.decode;
+                detail.open = true;
+            }
+            if let Some(view) = self.records.as_mut().filter(|v| v.active) {
+                view.set_detail(*detail);
+            }
+            if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
+                grid.prefs.detail = *detail;
+            }
+            return Ok(true);
+        }
         if self.records() {
             return self.record_key(action);
         }
@@ -348,7 +366,7 @@ impl Pager {
                 let doc = &self.inputs.docs[self.top.file];
                 let grid = self.grid.as_mut().expect("active table");
                 grid.navigate(action, doc, self.size)?;
-                self.pins = grid.pins;
+                self.prefs = grid.prefs;
             }
         }
         Ok(true)

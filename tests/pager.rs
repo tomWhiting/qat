@@ -15,6 +15,7 @@ fn pager_on_a_controlling_terminal() {
         "tests/table.py",
         "tests/records.py",
         "tests/pretty.py",
+        "tests/detail.py",
     ] {
         let status = std::process::Command::new("python3")
             .args(["-IB", script, env!("CARGO_BIN_EXE_qat")])

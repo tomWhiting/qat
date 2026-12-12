@@ -6,8 +6,10 @@ use qat_source::pages::Pages;
 use qat_table::Dialect;
 use qat_terminal::Size;
 
+use super::super::detail::Value;
 use super::{Grid, header::Preview};
 use crate::style::{self, Depth, Style, theme};
+use qat_session::Bindings;
 
 struct Layout {
     depth: Depth,
@@ -53,7 +55,7 @@ impl Layout {
 
 impl Grid {
     fn pinned(&self) -> bool {
-        self.pins.row
+        self.prefs.row
             && self.window.height > 1
             && self.at.row != 1
             && !self.window.rows.is_empty()
@@ -61,13 +63,17 @@ impl Grid {
     }
 
     fn rule(&self) -> bool {
-        self.pins.row
+        self.prefs.row
             && self.window.height >= 3
             && !self.window.rows.is_empty()
             && (self.at.row == 1 || self.pinned())
     }
 
     pub(super) fn body_rows(&self) -> usize {
+        self.room() - self.prefs.detail.height(self.room())
+    }
+
+    fn room(&self) -> usize {
         self.window.height - usize::from(self.rule()) - usize::from(self.pinned())
     }
 
@@ -111,7 +117,7 @@ impl Grid {
         pages: &mut Pages,
         size: Size,
         numbers: bool,
-        toggle: u8,
+        keys: Bindings,
         depth: Depth,
         output: &mut impl Write,
     ) -> io::Result<()> {
@@ -139,14 +145,14 @@ impl Grid {
                 layout.rule(output)?;
                 screen += 1;
             }
-            let heading = self.pins.row && row.at.row == 1;
+            let heading = self.prefs.row && row.at.row == 1;
             layout.row(output, screen, row.at.line, heading)?;
             for (j, field) in self.window.fields[row.cells.clone()].iter().enumerate() {
                 if j != 0 {
                     output.write_all(" │ ".as_bytes())?;
                 }
                 let stub = !heading
-                    && self.pins.column
+                    && self.prefs.column
                     && j == 0
                     && self.window.columns.slot(0) == Some(0);
                 if stub {
@@ -169,14 +175,28 @@ impl Grid {
             }
             screen += 1;
         }
-        self.status(pages, size, toggle, output)
+        let value = self
+            .window
+            .selection()
+            .map_or(Value::Note("missing"), Value::Field);
+        if !self.window.rows.is_empty() {
+            self.prefs.detail.paint(
+                output,
+                pages,
+                value,
+                size,
+                self.prefs.detail.height(self.room()),
+                keys,
+            )?;
+        }
+        self.status(pages, size, keys, output)
     }
 
     fn status(
         &self,
         pages: &Pages,
         size: Size,
-        toggle: u8,
+        keys: Bindings,
         output: &mut impl Write,
     ) -> io::Result<()> {
         write!(output, "\x1b[{};1H", size.rows)?;
@@ -224,7 +244,7 @@ impl Grid {
         } else if pages.is_live() {
             write!(out, "  live {}..{}", pages.start(), pages.end())?;
         }
-        if self.pins.row
+        if self.prefs.row
             && self.at.row != 1
             && !self.window.rows.is_empty()
             && self.header.visible(self.window.columns).is_none()
@@ -235,7 +255,10 @@ impl Grid {
                 out.write_all(b"  header expired")?;
             }
         }
-        write!(out, "  {} source", char::from(toggle))?;
+        write!(out, "  {} source", char::from(keys.table))?;
+        self.prefs
+            .detail
+            .hint(keys, &mut out, self.prefs.detail.height(self.room()))?;
         let len = 256 - out.len();
         output.write_all(&buf[..len.min(size.cols)])
     }

@@ -155,7 +155,12 @@ impl Pager {
         !self.table()
             && (matches!(
                 action,
-                Action::Left | Action::Right | Action::ToggleHeaderRow | Action::ToggleHeaderColumn
+                Action::ToggleWrap
+                    | Action::ToggleDecode
+                    | Action::Left
+                    | Action::Right
+                    | Action::ToggleHeaderRow
+                    | Action::ToggleHeaderColumn
             ) || action == Action::ToggleTable
                 && !self.json_table
                 && !self.inputs.docs[self.top.file].records()

@@ -106,3 +106,95 @@ fn equivalent_keys() {
     assert!(!same_name(r"\ud800", r"\ud801"));
     assert!(!same_name(r"\\a", "a"));
 }
+
+#[test]
+fn preview_cuts_never_split_a_scalar_or_escape() {
+    let parts = [
+        ("a", "a"),
+        ("b", "b"),
+        ("é", "é"),
+        ("🧪", "🧪"),
+        (r#"\""#, "\""),
+        (r"\\", "\\"),
+        (r"\/", "/"),
+        (r"\b", "\x08"),
+        (r"\f", "\x0c"),
+        (r"\t", "\t"),
+        (r"\r", "\r"),
+        (r"\n", "\n"),
+        (r"\u0000", "\0"),
+        (r"\u001B", "\x1b"),
+        (r"\u0061", "a"),
+        (r"\u20ac", "€"),
+        (r"\uD83E\uDdea", "🧪"),
+        (r"\uDC01", r"\uDC01"),
+    ];
+    let raw: String = parts.iter().map(|p| p.0).collect();
+    let decoded: String = parts.iter().map(|p| p.1).collect();
+    for cut in 0..=raw.len() {
+        for capacity in 0..=decoded.len() + 1 {
+            let mut output = [0xff; 64];
+            let more = cut < raw.len();
+            let (n, truncated) =
+                decode_prefix(&raw.as_bytes()[..cut], more, &mut output[..capacity]);
+            let mut used = 0;
+            let mut wanted = 0;
+            for (source, value) in parts {
+                if used + source.len() > cut || wanted + value.len() > capacity {
+                    break;
+                }
+                wanted += value.len();
+                used += source.len();
+            }
+            assert_eq!(
+                (n, truncated),
+                (wanted, wanted != decoded.len()),
+                "{cut}/{capacity}"
+            );
+            assert_eq!(&output[..n], &decoded.as_bytes()[..wanted]);
+            assert!(output[n..].iter().all(|&b| b == 0xff));
+        }
+    }
+}
+
+#[test]
+fn lone_surrogates_remain_visible_only_when_settled() {
+    for (input, more, expected) in [
+        (r"\ud800", true, ""),
+        (r"\ud800\uDfa", true, ""),
+        (r"\ud800", false, r"\ud800"),
+        (r"\uDAbc\u00", true, r"\uDAbc"),
+        (r"\uDAbcx", true, r"\uDAbcx"),
+        (r"\uDAbc\uD800", true, r"\uDAbc"),
+        (r"\uDAbc\uD800\uDC00", false, "\\uDAbc\u{10000}"),
+        (r"\uDc11", true, r"\uDc11"),
+    ] {
+        let mut out = [0; 32];
+        let (n, truncated) = decode_prefix(input.as_bytes(), more, &mut out);
+        assert_eq!(truncated, more, "{input}");
+        assert_eq!(&out[..n], expected.as_bytes(), "{input}");
+    }
+}
+
+#[test]
+fn preview_stops_at_budget_or_damaged_input() {
+    let mut out = [0; 8];
+    for suffix in [
+        &b"\\"[..],
+        br"\q",
+        br"\u0z00",
+        b"\xff",
+        b"\xf0\x80",
+        b"\x01",
+        b"\"",
+    ] {
+        let input = [&b"ok"[..], suffix].concat();
+        assert_eq!(decode_prefix(&input, false, &mut out), (2, true));
+        assert_eq!(&out[..2], b"ok");
+    }
+    assert_eq!(decode_prefix(b"", false, &mut []), (0, false));
+    assert_eq!(decode_prefix(b"", true, &mut []), (0, true));
+    let large = br"\u0061".repeat(1 << 20);
+    assert_eq!(decode_prefix(&large, false, &mut out), (8, true));
+    assert_eq!(&out, b"aaaaaaaa");
+}

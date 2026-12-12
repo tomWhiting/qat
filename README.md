@@ -37,6 +37,8 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | `p` | Switch between indented JSON and original lines in JSONL or NDJSON |
 | `t` | Switch between table and source in CSV, TSV, JSONL or NDJSON |
 | `h` / `l`, left / right | Move by column in a table |
+| `w` | Open or close a wrapped preview of the selected table value |
+| `u` | Switch the preview between decoded text and original spelling |
 | `H` / `C` | Toggle the pinned first row / first column |
 | Escape | Cancel a prompt, scan, count or jump, or clear the selection |
 | `q` | Restore the terminal and quit |
@@ -82,7 +84,7 @@ physical lines. Search matches the original bytes. The layout leaves
 escapes, duplicate keys and number spelling intact. It does no validation.
 Indented output stays in the pager.
 
-Press `t` in the pager to compare records as a table. To start in the
+Press `t` in the pager to compare records as a table and `w` to [read a long value](#inspect-a-cell). To start in the
 table, including on short inputs and pipes, use `qat --table=jsonl FILE`.
 Try this example and press `n` to show physical record numbers.
 
@@ -102,6 +104,20 @@ to read the original record with the selected value highlighted. Press
 selects that column when you return. Long records scan in batches.
 If an unusually wide or deeply nested record exceeds the [projection
 budget](docs/session.md#implementation-status), press `t` to inspect it in source.
+
+## Inspect a cell
+
+Press `w` in a JSONL, CSV or TSV table. The preview follows the selected
+cell and uses the full terminal width. It shows up to four lines by
+default and marks omitted text with `…`. Press `t` to read the source,
+then `t` to return. Press `w` again to close the preview.
+
+Press `u` to compare decoded text with the original spelling. A JSON
+string containing `\n` breaks onto another line. A literal `\\n` in
+the same string stays a backslash and an n. Numbers, arrays and objects
+keep their spelling. In CSV and TSV, decoding removes outer quotes and
+turns doubled quotes into one quote. Embedded terminal controls stay
+inert. Search and source selection always use original bytes.
 
 ## Read a table
 
@@ -153,6 +169,11 @@ header_row = on
 header_column = on
 toggle_table = t
 toggle_pretty = p
+table_wrap = off
+table_decode = on
+preview_rows = 4
+toggle_wrap = w
+toggle_decode = u
 toggle_header_row = H
 toggle_header_column = C
 search_forward = /
@@ -166,12 +187,15 @@ max_sources = 16
 Set `paging = always` to page short files too, or `paging = never` to stream.
 Set `table = off` for source first. Set `header_row = off` or
 `header_column = off` to start with either pin disabled.
+Set `table_wrap = on` to open the preview by default or `table_decode = off`
+to start with the source spelling. Set `preview_rows` to a positive number
+of lines. Small windows give the selection and headings priority.
 Use one printable ASCII key per action. Digits, spaces and fixed navigation
 keys are reserved. Taking another action’s default swaps the keys. Two
 explicit assignments to the same key are errors. For the old number
 shortcut use `toggle_numbers = #`.
 
-Both budgets take positive decimal integers. An overlong query stays in
+The source and query budgets take positive decimal integers. An overlong query stays in
 the editor with an error. An invocation with more than `max_sources`
 operands streams. Raising it permits paging more files at the cost of one
 descriptor, a 64 KiB cache and syntax state per open regular file.
@@ -188,7 +212,7 @@ Redirected output and `--plain` skip configuration entirely.
 On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
 terminal access to build and test the optimised executable. The
 [pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py),
-[JSONL](tests/records.py) and [pretty view](tests/pretty.py)
+[JSONL](tests/records.py), [pretty view](tests/pretty.py) and [cell preview](tests/detail.py)
 fixtures require Python 3.11 or newer. [Linux CI](.github/workflows/linux.yml)
 runs both recipes on native runners. `just setup-check` installs the test
 runner. `just setup` also installs the proof and mutation tools.

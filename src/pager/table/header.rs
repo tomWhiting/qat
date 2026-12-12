@@ -14,25 +14,8 @@ pub(super) struct Preview {
 impl Preview {
     pub fn read(pages: &mut Pages, field: &Field) -> io::Result<Self> {
         let mut bytes = [0; 128];
-        let mut decoder = field.decoder();
-        let mut len = 0;
-        while !decoder.done() && len < bytes.len() {
-            let input = pages.window(decoder.offset())?;
-            if input.is_empty() {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-            let mut part = &input[..input.len().min(bytes.len() - len)];
-            while let Some(run) = decoder.next(&mut part).map_err(io::Error::other)? {
-                let n = run.bytes.len();
-                bytes[len..len + n].copy_from_slice(run.bytes);
-                len += n;
-            }
-        }
-        Ok(Self {
-            bytes,
-            len,
-            more: !decoder.done(),
-        })
+        let (len, more) = super::super::detail::read_field(pages, field, &mut bytes)?;
+        Ok(Self { bytes, len, more })
     }
 
     pub fn paint(&self, out: &mut impl io::Write, width: usize) -> io::Result<()> {

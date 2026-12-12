@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25 |
 | Crates, input and terminal | D6–D10, D13, D18 |
 | Search, indexing and performance | D11–D12, D14–D16, D22 |
-| Tables and JSON | D17, D19–D21, D24 |
+| Tables and JSON | D17, D19–D21, D24, D26 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -390,3 +390,17 @@ policy. [R30](research/search.md#experiment-r30) isolates one safe rewrite
 and two counterexamples using only host stages and limits. Keep adapters
 local until two hosts need the same boundary. Revisit the executor shape
 if the combined trace forces copies or changes budgets, order or errors.
+
+## 2026-12-13 · D26 · Inspect a selected value in place
+
+Use an optional, bounded full-width preview for the selected cell in all
+three table formats. Wrapping every cell would require measuring the
+tallest value in each row and changing page distances as columns move.
+Keep the compact grid, reserve a stable preview height and let the source
+view handle arbitrary lengths. [Terminal traces](../tests/detail.py)
+cover a 2 MiB value, exact source return and clipped multiline fields.
+
+Decode one layer according to the field grammar. Blindly stripping
+backslashes would lose literal text and could expose terminal controls.
+Keep raw spelling available. Revisit multi-row cells if comparing several
+wrapped values proves more useful than following the selection.

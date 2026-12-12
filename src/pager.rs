@@ -1,6 +1,7 @@
 //! Interactive presentation over retained source positions. Only the
 //! foreground owner talks to the command terminal.
 
+mod detail;
 mod document;
 mod interaction;
 mod rank;
@@ -36,7 +37,7 @@ struct Pager {
     grid: Option<table::Grid>,
     json_table: bool,
     records: Option<records::View>,
-    pins: table::Pins,
+    prefs: table::TablePrefs,
     top: Place,
     size: Size,
     numbers: bool,
@@ -76,7 +77,8 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
         top: first.first(0, inputs.headers),
         inputs,
         dialect,
-        pins: table::Pins {
+        prefs: table::TablePrefs {
+            detail: options.settings.detail,
             row: options.settings.header_row,
             column: options.settings.header_column,
         },
@@ -333,7 +335,7 @@ impl Pager {
                 &mut self.inputs.docs[self.top.file].pages,
                 self.size,
                 self.numbers,
-                self.search.keys.table,
+                self.search.keys,
                 self.depth,
                 output,
             );

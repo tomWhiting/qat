@@ -173,6 +173,69 @@ impl<'a> Line<'a> {
         self.draw(out, skip, Some(first_screen_row), max_rows)
     }
 
+    /// Paint a plain preview, marking omitted rows or an omitted byte suffix
+    /// (`more`) with an ellipsis on the last visible row. Screen coordinates
+    /// begin at one. Returns the number of rows written.
+    ///
+    /// Document controls remain inert even on a styled line. Explicit line
+    /// breaks follow [`Self::with_breaks`]. Selection styling is omitted.
+    ///
+    /// # Errors
+    /// Returns write failures and rejects unrepresentable screen coordinates.
+    pub fn paint_preview(
+        &self,
+        out: &mut impl Write,
+        first_screen_row: usize,
+        max_rows: usize,
+        more: bool,
+    ) -> io::Result<usize> {
+        if max_rows == 0 {
+            return Ok(0);
+        }
+        let plain = Self {
+            bytes: if more {
+                retained(self.bytes)
+            } else {
+                self.bytes
+            },
+            styled: false,
+            selection: 0..0,
+            ..*self
+        };
+        // A single extra row distinguishes an exact fit from clipping.
+        let rows = plain.count_up_to(max_rows.saturating_add(1));
+        let clipped = more || rows > max_rows;
+        let last = rows.min(max_rows) - 1;
+        let screen = Some(first_screen_row);
+        plain.begin(out, screen, 0, true)?;
+        let mut row = 0;
+        let mut cells = Cells::new(&plain);
+        while let Some(cell) = cells.next() {
+            if cell.row > last {
+                break;
+            }
+            if cell.row != row {
+                row = cell.row;
+                plain.begin(out, screen, row, false)?;
+            }
+            if clipped && row == last && cells.column() == plain.width {
+                // Runs of ASCII or tab spaces can give up one column.
+                // Drop a wide glyph or escaped control as a whole.
+                match cell.paint {
+                    Paint::Text(run) if run.is_ascii() => out.write_all(&run[..run.len() - 1])?,
+                    Paint::Spaces(n) => Paint::Spaces(n - 1).write(out)?,
+                    _ => {}
+                }
+                break;
+            }
+            cell.paint.write(out)?;
+        }
+        if clipped {
+            out.write_all("…".as_bytes())?;
+        }
+        Ok(row + 1)
+    }
+
     /// Append to a partially published line. The previous column excludes
     /// the gutter. Return new rows and column, or publish nothing on overflow.
     ///
@@ -296,6 +359,20 @@ impl<'a> Line<'a> {
         }
         self.label.write(out, self.margin, start_of_line)
     }
+}
+
+// A retained byte prefix can end inside the last scalar. Only that
+// incomplete suffix is omitted. Other malformed bytes remain visible.
+fn retained(bytes: &[u8]) -> &[u8] {
+    for at in bytes.len().saturating_sub(3)..bytes.len() {
+        if matches!(bytes[at], 0xc2..=0xf4)
+            && str::from_utf8(&bytes[at..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        {
+            return &bytes[..at];
+        }
+    }
+    bytes
 }
 
 const RESET: &[u8] = b"\x1b[0m";

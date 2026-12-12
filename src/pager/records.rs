@@ -4,7 +4,7 @@
 mod paint;
 mod project;
 
-use super::{Pager, Place, search::Hit, table::Pins};
+use super::{Pager, Place, search::Hit, table::TablePrefs};
 use project::{Pending, ROWS, Row, Schema};
 use qat_session::Action;
 use qat_source::pages::{LIMIT, Pages};
@@ -21,7 +21,7 @@ pub(super) struct View {
     file: usize,
     pub active: bool,
     pub busy: bool,
-    pins: Pins,
+    prefs: TablePrefs,
     schema: Schema,
     column: usize,
     pub anchor: Option<u64>,
@@ -38,7 +38,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn new(file: usize, pins: Pins) -> io::Result<Self> {
+    fn new(file: usize, prefs: TablePrefs) -> io::Result<Self> {
         let mut schema = Schema::default();
         schema.reserve()?;
         let mut pending = Pending::default();
@@ -47,7 +47,7 @@ impl View {
             file,
             active: false,
             busy: false,
-            pins,
+            prefs,
             schema,
             column: 0,
             anchor: None,
@@ -64,14 +64,23 @@ impl View {
         })
     }
 
+    pub(super) const fn set_detail(&mut self, detail: super::detail::Detail) {
+        self.prefs.detail = detail;
+        self.busy = true;
+    }
+
     fn height(&self, size: Size) -> usize {
+        let room = self.room(size);
+        (room - self.prefs.detail.height(room)).min(ROWS)
+    }
+
+    fn room(&self, size: Size) -> usize {
         let room = size.rows - 1;
-        (if self.pins.row && room >= 2 {
+        if self.prefs.row && room >= 2 {
             room - 1 - usize::from(room >= 3)
         } else {
             room
-        })
-        .min(ROWS)
+        }
     }
 
     pub fn reset(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
@@ -187,9 +196,9 @@ impl View {
             Action::Right => {
                 self.column = (self.column + 1).min(self.schema.len().saturating_sub(1));
             }
-            Action::ToggleHeaderColumn => self.pins.column = !self.pins.column,
+            Action::ToggleHeaderColumn => self.prefs.column = !self.prefs.column,
             Action::ToggleHeaderRow => {
-                self.pins.row = !self.pins.row;
+                self.prefs.row = !self.prefs.row;
                 self.busy = true;
             }
             Action::Start => {
@@ -302,7 +311,7 @@ impl Pager {
         self.scratch.pretty = false;
         let file = self.top.file;
         if self.records.as_ref().is_none_or(|v| v.file != file) {
-            self.records = Some(View::new(file, self.pins)?);
+            self.records = Some(View::new(file, self.prefs)?);
         }
         let at = self
             .scratch
@@ -312,6 +321,7 @@ impl Pager {
             .map_or(self.top.byte, |h| h.start);
         let pages = &mut self.inputs.docs[file].pages;
         let view = self.records.as_mut().expect("current view");
+        view.prefs = self.prefs;
         view.active = true;
         view.anchor = Some(at);
         self.top.header = false;
@@ -374,7 +384,7 @@ impl Pager {
                     &mut self.top,
                     self.size,
                 )?;
-                self.pins = view.pins;
+                self.prefs = view.prefs;
             }
         }
         Ok(true)

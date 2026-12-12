@@ -175,6 +175,98 @@ fn painted(line: &Line<'_>, skip: usize, max_rows: usize) -> Vec<u8> {
     out
 }
 
+fn preview(text: &[u8], width: usize, limit: usize, more: bool, rows: &[&str]) {
+    use std::fmt::Write;
+    let line = Line::plain(text, width, Label::Off).with_breaks();
+    let mut out = Vec::new();
+    let n = line
+        .paint_preview(&mut out, 3, limit, more)
+        .expect("preview");
+    let mut expected = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        write!(expected, "\x1b[{};1H{row}", i + 3).expect("expected frame");
+    }
+    assert_eq!(n, rows.len());
+    assert_eq!(String::from_utf8(out).expect("valid UTF-8"), expected);
+}
+
+#[test]
+fn previews_mark_only_omissions_and_preserve_blank_lines() {
+    preview(b"abc", 2, 0, true, &[]);
+    preview(b"", 8, 1, false, &[""]);
+    preview(b"", 8, 1, true, &["…"]);
+    preview(b"abcdef", 3, 2, false, &["abc", "def"]);
+    preview(b"abcdefg", 3, 2, false, &["abc", "de…"]);
+    preview(b"abcdef", 3, 3, true, &["abc", "de…"]);
+    preview(b"abcd", 3, 2, true, &["abc", "d…"]);
+    preview(b"\nabc\n\n", 3, 4, false, &["", "abc", "", ""]);
+    preview(b"\nabc\n\n", 3, 3, false, &["", "abc", "…"]);
+    preview(b"abc\n", 3, 1, false, &["ab…"]);
+    preview(b"\nx\nz", 3, 2, false, &["", "x…"]);
+    preview(b"a\tb", 4, 1, false, &["a  …"]);
+    preview(b"a\tb", 4, 2, false, &["a   ", "b"]);
+}
+
+#[test]
+fn preview_clipping_never_splits_display_units_or_forwards_controls() {
+    preview("a界".as_bytes(), 3, 1, false, &["a界"]);
+    preview("a界b".as_bytes(), 3, 1, false, &["a…"]);
+    preview("a界b".as_bytes(), 2, 1, false, &["a…"]);
+    preview("👩🏽‍💻".as_bytes(), 1, 1, false, &["?"]);
+    preview("a👩🏽‍💻".as_bytes(), 2, 2, true, &["a", "…"]);
+    preview("e\u{301}".as_bytes(), 1, 1, false, &["e\u{301}"]);
+    preview("e\u{301}x".as_bytes(), 1, 1, false, &["…"]);
+    preview(
+        b"\x1b[0;31m\r\0\x7f\x9b\xff",
+        24,
+        1,
+        false,
+        &["^[[0;31m^M^@^?\\x9b\\xff"],
+    );
+    preview(b"a\x1bb", 3, 1, false, &["a…"]);
+    preview(b"a\xffz", 5, 1, false, &["a…"]);
+    preview(b"a\xe7\x95", 9, 1, false, &["a\\xe7\\x95"]);
+    preview(b"a\xe7\x95", 9, 1, true, &["a…"]);
+    preview(b"\xe7!", 6, 1, true, &["\\xe7!…"]);
+    let mut line = Line::new(b"\x1b[0;31mred", 20, Label::Off);
+    line.select(0..10);
+    let mut out = Vec::new();
+    line.paint_preview(&mut out, 1, 1, false).expect("preview");
+    assert_eq!(out, b"\x1b[1;1H^[[0;31mred");
+}
+
+#[test]
+fn complete_previews_match_plain_paint_for_all_single_byte_values() {
+    for b in u8::MIN..=u8::MAX {
+        let text = [b'a', b, b'b', b'\n', b, b'c'];
+        for width in 0..=8 {
+            let line = Line::plain(&text, width, Label::Off).with_breaks();
+            let mut out = Vec::new();
+            let n = line
+                .paint_preview(&mut out, 3, line.count(), false)
+                .expect("preview");
+            assert_eq!(n, line.count());
+            assert_eq!(out, painted(&line, 0, n));
+        }
+    }
+}
+
+#[test]
+fn previews_reject_unrepresentable_rows_and_propagate_write_failures() {
+    let line = Line::plain(b"abc", 1, Label::Off);
+    assert!(
+        line.paint_preview(&mut std::io::sink(), 0, 1, true)
+            .is_err()
+    );
+    assert!(
+        line.paint_preview(&mut std::io::sink(), usize::MAX, 2, false)
+            .is_err()
+    );
+    // The cursor fits, the ellipsis does not.
+    let mut tiny = std::io::Cursor::new([0; 8]);
+    assert!(line.paint_preview(&mut tiny, 1, 1, false).is_err());
+}
+
 #[test]
 fn printable_ascii_agrees_with_a_fixed_slice_reference() {
     for n in 0..=73 {

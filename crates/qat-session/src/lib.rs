@@ -9,6 +9,8 @@ pub enum Action {
     ToggleNumbers,
     ToggleTable,
     TogglePretty,
+    ToggleWrap,
+    ToggleDecode,
     ToggleHeaderRow,
     ToggleHeaderColumn,
     SearchForward,
@@ -37,6 +39,8 @@ pub struct Bindings {
     pub previous: u8,
     pub table: u8,
     pub pretty: u8,
+    pub wrap: u8,
+    pub decode: u8,
     pub header_row: u8,
     pub header_column: u8,
 }
@@ -51,6 +55,8 @@ impl Default for Bindings {
             previous: b'[',
             table: b't',
             pretty: b'p',
+            wrap: b'w',
+            decode: b'u',
             header_row: b'H',
             header_column: b'C',
         }
@@ -71,6 +77,8 @@ impl Bindings {
             k if k == self.backward => Some(Action::SearchBackward),
             k if k == self.next => Some(Action::NextMatch),
             k if k == self.previous => Some(Action::PreviousMatch),
+            k if k == self.wrap => Some(Action::ToggleWrap),
+            k if k == self.decode => Some(Action::ToggleDecode),
             k if k == self.pretty => Some(Action::TogglePretty),
             k if k == self.table => Some(Action::ToggleTable),
             k if k == self.header_row => Some(Action::ToggleHeaderRow),
@@ -206,6 +214,8 @@ mod tests {
             previous: b'<',
             table: b'T',
             pretty: b'P',
+            wrap: b'W',
+            decode: b'U',
             header_row: b'R',
             header_column: b'X',
         };
@@ -219,6 +229,8 @@ mod tests {
             (b'[', b'<', Action::PreviousMatch),
             (b't', b'T', Action::ToggleTable),
             (b'p', b'P', Action::TogglePretty),
+            (b'w', b'W', Action::ToggleWrap),
+            (b'u', b'U', Action::ToggleDecode),
             (b'H', b'R', Action::ToggleHeaderRow),
             (b'C', b'X', Action::ToggleHeaderColumn),
         ] {

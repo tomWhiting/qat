@@ -61,7 +61,7 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   Scan up to 64 KiB or 4,096 fields per input
   check. Keep 64 recent and 64 sparse record starts, up to 8,192 visible
   field spans and as many row descriptors, each bounded by terminal size.
-  Decode at most 128 bytes per preview. No row buffer grows with the
+  Decode at most 128 bytes per compact cell. No row buffer grows with the
   field count or payload length. A pipe retains a scanner at the eviction
   boundary so an expired leading fragment cannot introduce a false row.
   [Pinned headers](../src/pager/table/header.rs) cache one decoded preview
@@ -71,6 +71,15 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   and report `header expired`. The first column uses one existing span
   per row. At one visible column or one available body row, prioritise
   the selected data over the corresponding pin.
+- The [selected value](../src/pager/detail.rs) can occupy a full-width
+  panel below either table. Reserve at most half the unpinned rows rounded
+  up, always leaving at least one data row. Count one separator if it fits.
+  Page keys move by the remaining data rows. A very small screen hides
+  the panel until space returns. The decoder uses a fixed 16 KiB scratch
+  area. A truncated prefix or hidden row ends in an ellipsis. Only a
+  validated JSON string or a settled quoted field loses its outer quotes.
+  Preserve isolated surrogate escapes, treat decoded CRLF as one break,
+  and render controls through the plain row painter. Keep source offsets.
 - The [JSONL projection](../src/pager/records.rs) seeks backwards by
   at most 16 KiB and feeds up to 64 KiB forward per input check. Reading
   names and painting can require additional positioned reads. The
@@ -135,6 +144,8 @@ CRLF, an expired partial record, a million-byte field, malformed data,
 column 50,001, a changed file with a cached view and cancellation during
 a 1 GiB scan. Cold physical jumps exercise 300,000 blank lines
 and a 200,000-byte tail both with and without final LF.
+The [cell fixture](../tests/detail.py) checks preview clipping, decoding,
+raw comparison, resize, live input, paging, controls and source return.
 Use `cargo nextest run --locked -p qat --test pager`. Also run the
 [release fixture](../README.md#engineering) with device access. A sandbox
 may exercise only duplicated stdout. Release evidence covers macOS arm64.
