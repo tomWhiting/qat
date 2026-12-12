@@ -304,6 +304,7 @@ fn pager_controls_are_documented_and_missing_values_are_usage_errors() {
     let text = std::str::from_utf8(&help.stdout).expect("help");
     assert!(text.contains("--paging"));
     assert!(text.contains("n toggles numbers"));
+    assert!(text.contains("Ctrl-N and Ctrl-P"));
     let missing = run(&["--paging"], b"");
     assert_eq!(missing.status.code(), Some(2));
     assert_eq!(missing.stdout, b"");

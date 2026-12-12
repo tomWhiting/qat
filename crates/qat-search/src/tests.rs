@@ -138,3 +138,35 @@ fn partial_feeds_at_last_representable_match() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn edited_patterns_match_independent_scans_and_reuse_capacity() -> io::Result<()> {
+    let data = b"abaababaaba";
+    let mut pattern = Pattern::new(data)?;
+    let buffers = |p: &Pattern| {
+        [&p.forward, &p.backward].map(|machine| (machine.bytes.as_ptr(), machine.fallback.as_ptr()))
+    };
+    let original = buffers(&pattern);
+    for term in [
+        b"a".as_slice(),
+        b"ab",
+        b"aba",
+        b"ba",
+        b"aa",
+        b"aaba",
+        b"aba",
+    ] {
+        pattern.replace(term)?;
+        assert!(pattern.replace(b"").is_err());
+        assert_eq!(pattern.bytes(), term);
+        assert_eq!(buffers(&pattern), original);
+        let starts = 0..(data.len() + 1 - term.len()) as u64;
+        for direction in ORDERS {
+            assert_eq!(
+                search(data, &pattern, starts.clone(), direction, 0b1010_1010),
+                reference(data, term, starts.clone(), direction)
+            );
+        }
+    }
+    Ok(())
+}

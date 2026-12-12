@@ -321,7 +321,7 @@ impl Pager {
             cursor = item.next;
         }
         write!(output, "\x1b[{};1H", self.size.rows)?;
-        if let Some(direction) = self.search.editing {
+        if let Some(direction) = self.search.editing() {
             return self.search.draw_prompt(direction, self.size.cols, output);
         }
         self.status(output, revealed, recovering)

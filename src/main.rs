@@ -57,7 +57,8 @@ Settings: $XDG_CONFIG_HOME/qat/config or ~/.config/qat/config.
 Defaults: paging = auto, toggle_numbers = n.
 In the pager: n toggles numbers, j/k or arrows move, Space/b page,
 g/G go to the start/end, 42g jumps to line 42 and q quits.
-/ and ? search source text forward and backward. Enter submits, Esc cancels.
+/ and ? search source text as you type. Ctrl-N and Ctrl-P move between hits.
+Enter accepts the preview. Esc restores the starting view.
 ] and [ find later and earlier matches. Repeat at a boundary to wrap.
 Config keys: search_forward, search_backward, next_match, previous_match,
 max_query_bytes (default 65536), max_sources (default 16).

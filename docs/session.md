@@ -35,9 +35,13 @@ than the configured `max_sources` operands (default 16). Forced paging still res
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
-  The reusable prompt holds up to `max_query_bytes`. Each compiled direction
-  uses a byte and a machine word per query byte. A replacement can coexist
-  with the old pattern during construction. A live forward scan blocks at
+  The reusable prompt holds up to `max_query_bytes`. Each complete edit
+  replaces the draft scan from the saved source origin. Each compiled
+  direction stores a byte and a machine word per query byte, retaining
+  capacity for edits. Keep one accepted pattern and one draft. Protect
+  both the starting position and preview against pipe eviction. Escape
+  restores the previous selection. Enter keeps the current scan, including
+  a pending partial match. A live forward scan blocks at
   the frontier. At backpressure, Space advances the protected anchor while
   keeping possible starts. Report an oversized overlap or expired history
   explicitly. A negative answer after eviction refers only to retained bytes.

@@ -2,7 +2,7 @@
 
 Pronounced *cat*. A read-only terminal reader for source, prose and data.
 The native pager handles files and live pipes, with source highlighting,
-rendered Markdown, literal search and optional line numbers. Redirected
+rendered Markdown, live literal search and optional line numbers. Redirected
 output preserves the original bytes by default.
 
 ## Use
@@ -28,7 +28,9 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 | `g` / `G` | Jump to the start or the last available screen |
 | `42g` | Jump to source line 42 in the current document |
 | `/` / `?` | Search forward / backward in the original source |
-| `]` / `[` | Select the next / previous match, including overlaps |
+| Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
+| Enter / Escape in search | Accept the preview / restore the starting view and previous query |
+| `]` / `[` | Select the next / previous match after accepting, including overlaps |
 | Escape | Cancel a prompt, scan, count or jump, or clear the selection |
 | `q` | Restore the terminal and quit |
 
@@ -37,9 +39,12 @@ and include blank lines. Wrapped rows share the first row's number. A
 `?` marks a number still being resolved or too wide for the margin.
 `--color=never` and `NO_COLOR` leave keyboard navigation available.
 
-Type a case-sensitive literal and press Enter. Backspace removes a character,
-Ctrl-U clears the prompt and an empty prompt reuses the last query. Search
-begins at the top row. After `G`, reverse search begins at the received end.
+Press `/` and type a case-sensitive literal. The view moves to the first
+match as you type. Try Ctrl-N to jump to another hit, then press Enter
+to stay there. Backspace removes a character. Ctrl-U clears the prompt.
+Enter on an empty prompt reuses the last accepted query.
+
+Each edit searches from the row where you opened the prompt. After `G`, reverse search begins at the received end.
 At either boundary press the indicated repeat key to wrap. A match can cross
 display rows and read windows. Each file is searched separately in argument
 order. The status shows the zero-based source byte. Hidden Markdown matches
@@ -48,7 +53,8 @@ reveal the matching piece as raw source until the selection clears.
 For a pipe, initial rows can stay in normal scrollback. The pager shows the
 retained byte interval. A forward search waits for more input. If intake
 pauses, Space releases the old view and continues the search while preserving
-a possible match across the boundary. On a live input
+a possible match across the boundary. Accept an open preview first so
+Space acts as a command. On a live input
 `G` goes to the received end. A terminal used for document input stays in
 streaming mode. See [session limits](docs/session.md#implementation-status)
 for supported platforms, literal fallback and memory bounds.

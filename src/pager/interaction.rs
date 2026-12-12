@@ -9,6 +9,7 @@ use qat_session::{Action, Keys};
 use qat_terminal::{Control, Event};
 use qat_view::screen::Screen;
 
+use super::search::{Bookmark, Edit};
 use super::{Budget, Pager, Place};
 
 #[derive(Default)]
@@ -50,20 +51,61 @@ impl Pager {
         Ok(at.byte + offset as u64)
     }
 
-    fn find(&mut self, direction: Direction, repeat: bool) -> io::Result<()> {
-        let hit = self.scratch.hit.filter(|_| repeat);
-        let (file, origin) = if direction == Backward
+    fn search_origin(&mut self, direction: Direction) -> io::Result<(usize, u64)> {
+        if direction == Backward
             && let Some(end) = self.end_origin
         {
-            (end.file, end.byte)
-        } else {
-            (self.top.file, self.origin()?)
-        };
-        if !repeat {
-            self.scratch.hit = None;
+            return Ok((end.file, end.byte));
         }
+        Ok((self.top.file, self.origin()?))
+    }
+
+    fn prompt(&mut self, direction: Direction) -> io::Result<()> {
+        let saved = Bookmark {
+            top: self.top,
+            end: self.end_origin,
+            hit: self.scratch.hit,
+            origin: self.search_origin(direction)?,
+        };
+        self.search.prompt(direction, saved);
+        Ok(())
+    }
+
+    fn repeat(&mut self, direction: Direction) -> io::Result<()> {
+        let hit = self.scratch.hit;
+        let (file, origin) = if let Some(position) = hit {
+            (position.file, position.start)
+        } else {
+            self.search_origin(direction)?
+        };
         self.search
             .start(&self.inputs.docs, direction, file, origin, hit);
+        Ok(())
+    }
+
+    fn edit(&mut self, key: u8, keys: &mut Keys, work: &mut Work) -> io::Result<()> {
+        if key == 27 {
+            // An arrow can start with the same Escape that closes the prompt.
+            keys.feed(key);
+        }
+        work.dirty = true;
+        let edit = self.search.edit(key)?;
+        match edit {
+            Edit::Restore(saved) | Edit::Preview(saved, _) => {
+                work.rank = None;
+                self.top = saved.top;
+                self.end_origin = saved.end;
+                self.scratch.hit = saved.hit;
+                if let Edit::Preview(_, direction) = edit {
+                    self.scratch.hit = None;
+                    let (file, origin) = saved.origin;
+                    self.search
+                        .start(&self.inputs.docs, direction, file, origin, None);
+                }
+            }
+            Edit::Jump(direction) => self.repeat(direction)?,
+            Edit::Stay => {}
+        }
         Ok(())
     }
 
@@ -74,13 +116,8 @@ impl Pager {
         work: &mut Work,
         live: Option<usize>,
     ) -> io::Result<bool> {
-        if let Some(direction) = self.search.editing
-            && key != 27
-        {
-            if self.search.edit(key)? {
-                self.find(direction, false)?;
-            }
-            work.dirty = true;
+        if self.search.editing().is_some() {
+            self.edit(key, keys, work)?;
             return Ok(false);
         }
         let Some(action) = keys.feed(key) else {
@@ -92,7 +129,7 @@ impl Pager {
         match action {
             Action::Quit => return Ok(true),
             Action::Cancel => {
-                if self.search.editing.is_none() && self.search.message.is_empty() {
+                if self.search.message.is_empty() {
                     // Wait for the final byte of an arrow or paging sequence.
                     work.dirty = false;
                 }
@@ -100,10 +137,10 @@ impl Pager {
                 self.scratch.hit = None;
             }
             Action::ToggleNumbers => self.numbers = !self.numbers,
-            Action::SearchForward => self.search.prompt(Forward),
-            Action::SearchBackward => self.search.prompt(Backward),
-            Action::NextMatch => self.find(Forward, true)?,
-            Action::PreviousMatch => self.find(Backward, true)?,
+            Action::SearchForward => self.prompt(Forward)?,
+            Action::SearchBackward => self.prompt(Backward)?,
+            Action::NextMatch => self.repeat(Forward)?,
+            Action::PreviousMatch => self.repeat(Backward)?,
             Action::PageDown
                 if let Some((file, keep)) = self.search.paused(&self.inputs.docs, self.top) =>
             {
@@ -218,11 +255,17 @@ impl Pager {
             let live = self.inputs.docs.iter().position(|d| d.pages.is_live());
             let protect = live.map_or(0, |file| {
                 let pages = &self.inputs.docs[file].pages;
-                match file.cmp(&self.top.file) {
-                    std::cmp::Ordering::Equal => self.top.byte,
+                // Moving a preview must not authorise eviction of the
+                // location Escape will restore.
+                let protect_at = |at: Place| match file.cmp(&at.file) {
+                    std::cmp::Ordering::Equal => at.byte,
                     std::cmp::Ordering::Less => pages.end(),
                     std::cmp::Ordering::Greater => pages.start(),
-                }
+                };
+                let current = protect_at(self.top);
+                self.search
+                    .saved_top()
+                    .map_or(current, |saved| current.min(protect_at(saved)))
             });
             let input = live.and_then(|file| {
                 let doc = &self.inputs.docs[file];

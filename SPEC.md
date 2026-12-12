@@ -42,7 +42,9 @@ implementation or a release date.
   a number. Show unknown numbers as unknown. Distinguish the received
   end of a stream from final EOF.
 - **N2 · Find literal text.** Start, repeat, reverse and cancel a keyboard
-  search in either direction. Show the match without losing syntax information.
+  search in either direction. Preview the match while typing. Allow movement
+  between hits before acceptance. Cancellation restores the starting view
+  and previously accepted query. Preserve syntax information on selection.
   Make the searched representation clear. A hit hidden by formatting must
   be inspectable. A truncated history or cancelled scan cannot establish
   absence from the entire document.

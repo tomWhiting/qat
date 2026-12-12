@@ -208,3 +208,19 @@ The [paired runs](research.md#experiment-r14) include the cost of comparing
 unrelated pages. Reconsider frame indexing or row preparation if varied
 page moves dominate. Revisit scroll controls for a terminal with different
 alternate-screen behaviour.
+
+## 2026-12-12 · D14 · Live literal search
+
+Extend [D12](#2026-12-12--d12--source-search-and-live-continuity) to preview
+every complete query while typing. Restart edits at the original source
+position. Starting at the last preview loses earlier matches after deletion.
+Ctrl-N and Ctrl-P step between hits while retaining printable brackets as
+query text. Accept the highlighted hit on Enter without starting another
+scan. Keep the previous pattern and view until acceptance so Escape can
+restore both.
+
+The [terminal tests](../tests/search.py) check preview before Enter,
+backtracking, direction changes, explicit wrap, cancellation during a
+1 GiB miss and a delayed pipe. [Pattern tests](../crates/qat-search/src/tests.rs)
+compare replacements with an independent scan and verify storage reuse.
+Reconsider reuse of scanned prefixes if distant matches make editing slow.

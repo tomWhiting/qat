@@ -8,6 +8,7 @@ use qat_session::Bindings;
 use qat_source::pages::LIMIT;
 use qat_view::rows::suffix;
 
+use super::Place;
 use super::document::Document;
 
 #[derive(Clone, Copy)]
@@ -15,6 +16,29 @@ pub(super) struct Hit {
     pub file: usize,
     pub start: u64,
     pub end: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Bookmark {
+    pub top: Place,
+    pub end: Option<Place>,
+    pub hit: Option<Hit>,
+    pub origin: (usize, u64),
+}
+
+struct Prompt {
+    direction: Direction,
+    saved: Bookmark,
+    previous: Option<Pattern>,
+    boundary: Option<Direction>,
+    message: &'static str,
+}
+
+pub(super) enum Edit {
+    Restore(Bookmark),
+    Preview(Bookmark, Direction),
+    Jump(Direction),
+    Stay,
 }
 
 struct Job {
@@ -96,7 +120,7 @@ enum Progress {
 )]
 pub(super) struct Search {
     pub keys: Bindings,
-    pub editing: Option<Direction>,
+    editing: Option<Prompt>,
     query: Vec<u8>,
     limit: usize,
     rejected: bool,
@@ -152,24 +176,75 @@ impl Search {
         }
     }
 
-    pub const fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         self.job = None;
         self.editing = None;
         self.boundary = None;
         self.message = "";
     }
 
-    pub fn prompt(&mut self, direction: Direction) {
-        self.cancel();
-        self.query.clear();
-        self.rejected = false;
-        self.editing = Some(direction);
+    pub const fn editing(&self) -> Option<Direction> {
+        match &self.editing {
+            Some(prompt) => Some(prompt.direction),
+            None => None,
+        }
     }
 
-    /// Return true on submission. Invalid or overflowing input stays in
-    /// the editor so a prefix can never be mistaken for a complete query.
-    pub fn edit(&mut self, key: u8) -> io::Result<bool> {
+    pub const fn saved_top(&self) -> Option<Place> {
+        match &self.editing {
+            Some(prompt) => Some(prompt.saved.top),
+            None => None,
+        }
+    }
+
+    pub fn prompt(&mut self, direction: Direction, saved: Bookmark) {
+        self.editing = Some(Prompt {
+            saved,
+            direction,
+            previous: self.pattern.take(),
+            boundary: self.boundary.take(),
+            message: if self.job.is_some() { "" } else { self.message },
+        });
+        self.job = None;
+        self.message = "";
+        self.query.clear();
+        self.rejected = false;
+    }
+
+    /// Preview every complete edit against the same origin. Accepting a
+    /// preview keeps its cursor, including a partial live match or cold scan.
+    pub fn edit(&mut self, key: u8) -> io::Result<Edit> {
+        let prompt = self.editing.as_ref().expect("open prompt");
+        let saved = prompt.saved;
+        let direction = prompt.direction;
         match key {
+            27 => {
+                let old = self.editing.take().expect("open prompt");
+                self.job = None;
+                self.pattern = old.previous;
+                self.boundary = old.boundary;
+                self.message = old.message;
+                return Ok(Edit::Restore(saved));
+            }
+            b'\r' | b'\n' => {
+                if self.rejected || str::from_utf8(&self.query).is_err() {
+                    self.rejected = true;
+                    return Ok(Edit::Stay);
+                }
+                let old = self.editing.take().expect("open prompt");
+                if self.query.is_empty() {
+                    self.pattern = old.previous;
+                    return Ok(Edit::Preview(saved, direction));
+                }
+                return Ok(Edit::Stay);
+            }
+            14 | 16 if self.pattern.is_some() && self.job.is_none() && !self.rejected => {
+                return Ok(Edit::Jump(if key == 14 {
+                    Direction::Forward
+                } else {
+                    Direction::Backward
+                }));
+            }
             21 => {
                 self.rejected = false;
                 self.query.clear();
@@ -180,18 +255,7 @@ impl Search {
                 }
                 self.rejected = false;
             }
-            b'\r' | b'\n' => {
-                if self.rejected || str::from_utf8(&self.query).is_err() {
-                    self.rejected = true;
-                    return Ok(false);
-                }
-                if !self.query.is_empty() {
-                    self.pattern = Some(Pattern::new(&self.query)?);
-                }
-                self.editing = None;
-                return Ok(true);
-            }
-            0..=31 => {}
+            0..=31 => return Ok(Edit::Stay),
             _ if self.query.len() == self.limit => self.rejected = true,
             _ if !self.rejected => {
                 if self.query.len() == self.query.capacity() {
@@ -202,9 +266,21 @@ impl Search {
                 }
                 self.query.push(key);
             }
-            _ => {}
+            _ => return Ok(Edit::Stay),
         }
-        Ok(false)
+        self.job = None;
+        self.boundary = None;
+        self.message = "";
+        if self.rejected || self.query.is_empty() || str::from_utf8(&self.query).is_err() {
+            self.pattern = None;
+            return Ok(Edit::Restore(saved));
+        }
+        if let Some(pattern) = &mut self.pattern {
+            pattern.replace(&self.query)?;
+        } else {
+            self.pattern = Some(Pattern::new(&self.query)?);
+        }
+        Ok(Edit::Preview(saved, direction))
     }
 
     pub fn draw_prompt(
@@ -227,7 +303,20 @@ impl Search {
                 str::from_utf8(&self.query[..error.valid_up_to()]).expect("valid prefix")
             })
         };
-        out.write_all(suffix(text, cols.saturating_sub(2)).as_bytes())
+        let hint = match self.message {
+            "match" | "wrapped match" => "  ^N next  ^P prev",
+            "searching source" => "  scanning",
+            "waiting for input" => "  more input",
+            "no match" => "  not found",
+            "no match in retained bytes" => "  absent in retained bytes",
+            "start" => "  ^P wrap",
+            "end" => "  ^N wrap",
+            _ => "",
+        };
+        let room = cols.saturating_sub(2);
+        let hint = if room >= hint.len() + 8 { hint } else { "" };
+        out.write_all(suffix(text, room - hint.len()).as_bytes())?;
+        out.write_all(hint.as_bytes())
     }
 
     pub fn start(

@@ -19,6 +19,49 @@ def search(trial, key, query, marker=b"match"):
     return trial.frame(query + b"\r", marker=marker)
 
 
+def incremental():
+    path = Path("preview")
+    path.write_bytes(b"home\nbay\nnear\nmid\nfar\nbanana\nband\nbanana again\n")
+    with pager.run(path) as trial:
+        original = trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        first = trial.frame(b"ba", marker=b"/ ba")
+        assert INVERSE + b"ba" in first[1] and b"y" in first[1], first
+        hit = trial.frame(b"n", marker=b"/ ban")
+        assert INVERSE + b"ban" in hit[1] and b"ana" in hit[1], hit
+        later = trial.frame(b"\x0e", marker=b"/ ban")
+        assert b"d" in later[1] and INVERSE + b"ban" in later[1], later
+        assert trial.frame(b"\x10", marker=b"/ ban") == hit
+        assert trial.frame(b"x", marker=b"not found") == original
+        assert trial.frame(b"\x7f", marker=b"/ ban") == hit
+        assert trial.frame(b"\x7f", marker=b"/ ba") == first
+        assert trial.frame(b"\x15", marker=b"/ ") == original
+        trial.frame(b"ban", marker=b"/ ban")
+        assert trial.frame(b"\x0e", marker=b"/ ban") == later
+        assert trial.frame(b"\r", marker=b"match") == later
+        # Escape restores both the selected hit and the last committed query.
+        trial.frame(b"?", marker=b"? ")
+        assert b"home" in pager.CSI.sub(b"", trial.frame(b"home", marker=b"? home")[1])
+        assert trial.frame(b"\x1b") == later
+        last = trial.frame(b"]", marker=b"match")
+        assert b"again" in last[1]
+        trial.frame(b"/", marker=b"/ ")
+        assert trial.frame(b"ban", marker=b"/ ban  ^N next") == last
+        assert trial.frame(b"\x0e", marker=b"^N wrap") == last
+        assert trial.frame(b"\x0e", marker=b"^N next") == hit
+        assert trial.frame(b"\x1b") == last
+        trial.finish()
+
+    with pager.run("--paging=always", pipe=True) as trial:
+        trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"needle", marker=b"/ needle")
+        trial.child.stdin.write(b"head\nneedle\n")
+        assert INVERSE + b"needle" in trial.frame(marker=b"/ needle")[1]
+        assert b"head" in trial.frame(b"\x1b")[1]
+        trial.finish()
+
+
 def exercise():
     path = Path("code.rs")
     path.write_bytes(b"fn first() {}\n" * 6 + b"fn banana() {}\n" + b"fn last() {}\n" * 6)
@@ -192,6 +235,9 @@ def cold():
         f.truncate(1 << 30)
     with pager.run(path) as trial:
         original = trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"absent", marker=b"/ absent  scanning")
+        assert trial.frame(b"\x1b", marker=b"/ find") == original
         search(trial, b"/", b"absent", b"searching")
         assert trial.frame(b"\x1b", marker=b"/ find") == original
         trial.finish()
@@ -210,6 +256,7 @@ if __name__ == "__main__":
                 os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY))
         with tempfile.TemporaryDirectory() as directory:
             os.chdir(directory)
+            incremental()
             exercise()
             markdown()
             boundaries()

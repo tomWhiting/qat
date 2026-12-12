@@ -30,13 +30,27 @@ impl Pattern {
     /// Returns invalid input for an empty literal or out of memory if either
     /// table cannot be reserved.
     pub fn new(needle: &[u8]) -> io::Result<Self> {
+        let mut pattern = Self {
+            forward: Machine::default(),
+            backward: Machine::default(),
+        };
+        pattern.replace(needle)?;
+        Ok(pattern)
+    }
+
+    /// Reuse both tables after an edit. Start fresh scans after replacement.
+    ///
+    /// # Errors
+    /// An empty literal or a failed reservation leaves the old pattern valid.
+    pub fn replace(&mut self, needle: &[u8]) -> io::Result<()> {
         if needle.is_empty() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        Ok(Self {
-            forward: Machine::new(needle, Direction::Forward)?,
-            backward: Machine::new(needle, Direction::Backward)?,
-        })
+        self.forward.reserve(needle.len())?;
+        self.backward.reserve(needle.len())?;
+        self.forward.prepare(needle, Direction::Forward);
+        self.backward.prepare(needle, Direction::Backward);
+        Ok(())
     }
 
     /// The exact query in source order.
@@ -46,10 +60,10 @@ impl Pattern {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "two fixed tables proportional to the limited query, independent of source length"
+    reason = "reusable tables proportional to the longest accepted query, independent of source length"
 )]
 struct Machine {
     bytes: Vec<u8>,
@@ -57,30 +71,28 @@ struct Machine {
 }
 
 impl Machine {
-    #[expect(
-        clippy::disallowed_types,
-        reason = "reserve each table fallibly once per direction, with no allocation during scanning"
-    )]
-    fn new(needle: &[u8], direction: Direction) -> io::Result<Self> {
-        let mut bytes = Vec::new();
-        let mut fallback = Vec::new();
-        bytes
-            .try_reserve_exact(needle.len())
+    fn reserve(&mut self, len: usize) -> io::Result<()> {
+        let extra = len.saturating_sub(self.bytes.len());
+        self.bytes
+            .try_reserve(extra)
             .map_err(|_| io::ErrorKind::OutOfMemory)?;
-        fallback
-            .try_reserve_exact(needle.len())
-            .map_err(|_| io::ErrorKind::OutOfMemory)?;
-        bytes.extend_from_slice(needle);
+        self.fallback
+            .try_reserve(extra)
+            .map_err(|_| io::ErrorKind::OutOfMemory.into())
+    }
+
+    fn prepare(&mut self, needle: &[u8], direction: Direction) {
+        self.bytes.clear();
+        self.fallback.clear();
+        self.bytes.extend_from_slice(needle);
         if direction == Direction::Backward {
-            bytes.reverse();
+            self.bytes.reverse();
         }
-        let mut machine = Self { bytes, fallback };
-        machine.fallback.push(0);
+        self.fallback.push(0);
         for i in 1..needle.len() {
-            let prefix = machine.advance(machine.fallback[i - 1], machine.bytes[i]);
-            machine.fallback.push(prefix);
+            let prefix = self.advance(self.fallback[i - 1], self.bytes[i]);
+            self.fallback.push(prefix);
         }
-        Ok(machine)
     }
 
     /// Every fallback shortens the prefix. Each new byte can grow it by at most one.

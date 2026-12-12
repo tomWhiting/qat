@@ -39,7 +39,8 @@ requiring three parsers.
 [Terminal session](session.md) specifies the initial output matrix,
 fit threshold, live transition, ownership and acceptance traces.
 Use `j/k`, Space, `b`, `g/G`, `42g`, `n`, Escape and `q`. Use `/` and `?`
-for forward and backward search, `]` and `[` for later and earlier hits.
+for forward and backward search. Move between hits with Ctrl-N and Ctrl-P
+during preview or `]` and `[` after acceptance.
 Keep bindings separate from actions. Toggling the gutter or resizing retains
 the selected source location even when wrapping changes.
 
@@ -247,14 +248,14 @@ user action and a separate authority decision.
 
 ## Implementation order
 
-### Progress after R14
+### Current progress
 
 | Outcome | Working path and evidence | Remaining work |
 |---|---|---|
 | P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
 | P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | Run on Linux and extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
 | N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research.md#experiment-r12) work. | Add lazy absolute ranks, source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover overlaps, wrapping, hidden source, cancellation, live and expired input. | Measure search latency independently of lexical recovery and line rank. |
+| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Measure search latency independently of lexical recovery and line rank. |
 | C1 · Configuration | [Settings](../README.md#configure) control paging, the number and search keys and resource budgets. | Preserve remapped keys as actions grow. |
 | Q1–Q4 · Quality | [R13](research.md#experiment-r13) establishes process costs. The [session](session.md#implementation-status) lists explicit bounds. | Measure worst-case replay, peak private memory, allocations and first usable frame. |
 
