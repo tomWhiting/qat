@@ -14,12 +14,12 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 | P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
 | P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research/tables.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
 | N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Literal search | [Scalar comparisons](../crates/qat-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
+| N2 · Literal search | [Scalar comparisons](../lodestone/crates/lodestone-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
 | C1 · Configuration | [Settings](../README.md#configure) control paging, number, view and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| F1, F2, F5 · Structural search, JSON and filters | [Reference cases](research/search.md#experiment-r28) cover matcher priority and filter output. | [Standalone libraries](queries.md) precede composition. |
+| F1, F2, F5 · Structural search, JSON and filters | [Closed-slice regex](research/search.md#experiment-r34) runs independently. [Reference cases](research/search.md#experiment-r28) cover jq output. | Prove split input and live search, then nested JSON selection. |
 | F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. [Cell previews](../tests/detail.py) decode JSON strings on demand. | Compare selective nested paths with direct record traversal. |
 | F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering, [wrapped previews](../README.md#inspect-a-cell) and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
-| F6 · Pipelines | [Execution experiment](research/search.md#experiment-r30) compares direct and planned pull. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
+| F6 · Pipelines | [Demand](research/search.md#experiment-r30) and [mid-record resume](research/search.md#experiment-r33) agree with direct iterators in bounded models. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
 | Q1–Q4 · Quality | [R13](research/runtime.md#experiment-r13) establishes process costs. [R23](research/interactive.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
 
 Use [R20](research/interactive.md#experiment-r20) for the paired release comparison
@@ -28,7 +28,7 @@ proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original ref
 
 ### Next work
 
-1. Exercise the [regex contract](queries.md#regex) independently. Preserve
+1. Extend the [matcher](queries/regex.md) across arbitrary read cuts. Preserve
    raw literal search as the reference. For syntax-aware integration,
    measure cold lexical recovery separately from [raw navigation](research/interactive.md#experiment-r20).
    Carry verified source spans through code and Markdown. Demonstrate a
@@ -210,12 +210,13 @@ an explicit display fallback while preserving the underlying bytes.
 
 ## Workspace layout
 
-Keep the executable at the root and libraries under `crates/qat-*/`. The root
+Keep the executable at the root, reader libraries under `crates/qat-*/`
+and [Lodestone](../lodestone/README.md) under `lodestone/crates/`. The root
 owns command dispatch, process exit and [executable tests](../tests/cli.rs).
 Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
 
-**Present.** The root wires together seven libraries across three paths.
+**Present.** The root wires together eight libraries across three paths. The standalone regex crate has no edge into the executable.
 
 - [Dispatch](../src/main.rs) skips reader configuration and the pager when
   stdout is redirected. The default [copy path](../src/out.rs) passes bytes
@@ -226,9 +227,9 @@ profiles. A future monorepo move should preserve independent package checks.
   unterminated line. Apply the [gutter](../crates/qat-view/src/gutter.rs)
   at physical starts. Short unfinished styled lines can wait for more input.
 - The [pager](../src/pager.rs) combines [positioned and rolling sources](../crates/qat-source/src/pages.rs),
-  [commands](../crates/qat-session/src/lib.rs), [literal scans](../crates/qat-search/src/lib.rs),
+  [commands](../crates/qat-session/src/lib.rs), [literal scans](../lodestone/crates/lodestone-search/src/lib.rs),
   [physical ranks](../crates/qat-index/src/lib.rs), [delimited records](../crates/qat-table/src/lib.rs),
-  [JSON spans](../crates/qat-json/src/lib.rs),
+  [JSON spans](../lodestone/crates/lodestone-json/src/lib.rs),
   [row layout](../crates/qat-view/src/rows.rs)
   and the [terminal owner](../crates/qat-terminal/src/owner.rs).
   [Syntax checkpoints](../src/pager/syntax.rs) stay beside the root
@@ -243,11 +244,12 @@ Introduce another package when a caller and an independent test need it.
 |---|---|---|
 | `qat-source` | `lines`, `position`, `file`, `stream`, `history` own byte access and validity | Standard library |
 | `qat-index` | Resolve physical lines from supplied byte windows | Standard library |
-| `qat-json` | Validate a JSON value across chunks and expose provisional member spans | Standard library |
+| `lodestone-json` | Validate a JSON value across chunks and expose provisional member spans | Standard library |
 | `qat-table` | Frame CSV and TSV records and decode field spans | Standard library |
 | `qat-code` | `lang`, `lex`, `checkpoint` recognise languages and classify code spans | source |
 | `qat-markdown` | `block`, `inline`, `fence` retain source mappings and nested code state | source, code |
-| `qat-search` | `literal`, `cursor` order matches and track covered intervals | source |
+| `lodestone-search` | Order byte matches and track covered intervals | Standard library |
+| `lodestone-regex` | Compile and scan a complete byte slice, independently of the pager | Standard library |
 | `qat-view` | `cells`, `wrap`, `gutter`, `overlay` map styled spans and anchors to rows | source |
 | `qat-session` | `action`, `navigation`, `selection`, `budget` schedule work and reject stale results | source, index, search, view |
 | `qat-terminal` | `device`, `owner`, `input`, `paint` isolate OS calls, restoration and terminal encoding | view for painting only |

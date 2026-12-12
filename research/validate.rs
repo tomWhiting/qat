@@ -1,6 +1,6 @@
 //! Full sequential JSONL validation, separate from the viewport timings.
 //! Read-only input on stdin. Never emit sample records or file names.
-use qat_json::{Error, Scanner};
+use lodestone_json::{Error, Scanner};
 use std::io::{self, Read};
 
 #[derive(Default)]

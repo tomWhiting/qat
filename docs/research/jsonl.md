@@ -129,8 +129,8 @@ It excludes key alignment, rendering and value materialisation.
 
 ```sh
 work=$(mktemp -d)
-rustc --edition 2024 -O -C target-cpu=native --crate-type rlib --crate-name qat_json crates/qat-json/src/lib.rs --out-dir "$work"
-rustc --edition 2024 -O -C target-cpu=native -C lto=fat --extern qat_json="$work/libqat_json.rlib" research/validate.rs -o "$work/validate"
+rustc --edition 2024 -O -C target-cpu=native --crate-type rlib --crate-name lodestone_json lodestone/crates/lodestone-json/src/lib.rs --out-dir "$work"
+rustc --edition 2024 -O -C target-cpu=native -C lto=fat --extern lodestone_json="$work/liblodestone_json.rlib" research/validate.rs -o "$work/validate"
 python3 -IB research/json_oracle.py "$work/validate"
 /usr/bin/time -l "$work/validate" < "$input"
 ```
@@ -144,7 +144,7 @@ every private record remains outside this comparison.
 
 **Correctness.** Use [JSON Lines](https://jsonlines.org/) framing and
 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) token grammar.
-[Split tests](../../crates/qat-json/src/tests.rs) caught an excluded closing
+[Split tests](../../lodestone/crates/lodestone-json/src/tests.rs) caught an excluded closing
 bracket. [Terminal tests](../../tests/records.py) caught old keys permanently
 exhausting the schema. Compare valid and damaged samples with strict UTF-8
 decoding followed by the Python JSON reader. The [differential

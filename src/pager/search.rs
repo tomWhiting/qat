@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use qat_search::{Direction, Evidence, Pattern, Scan};
+use lodestone_search::{Direction, Evidence, Pattern, Scan};
 use qat_session::Bindings;
 use qat_source::pages::LIMIT;
 use qat_view::rows::suffix;

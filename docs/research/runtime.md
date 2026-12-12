@@ -150,7 +150,7 @@ had different host loads. Do not attribute the difference to one change.
 
 **Correctness.** The [frame tests](../../crates/qat-view/src/screen.rs)
 compare 4,096 screen pairs with a simple terminal model. The PTY oracle
-rejects a stale tail and a scrolled status row. The [matcher tests](../../crates/qat-search/src/tests.rs)
+rejects a stale tail and a scrolled status row. The [matcher tests](../../lodestone/crates/lodestone-search/src/tests.rs)
 compare both directions against a scalar reference across every partition
 of binary inputs through five bytes and patterns through four. The
 [search PTY](../../tests/search.py) exercises a sparse 1 GiB cancellation,

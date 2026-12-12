@@ -1,6 +1,6 @@
 //! A record is a transaction. Syntax errors discard provisional fields.
 //! Name identity includes occurrence, even across different escape spellings.
-use qat_json::{Error, Event, Scanner};
+use lodestone_json::{Error, Event, Scanner};
 use qat_source::pages::{LIMIT, Pages};
 use std::io;
 use std::ops::Range;
@@ -80,7 +80,7 @@ impl Schema {
                 (Some(range), Some(input)) => {
                     let old = &self.data[range.clone()];
                     old == input
-                        || qat_json::same_name(
+                        || lodestone_json::same_name(
                             str::from_utf8(old).ok()?,
                             str::from_utf8(input).ok()?,
                         )

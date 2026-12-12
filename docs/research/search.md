@@ -42,10 +42,10 @@ Rebuilding on the current tree uses the same filter on both paths.
 | Immediate hits | 36 → 36 | 36 → 36 |
 
 Store exact prefix bytes and one excluded-start boundary per length in
-[336 bytes](../../crates/qat-search/src/evidence.rs). Discard on scope change.
+[336 bytes](../../lodestone/crates/lodestone-search/src/evidence.rs). Discard on scope change.
 A longer query cannot establish a miss for a shorter one. Resuming at the
 forward byte cursor lost a match at zero after one byte of a two-byte
-query. The [oracle](../../crates/qat-search/src/evidence/tests.rs) caught
+query. The [oracle](../../lodestone/crates/lodestone-search/src/evidence/tests.rs) caught
 that mutation. Eight forward misses took a median 2.741 → 0.333 ms,
 reverse 2.690 → 0.320 ms. Immediate reverse hits cost 279 → 400 ns per
 trace. Queries beyond 32 bytes resume full scans. This threshold costs
@@ -167,3 +167,95 @@ behaviour before adopting a rewrite. The model grants source requests
 only. It has no byte accounting, typed binder, jq, regex, runtime speed
 claim or production executor. Next compare direct and planned execution
 of the [combined trace](../queries.md#composition) with per-stage charging.
+
+## Experiment R33
+
+**Is the next input position enough to resume after fan-out?** The
+[model](../../research/resume.rs) consumes four events with zero to three
+outputs each. A page can end after the first output of the same event.
+Advancing to the next input skips the second output. Reopening the first
+input without an ordinal repeats the first output.
+
+```sh
+work=$(mktemp -d)
+rustc --edition 2024 --test research/resume.rs -o "$work/resume"
+"$work/resume" --nocapture
+```
+
+On the R31 host, three tests passed. All 82,944 traces matched unfused
+iterators after each page or yield. Test both ordered limits drawn from
+0, 1, 2, 3, 5, 13, page sizes 1, 2, 8 and work grants 1, 3, 8.
+One unit pays for a read or emission. EOF is known. Compare reads,
+output identity, next position, ordinal and both counters. Removing one
+counter increment produced [1,0] instead of [1,1]. Reject stale plans,
+generations, reordered limits, lost counters and skipped or repeated
+ordinals before new demand.
+
+Share the stop check while preserving the two logical stages. A limit can
+end inside an event. Only the host can acknowledge completed events.
+The model checks against an exact cursor retained in memory. It does
+not authenticate a token or model durable recovery, real message delivery,
+unbounded inputs or bytes retained by a generator.
+
+## Experiment R34
+
+**Can ordered Thompson execution preserve empty iteration priority?**
+The [native oracle](../../lodestone/crates/lodestone-regex/tests/oracle.rs)
+directly enumerates ordered paths for small expressions. The independent
+[Python comparison](../../research/regex.py) runs an optimised
+[Rust driver](../../research/regex.rs) and compares every anchored start
+including EOF, the earliest start and the latest start. Both use all
+31 binary words over a and b through length four. Each pattern/input pair
+counts once, regardless of the number of starts.
+
+```sh
+cargo test --locked --release -p lodestone-regex
+python3 -IB research/regex.py
+```
+
+On the [R31 host](build.md#experiment-r31), Python 3.14.10 and rustc
+1.100.1 with edition 2024 and `-O`, using the Lodestone matcher introduced
+with this driver, the final comparisons agreed on 54,250 native cases
+and 530,968 Python cases. The corpora overlap.
+
+1. Deduplicating solely by instruction and position skipped an empty exit
+   for `(?:|b)*(?<!a)` at 1 in `abb`. Expected 1..2, got 1..3.
+2. A direct loop-exit fix passed the first corpus. The wider grammar found
+   935 disagreements including `((b?)+|a)*` in `ba`. Expected 0..1.
+3. Tracking ancestors reduced that count to eight. On `aabb`,
+   `(?:(?:b|a??)*|a)*?b` should reach 0..4. Closing the outer cycle first
+   let a lower-priority alternative win at 0..3.
+4. At a byte boundary the iterations entered since the last consumption
+   form a suffix of active unbounded loops. Include its depth in the
+   visited key for zero-width operations. A fresh iteration exits without
+   repeating. Consuming a byte clears all freshness. All eight now agree.
+
+Finite repetition follows ordered expansion. On `baa` the pattern
+`(?:a?|b){1,3}a` returns 0..2 here and 0..3 in Python. Keep this case
+in the [Rust tests](../../lodestone/crates/lodestone-regex/tests/budget.rs)
+and exclude finite multi-iteration counts from the Python profile.
+This comparison covers complete inputs and a small alphabet. Additional
+tests exercise every byte in classes, compile limits, 32 nested loops around a star, single-step grants,
+sticky exhaustion and a 10,000-byte miss. No streaming, speed, worst-case
+complexity or general compatibility claim follows.
+
+## Experiment R35
+
+**What can go wrong at a log boundary?** Run the [host models](../../research/replay.rs)
+with `rustc --edition 2024 --test research/replay.rs -o "$work/replay"`
+and `"$work/replay"` in a scratch directory created as in R33.
+
+- An inclusive page from 0 returns [0,2]. Adding the count reads 2 again.
+  Advancing past the last position agreed with direct traversal for every
+  subset of eight consecutive positions and page sizes 1 through 8.
+  Prefer the backend continuation when available.
+- Subscribe after 4. Commit 5 before the snapshot. Both history and the
+  queue contain 5. Filtering by the original 4 duplicates it. Filtering
+  numbered live entries by the actual history head preserved all eight
+  numbered events for 45 pairs of subscription and snapshot cuts. An
+  additional test preserves an unnumbered notification.
+
+These are synthetic counterexamples on the R31 host. They assume one
+ordered domain, a complete snapshot and lossless buffered handoff. A real
+host must test gaps, overflow, queue loss, attempt identity and recovery
+using its own public operations. No live system was exercised.

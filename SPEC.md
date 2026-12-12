@@ -71,7 +71,7 @@ implementation or a release date.
 | **F3 · Record streams** | Switch between source lines, indented records and a table. Preserve physical line identity, colour and the selected view during scroll bursts. In `{"v":null}\nbad\n{}\n{"v":""}\n`, distinguish null, malformed line 2, missing and empty. Retain physical identities as fields appear. |
 | **F4 · Tables** | Open a single CSV or TSV directly as a table. Retain optional row and column headings on scroll. In any table, wrap the selected value within a line budget, compare decoded text with source spelling and return to the same cell. With a CSV header, `id,id\r\n001,"a\r\nb"` retains both columns, leading zeros and one multiline cell. State the dialect, escaping and malformed-record policy. |
 | **F5 · Filter** | Narrow a collection and clear the filter without losing the selected item if it still exists. Search moves within a collection. Filtering changes membership. |
-| **F6 · Pipelines** | Compose independently useful stages. Validate the whole query before opening input. Pause after one output, resume without duplication, trace a match back to source and explain the chosen execution plan. |
+| **F6 · Pipelines** | Compose independently useful stages. Validate the whole query before opening input. Pause after one output, resume even within a record without omission or duplication, trace a match back to source and explain the chosen execution plan. |
 
 Typed dataframe interchange, directory exploration, live following and
 optional scripted or external views remain candidates. They can be evaluated

@@ -83,7 +83,7 @@ than the configured `max_sources` operands (default 16). Forced paging still res
 - The [JSONL projection](../src/pager/records.rs) seeks backwards by
   at most 16 KiB and feeds up to 64 KiB forward per input check. Reading
   names and painting can require additional positioned reads. The
-  [validator](../crates/qat-json/src/lib.rs) holds 1,024 nesting levels
+  [validator](../lodestone/crates/lodestone-json/src/lib.rs) holds 1,024 nesting levels
   and constant token state. The view reserves up to 128 member spans
   provisionally and 128 rows of 128 value spans, with a shared 16 KiB
   name pool. Only a validated record can introduce columns. When the
@@ -94,7 +94,7 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   If it fills history, Space can release its prefix. Report that prefix
   as expired until the next LF. No suffix can introduce a new column.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
-  input check to a [bidirectional literal matcher](../crates/qat-search/src/lib.rs).
+  input check to a [bidirectional literal matcher](../lodestone/crates/lodestone-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
   [Endpoint filtering](research/search.md#experiment-r19) skips impossible starts.
   A single regular file can reuse a [336-byte proof of misses](research/search.md#experiment-r16)

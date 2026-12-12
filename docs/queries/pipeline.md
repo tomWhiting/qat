@@ -63,11 +63,29 @@ when the host supplies a stable snapshot and every operator can restore
 state. Include plan and catalogue versions, bindings and policy. Otherwise
 keep a live cursor or require a fresh query.
 
+## Host cases
+
+| Host | Contract to preserve | Counterexample to run |
+|---|---|---|
+| Reader | A generation and byte range can expire. A cancelled draft cannot replace the accepted match. | Evict a byte needed by negative lookbehind while paused. |
+| Storage | Pin snapshot, evaluator version and logical stage identities. Keep a pending record and output ordinal. | Page after two outputs of `limit(3) \| limit(4)`. Both counts are two. Only one further output may pass. |
+| Workflow history | Read a bounded prefix under a recorded head without executing commands. Distinguish durable entries from live-only notifications. | Commit during replay after subscribing. Forward each numbered entry once per attempt and retain unnumbered items. |
+| Message log | Preserve partition, epoch and backend continuation. Reading is passive. The host alone can acknowledge work. | A page contains positions 0 and 2. Advancing by two requests 2 again. A page ending inside an event cannot settle the event. |
+
+The [replay models](../research/search.md#experiment-r35) exercise both log cases.
+Separate query progress from source progress and durable acknowledgement.
+An input can emit zero values or several. At a page break preserve the next
+ordinal or the actual suspended generator. Replaying to an ordinal requires
+a deterministic versioned evaluator and charged work. A semantic limit can
+end the query midway through an event. A temporarily empty live read waits
+for a signal. Only a closed snapshot can certify exhaustion. For an exact
+total, count all qualifying rows even when retaining only the first page.
+
 ## Optimisation gates
 
 | Candidate | Accept when | Rejection trace |
 |---|---|---|
-| Combine consecutive limits | Same units and order. Keep the minimum. Compare outputs, errors and pulls. | [R30](../research/search.md#experiment-r30) crosses a generator or filter. |
+| Combine consecutive limits | Same units and order. Share the stop check. Preserve [both logical counters](../research/search.md#experiment-r33), outputs, errors and pulls. | [R30](../research/search.md#experiment-r30) crosses a generator or filter. |
 | Project paths once | Decode only requested fields while still validating the complete record. Preserve duplicate policy and missing values. | Bad final sibling after an early hit. |
 | Push a predicate into a source | Same null, number, text and error semantics. Retain a residual check for approximate indexes. | Decoded escape absent from raw search, or rejected row would throw. |
 | Fuse streaming stages | Same ordering, yield bound, per-stage accounting, provenance and first error. | First jq output succeeds, second fails after a consumer pauses. |

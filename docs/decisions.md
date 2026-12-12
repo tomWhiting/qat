@@ -7,7 +7,7 @@ Find a decision by subject. The numbers are stable search terms.
 
 | Subject | Decisions |
 |---|---|
-| Product and practice | D1–D5, D23, D25 |
+| Product and practice | D1–D5, D23, D25, D27–D28 |
 | Crates, input and terminal | D6–D10, D13, D18 |
 | Search, indexing and performance | D11–D12, D14–D16, D22 |
 | Tables and JSON | D17, D19–D21, D24, D26 |
@@ -231,7 +231,7 @@ restore both.
 
 The [terminal tests](../tests/search.py) check preview before Enter,
 backtracking, direction changes, explicit wrap, cancellation during a
-1 GiB miss and a delayed pipe. [Pattern tests](../crates/qat-search/src/tests.rs)
+1 GiB miss and a delayed pipe. [Pattern tests](../lodestone/crates/lodestone-search/src/tests.rs)
 compare replacements with an independent scan and verify storage reuse.
 See [D16](#2026-12-12--d16--literal-candidates-and-edit-history) for reuse of scanned prefixes.
 
@@ -367,7 +367,7 @@ parse or incompatible lifetime prevents an independent caller from
 meeting its budget.
 
 [D25](#2026-12-13--d25--pipeline-execution) separates the reusable executor
-from host-specific adapters.
+from host-specific adapters. [D27](#2026-12-13--d27--lodestone) settles the first package names.
 
 ## 2026-12-13 · D24 · JSONL presentation
 
@@ -390,6 +390,7 @@ policy. [R30](research/search.md#experiment-r30) isolates one safe rewrite
 and two counterexamples using only host stages and limits. Keep adapters
 local until two hosts need the same boundary. Revisit the executor shape
 if the combined trace forces copies or changes budgets, order or errors.
+[R33](research/search.md#experiment-r33) adds logical progress to the observable contract.
 
 ## 2026-12-13 · D26 · Inspect a selected value in place
 
@@ -404,3 +405,32 @@ Decode one layer according to the field grammar. Blindly stripping
 backslashes would lose literal text and could expose terminal controls.
 Keep raw spelling available. Revisit multi-row cells if comparing several
 wrapped values proves more useful than following the selection.
+
+## 2026-12-13 · D27 · Lodestone
+
+Adopt [Lodestone](../lodestone/README.md) as the reusable library family
+within one Cargo workspace. A separate repository would split changes to
+a library and its first caller. Keeping every package reader-specific would
+hide which components can be used alone. The existing literal and JSON
+libraries require only the standard library. Move both and start regex
+as an independent package. Check [declared edges](../tests/boundaries.py)
+including optional, build and target-specific dependencies. Keep CSV with
+the reader pending another caller. Revisit packaging when a second
+consumer needs independent release or compatibility guarantees.
+
+Keep query syntax separate from execution. A typed plan must work without
+parsing a string. A host can retain an existing language and worker policy.
+[R33](research/search.md#experiment-r33) requires per-output progress and
+logical stage identities even when execution shares a stop check. Revisit
+cursor representation when bounded replay or a second host requires it.
+
+## 2026-12-13 · D28 · Build comparison
+
+Retain Cargo for development, delivery and verification. Run fuck2 as an
+isolated comparison using the same manifests. [R31](research/build.md#experiment-r31)
+finds release work worth targeting. [R32](research/build.md#experiment-r32)
+establishes test identity and source sensitivity for one leaf. A wholesale
+migration now would confound changes to the toolchain, graph and program.
+Reconsider after parity of inputs, test selection, proofs and release
+behaviour on both platforms, plus repeatable end-to-end gains including
+analysis, memory and idle cost.

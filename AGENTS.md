@@ -9,7 +9,7 @@ verbatim. The [ledger](docs/decisions.md) records adopted decisions.
 | Task | Open when needed |
 |---|---|
 | Change a command or crate | [Usage](README.md#use) · [boundaries](docs/design.md#workspace-layout) |
-| Design search or filters | [Query libraries](docs/queries.md) |
+| Design search or filters | [Lodestone](lodestone/README.md) · [Query libraries](docs/queries.md) |
 | Reproduce a pager issue | [Session](docs/session.md) · [terminal skill](.agents/skills/qat-terminal/SKILL.md) |
 | Compare designs | [Lessons and experiments](docs/research.md) · [experiment skill](.agents/skills/qat-experiment/SKILL.md) |
 | Audit proof coverage or mutations | [Proof skill](.agents/skills/qat-proof/SKILL.md) |

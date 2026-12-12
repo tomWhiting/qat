@@ -8,10 +8,10 @@
 //! disk reads. Rebuild the same pattern tables on both paths. Reject a wrong
 //! first hit, any false exhaustion or an increase in bytes consumed.
 
-#[path = "../crates/qat-search/src/lib.rs"]
-mod qat_search;
-use qat_search::Direction::{self, Backward, Forward};
-use qat_search::{Evidence, Pattern, Scan};
+#[path = "../lodestone/crates/lodestone-search/src/lib.rs"]
+mod lodestone_search;
+use lodestone_search::Direction::{self, Backward, Forward};
+use lodestone_search::{Evidence, Pattern, Scan};
 use std::hint::black_box;
 use std::time::Instant;
 

@@ -175,8 +175,8 @@ The proof runs include unreachable checks and tool warnings about unsupported
 constructs. No proof covers terminal ownership or real instruction loads.
 The separate R18 models remain outside the workspace count.
 
-Run `cargo mutants -p qat-index -p qat-table -p qat-search -j 2` for the
-three affected libraries. The first run had 30 misses and 16 timeouts.
+The original command was `cargo mutants -p qat-index -p qat-table -p qat-search -j 2`.
+Use `lodestone-search` for the renamed package today. The first run had 30 misses and 16 timeouts.
 After adding progress checks, bounded verification and coverage for cache
 and decoder behaviour, 435 mutations yielded 399 caught, 27 unviable,
 nine missed and zero timeouts. The subsequent search-only run

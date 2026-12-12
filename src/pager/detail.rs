@@ -114,7 +114,7 @@ impl Detail {
                 let (raw, more) = prefix(pages, span, cap)?;
                 if self.decode && raw.first() == Some(&b'"') {
                     let end = raw.len() - usize::from(!more);
-                    let (n, rest) = qat_json::decode_prefix(&raw[1..end], more, output);
+                    let (n, rest) = lodestone_json::decode_prefix(&raw[1..end], more, output);
                     (normalise(&mut output[..n]), rest)
                 } else {
                     (raw, more)

@@ -5,7 +5,7 @@
 **Proposed scope.** Compile jq independently and run a filter on a single
 value. The caller supplies input framing, capabilities and scheduling. A
 standalone caller can use a borrowed JSON view or already materialised
-values. Keep [JSON validation](../../crates/qat-json/src/lib.rs) usable by
+values. Keep [JSON validation](../../lodestone/crates/lodestone-json/src/lib.rs) usable by
 readers that preserve duplicates and original lexemes.
 
 ## Execution model

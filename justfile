@@ -15,6 +15,7 @@ all: check prove mutants
 
 lint:
     cargo fmt --all
+    python3 -IB tests/boundaries.py
     cargo clippy --locked --workspace
     cargo clippy --locked --workspace --all-targets -- {{ test_heap }}
 
@@ -59,9 +60,13 @@ verify report: verus-cfg
     prove {{ source_args }} --compile --out-dir "$work" --export "$work/qat_source.vir"
     # Build dependencies without specs with the compiler bundled with Verus.
     deps=()
-    for package in index json search session table terminal view; do
+    for package in index session table terminal view; do
         rustc +1.100.0 --edition=2024 "crates/qat-$package/src/lib.rs" --crate-type lib --crate-name "qat_$package" --out-dir "$work"
         deps+=(--extern "qat_$package=$work/libqat_$package.rlib")
+    done
+    for package in json search; do
+        rustc +1.100.0 --edition=2024 "lodestone/crates/lodestone-$package/src/lib.rs" --crate-type lib --crate-name "lodestone_$package" --out-dir "$work"
+        deps+=(--extern "lodestone_$package=$work/liblodestone_$package.rlib")
     done
     prove {{ verus_args }} "${deps[@]}" --extern qat_source="$work/libqat_source.rlib" --import qat_source="$work/qat_source.vir"
 
@@ -82,7 +87,7 @@ setup: proof-tools setup-check
 verus-cfg:
     #!/usr/bin/env bash
     set -euo pipefail
-    find src crates -name '*.rs' -print0 | xargs -0 awk '
+    find src crates lodestone/crates -name '*.rs' -print0 | xargs -0 awk '
         function bad() {
             printf "%s:%d: verus_only may gate only verus_spec, verus_verify, use vstd, verus!, proof! and proof_decl!\n", FILENAME, FNR
             failed = 1

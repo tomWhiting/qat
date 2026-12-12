@@ -7,6 +7,42 @@ execution strategies. Ship a useful byte matcher with lookahead and
 lookbehind before adding compatibility profiles. No dependency on terminal,
 pipeline or JSON types.
 
+## Available independently
+
+[Try the example](../../lodestone/README.md#try-the-matcher). The first
+[implementation](../../lodestone/crates/lodestone-regex/src/lib.rs) accepts
+complete byte slices. `Regex::new` returns a program or a pattern byte span
+with syntax, unsupported construct, variable width or limit failure.
+`find` and `rfind` select the lowest and highest successful start respectively.
+`at` restricts the start without slicing away assertion context. All three
+use the same branch priority and permit an empty match at EOF. Reverse
+search evaluates forwards through the entire domain.
+
+- Classes operate on bytes. Shorthand classes use ASCII. Dot excludes LF.
+  Both kinds of parentheses group without capturing. `^` and `$` are absolute.
+  Assertions accept fixed byte widths including equal-width alternatives.
+  Nested lookaround, backreferences and variable widths are rejected.
+- Finite counts expand in order, including empty iterations. An unbounded
+  iteration returning without consuming a byte exits at that priority once
+  the minimum is met. A failed suffix can still retry a consuming arm.
+  [R34](../research/search.md#experiment-r34) records the counterexamples.
+- Compilation permits 4,096 pattern bytes, 32 nested groups, counts and
+  assertion widths through 4,096, 16,384 lowering visits and 4,096 instructions
+  including accept. Budgets apply independently. Repeated empty groups can
+  spend visits without emitting instructions.
+- `scan(input, order).with_budget(total)` returns a cursor. `resume(grant)`
+  charges VM steps including closure, boundary changes and assertion steps.
+  A yield preserves work. Hit, miss and hard exhaustion are final. Drop the
+  cursor to cancel. Convenience searches run without a hard step cap.
+  Queues and visited tags scale with program size. Pending branches also
+  depend on loop depth. The assertion machine has separate reusable scratch.
+  The input stays borrowed. A step limit gives no elapsed-time guarantee.
+
+Before pager integration require a settled result, a request for specific
+missing bytes, or explicit expiry at every possible read cut. Test both
+search orders and measure retained memory and time to cancellation. Passing
+one window as a complete domain would invent anchors at both ends.
+
 ## From pattern to result
 
 1. Parse into a span-carrying syntax tree with an explicit depth limit.

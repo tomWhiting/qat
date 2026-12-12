@@ -1,18 +1,19 @@
 # Search and query libraries
 
-**Design proposal.** Start with a regex library that can find the four
+**[Lodestone](../lodestone/README.md).** Extend the closed-slice matcher to find the four
 digits in `id=9021;` across any read cut. Build jq as a separate language
 library. Develop the [pipeline engine](queries/pipeline.md) as a third
 independent caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
-and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. The package names below are working names.
+and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. Names for unbuilt components remain provisional.
 
 | Independent caller | Responsibility | Status |
 |---|---|---|
-| [`qat-search`](../crates/qat-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
-| [`qat-json`](../crates/qat-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
-| `qat-regex` | Compile a pattern and find byte spans over caller-supplied input | Proposed |
-| `qat-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
-| `qat-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Executable experiment](research/search.md#experiment-r30) |
+| [`lodestone-search`](../lodestone/crates/lodestone-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
+| [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate one value, preserve spelling, duplicate occurrences and provisional member spans | Shipped for top-level members |
+| [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search complete byte slices | [Experimental](research/search.md#experiment-r34) |
+| `lodestone-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
+| `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
+| `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
 | Host | Choose sources, stage catalogue, authority, budgets and presentation | First integration in the reader |
 
 Each library must work in a small Rust program without the pager, a worker

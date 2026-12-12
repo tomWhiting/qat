@@ -1,5 +1,15 @@
 [workspace]
-members = ["crates/qat-json", "crates/qat-index", "crates/qat-table", "crates/qat-search", "crates/qat-source", "crates/qat-view", "crates/qat-session", "crates/qat-terminal"]
+members = [
+    "crates/qat-index",
+    "crates/qat-session",
+    "crates/qat-source",
+    "crates/qat-table",
+    "crates/qat-terminal",
+    "crates/qat-view",
+    "lodestone/crates/lodestone-json",
+    "lodestone/crates/lodestone-regex",
+    "lodestone/crates/lodestone-search",
+]
 resolver = "3"
 
 [workspace.package]
@@ -15,13 +25,13 @@ workspace = true
 
 # Nothing ships that was not written here.
 [dependencies]
-qat-json = { path = "crates/qat-json" }
+lodestone-json = { path = "lodestone/crates/lodestone-json" }
+lodestone-search = { path = "lodestone/crates/lodestone-search" }
 qat-index = { path = "crates/qat-index" }
-qat-table = { path = "crates/qat-table" }
-qat-search = { path = "crates/qat-search" }
 qat-session = { path = "crates/qat-session" }
-qat-terminal = { path = "crates/qat-terminal" }
 qat-source = { path = "crates/qat-source" }
+qat-table = { path = "crates/qat-table" }
+qat-terminal = { path = "crates/qat-terminal" }
 qat-view = { path = "crates/qat-view" }
 
 [dev-dependencies]

@@ -5,7 +5,7 @@
 //! work=$(mktemp -d)
 //! git show 08fe966e2a3d:crates/qat-search/src/lib.rs > "$work/qat_search.rs"
 //! rustc --edition 2024 -O -C target-cpu=native --crate-type=rlib "$work/qat_search.rs" --out-dir "$work"
-//! rustc --edition 2024 -O -C target-cpu=native --crate-name qat_fast --crate-type=rlib crates/qat-search/src/lib.rs --out-dir "$work"
+//! rustc --edition 2024 -O -C target-cpu=native --crate-name qat_fast --crate-type=rlib lodestone/crates/lodestone-search/src/lib.rs --out-dir "$work"
 //! rustc --edition 2024 -O -C target-cpu=native -C lto=fat -C codegen-units=1 --extern qat_search="$work/libqat_search.rlib" --extern qat_fast="$work/libqat_fast.rlib" research/matcher.rs -o "$work/matcher"
 //! "$work/matcher"
 //!

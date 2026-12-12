@@ -5,7 +5,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use qat_search::Direction::{self, Backward, Forward};
+use lodestone_search::Direction::{self, Backward, Forward};
 use qat_session::{Action, Keys};
 use qat_terminal::{Control, Event};
 use qat_view::screen::Screen;
