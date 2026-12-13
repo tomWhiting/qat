@@ -144,6 +144,7 @@ fn jq_and_direct_walk_agree_through_a_late_error() {
     assert!(matches!(&direct[2], Ok(Some((_, hits))) if hits.len() == 1));
     assert!(direct[3].is_err());
 
+    compare_pipeline(&query, &re, raw, &direct);
     let mut cursor = query.run(value, Limits::default());
     for expected in direct {
         let actual = match cursor.next().expect("next result") {
@@ -157,4 +158,238 @@ fn jq_and_direct_walk_agree_through_a_late_error() {
         assert_eq!(actual, expected);
     }
     assert!(cursor.next().is_none());
+}
+
+type Direct = Result<Option<(Range<u64>, Vec<(Range<usize>, Range<u64>)>)>, u64>;
+
+fn compare_pipeline(query: &lodestone_jq::Query<'_>, regex: &Regex, raw: &[u8], trace: &[Direct]) {
+    let plan = host::plan(query, regex, 8).expect("pipeline");
+    let input = [Ok(raw), Ok(b"bad next record".as_slice())];
+    for grant in [UNIT, LARGE] {
+        let mut run = plan.run(&input, CAPS);
+        let mut ordinal = 0;
+        let mut next = || loop {
+            match run.pull(grant, || false) {
+                Ok(Pull::Yield) => (),
+                row => break row,
+            }
+        };
+        for row in trace {
+            match row {
+                Ok(Some((_, hits))) => {
+                    for (decoded, source) in hits {
+                        let value = host::Hit {
+                            decoded: decoded.clone(),
+                            source: source.clone(),
+                        };
+                        assert_eq!(
+                            next(),
+                            Ok(Pull::Output {
+                                record: 0,
+                                ordinal,
+                                value
+                            })
+                        );
+                        ordinal += 1;
+                    }
+                }
+                Ok(None) => (),
+                Err(at) => {
+                    let e = next().expect_err("error after prefix");
+                    assert_eq!((e.stage, e.record, e.ordinal), (1, 0, ordinal));
+                    assert!(matches!(e.failure,Failure::Host(host::Fault::Filter(
+                        lodestone_jq::Error::Type{input:Some(pos),..}
+                    )) if pos==*at));
+                    assert_eq!(next(), Ok(Pull::Closed));
+                }
+            }
+        }
+        assert_eq!(run.reads(), 1);
+    }
+}
+
+#[path = "../examples/pipeline/host.rs"]
+mod host;
+
+use lodestone_pipeline::{Failure, Limits as Caps, Step as Pull};
+use std::num::NonZeroUsize;
+
+const CAPS: Caps = Caps {
+    work: 1024,
+    outputs: 8,
+};
+const UNIT: NonZeroUsize = NonZeroUsize::MIN;
+const LARGE: NonZeroUsize = NonZeroUsize::MAX;
+
+#[test]
+fn page_between_equal_hits_and_stop_before_a_bad_record() {
+    let query = lodestone_jq::Query::compile(".content").expect("field");
+    let regex = Regex::new(br"(?<=id=)[0-9]{4}(?=;)").expect("digits");
+    let plan = host::plan(&query, &regex, 2).expect("typed plan");
+    let input = [
+        Ok(br#"{"content":"id=\\u0039021;"}"#.as_slice()),
+        Ok(br#"{"other":"id=9021;"}"#),
+        Ok(br#"{"content":"id=9021;id=\u0039021;"}"#),
+        Ok(b"invalid"),
+    ];
+    let mut reference = None;
+    for grant in [UNIT, LARGE] {
+        let mut run = plan.run(&input, CAPS);
+        let mut charges = Vec::new();
+        for (ordinal, (decoded, source)) in
+            [(3..7, 15..19), (11..15, 23..32)].into_iter().enumerate()
+        {
+            loop {
+                match run.pull(grant, || false).expect("demand") {
+                    Pull::Yield => (),
+                    row => {
+                        assert_eq!(
+                            row,
+                            Pull::Output {
+                                record: 2,
+                                ordinal,
+                                value: host::Hit { decoded, source }
+                            }
+                        );
+                        break;
+                    }
+                }
+            }
+            assert_eq!(run.reads(), 3);
+            charges.push(run.remaining());
+        }
+        assert_eq!(run.passed(), [3, 3, 2, 2]);
+        assert_eq!(run.pull(grant, || panic!()), Ok(Pull::Limit(3)));
+        assert_eq!(run.reads(), 3);
+        assert_eq!(reference.get_or_insert_with(|| charges.clone()), &charges);
+    }
+}
+
+#[test]
+fn broken_sibling_type_and_safety_stops_are_distinct() {
+    let query = lodestone_jq::Query::compile(".content").expect("field");
+    let regex = Regex::new(b"x").expect("byte");
+    let large = format!(
+        r#"{{"content":"{}"}}"#,
+        "x".repeat(lodestone_jq::Limits::default().input_bytes)
+    );
+    let plan = host::plan(&query, &regex, 8).expect("plan");
+    for (raw, stage, fault, incomplete) in [
+        (
+            br#"{"content":"x"}!"#.as_slice(),
+            1,
+            host::Fault::Json(lodestone_json::ParseError::Invalid(
+                lodestone_json::Error::Syntax(15),
+            )),
+            false,
+        ),
+        (
+            br#"{"content":null}"#,
+            2,
+            host::Fault::Text(lodestone_json::TextError::NotString),
+            false,
+        ),
+        (large.as_bytes(), 1, host::Fault::RecordBytes, true),
+    ] {
+        let input = [Ok(raw), Ok(b"{}")];
+        let mut run = plan.run(&input, CAPS);
+        let err = run.pull(LARGE, || false).expect_err("refuse");
+        assert_eq!(
+            (err.stage, err.record, err.failure),
+            (stage, 0, Failure::Host(fault))
+        );
+        assert_eq!(
+            err.failure.is_incomplete(host::Fault::is_incomplete),
+            incomplete
+        );
+        assert_eq!(run.pull(LARGE, || panic!()), Ok(Pull::Closed));
+        assert_eq!(run.reads(), 1);
+    }
+}
+
+#[test]
+fn resume_inside_matching_and_visit_empty_end_once() {
+    let query = lodestone_jq::Query::compile(".").expect("identity");
+    let regex = Regex::new(b"$").expect("end");
+    let text = format!(r#""{}""#, "x".repeat(4094));
+    let plan = host::plan(&query, &regex, 8).expect("plan");
+    let input = [Ok(text.as_bytes())];
+    let mut run = plan.run(&input, CAPS);
+    let mut pauses = 0;
+    let hit = loop {
+        match run.pull(UNIT, || false).expect("grant") {
+            Pull::Yield => pauses += usize::from(run.passed() == [1, 1, 0, 0]),
+            row => break row,
+        }
+    };
+    assert_eq!(
+        hit,
+        Pull::Output {
+            record: 0,
+            ordinal: 0,
+            value: host::Hit {
+                decoded: 4094..4094,
+                source: 4095..4095
+            }
+        }
+    );
+    assert!(pauses > 2);
+    assert_eq!(run.passed(), [1, 1, 1, 1]);
+    assert_eq!(run.pull(LARGE, || false), Ok(Pull::End));
+}
+
+#[test]
+fn escaped_hit_crosses_decode_intervals_without_losing_source_spelling() {
+    let padding = "x".repeat(lodestone_json::CHECKPOINT_BYTES - 5);
+    let text = format!(r#""{padding}id=90\u00321;{padding}id=\u0039021;""#);
+    let input = [Ok(text.as_bytes())];
+    let query = lodestone_jq::Query::compile(".").expect("identity");
+    let regex = Regex::new(br"(?<=id=)[0-9]{4}(?=;)").expect("digits");
+    let plan = host::plan(&query, &regex, 8).expect("plan");
+    let mut run = plan.run(&input, CAPS);
+    let raw = Value::parse(text.as_bytes()).expect("string");
+    for (ordinal, start) in [padding.len() + 3, 2 * padding.len() + 11]
+        .into_iter()
+        .enumerate()
+    {
+        let decoded = start..start + 4;
+        let source = raw.source_span(decoded.clone()).expect("exact boundaries");
+        let value = host::Hit { decoded, source };
+        assert_eq!(
+            run.pull(LARGE, || false),
+            Ok(Pull::Output {
+                record: 0,
+                ordinal,
+                value
+            })
+        );
+    }
+    assert_eq!(run.pull(LARGE, || false), Ok(Pull::End));
+}
+
+#[test]
+fn no_partial_spelling_or_unvalidated_prefix() {
+    let query = lodestone_jq::Query::compile(".").expect("identity");
+    let regex = Regex::new(b".").expect("one byte");
+    let late = format!(
+        r#""{}\ud800""#,
+        "a".repeat(lodestone_json::CHECKPOINT_BYTES)
+    );
+    let plan = host::plan(&query, &regex, 1).expect("plan");
+    for (raw, cause) in [
+        (
+            br#""\u00e9""#.as_slice(),
+            lodestone_json::TextError::SplitEscape(1),
+        ),
+        (
+            late.as_bytes(),
+            lodestone_json::TextError::UnpairedSurrogate(4097),
+        ),
+    ] {
+        let input = [Ok(raw)];
+        let mut run = plan.run(&input, CAPS);
+        let err = run.pull(LARGE, || false).expect_err("no exact result");
+        assert_eq!(err.failure, Failure::Host(host::Fault::Text(cause)));
+        assert_eq!(err.ordinal, 0);
+    }
 }

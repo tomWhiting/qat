@@ -11,11 +11,11 @@ tracks what still needs evidence.
 | Is this a JSON value and where are its members? | [lodestone-json](crates/lodestone-json/src/lib.rs) | Nested selection and decoded source mapping, top-level projection in qat |
 | Which byte span does this pattern select? | [lodestone-regex](crates/lodestone-regex/src/lib.rs) | Byte slices, contiguous streams and live regex in qat |
 | Which values does this filter emit? | [lodestone-jq](crates/lodestone-jq/src/lib.rs) | [Borrowed selection interpreter](#try-a-filter) |
-| How should several stages run together? | [Execution design](../docs/queries/pipeline.md) | [Pull](../research/pipeline.rs) and [resume](../research/resume.rs) experiments |
+| How do stages run together? | [lodestone-pipeline](crates/lodestone-pipeline/src/lib.rs) | [Typed plans and a resumable cursor](#try-a-pipeline) |
 
-All four crates build without third-party production dependencies. The
+All five crates build without third-party production dependencies. The
 workspace owns build profiles, lint policy and the lockfile. The reader
-uses search, regex and JSON. Only tests connect it to jq. The [build comparison](../docs/research/build.md)
+uses search, regex and JSON. The workspace connects jq and the pipeline in tests and an example. The [build comparison](../docs/research/build.md)
 describes a separate, optional experiment.
 
 ## Try the matcher
@@ -101,3 +101,33 @@ two callers need the same semantics. See the [host cases](../docs/queries/pipeli
 Add a crate with its first independently testable operation. Next compare a typed
 execution builder with the [direct query and matcher](../tests/selection.rs). A new package must pass its own tests and the workspace checks
 without the reader acquiring a dependency through a default feature.
+
+## Try a pipeline
+
+Run the [example host](../examples/pipeline/main.rs) from the workspace root.
+The arguments are a jq filter, byte regex, query limit and JSON records.
+
+```sh
+cargo run --locked -q --example pipeline -- \
+  '.messages[] | select(.role == "assistant") | .content' \
+  '(?<=id=)[0-9]{4}(?=;)' 2 \
+  '{"messages":[{"role":"assistant","content":"id=9021;id=\u0039021;"}]}' broken
+```
+
+```text
+0.0 decoded=3..7 source=47..51
+0.1 decoded=11..15 source=55..64
+```
+
+Each line starts with the record and occurrence numbers, both from zero.
+Decoded offsets are relative to the selected string. Source offsets are
+relative to the record. Both ranges exclude the end. The plan and counts
+go to stderr. The final `Limit(3)` identifies stage 3, the fourth operator.
+Change the argument `2` to `3` to see the same two lines followed by the
+second record's syntax error. Use `0` to compile both expressions and
+skip all record validation.
+
+This host skips missing fields and rejects explicit null and other
+non-strings. It accepts up to 64 record arguments and evaluates up to
+1 MiB per record. See [execution and caps](../docs/queries/pipeline.md#serial-execution).
+The reader has no pipeline prompt yet.

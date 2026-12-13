@@ -76,6 +76,10 @@ name = "lodestone-json"
 version = "0.1.0"
 
 [[package]]
+name = "lodestone-pipeline"
+version = "0.1.0"
+
+[[package]]
 name = "lodestone-regex"
 version = "0.1.0"
 
@@ -114,6 +118,7 @@ version = "0.1.0"
 dependencies = [
  "lodestone-jq",
  "lodestone-json",
+ "lodestone-pipeline",
  "lodestone-regex",
  "lodestone-search",
  "proptest",

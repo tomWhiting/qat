@@ -7,10 +7,10 @@ Find a decision by subject. The numbers are stable search terms.
 
 | Subject | Decisions |
 |---|---|
-| Product and practice | D1–D5, D23, D25, D27–D29 |
-| Crates, input and terminal | D6–D10, D13, D18 |
-| Search, indexing and performance | D11–D12, D14–D16, D22 |
-| Tables and JSON | D17, D19–D21, D24, D26 |
+| Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
+| Crates, input and terminal | D6–D10, D13, D18, D34 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -391,6 +391,7 @@ and two counterexamples using only host stages and limits. Keep adapters
 local until two hosts need the same boundary. Revisit the executor shape
 if the combined trace forces copies or changes budgets, order or errors.
 [R33](research/search.md#experiment-r33) adds logical progress to the observable contract.
+[D38](#2026-12-13--d38--ordered-pull-and-release) sets the first execution rules.
 
 ## 2026-12-13 · D26 · Inspect a selected value in place
 
@@ -566,3 +567,18 @@ before yielding and end the run once a request is observed. A reader still
 owns stale-result rejection. Revisit the interval with measured caller
 latency and throughput or when a host needs to suspend and resume within
 a single value instead of stopping permanently.
+
+## 2026-12-13 · D38 · Ordered pull and release
+
+Implement [D25](#2026-12-13--d25--pipeline-execution) with a typed chain
+over a closed slice. Keep compiled languages and source mapping in the
+host. A single grant follows demand through the chain. Preserve the
+logical counters of adjacent limits even when their outputs coincide.
+
+[R46](research/pipeline.md#experiment-r46) rejected waiting until the next
+pull to release a producer. Drop its cursor on the last permitted item.
+A downstream generator can still have work. Preserve the consumer's
+ability to stop before discovering a terminal result. Revisit static
+composition when runtime binding needs a different representation, or
+when a measured barrier needs shared storage. Require matching traces,
+including release and first failure, before adopting a rewrite.

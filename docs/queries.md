@@ -2,7 +2,7 @@
 
 **[Lodestone](../lodestone/README.md).** The matcher finds the four digits in
 `id=9021;` across any read cut. The [jq subset](queries/jq.md) runs independently.
-Develop the [pipeline engine](queries/pipeline.md) as a separate caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
+The [pipeline engine](queries/pipeline.md) can drive both. [D23](decisions.md#2026-12-13--d23--library-boundaries)
 and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. Names for unbuilt components remain provisional.
 
 | Independent caller | Responsibility | Status |
@@ -11,9 +11,9 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 | [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate and select source spans, preserve duplicates and map decoded strings | [Nested selection](../lodestone/README.md#try-nested-selection) |
 | [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
 | `lodestone-jq` | Compile a filter and generate ordered values from one input | [Selection subset](../lodestone/README.md#try-a-filter) |
-| `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
+| [`lodestone-pipeline`](../lodestone/crates/lodestone-pipeline/src/lib.rs) | Compose typed stages, explain order and account for work | [Live serial cursor](../lodestone/README.md#try-a-pipeline) |
 | `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
-| Host | Choose sources, stage catalogue, authority, budgets and presentation | First integration in the reader |
+| Host | Choose sources, stage catalogue, authority, budgets and presentation | [Example adapters](../examples/pipeline/host.rs), reader integration open |
 
 Each library must work in a small Rust program without the pager, a worker
 process or a mandatory query language. Give each its own errors and tests.
@@ -143,8 +143,8 @@ distinct. [R28](research/search.md#experiment-r28) and
 
 ## Composition
 
-**Next experiment.** Run a [planned pipeline](queries/pipeline.md)
-and a direct host loop against the same inputs.
+[R46](research/pipeline.md#experiment-r46) compares the [typed pipeline](queries/pipeline.md)
+with a direct walk of the same inputs.
 For each output of `.messages[] | select(.role == "assistant") | .content`,
 match `(?<=id=)[0-9]{4}(?=;)` on the decoded string. The host chooses whether
 to return spans or retain the containing record once. Clearing a filter

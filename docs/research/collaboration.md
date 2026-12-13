@@ -36,6 +36,12 @@ at `b89b946` returned `0..4` from a clean source copy on macOS arm64 with
 rustc 1.100.1. That checks the instructions. The author already knew the
 answer. Independent reproduction and the comparison remain open.
 
+**Independent challenge, 2026-12-13.** A review of the ordered executor
+identified a retained producer after a query limit. The reviewer supplied
+a drop witness. Integration reproduced two failures and verified the fix
+against the unchanged assertions in [R46](pipeline.md#experiment-r46).
+There was no paired handoff or time measurement. The comparison stays open.
+
 ## Experiment R37
 
 **Does earlier notice of overlapping work reduce the cost of integration?**

@@ -1,6 +1,6 @@
 //! Decoded string coordinates are relative to the string interior. Source
 //! coordinates always refer to the original input to `Value::parse`.
-use super::{Value, escape, unit};
+use super::{CHECKPOINT_BYTES, Value, escape, unit};
 use std::ops::Range;
 use std::str::EncodeUtf16;
 
@@ -14,7 +14,87 @@ pub enum TextError {
     OutOfBounds,
 }
 
-impl Value<'_> {
+/// A resumable [`Value::decode`] for long strings. A clone is an
+/// independent cursor at the same position.
+#[derive(Debug, Clone)]
+pub struct Decoder<'a> {
+    rest: &'a [u8],
+    pos: u64,
+}
+
+impl Decoder<'_> {
+    /// Visit the next parts as [`Value::decode`] would, covering at most
+    /// [`CHECKPOINT_BYTES`] of the string interior. The next unit may be
+    /// inspected to decide whether it fits. Each escape, surrogate
+    /// pair and literal scalar stays whole, so a long literal run arrives
+    /// as several adjacent parts of valid UTF-8. `Ok(false)` consumed at
+    /// least one byte. `Ok(true)` means the string is complete, and later
+    /// calls repeat it without visiting anything.
+    ///
+    /// # Errors
+    /// Stop when an isolated surrogate fits in the current interval.
+    /// Earlier pieces are provisional. Later calls repeat the error.
+    pub fn advance(&mut self, mut emit: impl FnMut(Range<u64>, &[u8])) -> Result<bool, TextError> {
+        let mut left = CHECKPOINT_BYTES;
+        while left != 0 && !self.rest.is_empty() {
+            let used = self.part(left, &mut emit)?;
+            if used == 0 {
+                return Ok(false);
+            }
+            left -= used;
+        }
+        Ok(self.rest.is_empty())
+    }
+
+    // Visit one whole escape, or one literal run of at most `limit` source
+    // bytes. Zero means that the next escape or scalar does not fit. An
+    // error leaves the cursor at the escape.
+    fn part(
+        &mut self,
+        limit: usize,
+        emit: &mut impl FnMut(Range<u64>, &[u8]),
+    ) -> Result<usize, TextError> {
+        let rest = self.rest;
+        let mut scratch = [0; 4];
+        let (part, n) = if rest[0] == b'\\' {
+            let Some((bytes, n)) = escape(rest, false, &mut scratch) else {
+                return Err(TextError::UnpairedSurrogate(self.pos));
+            };
+            if n > limit {
+                return Ok(0);
+            }
+            // The display decoder preserves lone escapes verbatim.
+            // No decoded Unicode scalar can require six UTF-8 bytes.
+            if bytes.len() > 4 {
+                return Err(TextError::UnpairedSurrogate(self.pos));
+            }
+            (bytes, n)
+        } else {
+            let window = &rest[..rest.len().min(limit)];
+            let mut n = window
+                .iter()
+                .position(|&b| b == b'\\')
+                .unwrap_or(window.len());
+            // Only the limit can end a run inside a scalar. Step back to
+            // its first byte, which is at most three bytes away.
+            let floor = n.saturating_sub(3);
+            while n > floor && rest.get(n).is_some_and(|b| b & 0xc0 == 0x80) {
+                n -= 1;
+            }
+            if n == 0 {
+                return Ok(0);
+            }
+            (&rest[..n], n)
+        };
+        let end = self.pos + n as u64;
+        emit(self.pos..end, part);
+        self.rest = &rest[n..];
+        self.pos = end;
+        Ok(n)
+    }
+}
+
+impl<'a> Value<'a> {
     /// Visit UTF-8 runs and decoded escapes, with their original byte spans.
     /// The slices are valid only during each call. Discard provisional work
     /// if a later escape fails.
@@ -22,34 +102,26 @@ impl Value<'_> {
     /// # Errors
     /// Reject non-strings and isolated surrogate escapes explicitly.
     pub fn decode(self, mut emit: impl FnMut(Range<u64>, &[u8])) -> Result<(), TextError> {
+        let mut decoder = self.decoder()?;
+        while !decoder.rest.is_empty() {
+            decoder.part(usize::MAX, &mut emit)?;
+        }
+        Ok(())
+    }
+
+    /// Decode the same string in bounded intervals. See [`Decoder::advance`].
+    ///
+    /// # Errors
+    /// Reject non-strings.
+    pub fn decoder(self) -> Result<Decoder<'a>, TextError> {
         let raw = self.raw();
         if raw[0] != b'"' {
             return Err(TextError::NotString);
         }
-        let mut rest = &raw[1..raw.len() - 1];
-        let mut pos = self.span().start + 1;
-        while !rest.is_empty() {
-            let mut scratch = [0; 4];
-            let (part, n) = if rest[0] == b'\\' {
-                let Some((bytes, n)) = escape(rest, false, &mut scratch) else {
-                    return Err(TextError::UnpairedSurrogate(pos));
-                };
-                // The display decoder preserves lone escapes verbatim.
-                // No decoded Unicode scalar can require six UTF-8 bytes.
-                if bytes.len() > 4 {
-                    return Err(TextError::UnpairedSurrogate(pos));
-                }
-                (bytes, n)
-            } else {
-                let n = rest.iter().position(|&b| b == b'\\').unwrap_or(rest.len());
-                (&rest[..n], n)
-            };
-            let end = pos + n as u64;
-            emit(pos..end, part);
-            rest = &rest[n..];
-            pos = end;
-        }
-        Ok(())
+        Ok(Decoder {
+            rest: &raw[1..raw.len() - 1],
+            pos: self.span().start + 1,
+        })
     }
 
     /// Map a decoded byte interval to its exact original spelling. An empty

@@ -12,7 +12,7 @@ mod value;
 use grammar::{Grammar, Observer};
 pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
-pub use text::TextError;
+pub use text::{Decoder, TextError};
 pub use value::{Child, Children, ParseError, Value};
 
 /// Maximum source bytes in a single uninterrupted scan interval.

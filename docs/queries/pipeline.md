@@ -2,10 +2,50 @@
 
 [First combined trace](../queries.md#composition) · [R30](../research/search.md#experiment-r30) · [F6](../../SPEC.md#further-outcomes)
 
-**Proposed product.** A library that can run a plan built in Rust or
-compiled from a pipeline expression. The reader is one host. A storage
-engine could supply indexed scans, other formulas and a different grammar.
-Neither needs the other's record type. No shell evaluation.
+The [Rust builder](../../lodestone/crates/lodestone-pipeline/src/lib.rs)
+runs typed serial plans. The [example](../../lodestone/README.md#try-a-pipeline)
+composes jq and regex. The expression frontend, optimiser and reader
+integration are design targets. No shell evaluation.
+
+## Serial execution
+
+Build from `source::<Input, Error>()`, append compiled stages with `then`
+and place `limit` at the exact point it counts values. Rust checks the
+ports. Reject empty stage names or more than 16 operators including the
+source. `explain` visits the logical order, names, versions and limits.
+This is also the only physical order today.
+
+- A run borrows an immutable slice of values or source errors. It keeps
+  the active stage cursors and logical counts inline. Each positive grant
+  pays for at most that many source requests and host steps, including
+  discarded inputs, completion steps and failures. Known EOF and limit
+  checks are free. Initialising a stage transfers the previous item in
+  constant time. Hosts must defer all evaluation to a charged step.
+- `Yield` preserves state and remaining caps. `Output` carries the record
+  and final ordinal. A limit releases earlier cursors on its last item.
+  A downstream generator can still drain that item. The next demand
+  reaching a closed limit reports its stage index. Ties resolve downstream
+  first. Dropping the run abandons demand.
+- A safety output cap refuses the first excess candidate. A semantic
+  limit suppresses upstream demand for it. `passed()` counts values before
+  downstream refusal. An error records stage, record and the number of
+  already published outputs from that record. Cancellation is sticky
+  within a step and checked before publication. End, limit and failure
+  release state. Further pulls return `Closed` without callbacks.
+- The engine allocates no queue. It trusts host steps to bound their own
+  storage, work and interruption intervals. A grant counts calls, not
+  elapsed time. [R46](../research/pipeline.md#experiment-r46) tests these
+  distinctions against a separate iterator implementation.
+
+The [example host](../../examples/pipeline/host.rs) caps the run at 65,536
+work units and 4,096 published hits. It validates each requested record
+before selection, applies the [per-record jq caps](jq.md) and keeps one
+decoded string within the 1 MiB record cap. A [sparse map](../../examples/pipeline/index.rs)
+retains a decoder snapshot per interval of up to 4,096 source bytes.
+Each hit endpoint replays at most one interval. Each search attempt
+uses grants of 1,024 regex steps and a cap of 1,048,576. The next search
+starts one byte after the previous start, including for empty matches.
+Exit 5 reports a data or language error. Exit 6 marks an incomplete run.
 
 ## One trace through the system
 
@@ -99,12 +139,12 @@ semantic limit from display pagination and host safety caps in both reports.
 
 ## Delivery
 
-1. [R30](../research/search.md#experiment-r30) tests pull, fan-out and limits.
-   Next add a typed builder with an in-memory source, a host-supplied stage,
-   a live cursor and plan explanation. Run it without JSON or the reader.
-2. Implement the combined trace using adapters outside the three libraries.
-   Compare the same plan via the expression frontend. Include mixed quote
-   errors, cancelled drafts and expired source return in reader tests.
+1. Compare the [serial implementation](#serial-execution) with direct
+   calls for first output, completion, retained bytes and cancellation
+   latency. Vary schedules against the same trace before using workers.
+2. Lower the example expression to the same typed plan. Reject bad quoting
+   and unknown stages before source access. Exercise cancelled drafts and
+   expired source return when connecting the reader.
 3. Add bounded reducers, stable ordering, grouping and top-k one at a time.
    Refuse an unbounded barrier before execution unless the host provides
    storage and a cleanup policy. Keep formula languages independently
