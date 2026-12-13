@@ -148,6 +148,34 @@ fn guard_exit_after_publication() {
         run.next(),
         Some(Err(Error::Type { query: 14, .. }))
     ));
+    // Agreement alone also passes when every key takes the slow path.
+    // Observe the selected backend returning through the actual cursor.
+    struct Witness<C>(C, std::cell::RefCell<Vec<u32>>);
+    impl<C: Compare> Compare for Witness<C> {
+        fn compare(&self, word: u64) -> u32 {
+            let mask = self.0.compare(word);
+            self.1.borrow_mut().push(mask);
+            mask
+        }
+    }
+    fn trace(q: &Query<'_>, v: Value<'_>, backend: impl Compare) {
+        let plan = q.lower().unwrap();
+        let keys = Witness(backend, Default::default());
+        let mut cursor = Fused::new(&plan, &keys, v, Limits::default());
+        for (want, masks) in [(b"0", [1, 2]), (b"2", [2, 1])] {
+            assert_eq!(cursor.pull(|| false).unwrap().unwrap().raw(), want);
+            assert_eq!(keys.1.take(), masks);
+        }
+        assert!(matches!(
+            cursor.pull(|| false),
+            Err(Error::Type { query: 14, .. })
+        ));
+        assert_eq!(keys.1.take(), [1, 2]);
+    }
+    let pair = constants(&q.lower().unwrap()).unwrap();
+    trace(&q, v, pair);
+    #[cfg(native)]
+    trace(&q, v, Native::new(pair).unwrap());
     exercise(FILTER, doc);
 }
 #[test]

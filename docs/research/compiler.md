@@ -46,6 +46,12 @@ fork, executable mapping or new dependency reaches the reader.
   comparison **at this member**. One trace emits 0, encounters a duplicate
   with an escaped name, emits 2, rejects a reversed duplicate, then fails
   on a scalar at query byte 14. No replay of the first output or its cost.
+- At `61d7222` a scratch mutant routing every key to decoded comparison
+  passed all twelve checks. Even the direct machine-code test still ran.
+  Observe masks returned through the cursor on each pull, in order
+  `[1,2]`, `[2,1]`, `[1,2]`. The escaped keys take the decoded path.
+  The mutant now fails on the first empty trace. Require a positive
+  execution witness on eligible cases and keep refusal cases separate.
 - Compare bytes, spans, synthetic null, terminal outcome and work at each
   pull. Sweep small work caps, exact and one-less large charges, input
   and output limits. Cancel at each reached check on selected cases,
