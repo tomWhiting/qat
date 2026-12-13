@@ -124,6 +124,13 @@ version 3, which reports only summed CPU time. The open question about
 energy use still cites version 2, where that interpretation was proposed.
 Closing the task and replaying old entries leave the question intact.
 
+The [history example](examples/claims/history.rs) also reopens a saved
+selection after a simulated restore. Two attempts can become two different
+attempts at the same positions. Even the final review can stay identical
+while an earlier one changes. The example borrows both original histories
+in memory, checks every captured record and applies current permissions.
+It exercises two records per source. No private history goes into a link.
+
 ## Follow a spoken comparison
 
 Run the [narration example](examples/narration.rs) with `5c870c6` available.
@@ -301,7 +308,7 @@ the work it leads to changes. A useful interface should make both visible.
 |---|---|---|---|
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
-| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) reports missing history when simulated attempts or reviews are pruned. It publishes no counts or staged retry. With complete history, the [saved selection](MODEL.md#time-belongs-in-the-navigation) shows zero reviews after revocation. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, replace one origin with another that reuses the same positions. Reject the saved cursor before combining their records. |
+| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
 | B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 

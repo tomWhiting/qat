@@ -42,11 +42,18 @@ struct Review<'a> {
     text: &'static str,
 }
 
+/// A simulated origin token travels with the records it supplied.
+type Source<'a, T> = (&'static str, &'a [(usize, T)]);
+
 /// A saved selection pins each prefix and the cited cell, never an access grant.
 #[derive(Clone, Copy)]
 struct Saved<'a> {
-    runs: usize,
-    notes: usize,
+    /// Attempt and review origins. Positions only mean something within them.
+    origins: [&'static str; 2],
+    // Private reference for the two-record simulation. Borrow the captured
+    // versions instead of assuming a durable log or exporting their contents.
+    runs: &'a [(usize, Attempt)],
+    notes: &'a [(usize, Review<'a>)],
     cited: Cut<'a>,
 }
 
@@ -96,6 +103,7 @@ fn rebuild<'a>(
 /// visibility cannot be recovered from its position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Reader {
+    origins: [&'static str; 2],
     runs: usize,
     notes: usize,
     attempts: [Option<Attempt>; 2],
@@ -104,21 +112,33 @@ struct Reader {
 impl Reader {
     fn open<'a>(
         &mut self,
-        runs: &[(usize, Attempt)],
-        notes: &[(usize, Review<'a>)],
+        (attempt_origin, runs): Source<'_, Attempt>,
+        (review_origin, notes): Source<'_, Review<'a>>,
         saved: Saved<'a>,
         access: bool,
     ) -> Result<View<'a>, &'static str> {
         let cited = saved.cited;
-        if saved.runs > self.attempts.len() || saved.notes > 2 {
+        // Check both identities before reading either prefix.
+        let origins = [attempt_origin, review_origin];
+        if origins != saved.origins {
+            return Err("origin changed");
+        }
+        if saved.runs.len() > self.attempts.len() || saved.notes.len() > 2 {
             return Err("history exceeds capacity");
         }
-        let runs = prefix(runs, saved.runs)?;
-        let mut staged = if saved.runs < self.runs || saved.notes < self.notes {
-            Self::default()
-        } else {
-            *self
-        };
+        let runs = prefix(runs, saved.runs.len())?;
+        if runs != saved.runs {
+            return Err("missing history");
+        }
+        // Even a fresh selection can reuse the cached origin and positions.
+        let reset = self.origins != origins
+            || runs.len() < self.runs
+            || saved.notes.len() < self.notes
+            || runs
+                .iter()
+                .take(self.runs)
+                .any(|&(i, run)| self.attempts[i] != Some(run));
+        let mut staged = if reset { Self::default() } else { *self };
         for &(_, run) in &runs[staged.runs..] {
             if let Some(id) = run.retry_of {
                 let failed = |prior: &Attempt| {
@@ -132,8 +152,17 @@ impl Reader {
             staged.runs += 1;
         }
         // The review source can fall short after the retry has been staged.
-        let notes = prefix(notes, saved.notes)?;
+        let notes = prefix(notes, saved.notes.len())?;
+        // Visibility belongs to the current request, not the pinned version.
+        if notes
+            .iter()
+            .zip(saved.notes)
+            .any(|((_, now), (_, then))| now.cell != then.cell || now.text != then.text)
+        {
+            return Err("missing history");
+        }
         staged.notes = notes.len();
+        staged.origins = origins;
         *self = staged;
 
         // Apply today's permissions before forming links or counting them.
@@ -175,20 +204,42 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     Ok(())
 }
 
-fn replay(early: Cut<'_>, alternatives: &[Cut<'_>]) {
+const fn attempts(revision: &'static str, id: u8) -> [(usize, Attempt); 2] {
     let failed = Attempt {
-        revision: early.cell.0,
-        id: 1,
+        revision,
+        id,
         retry_of: None,
         succeeded: false,
     };
     let retry = Attempt {
-        id: 2,
-        retry_of: Some(failed.id),
+        id: id + 1,
+        retry_of: Some(id),
         succeeded: true,
         ..failed
     };
-    let runs = [(0, failed), (1, retry)];
+    [(0, failed), (1, retry)]
+}
+
+const RUNS: &str = "SIMULATED attempts A";
+const NOTES: &str = "SIMULATED reviews A";
+
+fn orphan_retry(saved: Saved<'_>, retry: Attempt, notes: &[(usize, Review<'_>)]) {
+    let mut reader = Reader::default();
+    let orphan = [(0, retry)];
+    let invalid = Saved {
+        runs: &orphan,
+        ..saved
+    };
+    assert_eq!(
+        reader.open((RUNS, &orphan), (NOTES, notes), invalid, true),
+        Err("missing failed run")
+    );
+    assert_eq!(reader, Reader::default());
+}
+
+fn replay(early: Cut<'_>, alternatives: &[Cut<'_>]) {
+    let runs = attempts(early.cell.0, 1);
+    let [(_, failed), (_, retry)] = runs;
     let review = |public, text| Review {
         cell: early.cell,
         public,
@@ -199,31 +250,26 @@ fn replay(early: Cut<'_>, alternatives: &[Cut<'_>]) {
     let notes = [(0, correction), (1, public)];
     let mut reader = Reader::default();
     let saved = Saved {
-        runs: 1,
-        notes: 1,
+        origins: [RUNS, NOTES],
+        runs: &runs[..1],
+        notes: &notes[..1],
         cited: early,
     };
-    let retried = Saved { runs: 2, ..saved };
+    let retried = Saved {
+        runs: &runs,
+        ..saved
+    };
     let latest = Saved {
-        notes: 2,
+        notes: &notes,
         ..retried
     };
     // Missing a notice is recoverable. A source missing the cited run is incomplete.
-    assert_eq!(
-        reader.open(&[(0, retry)], &notes, saved, true),
-        Err("missing failed run")
-    );
-    assert_eq!((reader.runs, reader.notes), (0, 0));
+    orphan_retry(saved, retry, &notes);
     let mut check = |basis, access| {
         let view = reader
-            .open(&runs, &notes, basis, access)
+            .open((RUNS, &runs), (NOTES, &notes), basis, access)
             .expect("complete history");
-        let expected = rebuild(
-            &runs[..basis.runs],
-            &notes[..basis.notes],
-            basis.cited,
-            access,
-        );
+        let expected = rebuild(basis.runs, basis.notes, basis.cited, access);
         assert_eq!(view, expected);
         view
     };
@@ -273,19 +319,90 @@ fn replay(early: Cut<'_>, alternatives: &[Cut<'_>]) {
             (&runs[..], &sparse[..], latest),
         ] {
             assert_eq!(
-                cached.open(attempts, reviews, basis, false),
+                cached.open((RUNS, attempts), (NOTES, reviews), basis, false),
                 Err("missing history")
             );
             assert_eq!(*cached, before);
         }
     }
-    assert_eq!(reader.open(&runs, &notes[..1], saved, false), Ok(revoked));
-    assert_eq!(reader.open(&runs, &notes, latest, false), Ok(current));
+    assert_eq!(
+        reader.open((RUNS, &runs), (NOTES, &notes[..1]), saved, false),
+        Ok(revoked)
+    );
+    // A replacement beyond the captured prefix must leave that selection usable.
+    let newer = [
+        (0, correction),
+        (1, review(true, "SIMULATED later replacement")),
+    ];
+    assert_eq!(
+        reader.open((RUNS, &runs), (NOTES, &newer), retried, true),
+        Ok(interim)
+    );
+    assert_eq!(
+        reader.open((RUNS, &runs), (NOTES, &notes), latest, false),
+        Ok(current)
+    );
 
     // Same records and cursors, but the second review is no longer public.
     let restricted = [(0, correction), (1, review(false, public.text))];
     assert_eq!(
-        reader.open(&runs, &restricted, latest, false),
+        reader.open((RUNS, &runs), (NOTES, &restricted), latest, false),
         Ok(rebuild(&runs, &[], early, false))
     );
+
+    replacements(reader, latest, &runs, notes);
+}
+
+// Same positions and counts, different records. Replace just one source at a time.
+fn replacements(
+    warm: Reader,
+    old: Saved<'_>,
+    runs: &[(usize, Attempt)],
+    notes: [(usize, Review<'_>); 2],
+) {
+    assert_eq!((warm.origins, warm.runs, warm.notes), (old.origins, 2, 2));
+    let other = attempts(old.cited.cell.0, 7);
+    let mut changed = notes;
+    changed[1].1.text = "SIMULATED replacement review";
+    let mut earlier = notes;
+    earlier[0].1.text = "SIMULATED correction with an unchanged final review";
+    for (attempts, reviews) in [
+        (("SIMULATED attempts B", &other[..]), (NOTES, &notes[..])),
+        ((RUNS, runs), ("SIMULATED reviews B", &changed[..])),
+        ((RUNS, runs), ("SIMULATED reviews B", &earlier[..])),
+    ] {
+        let origins = [attempts.0, reviews.0];
+        let fresh = Saved {
+            origins,
+            runs: attempts.1,
+            notes: reviews.1,
+            ..old
+        };
+        for mut reader in [Reader::default(), warm] {
+            let before = reader;
+            // A restored backup can also keep both names and positions.
+            let restored = reader.open((RUNS, attempts.1), (NOTES, reviews.1), old, false);
+            assert_eq!(restored, Err("missing history"));
+            assert_eq!(reader, before);
+            let stale = reader.open(attempts, reviews, old, false);
+            assert_eq!(stale, Err("origin changed"));
+            assert_eq!(reader, before);
+            // Origin mismatch wins even when no records can be read.
+            let absent = reader.open((attempts.0, &[]), (reviews.0, &[]), old, false);
+            assert_eq!(absent, stale);
+            assert_eq!(reader, before);
+            let expected = Ok(rebuild(attempts.1, reviews.1, old.cited, false));
+            let mut restored = reader;
+            let recaptured = Saved {
+                origins: old.origins,
+                ..fresh
+            };
+            assert_eq!(
+                restored.open((RUNS, attempts.1), (NOTES, reviews.1), recaptured, false),
+                expected
+            );
+            assert_eq!(reader.open(attempts, reviews, fresh, false), expected);
+            assert_eq!(reader.origins, origins);
+        }
+    }
 }
