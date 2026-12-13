@@ -48,7 +48,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) covers detected changes between grants and on Escape. [R58](research/interactive.md#final-grant-publication) rejects stale hits, misses and diagnostics inside the final JSON grant. | Open | Before sharing validation, [cancel a retry under metadata churn](#next-work). |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) covers detected changes between grants and on Escape. [R58](research/interactive.md#cancelling-a-retry) covers cancellation under repeated changes and [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) across operands. | Open | Before sharing validation, [measure repeated key search on populated objects](#next-work). |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -61,12 +61,12 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** Change permissions on the open 65,537-byte file at
-two successive [publication checks](research/interactive.md#final-grant-publication).
-Send Escape before a third pass. Check that cancellation restores the
-anchor without reviving a stale hit and that idle search issues no
-more reads or metadata checks. Keep JSONL separate because a complete
-row can settle before EOF.
+**Next F1 case.** Repeat the [early and late key comparison](research/interactive.md#json-key-placement)
+at 1,048,577 bytes with nested objects in place of padding. Keep both
+decoded key spellings, the same four actions and an invalid final byte
+control. Separate validation work from selection fills and frame latency.
+Use the result to decide whether to prototype reuse. A cached answer
+must still reject a changed suffix before publication.
 
 Keep the [Markdown fixture](#hand-labelled-traces-for-the-first-reference)
 at [12,14) and reject [33,35) in appended prose. Preserve [R55](research/search.md#experiment-r55)

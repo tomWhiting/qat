@@ -532,3 +532,55 @@ before rounding. These samples cannot isolate syscall latency. Keep the
 check for correctness. The forced final-grant edits cover one regular
 JSON operand, with no timing during writes. A repeated stamp or a later
 write can still escape detection.
+
+### Cancelling a retry
+
+Can Escape interrupt repeated invalidation before a third scan? Run
+`python3 -IB research/publication.py 563c0e2` from a checkout containing
+the [driver](../../research/publication.py). It builds an instrumented
+debug archive, offline with one job. Same R58 host, 2026-12-14, binary
+`8c5767a1b32be008`. Use the ordinary terminal device on a private 5 × 80
+PTY. A local socket holds each provisional answer. Release the second
+only after the terminal owner confirms forwarding Escape to the renderer.
+
+Pad `\n{"a":1,\n"x":2}` to 65,537 bytes. Accept key `a` at byte 3.
+In fresh drafts of `x` and `m`, toggle owner write permission at both
+publications. In a third draft of `x`, remove the closing brace after
+the first hit and restore it after the parser reports invalid JSON.
+Require changed ctime, unchanged size and mtime at each pause.
+
+All three drafts consumed exactly two passes of two grants each. The
+caller stayed pending throughout. Escape restored line two without
+the old highlight or notice. Repainting could refill the cache. From
+the blocking wait to the next prompt the trace recorded no grant,
+descriptor check or fill. A fresh `x` hit byte 10 each time. Exit,
+terminal restoration and process cleanup passed.
+
+A scratch variant that rejected changes only at generation zero
+flashed a highlight, a forward wrap hint or an invalid JSON diagnostic
+before restoring the right screen. Check the whole terminal trace.
+The miss offered wrap because the starting line was the second one.
+The trial covers one regular file and two observed changes. It sets
+no latency bound and does not establish progress under continual writes.
+
+### Replaying a JSONL warning
+
+A correct hit can carry a stale warning. The same driver and revision
+above also run four JSONL trials. In the extended build
+(`b27e2c17f29a5847`) all seven foreground PTYs passed. Pause after
+finding key `x` in the second row of `!\n{"x":1}\n`, before the final
+file check. For each edit keep length and mtime fixed and require a
+changed ctime. All provisional and replayed hits were [4,5).
+
+| First row | Earlier operand | Skipped malformed in preview and after Enter |
+|---|---|---|
+| `!` unchanged | None | Yes |
+| `!` repaired to `0` | None | No |
+| `0` broken to `!` | None | Yes |
+| `!` repaired to `0` | `!\n` | Yes |
+
+Carry the warning only from settled operands. A scratch variant that
+merged `find.scan.skipped` on pending results in `Cursor::Lines` kept
+the right hit but showed a stale warning on the repaired preview.
+The checks cover forward key search on regular files, without a filter.
+They establish neither a common snapshot across files nor a timing bound.

@@ -213,17 +213,22 @@ def revisions(binary):
     print("changed CSV suffix:", expected)
 
 
-def main(root, revision, columns, rewrite, publication):
+def build(root, revision, patch, *args):
     rev = subprocess.check_output(["git", "rev-parse", "--verify", revision + "^{commit}"], text=True).strip()
     archive = subprocess.check_output(["git", "archive", rev, "Cargo.toml", "Cargo.lock",
                                        ".cargo/config.toml", "rust-toolchain.toml", "src", "crates",
                                        "lodestone/crates", "ops-bench/Cargo.toml", "ops-bench/src/main.rs"])
     subprocess.run(["tar", "-xf", "-", "-C", root], input=archive, check=True)
-    instrument(root, columns, publication)
+    patch(root, *args)
     subprocess.run(["cargo", "build", "--offline", "--locked", "-j1", "--bin", "qat",
                     "--target-dir", root / "target"], cwd=root, check=True)
     binary = root / "target/debug/qat"
-    print(rev, hashlib.sha256(binary.read_bytes()).hexdigest())
+    print(rev, hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
+    return binary
+
+
+def main(root, revision, columns, rewrite, publication):
+    binary = build(root, revision, instrument, columns, publication)
     for late in (False, True):
         for length in [GRANT - 1, GRANT, GRANT + 1, 2 * GRANT + 1, 16 * GRANT + 1]:
             observe(binary, "settle", length, late)
