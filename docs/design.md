@@ -9,58 +9,62 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 
 ### Current progress
 
-| Outcome | Working path and evidence | Remaining work |
-|---|---|---|
-| P1, P2 · Copy and presentation | [Process tests](../tests/cli.rs) cover byte copy, status, operand order, physical numbering and the four original rendering failures. | Resolve [short-read sensitivity](baseline.md#read-partition-changes-terminal-output) in streaming recognition. Exercise emphasis and code delimiters after the unmatched link fix. |
-| P3, P4, N3 · Paging and lifecycle | [PTY tests](../tests/pager.py) cover fit, live promotion, keyboard ownership, typeahead, suspend, resume and quit. | [Native Linux checks](research/tables.md#experiment-r24) passed on both architectures. Extend [failure injection](session.md#acceptance-traces-and-remaining-evidence) for renderer loss, blocked output and rollback. |
-| N1 · Position and style | Row and page moves, numbered jumps, gutter reflow and [reverse syntax recovery](research/syntax.md#experiment-r12) work. | Exercise the [lazy index](research/navigation.md#experiment-r15) with source-linked spans and [restart cases](#hand-labelled-traces-for-the-first-reference). |
-| N2 · Source search | [Scalar comparisons](../lodestone/crates/lodestone-search/src/tests.rs) and [PTY cases](../tests/search.py) cover live previews, previous and next hits, cancellation, overlaps, wrapping, hidden source and expired input. | Separate lexical recovery from [measured navigation](research/interactive.md#experiment-r20) on long code files. |
-| C1 · Configuration | [Settings](../README.md#configure) control paging, number, view and search keys and resource budgets. | Preserve remapped keys as actions grow. |
-| F1, F2, F5 · Structural search, JSON and filters | [Streaming regex](research/search.md#experiment-r38) powers [interactive search](../tests/search.py). [Nested selection](research/search.md#experiment-r39) preserves source spans. | Verify token containment and compare jq against [reference cases](research/search.md#experiment-r28). |
-| F3 · Record streams | [JSONL and NDJSON](../README.md#read-json-lines) support [indented records](../tests/pretty.py) and [scroll bursts](research/jsonl.md#experiment-r29). [Cold jumps](research/jsonl.md#experiment-r25) skip prior records. [Field tables](research/jsonl.md#experiment-r26) validate each record and return to source. [Cell previews](../tests/detail.py) decode JSON strings on demand. | Use validated spans to explore nested values from a selected cell. |
-| F4 · Tables | [CSV and TSV](../README.md#read-a-table) open automatically with independently pinned headings, physical numbering, [wrapped previews](../README.md#inspect-a-cell) and source reveal. [R24](research/tables.md#experiment-r24) measures the cost. | [Span reuse](research/tables.md#experiment-r22) covers visible columns. Compare access beyond the visible range on very wide records. |
-| F6 · Pipelines | [Demand](research/search.md#experiment-r30) and [mid-record resume](research/search.md#experiment-r33) agree with direct iterators in bounded models. | Validate the [stage contracts](queries/pipeline.md) against actual matcher and jq callers. |
-| Q1–Q4 · Quality | [R13](research/runtime.md#experiment-r13) establishes process costs. [R23](research/interactive.md#experiment-r23) measures first display, per-process footprint peaks and allocation requests. The [session](session.md#implementation-status) lists explicit bounds. | Separate private and shared memory. Exercise growth during resize and changes in styled line length. |
+Run `just gaps` for the open checks. **Open** names an unresolved case
+and when to revisit it. **Guard** names a passing behaviour to protect
+when its caller changes. The evidence column sets the scope of each claim.
+A library test alone cannot close a reader interaction.
 
-Use [R20](research/interactive.md#experiment-r20) for the paired release comparison
-and [verification scope](research/interactive.md#verification-scope) for checks and
-proof bounds. Keep [R13](research/runtime.md#experiment-r13) as the original reference.
+| Outcome | Evidence today | State | Check before advancing |
+|---|---|---|---|
+| P1 · Byte copy | [Process tests](../tests/cli.rs) cover opaque bytes, operand order and configuration bypass. | Guard | On dispatch changes, redirect invalid UTF-8, NUL and an unterminated tail with invalid configuration. Compare stdout byte for byte and check exit status. |
+| P2 · Presentation | [Streaming recognition](../src/reader.rs) uses the first read. [R41](research/terminal.md#experiment-r41) fails on 17 of 67 FIFO cuts. | Open | Before changing rendering, rerun both shebangs and the NUL probe with a stalled producer. Check control escaping in monochrome and filenames. Bound work on unmatched Markdown emphasis and code delimiters. |
+| P3 · Fit and promotion | [PTY cases](../tests/pager.py) exercise auto, forced, suppressed and monochrome paging. | Guard | On fit or device changes, cross the last available row with a stalled writer. Check published rows appear once and document input stays separate from keys. |
+| P4 · Live progress | [Session](session.md#implementation-status) bounds retained history. [Search](../tests/search.py) exercises expiry and backpressure. | Open | Before increasing concurrency, stall output during continuous input. Quit must restore modes and release all producer endpoints. |
+| N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. | Open | Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
+| N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
+| N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
+| C1 · Configuration | [Settings](../src/config.rs) cover paging, view keys, conflicts and budgets. | Open | Before adding filter keys, settle search defaults and override order. Preserve remaps, bypass and the ban on document-local configuration. |
+| F1 · Structural search | [Field controls](../tests/selection.rs) exercise library calls. The pager searches source bytes. | Open | Before structural regex, find a literal only inside one verified comment. Reject a cross-token hit and report expired context as incomplete. |
+| F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
+| F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the record across a schema change and a scroll burst. Check malformed, absent, null and empty values separately on a real terminal. |
+| F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
+| F5 · Filtering | [Reference queries](research/search.md#experiment-r28) and [generator cases](research/search.md#experiment-r40) run externally. No reader filter yet. | Open | First compare ordered jq outputs and errors with a direct walk. Then filter and clear in the reader, preserving the selected occurrence or reporting expiry. |
+| F6 · Pipelines | [R30](research/search.md#experiment-r30) and [R33](research/search.md#experiment-r33) exercise bounded models. | Open | Before fusion, bind a matcher and jq plan before reading, pause after the first of two equal IDs and resume at the second. Compare pulls, errors, source spans, budgets and explanation with direct calls. |
+| Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
+| Q2 · Bounded resources | [Session budgets](session.md#implementation-status) and [R38](research/search.md#experiment-r38) bound some components. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
+| Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
+| Q4 · Honest failure | [Process cases](../tests/cli.rs) and [terminal cases](../tests/pager.py) cover specific errors. [R24](research/tables.md#experiment-r24) records native Linux at one revision. | Open | Before release, check both native Linux jobs at the candidate revision, plus ordinary macOS terminal access. Inject stale source and closed output and verify cleanup independently. |
 
 ### Next work
 
-1. Preserve raw literal search as the reference. For syntax-aware integration,
-   measure cold lexical recovery separately from [raw navigation](research/interactive.md#experiment-r20).
-   Carry verified source spans through code and Markdown. Demonstrate a
-   comment-only literal before accepting a structural regex. Colour alone
-   cannot prove token membership.
-2. Compare [ordered jq filters](queries.md#json-and-jq) with the
-   [validated walk](research/search.md#experiment-r39). Require equivalent
-   duplicate handling, missing values, error timing and output order.
-3. Compare a [pipeline](queries/pipeline.md) against the same direct
-   calls. Check source demand, errors, output order and cancellation
-   before measuring cost.
-
-### Query library experiments
-
-[Library boundaries and delivery order](queries.md) cover the standalone
-libraries and the first combined trace. JSON validation, literal matching and byte
-regex ship today. See [D23](decisions.md#2026-12-13--d23--library-boundaries)
-and [D25](decisions.md#2026-12-13--d25--pipeline-execution).
+1. **Reader.** Resolve P2 without stalling P4 on an incomplete prefix.
+   Keep N3 and Q4 failure cases in the release review.
+   For F1, measure cold lexical recovery separately from raw navigation.
+2. **Lodestone.** Build the [jq selection reference](queries/jq.md#first-integration)
+   on [validated JSON](queries.md#json-and-jq). Run F5, Q1 and Q2 cases
+   before comparing compiler strategies. Preserve [R13](research/runtime.md#experiment-r13)
+   when evaluating the cost of any new reader dependency.
+3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
+   for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
+   and [host responsibilities](decisions.md#2026-12-13--d25--pipeline-execution)
+   explicit. Build and collaboration trials have their own open questions in
+   the [experiment index](research.md#experiment-index).
 
 ## North Star review
 
-Reviewed the [original discussion](../NORTH_STAR.md) against the [interactive](research/interactive.md#experiment-r20)
-implementation on 2026-12-13. The product boundary holds. One read-only
-command can copy, render or page without setup, a plugin runtime or
-third-party production libraries. The [first interaction](#first-interaction) now
-includes literal and regex search and a source-linked table. Structural predicates still need verified
-source spans.
+The [reader discussion](../NORTH_STAR.md) asks how little work the next
+action needs. [Lodestar](../lodestone/NORTH_STAR.md) applies the same
+question to the next output of a suspended generator. Keep both original
+discussions intact. The reader still opens without a query runtime.
+The [first interaction](#first-interaction) now includes byte regex.
+A decoded match can return to JSON source in a library test. The pager
+still needs F1 containment, F2 navigation and F5 membership changes.
 
 | Original aim | Evidence and consequence |
 |---|---|
 | Learn only what the current action needs | Positioned reads and [settled syntax restarts](../src/pager/syntax.rs) avoid a mandatory full scan. Line counts and lexical context still have [different costs](research/navigation.md#separate-answers-that-have-different-lower-bounds). A [lazy grid](research/navigation.md#experiment-r15) accelerates repeated line jumps. [R7](research/syntax.md#experiment-r7) gave little support for eager comment summaries. |
 | Reuse the visible page | [Delivery](../crates/qat-view/src/screen.rs) compares complete styled rows and can reuse a shifted page. [R14](research/runtime.md#experiment-r14) measures terminal traffic and CPU. Layout and styling still run for visible rows. |
-| Separate bytes, logical records and presentation | Physical line starts have source offsets. The [wrap anchor](../crates/qat-view/src/rows.rs) addresses styled bytes. Escapes add bytes and Markdown hides some. Keep this anchor local to layout. Use source ranges for matches and map them to cells before adding overlays. |
+| Separate bytes, logical records and presentation | Physical line starts have source offsets. The [wrap anchor](../crates/qat-view/src/rows.rs) addresses styled bytes. Escapes add bytes and Markdown hides some. Keep this anchor local to layout. The [mapping](../src/out/mapping.rs) connects selections to cells. Test the same source identity after layout changes. |
 | Apply one navigation model to data | JSON and JSONL have lexical colouring. [R25](research/jsonl.md#experiment-r25) exploits independent records for cold JSONL jumps. The [table fixture](../tests/table.py) maps multiline records to source bytes and back. [JSONL](../tests/records.py) preserves missing fields, duplicates and source anchors. Keep filtering distinct from moving to a match. Typed interchange remains exploratory. |
 | Make resource use explicit | The [source and query budgets](../README.md#configure) are adjustable. The history and frame caches have fixed capacities. [R23](research/interactive.md#experiment-r23) found no Rust allocation requests during steady scrolling. [Scratch storage](../src/pager/document.rs) can grow when a longer styled line appears. |
 | Make specialised paths earn their place | [R18](research/tables.md#experiment-r18) compares generated code against NEON and assembly. [R19](research/search.md#experiment-r19) tests guarded endpoint filtering against KMP. Require differential tests across cuts and malformed inputs. Fuzz coverage, worst-case work and platform evidence remain incomplete. |
@@ -80,7 +84,8 @@ requiring three parsers.
 [Terminal session](session.md) specifies the initial output matrix,
 fit threshold, live transition, ownership and acceptance traces.
 Use `j/k`, Space, `b`, `g/G`, `42g`, `n`, Escape and `q`. Use `/` and `?`
-for forward and backward search. Move between hits with Ctrl-N and Ctrl-P
+for forward and backward search. Ctrl-R toggles byte regex in the prompt.
+Move between hits with Ctrl-N and Ctrl-P
 during preview or `]` and `[` after acceptance.
 Keep bindings separate from actions. Toggling the gutter or resizing retains
 the selected source location even when wrapping changes.

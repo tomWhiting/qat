@@ -493,3 +493,15 @@ for one known path and reusing the same spans for repeated reads on a
 stable source. Revisit a shared structural index when changing paths or
 deep traversal justify its cost. Require identical ordered spans, failure
 timing and measured retention under the same caller budget.
+
+## 2026-12-13 · D33 · Track gaps by outcome
+
+The earlier combined F1, F2 and F5 row let a nested JSON library result
+stand beside two unrelated reader gaps. Split the [progress table](design.md#current-progress)
+by spec ID. Keep open cases and regression triggers beside the evidence.
+A separate backlog would duplicate the same information at handoff.
+
+[Check coverage](../tests/progress.py) in the normal build checks. A
+passing structure check cannot establish adequacy of a test. Revisit the
+granularity if a handoff loses a case within one outcome or if linked
+experiments repeatedly need their own independent scheduling.

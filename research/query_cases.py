@@ -1,4 +1,4 @@
-"""R28. Executable reference cases for search and filter design.
+"""R28 and R40. Executable reference cases for search and filter design.
 
 Run with python3 -IB research/query_cases.py. Uses only synthetic inputs.
 Requires rg with PCRE2, jq and jaq. No qat engine is exercised here.
@@ -70,6 +70,32 @@ def filters():
         print(tool, len(cases), "filter cases, numeric witness", numbers)
 
 
+def compiler_cases():
+    # R40. A late error must preserve the preceding outputs. The last arm
+    # of a comma can still observe the original value after an update.
+    pick = '.messages[] | select(.role == "assistant") | .content'
+    cases = [
+        ('select((true,true)) | .id', b'{"id":2}', [b'2', b'2'], 0),
+        (pick, b'{"messages":[{"role":"assistant"},{"role":"assistant","content":7},'
+               b'{"role":"assistant","content":"ok"},42,'
+               b'{"role":"assistant","content":"too late"}]}',
+         [b'null', b'7', b'"ok"'], 5),
+        (pick, br'{"messages":[{"role":"assistant","content":"wrong","\u0072ole":"user"},'
+               br'{"role":"user","\u0072ole":"assistant","content":"yes"}]}',
+         [b'"yes"'], 0),
+        ('.[] | .v?', b'[{},{"v":null},3,{"v":false}]', [b'null', b'null', b'false'], 0),
+        ('.[] | select(has("v")) | .v', b'[{},{"v":null},{"v":false}]', [b'null', b'false'], 0),
+        ('(.v, .v) | .[]', b'{"v":[1,2]}', [b'1', b'2', b'1', b'2'], 0),
+        ('(.v | .[0] = 7), .v', b'{"v":[1,2]}', [b'[7,2]', b'[1,2]'], 0),
+        ('select((true, .bad.x)) | .v', b'{"v":1,"bad":2}', [b'1'], 5),
+    ]
+    for tool in ("jq", "jaq"):
+        for query, data, expected, status in cases:
+            actual = run([tool, "-c", query], data, status)
+            assert actual == expected, (tool, query, actual)
+        print(tool, len(cases), "compiler cases")
+
+
 def composition():
     # Source positions relative to one string token. jq may serialise
     # an escape differently, so match decoded text, then check its origin.
@@ -92,4 +118,5 @@ if __name__ == "__main__":
     print(run(["rg", "--pcre2-version"])[0].decode())
     matches()
     filters()
+    compiler_cases()
     composition()

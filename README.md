@@ -225,8 +225,9 @@ Redirected output and `--plain` skip configuration entirely.
 
 ## Engineering
 
-`just check` formats in place, verifies [dependency boundaries](tests/boundaries.py),
-runs Clippy and executes tests.
+`just gaps` lists outstanding [product and verification cases](docs/design.md#current-progress)
+without building. `just check` formats in place, checks the progress table
+and [dependency boundaries](tests/boundaries.py), runs Clippy and executes tests.
 On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
 terminal access to build and test the optimised executable. The
 [pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py),

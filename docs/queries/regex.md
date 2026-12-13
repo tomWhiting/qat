@@ -2,10 +2,10 @@
 
 [First contract and incomplete input](../queries.md#regex) · [Reference cases](../research/search.md#experiment-r28)
 
-**Proposed scope.** Preserve one observable matching policy across several
-execution strategies. Ship a useful byte matcher with lookahead and
-lookbehind before adding compatibility profiles. No dependency on terminal,
-pipeline or JSON types.
+**Available.** The byte matcher supports fixed-width lookahead and
+lookbehind independently and in the [pager](../research/search.md#pager-integration).
+Preserve one matching policy across execution strategies. Keep terminal,
+pipeline and JSON types outside the library.
 
 ## Available independently
 

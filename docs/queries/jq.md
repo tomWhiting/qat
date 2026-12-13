@@ -55,3 +55,77 @@ lookups, sparse and dense keys, giant strings, escaped paths and rejected
 records. Only cache structure when repeated access pays for its memory.
 Give the [pipeline](pipeline.md) an adapter which pulls one output at a
 time. The jq compiler owns every operator inside the quoted filter.
+
+## Compiler experiments
+
+Start with one filter on one validated value.
+
+```jq
+.messages[] | select(.role == "assistant") | .content
+```
+
+[R40](../research/search.md#experiment-r40) pins outputs and exit status
+against jq and jaq. A missing field, a number and a string can all reach
+the caller before a later type error. The compiler must preserve that
+prefix. A consumer that stops after the first output need never request
+the failing message.
+
+**Reference first.** Compare a direct walk, a small owned interpreter and
+a resumable bytecode VM. Record pulls, outputs with origins, pauses, end,
+errors, cancellation and remaining budgets. Pause or drop at each output.
+Also interrupt a long run of rejected messages. Test each resource at
+its limit and one below. Keep jq execution independent of the pager and
+let the pipeline request one result at a time.
+
+### What can the compiler prove?
+
+Try a bounded analysis over the same instructions. [MLsub and biunification](https://www.bcs.org/media/2128/algebraic-subtyping.pdf)
+suggest separating what a producer can supply from what a consumer needs.
+[MLstruct](https://cse.hkust.edu.hk/~parreaux/publication/oopsla22a/)
+provides a model for structural records, unions, intersections and negation.
+
+- A successful role comparison narrows the object on that branch. It
+  establishes neither presence nor type of `content`. Model missing keys
+  separately from JSON null until field access. Resolve escaped duplicate
+  names before relying on the test.
+- Track value shape separately from output count bounds and possible
+  failure after output. Equality of two single values can produce one
+  Boolean. `select((true,true))` can produce two identical records.
+  An existence test would lose one.
+- Limit analysis steps and distinct shapes per site. On exhaustion widen
+  to unknown and run the general operation. Guard any assumption based on
+  observations. Compare checks removed, compile time, memory and actual
+  record throughput on homogeneous and alternating shapes.
+
+### When is storage reusable?
+
+Borrow unchanged spans first. Measure retained source bytes as well as
+allocations. A tiny suspended result can pin a large record. Compare copying
+the result with retaining its window under the same budget.
+
+Once constructors and updates exist, compare simple copying and shared
+immutable nodes with [Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/)-inspired
+last-use and reuse analysis. Only reuse uniquely owned constructed storage.
+Count references held by suspended arms, handlers and escaped results.
+In `(.v | .[0] = 7), .v` the second arm must still see the original array.
+Check release on cancellation, error and early drop. Measure peak live
+bytes, copies and reference count operations.
+
+### When does compilation pay?
+
+Profile scanning, decoding, dispatch and output separately. First compare
+a fused Rust instruction for the filter above with ordinary VM dispatch.
+If dispatch still dominates repeated calls, try [copy-and-patch compilation](https://arxiv.org/abs/2011.13127).
+Copy precompiled machine-code templates and patch constants, branches and
+helper addresses for one hot region. Keep the VM available everywhere.
+A failed guard after output must resume at the same instruction and
+generator position with the remaining budget. Restarting the record can
+duplicate results or charge work twice.
+
+Report time to first result, steady time per record, build and patch time,
+code bytes and peak memory. Include short queries, repeated scans, frequent
+guard failures and cancellation. For positive savings per record, divide
+setup cost by those savings to estimate break-even, then test either side
+in the caller. Require trace parity, bounded code storage, a reviewed
+executable-memory policy and native Apple silicon and Linux evidence before
+shipping. Keep compiler setup out of normal reader startup.

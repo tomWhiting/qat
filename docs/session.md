@@ -157,9 +157,10 @@ The [cell fixture](../tests/detail.py) checks preview clipping, decoding,
 raw comparison, resize, live input, paging, controls and source return.
 Use `cargo nextest run --locked -p qat --test pager`. Also run the
 [release fixture](../README.md#engineering) with device access. A sandbox
-may exercise only duplicated stdout. Release evidence covers macOS arm64.
-Linux execution, a full emulator model and independent failure injection
-at every setup and restoration step remain open.
+may exercise only duplicated stdout. Release evidence covers macOS arm64
+and [both native Linux targets at 4d86558](research/tables.md#experiment-r24).
+Check each release candidate independently. A full emulator model and
+failure injection at every setup and restoration step remain open.
 
 ## Decide once for the invocation
 

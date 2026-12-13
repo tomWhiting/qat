@@ -391,3 +391,29 @@ suites and 21 CLI tests passed against the 601,840-byte release.
 `just verus` passed five existing obligations outside JSON. Both R34
 Linux targets passed the cross-check. Native Linux execution, Kani
 and mutations were not run for D32.
+
+## Experiment R40
+
+Can a compiler treat a predicate as a Boolean, specialise from the first
+record or overwrite a value after its last local read? Compare compact
+output lines **and** exit status with hand-written answers. Run
+`python3 -IB research/query_cases.py` from the root. The
+[driver](../../research/query_cases.py) adds eight synthetic cases to
+R28 at `4968fdf` on macOS arm64, Python 3.14.10, jq 1.7.1-apple,
+jaq 3.1.2, ripgrep 16.0.0 with PCRE2 10.45.
+
+Both tools passed all eight new cases on 2026-12-13.
+
+| Tempting shortcut | Counterexample |
+|---|---|
+| Emit a selected input once | `select((true,true))` emits it twice. A predicate can also succeed once and then fail with status 5. |
+| Infer one output type from a sample | Selecting assistant content emits `null`, `7`, `"ok"`, then fails on the numeric message with status 5. No later message appears. |
+| Commit to the first matching key | A later `\u0072ole` overrides `role` in either direction. Only the second message qualifies. |
+| Conflate absence, null and suppression | Optional access on a missing field yields null. On a number it yields nothing. A presence test retains explicit null and false. |
+| Consume an input on first use | Two comma arms visit the same array in order. Updating the first element yields `[7,2]` in one arm and leaves `[1,2]` for the next. |
+
+Keep these cases for the [compiler comparison](../queries/jq.md#compiler-experiments).
+The update is a future ownership test beyond initial selection. Process
+output establishes neither suspension behaviour nor error location.
+No Lodestone jq execution, allocation or speed result yet. R28's arithmetic
+disagreement still stands.

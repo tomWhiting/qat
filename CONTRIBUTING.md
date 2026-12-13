@@ -45,6 +45,27 @@ current test discards and find two implementations it cannot distinguish.
    `just check` before committing and `just release-pty` for terminal
    changes. Report what passed, failed, was skipped or remains untested.
 
+## Keep gaps visible
+
+Run `just gaps` at pickup and handoff. Review the affected outcome and
+the quality rows. Before building on a feature, run any check whose
+trigger has arrived. If it fails or cannot run, leave it open and say
+which dependent claim is blocked. At release review, revisit every open
+row, including those untouched by the last change.
+
+Keep the [progress table](docs/design.md#current-progress) as the only
+list. Add an **Open** case as soon as a gap appears. Give the smallest
+input, the expected observation and the next occasion to check it.
+When several cases share a row, link their topic and keep every
+unresolved case there. At handoff name who takes the next check.
+
+Move to **Guard** once the affected caller passes all outstanding cases.
+Link its regression test and keep a trigger for rerunning it. Record the
+revision, command and bounds in the relevant experiment for measurements
+or proofs. Reopen on a counterexample. A changed outcome needs an explicit
+spec and ledger decision. `just check` validates IDs, links and table
+structure. Reviewers judge whether the evidence actually covers the claim.
+
 ## Keep the project owner in the loop
 
 Use an agreed channel for direct technical discussion. Contributors can

@@ -144,3 +144,42 @@ across two seconds without input, then quit and check restoration.
 One paired observation under sandboxed descriptor fallback. Counters cover
 only the supervisor. Scheduling affects switch counts. The sample excludes
 renderer work, kernel socket memory, startup cost and input latency.
+
+## Experiment R41
+
+Does [first-read recognition](../../src/reader.rs) still depend on delivery
+cuts after the [original terminal probe](../baseline.md#read-partition-changes-terminal-output)?
+Run from the repository root on macOS arm64, Python 3.14.10, revision
+`4968fdf` plus the [driver](../../research/recognition.py), release SHA-256
+prefix `9103a2ed7d20bc4f`.
+
+```sh
+cargo build --release --locked
+python3 -IB research/recognition.py target/release/qat
+```
+
+Compare a single write with every two-piece cut of each short input.
+Use an extensionless FIFO with `--no-config --paging=never` in the
+[private PTY](../../tests/pager.py). A second reader observes FIONREAD
+without consuming bytes. Write the suffix only after the child consumes
+the prefix. Check exact output, diagnostics, exit, restoration and child
+cleanup. No timeout establishes a read.
+
+**Failed on 2026-12-13.** The driver exited 1 after 17 of 67 cuts changed
+terminal output. All six single-write controls passed. Both scripts end
+with a newline, `print(1)` and a newline.
+
+| Input | Single write | Different cuts, counted in bytes |
+|---|---|---|
+| `#!/usr/bin/python3` | Highlighted | 1–12 and 14–16 lose styling. At 13 the prefix ends in the recognised alias `py`. |
+| `#!/usr/bin/pyxtra` | Plain | 13 gains Python styling. A recognised prefix can still be wrong. |
+| `A\0B` in colour | Binary notice | 1 shows escaped `A^@B`. |
+| `A\0B` in monochrome | Escaped `A^@B` | None. |
+| A, ESC, `[2JB` in colour and monochrome | Escaped `A^[[2JB` | None. |
+
+Keep P2 open. Require a bounded recognition policy that respects complete
+interpreter tokens. Check P4 with a producer waiting for its first visible
+bytes before choosing how long to defer an ambiguous prefix. A late NUL
+cannot retract already published text. These trials exclude automatic
+paging, redirected stdout, filenames and native Linux. Promote the paired
+cases to the normal regression suite with the fix.

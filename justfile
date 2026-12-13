@@ -13,8 +13,13 @@ check: lint test
 # Everything, slowest last.
 all: check prove mutants
 
+# Show unresolved product and verification cases without building.
+gaps:
+    python3 -IB tests/progress.py --open
+
 lint:
     cargo fmt --all
+    python3 -IB tests/progress.py
     python3 -IB tests/boundaries.py
     cargo clippy --locked --workspace
     cargo clippy --locked --workspace --all-targets -- {{ test_heap }}

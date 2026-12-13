@@ -40,6 +40,11 @@ verbatim. The [ledger](docs/decisions.md) records adopted decisions.
 
 ## Maintain the record
 
+Run `just gaps` before picking up work and at handoff. Keep one progress
+row per outcome. Record the smallest outstanding case and when to run it.
+Move to Guard only with a linked regression at the caller. Reopen on
+contrary evidence. See [handoff practice](CONTRIBUTING.md#keep-gaps-visible).
+
 Keep one impersonal account per subject. Omit personal names from notes
 and comments. Update usage, progress and contracts with the feature.
 Replace stale plans in place. Record changed outcomes in the spec.

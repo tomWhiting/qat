@@ -33,7 +33,7 @@ Keep the existing literal path and key bindings. Reuse the prompt and
 source selection. A changed draft invalidates pending work. A syntax
 error carries a pattern byte range and leaves the accepted search intact.
 
-- Begin with explicit byte semantics. Support literals, classes, dot
+- The current byte matcher supports literals, classes, dot
   excluding LF, grouping, alternation, absolute boundaries, greedy and
   lazy repetition, and positive and negative fixed-width lookaround.
   Measure width in bytes. Reject unknown constructs, variable-width
@@ -49,9 +49,9 @@ error carries a pattern byte range and leaves the accepted search intact.
   the same end at a given start. A second request advances by one start,
   including after an empty hit. Visit the final boundary once. Search
   limits constrain starts. Anchors and assertions see the full domain.
-- Use a slow anchored interpreter on tiny complete inputs as the oracle.
-  Compare [ordered Thompson execution](https://swtch.com/~rsc/regexp/regexp2.html)
-  before bitsets or [SIMD filters](research/search.md#experiment-r27).
+- [R34](research/search.md#experiment-r34) compares the ordered machine
+  with a bounded interpreter. Retain that comparison for bitsets or
+  [SIMD filters](research/search.md#experiment-r27).
   A set of active states alone can lose priority. Restarting at every
   start can rescan a long suffix quadratically. Measure total work across
   repeated next and previous on `a+` and a long failing `a+b`. Compare
@@ -123,7 +123,7 @@ Choose the access pattern before deciding what to retain.
   generation and a caller budget. For replay, the host owns an immutable
   source or sufficient retained input.
 
-**Third usable change.** Run a compiled jq filter independently on a
+**Next experiment.** Run a compiled jq filter independently on a
 validated value. Start with identity, field and array access, iteration,
 optional access, literals, equality, `has`, `select`, comma and pipe.
 Keep jq's own pipe operator inside jq. Accept parsed values so another
@@ -137,7 +137,9 @@ subset. Missing field access yields null. Presence remains observable with
 all occurrences in the reader. Compare numbers exactly within a bounded
 decimal budget and reject arithmetic until its rounding policy is explicit.
 Keep syntax errors, zero outputs, null and errors after a valid output
-distinct. [R28](research/search.md#experiment-r28) supplies executable cases.
+distinct. [R28](research/search.md#experiment-r28) and
+[R40](research/search.md#experiment-r40) supply executable cases for the
+[compiler experiments](queries/jq.md#compiler-experiments).
 
 ## Composition
 
