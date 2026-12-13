@@ -234,3 +234,9 @@ frame writes but used a single `write_all` for screen transitions.
 Resume at the first unwritten byte on writability, sharing the frame
 deadline until progress. An already exhausted deadline cannot start a
 second wait on exit. The permanent case now requires a timeout diagnostic.
+
+The [ARM64 run at 7dd2f5b](https://github.com/tomWhiting/qat/actions/runs/49072159863)
+also caught a fixture race. The slave could lose writability before any
+frame was readable on the master. Require both observations in the same
+`select` result. For permanent pressure continue offering document input
+until closure, then check the diagnostic and restored attributes.

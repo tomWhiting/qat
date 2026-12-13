@@ -789,16 +789,30 @@ def stalled_output(permanent=False):
         block = (b"x" * 63 + b"\n") * 64
         total = 0
         deadline = time.monotonic() + 4
-        while select.select([], [1], [], 0)[1] or total == 0:
+        # Linux can report a busy slave before the master sees the
+        # first output. Require pending bytes and backpressure together.
+        # Keep feeding the permanent case until the owner exits.
+        pressured = False
+        while True:
+            pending, output, _ = select.select([master], [1], [], 0)
+            if pending and not output and total:
+                pressured = True
+                if not permanent:
+                    break
             remaining = deadline - time.monotonic()
             assert remaining > 0 and total < 4 << 20, ("no output pressure", total)
             # There is no event for *loss* of writability. If the input
             # pipe fills too, recheck the slave, never infer it from time.
-            ready, writable, _ = select.select([trial.events], [writer], [], min(remaining, 0.01))
-            assert not ready, ("child exited during pressure", total)
+            wait = remaining if pressured else min(remaining, 0.01)
+            ready, writable, _ = select.select([trial.events], [writer], [], wait)
+            if ready:
+                break
             if writable:
-                total += os.write(writer, block)
-        assert select.select([master], [], [], 0)[0], "no pending frame"
+                try:
+                    total += os.write(writer, block)
+                except BrokenPipeError:
+                    break
+        assert pressured, ("child exited before output pressure", total)
         # Submit the key while the terminal cannot accept another write.
         # Resume draining so the owner can deliver the leave sequence.
         if permanent:
