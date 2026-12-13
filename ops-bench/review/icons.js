@@ -1,7 +1,12 @@
 // The second path moves independently of its landmark.
 const strokes = {
   topic: ['M8 4H4v16h4m8-16h4v16h-4', 'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
-  review: ['M4 14V5h16v12H9l-5 4v-3', 'M8 9h8m-8 4h4'],
+  review: [
+    'M3 12v6q0 2 2 2h14q2 0 2-2v-6M10 12v3h4v-3',
+    'M2.5 12V9q0-2 2-2h15q2 0 2 2v3zM8.5 7V5q0-1.5 1.5-1.5h4q1.5 0 1.5 1.5v2',
+  ],
+  forward: ['M4 12h16', 'M13 5l7 7-7 7'],
+  side: ['M3 4h18v16H3Z', 'M9 4v16'],
   select: ['M3 9V4h5m8 0h5v5M3 15v5h5', 'M10 9l11 5-5 1.5L14 21Z'],
   write: ['M3 8v12h12l4-4', 'M8 15l1-4 9-9 3 3-9 9Z M16 4l3 3'],
   inbox: ['M4 4h13v10H9l-5 4Z', 'M10 18h6l4 3V9'],

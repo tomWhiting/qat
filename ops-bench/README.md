@@ -18,23 +18,26 @@ an exchange. No package install or build is needed.
 node ops-bench/review/server.mjs
 ```
 
-The design gets the full window. Hover over the speech bubble at the
-right edge to peek at the tools. Click, tap or press Ctrl Shift Space
-to hold them open. Only opening a panel takes space from the design.
-On a narrow screen the panel docks below it.
+The design keeps the full window. Hover over the toolbox at bottom right
+to reveal one column of actions. Click, tap or press Ctrl Shift Space
+to keep it open. Hover over the letter to switch designs or the clock
+to step through saves. Use ↑ ↓ to browse actions, ← for choices and
+Escape to return. Opening a panel moves the tools to its foot. On wide
+screens the side switch moves the panel out of the way.
 
 | Action | How |
 |---|---|
 | Compare | Choose the letter, then a view and a design. Ctrl Shift 1–5 switches proposals. |
 | Mark | Ctrl Shift Enter shows corners on named targets. Arrows step through the visible targets in sequence. Space or Enter toggles each mark. Escape keeps the marks and returns control to the design. |
 | Point | With selection on, click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
-| Comment | Choose the pen or press Ctrl Shift M. Search for named elements with the magnifier. With no marks, comment on the whole design. |
+| Comment in place | With selection on, press C or choose the pen beside the last mark. The note covers all selected marks. Escape keeps the draft and returns to selection. |
+| Expand | Open the note in the panel or press Ctrl Shift M. The same draft, marks and selected words travel with it. Find named elements with the magnifier. With no marks, comment on the whole design. |
 | Cite | Select words in a draft and choose the link beside a mark. After posting, follow the underlined words back to that page revision and view. Replies can cite the same marks. |
 | Connect | Choose Tag concept beside the microphone or type `[[reading order]]`. The dotted link finds conversations in this room using that tag. |
 | Speak | Use the microphone, review the browser disclosure and correct the transcript. System dictation also works in the text field. |
 | Post | Set a display name. Ctrl or Command Enter posts to everyone in this room. Drafts stay in browser storage where available. |
 | Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. |
-| Rewind | Use Revisions to pin an observed save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
+| Rewind | Open Revisions to see saves and their conversations together. Follow a thread and use Back to return. Pin a save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
 | Dismiss | Escape steps back. Ctrl Shift Space tucks the tools away and restores the panel on the same page, including a reply selection. The keyboard icon opens help, theme and export. |
 
 For example, `Compare [this curve](#1) with [these labels](#2) for [[reading order]]`
@@ -49,7 +52,8 @@ HTML when a file disappears or is incomplete. It records observed
 revisions, so intermediate writes can be missed. Marks cite exact
 page bytes by SHA-256, plus a named element or guarded structural path
 and public view settings. Identical content after a revert reuses its
-address. Posted threads and pages survive a restart in
+address. The timeline shows each observed return to those bytes and
+lists their threads once, at the first occurrence. Posted threads and pages survive a restart in
 `~/.local/share/qat/review/review.sqlite`. The static review file below
 has separate notes. Nothing publishes reviews to GitHub.
 
@@ -412,7 +416,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) exchange feedback across a design change and reopen a pinned mark without losing the reply draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) exchange inline feedback, preserve selected words across editors and reopen a pinned mark after a design change without losing the reply draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
 The next useful slice is the B1 reviewer trial. The local room tests
 one review workflow. Storage and transport for the wider project remain open.

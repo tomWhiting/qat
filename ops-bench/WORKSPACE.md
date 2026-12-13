@@ -240,6 +240,21 @@ need a fresh human reading. Ask for a first guess before revealing names.
 
 ## Live work and shared components
 
+Use the [review toolbox](review/live.js) as a first reusable interaction.
+One handle unfolds into a column. A choice can open to the side. When
+more space is needed, the same actions move to the foot of a floating
+panel without resizing the work. Keep the placement, motion and input
+rules together in `quickActions` and its styles. The host supplies the
+actions, their meaning and the content. Keep the draft and selection
+with the work as the controls change shape.
+
+Protect the diagonal path from the last pointer position on an action to
+the near edge of the open choices. Aim at the settled edge even during
+the slide. Release the path on arrival or after 400 ms in transit. Moving
+straight to another action should work immediately. The [browser
+check](tests/live.mjs) exercises both paths, keyboard access and a narrow
+view with reduced motion.
+
 Allow a conversation to dock beside its subject. Search permitted threads,
 cite the selected version and compose a reply with its destination and
 audience visible. Preserve links to the originating service and distinguish

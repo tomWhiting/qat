@@ -28,8 +28,8 @@ const settle = () =>
     'new Promise(resolve=>requestAnimationFrame(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))).then(()=>resolve(true))))',
   )
 async function capture(name) {
-  if (!shots) return
   await settle()
+  if (!shots) return
   const { data } = await send('Page.captureScreenshot')
   writeFileSync(join(shots, 'room-' + name + '.png'), Buffer.from(data, 'base64'))
 }
@@ -56,6 +56,11 @@ async function key(code, modifiers = 0) {
   }
 }
 const full = 'page.frame.offsetWidth===innerWidth && page.frame.offsetHeight===innerHeight'
+const center = (id) =>
+  read(
+    `(()=>{const b=document.querySelector('${id}').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]})()`,
+  )
+const move = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
 try {
   const [address] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) })
   const url = address.toString().trim()
@@ -77,10 +82,30 @@ try {
   const handle = await read(
     'const r=$("restore").getBoundingClientRect();[r.x+r.width/2,r.y+r.height/2]',
   )
+  assert(handle[0] > 1380 && handle[1] > 840, 'Toolbox should start in the bottom right corner')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
   await until('!$("tools").inert')
   await capture('peek')
   assert(await read(full))
+  const [x, y] = await center('#pages')
+  assert(Math.abs(handle[0] - x) < 1 && y < handle[1], 'Expand in the same column')
+  await move(x, y)
+  await until('!$("variants").inert')
+  await capture('flyout')
+  const [endX, endY] = await center('#variants button:last-child')
+  // Track a steep path into the low end of the menu over the next tool.
+  const edge = await read('$("variants").getBoundingClientRect().right')
+  const dx = x - edge
+  assert(dx > 0 && endY > y + 90)
+  for (const part of [.36, .65, .89, 1.1]) {
+    await move(x - part * dx, y + (endY - y) * part * dx / (x - endX))
+    assert(await read('!$("variants").inert'), 'Lost the diagonal before entering the menu')
+  }
+  await move(endX, endY)
+  assert(await read('!$("variants").inert'))
+  await move(x, y)
+  await move(...await center('#pick'))
+  assert(await read('$("variants").inert'), 'Vertical motion should leave the menu')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 100 })
   await until('$("tools").inert')
   await key('Enter', 10)
@@ -93,15 +118,39 @@ try {
   await capture('keyboard')
   assert.deepEqual(await read('draft().targets.map(t=>t.id)'), ['mark-flat', 'mark-nested'])
   assert(await read(full + ' && $("tools").inert'))
+  await key('KeyC')
+  await until('$("quick").contains(text) && document.activeElement===text')
+  assert(await read('$("drawer").inert && $("noteScope").textContent.includes("2 marks")'))
+  await type('Keep this')
+  await capture('inline')
+  assert(
+    await read(
+      '$("quick").getBoundingClientRect().bottom <= anchor.top - 21 || $("quick").getBoundingClientRect().top >= anchor.bottom',
+    ),
+    'Leave the mark and its label visible',
+  )
   await key('Escape')
-  await until('!pick')
+  await until('$("quick").querySelector("form")===null && pick')
+  await key('KeyC')
+  await until('$("quick").contains(text)')
+  await read('text.setSelectionRange(5,9)')
+  await click('#expandNote')
+  assert(
+    await read(
+      'document.activeElement===text && text.value.slice(text.selectionStart,text.selectionEnd)==="this"',
+    ),
+  )
+  await key('Escape')
+  await until('!pick && !panel')
+  await settle()
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
   await until('!$("tools").inert')
   await key('Escape')
+  await settle()
   await until('$("tools").inert')
   await key('KeyM', 10)
   await until('document.activeElement===text && $("targets").children.length===2')
-  await type('Keep this')
+  assert.equal(await read('text.value'), 'Keep this')
   await read('text.setSelectionRange(5,9)')
   await click('#targets .row:nth-child(2) .cite')
   assert.equal(await read('text.value'), 'Keep [this](#2)')
@@ -120,27 +169,40 @@ try {
   await pointer(
     ...await read('const pickRect=$("pick").getBoundingClientRect();[pickRect.x+18,pickRect.y+18]'),
   )
-  await until('pick && $("tools").inert')
+  await until('pick && $("tools").inert && $("cursor").textContent')
   await pointer(230, 348)
   await pointer(600, 432)
+  await until('draft().targets.length===2')
   await click('#write')
   // Sample an actual transition at its midpoint without a timing threshold.
   assert(
     await read(`(async()=>{
-    const drawer=$('drawer')
-    const slide=drawer.getAnimations().find(a=>a.transitionProperty==='transform')
+    const drawer=$('float')
+    const slide=drawer.getAnimations().find(a=>a.transitionProperty==='width')
     if(!slide)return false
     slide.pause()
     slide.currentTime=slide.effect.getTiming().duration/2
-    const {left,width}=drawer.getBoundingClientRect()
+    const {width}=drawer.getBoundingClientRect()
     slide.play()
-    return left>innerWidth-width && left<innerWidth
+    return width>46 && width<$('drawer').offsetWidth
   })()`),
   )
   await settle()
   await capture('marks')
+  assert(
+    await read(
+      full + ' && $("tools").getBoundingClientRect().bottom>=$("drawer").getBoundingClientRect().bottom',
+    ),
+  )
+  const line = await center('#pages')
+  const last = await center('#hide')
+  assert(Math.abs(line[1] - last[1]) < 1 && last[0] - line[0] > 240 && last[1] > 800)
   assert.deepEqual(await read('draft().targets.map(t=>t.id)'), ['mark-flat', 'mark-nested'])
   assert.equal(await read('draft().targets.length'), 2)
+  await click('#side')
+  await settle()
+  assert(await read(full + ' && $("float").getBoundingClientRect().left<25'))
+  await click('#side')
   await type('\nKeep the comparison linked to the source.')
   await click('#mic')
   assert.equal(await read('!!window.rec'), false)
@@ -165,10 +227,28 @@ try {
   await until('!draft().targets.length')
   await click('#pick')
   const file = join(designs, 'a.html')
-  writeFileSync(file, readFileSync(file, 'utf8').replace('Slipstream', 'Revised'))
+  const initialHTML = readFileSync(file, 'utf8')
+  writeFileSync(file, initialHTML.replace('Slipstream', 'Revised'))
   await until('page && page.name==="Revised"')
   const revised = await read('page.version')
   assert.notEqual(revised, original)
+  await key('Space', 10)
+  await settle()
+  await key('ArrowLeft')
+  assert(await read('$("variants").contains(document.activeElement)'))
+  await key('ArrowRight')
+  assert(await read('document.activeElement===$("pages")'))
+  for (let n = 0; n < 4; n++) await key('ArrowDown')
+  await key('ArrowLeft')
+  assert(await read('document.activeElement===$("older") && $("newer").disabled'))
+  await capture('steps')
+  await pointer(...await center('#older'))
+  await until('$("older").disabled && page.version==="' + original + '"')
+  await pointer(...await center('#newer'))
+  await until('$("newer").disabled && page.version==="' + revised + '"')
+  assert(await read(full + ' && $("drawer").inert'))
+  await key('Escape')
+  await key('Escape')
   use(first)
   await until('document.querySelector("#basis").textContent.includes("Newer")')
   assert.equal(await read('page.version'), original)
@@ -217,6 +297,16 @@ try {
   assert.equal(await read('location.hash.endsWith("/1")'), true)
   await click('#versions')
   await capture('versions')
+  assert.equal(await read('$("history").querySelectorAll(".feedback").length'), 1)
+  assert(
+    await read(
+      '$("history").lastElementChild.querySelector(".feedback").textContent.includes("1 reply")',
+    ),
+  )
+  await click('#history .feedback')
+  await until('location.hash.endsWith("/0") && $("discussion").children.length===2')
+  await click('#back')
+  assert(await read('!$("versionsView").hidden'))
   await click('#follow')
   await until('page.version==="' + revised + '"')
   await click('#write')
@@ -224,6 +314,23 @@ try {
   await click('#send')
   await until('document.querySelector("#discussion article")')
   assert.equal(await read('rootFor(reply).targets[0].label'), 'Whole design')
+  // Reverting restores the first page's content, but occupies a new stop.
+  // The same conversation must not appear under it twice.
+  await click('#versions')
+  await click('#history .save')
+  await until('!following')
+  writeFileSync(file, initialHTML)
+  await until('$("history").children.length===3')
+  assert.equal(await read('$("history").querySelectorAll(".feedback").length'), 2)
+  assert.equal(await read('$("history").querySelector(".repeat").textContent'), 'Same page as v1')
+  await click('#history section:last-child .save')
+  await until('$("position").textContent.includes("v1 / 3")')
+  assert(await read('$("older").disabled && !$("newer").disabled'))
+  await click('#history .save')
+  await until('$("position").textContent.includes("v3 / 3")')
+  assert(await read('!$("older").disabled && $("newer").disabled'))
+  assert.equal(await read('page.version'), original)
+  await capture('revert')
   await click('#pages')
   for (const i of [2, 3, 4, 5]) {
     await click('#proposals button:nth-child(' + i + ')')
@@ -259,6 +366,11 @@ try {
   assert.equal(await read('$("find").value'), '[[reading order]]')
   assert.equal(await read('$("threads").querySelectorAll("button").length'), 1)
   await click('#close')
+  await click('#guide')
+  await click('#theme')
+  await click('#theme')
+  assert.equal(await read('document.documentElement.dataset.theme'), 'light')
+  await click('#close')
   await send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
   })
@@ -273,7 +385,7 @@ try {
   await capture('narrow')
   assert(
     await read(
-      'document.querySelector("iframe.current").getBoundingClientRect().bottom<=document.querySelector("#tools").getBoundingClientRect().top',
+      full + ' && $("float").offsetWidth<innerWidth && $("float").offsetHeight<innerHeight',
     ),
   )
   assert.equal(await read('document.getAnimations().length'), 0)
@@ -282,9 +394,30 @@ try {
   assert(await read(full + ' && !$("tools").inert'))
   await key('Escape')
   assert(await read('$("tools").inert'))
+  // Post directly at the mark. The other browser must receive it while
+  // the author stays on the proposal with no panel open.
+  await key('Enter', 10)
+  await until('pick && $("cursor").textContent')
+  await key('Space')
+  await until('!$("quick").hidden')
+  await settle()
+  await pointer(...await center('#commentHere'))
+  await until('$("quick").contains(text) && document.activeElement===text')
+  await type('Inline from the narrow')
+  await click('#mic')
+  await click('#startVoice')
+  await read('rec.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:"screen"}}]})')
+  await click('#mic')
+  await read('text.focus()')
+  await key('Enter', 2)
+  await until('!pick && $("quick").hidden')
+  assert(await read(full + ' && $("drawer").inert'))
+  use(first)
+  await until('messages.at(-1)?.text==="Inline from the narrow screen"')
+  assert.equal(await read('messages.at(-1).targets.length'), 1)
   assert.deepEqual(errors, [])
   console.log(
-    'Full-width picker, linked phrases, topics, pinned revisions, simulated speech, live replies and draft restoration passed.',
+    'Floating tools, full-width picker, inline feedback, linked phrases, topics, pinned revisions, simulated speech, live replies and draft restoration passed.',
   )
 } finally {
   stop()

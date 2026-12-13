@@ -66,7 +66,7 @@ function remember(key, data) {
     volatile = true
   }
 }
-let palette = stored('theme', 'System')
+let palette = stored('theme', 'Dark')
 function paintTheme() {
   document.documentElement.dataset.theme = palette === 'System'
     ? (theme.matches ? 'dark' : 'light')
@@ -200,8 +200,10 @@ function mount(p, html) {
     }
   })
 }
+let occurrence = -1
 async function show(r, follow = true, target = null, restore = null) {
   if (!r) return notify('That revision is unavailable')
+  const savedIndex = revisions.indexOf(r)
   const ticket = ++request
   const key = r.key + r.version
   let p = frames.get(key)
@@ -229,6 +231,7 @@ async function show(r, follow = true, target = null, restore = null) {
     return
   }
   if (page !== p) {
+    endNote()
     $('chooser').hidden = true
     if (page) {
       page.frame.inert = true
@@ -248,7 +251,9 @@ async function show(r, follow = true, target = null, restore = null) {
       frames.delete(id)
     }
   }
+  if (savedIndex >= 0) occurrence = savedIndex
   following = follow
+  tell('palette', $('float').dataset.mode === 'quick')
   if (target?.id) tell('jump', target)
   else if (restore) tell('restore', restore)
   else compare()
@@ -257,7 +262,7 @@ async function show(r, follow = true, target = null, restore = null) {
 }
 let updateFrom = null
 function incoming() {
-  if (!page || same(page, latest(page.key))) return
+  if (!page || revisions[occurrence] === latest(page.key)) return
   if (pinned()) {
     following = false
     routeHere()
@@ -313,6 +318,7 @@ addEventListener('message', (e) => {
   if (kind === 'list' && panel === 'write') picker(payload)
   if (kind === 'key') shortcut(payload)
   if (kind === 'cursor' && pick) $('cursor').textContent = payload
+  if (kind === 'placement' && pick && !panel) placeNote(payload)
   if (kind === 'thread' && rootFor(payload)) openThread(rootFor(payload))
   if (kind === 'fault') notify(payload)
 })
@@ -323,16 +329,74 @@ const sections = {
   inbox: 'Conversations',
   guide: 'Review controls',
 }
+// The pen follows the last visible selection. Move the existing composer,
+// so a mark, a multi-page comment and a dictated edit share one draft.
+const quick = $('quick'), form = $('composer')
+let anchor = null
+function placeNote(rect) {
+  if (rect && rect.number !== draft().targets.length) return
+  anchor = rect
+  quick.hidden = !rect && form.parentElement !== quick
+  if (!quick.hidden) positionNote()
+}
+function positionNote() {
+  if (quick.hidden) return
+  const r = anchor || { left: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2 }
+  const w = quick.offsetWidth, h = quick.offsetHeight
+  const left = form.parentElement === quick ? r.left : r.right + 6
+  // Leave room for the chip above the outline as well as the element.
+  const top = r.top >= h + 36
+    ? r.top - h - 28
+    : r.bottom + h + 14 <= innerHeight
+    ? r.bottom + 6
+    : r.top + 6
+  quick.style.left = Math.max(8, Math.min(left, innerWidth - w - 8)) + 'px'
+  quick.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px'
+}
+new ResizeObserver(positionNote).observe(quick)
+function endNote() {
+  anchor = null
+  quick.hidden = true
+  if (form.parentElement !== quick) return
+  voice.stop()
+  form.hidden = true
+  $('guideView').before(form)
+  $('noteBar').hidden = true
+  $('commentHere').hidden = false
+}
+function writeHere() {
+  if (!pick || panel || !draft().targets.length) return
+  quick.hidden = false
+  $('commentHere').hidden = true
+  $('noteBar').hidden = false
+  quick.append(form)
+  form.hidden = false
+  text.value = draft().text
+  text.placeholder = 'Leave a comment…'
+  formStatus()
+  positionNote()
+  text.focus({ preventScroll: true })
+}
+$('commentHere').onclick = writeHere
+$('foldNote').onclick = () => {
+  endNote()
+  highlight()
+  page.frame.focus()
+}
+$('expandNote').onclick = () => shortcut('KeyM')
 function openPanel(which = '', thread = null) {
   if (!page) return
+  const expanding = which === 'write' && !thread && form.parentElement === quick
+  const selection = expanding && [text.selectionStart, text.selectionEnd, text.selectionDirection]
+  endNote()
   parked = null
   voice.stop()
   panel = which
   reply = thread
   if (panel) body.classList.remove('quiet')
+  if (!thread && panel) historyReturn = null
   pick = false
   paletteOpen(false)
-  body.classList.toggle('open', !!panel)
   $('drawer').inert = !panel
   // Leave the outgoing contents intact for the closing slide.
   if (!panel) {
@@ -347,11 +411,13 @@ function openPanel(which = '', thread = null) {
   }
   $('heading').textContent = reply ? 'Conversation' : sections[panel] || ''
   $('back').hidden = !reply
+  $('back').ariaLabel = historyReturn?.key === page.key ? 'Back to revisions' : 'All conversations'
   $('composer').hidden = panel !== 'write'
   $('search').hidden = $('options').hidden = !!reply
   $('chooser').hidden = true
   $('discussion').replaceChildren()
   text.value = draft(reply).text
+  if (selection) text.setSelectionRange(...selection)
   text.placeholder = reply ? 'Reply…' : 'Leave a comment…'
   if (panel === 'inbox' || reply) unread = 0
   if (panel === 'write') $('writeView').scrollTop = 0
@@ -360,14 +426,18 @@ function openPanel(which = '', thread = null) {
 }
 function refresh() {
   if (!page) return
+  const count = draft().targets.length
+  if (!pick || !count) endNote()
+  else $('noteScope').textContent = count === 1 ? 'Comment on mark 1' : 'Comment on ' + count + ' marks'
   body.classList.toggle('picking', pick)
   if (!pick) $('cursor').textContent = ''
   launcher()
+  quickChoices()
   $('letter').textContent = page.key
   $('pages').ariaLabel = 'Designs · ' + page.name
-  const isCurrent = same(page, latest(page.key))
+  const isCurrent = revisions[occurrence] === latest(page.key)
   const label = following && isCurrent ? 'Live' : isCurrent ? 'Pinned' : 'Newer available'
-  const number = historyFor(page.key).findLastIndex((r) => same(r, page)) + 1
+  const number = position() + 1
   $('basis').textContent = page.key + ' · v' + number + ' · ' + label
   $('versions').ariaLabel = 'Revisions · ' + label
   body.classList.toggle('live', connected && isCurrent && following)
@@ -389,12 +459,45 @@ function refresh() {
   if (panel === 'inbox') inbox()
   highlight()
 }
+// A revert can visit identical bytes twice. Feedback cites the bytes,
+// while stepping through history follows each occurrence in save order.
+function position() {
+  return historyFor(page.key).findIndex((r) => r === revisions[occurrence])
+}
+function quickChoices() {
+  const list = historyFor(page.key), index = position()
+  if (
+    (index === 0 && document.activeElement === $('older')) ||
+    (index === list.length - 1 && document.activeElement === $('newer'))
+  ) $('position').focus()
+  $('older').disabled = index <= 0
+  $('newer').disabled = index < 0 || index + 1 >= list.length
+  $('position').textContent = page.key + ' · v' + (index + 1) + ' / ' + list.length
+  for (const key of 'ABCDE') {
+    const r = latest(key)
+    if (!r) continue
+    let b = $('variants').querySelector('[data-key="' + key + '"]')
+    if (!b) {
+      b = action('', () => show(latest(key)))
+      b.dataset.key = key
+      b.append(make('b', key), make('span'))
+      b.insertAdjacentHTML('beforeend', glyph('check'))
+      $('variants').append(b)
+    }
+    b.children[1].textContent = r.name
+    b.lastChild.style.visibility = page.key === key ? 'visible' : 'hidden'
+    pressed(b, page.key === key)
+  }
+}
+$('older').onclick = () => show(historyFor(page.key)[position() - 1], false)
+$('newer').onclick = () => show(historyFor(page.key)[position() + 1], false)
+$('position').onclick = () => openPanel('versions')
 function pageList() {
   $('proposals').replaceChildren()
   for (const key of 'ABCDE') {
     const r = latest(key)
     if (!r) continue
-    const b = action('', () => show(r))
+    const b = action('', () => show(latest(key)))
     b.append(make('b', key), make('span', r.name))
     pressed(b, key === page.key)
     if (key === page.key) b.insertAdjacentHTML('beforeend', glyph('check'))
@@ -412,21 +515,67 @@ function pageList() {
     return button
   }))
 }
+// Group feedback by cited content. A later save of identical bytes points
+// to the original group, never duplicating the discussion or implying its date.
 function versions() {
-  $('revisionTitle').textContent = page.name
+  $('revisionTitle').textContent = page.key + ' · ' + page.name
   $('follow').textContent = following ? 'Pin revision' : 'Follow latest'
   const list = historyFor(page.key)
-  $('history').replaceChildren(
-    ...list.map((r, i) => {
-      const b = action('', () => show(r, false))
-      const label = make('span', stamp(r.at))
-      label.append(make('small', r.version.slice(0, 10) + (i === list.length - 1 ? ' · latest' : '')))
-      b.append(make('b', 'v' + (i + 1)), label)
-      pressed(b, r === revision(page))
-      if (r === revision(page)) b.insertAdjacentHTML('beforeend', glyph('check'))
-      return b
-    }).reverse(),
-  )
+  const threads = new Map(), replies = new Map(), first = new Map()
+  for (const m of messages) {
+    if (m.parent) {
+      replies.set(m.parent, (replies.get(m.parent) || 0) + 1)
+      continue
+    }
+    m.targets.forEach((t, i) => {
+      if (t.key !== page.key) return
+      if (!threads.has(t.version)) threads.set(t.version, new Map())
+      const group = threads.get(t.version)
+      if (!group.has(m.id)) group.set(m.id, { m, i })
+    })
+  }
+  const focus = $('history').contains(document.activeElement) ? document.activeElement.id : null
+  const rows = list.map((r, i) => {
+    const current = r === revisions[occurrence]
+    const row = make('section')
+    const b = action('', () => show(historyFor(page.key)[i], false))
+    b.id = 'save-' + r.key + '-' + i
+    b.className = 'save'
+    const label = make('span', r.name)
+    label.append(make('small', stamp(r.at) + ' · ' + r.version.slice(0, 7)))
+    b.append(make('b', 'v' + (i + 1)), label)
+    if (i === list.length - 1) b.append(make('small', 'Latest'))
+    pressed(b, current)
+    row.append(b)
+    if (first.has(r.version)) {
+      const original = first.get(r.version)
+      const samePage = action(
+        'Same page as v' + (original + 1),
+        () => $('save-' + r.key + '-' + original).focus(),
+      )
+      samePage.className = 'repeat'
+      row.append(samePage)
+    } else {
+      first.set(r.version, i)
+      for (const { m, i: target } of threads.get(r.version)?.values() || []) {
+        const entry = action('', () => openThread(m, target))
+        entry.id = 'thread-' + r.key + '-' + i + '-' + m.id
+        entry.className = 'feedback'
+        const n = replies.get(m.id) || 0
+        entry.append(
+          make(
+            'small',
+            m.author + ' · ' + stamp(m.at) + (n ? ' · ' + n + (n === 1 ? ' reply' : ' replies') : ''),
+          ),
+          make('span', preview(m)),
+        )
+        row.append(entry)
+      }
+    }
+    return row
+  })
+  $('history').replaceChildren(...rows.reverse())
+  if (focus) $(focus)?.focus({ preventScroll: true })
 }
 $('follow').onclick = () => show(following ? page : latest(page.key), !following)
 function targetList() {
@@ -453,7 +602,10 @@ function removeTarget(index) {
   d.targets.splice(index, 1)
   if (!d.targets.length && d.text) d.whole = whole()
   delete d.attempt
-  if (panel === 'write') text.value = d.text
+  if (panel === 'write' || form.parentElement === quick) {
+    text.value = d.text
+    formStatus()
+  }
   persist(d)
   refresh()
 }
@@ -599,6 +751,9 @@ function roots() {
     (found.has(m.id) || m.targets.some((t) => t.label.toLowerCase().includes(q)))
   )
 }
+function preview(m) {
+  return m.text.replace(links, (_, words, _id, concept) => words || concept)
+}
 function inbox() {
   pressed($('here'), filterPage)
   pressed($('all'), !filterPage)
@@ -616,7 +771,7 @@ function inbox() {
       b.append(
         make('strong', m.author),
         make('small'),
-        make('span', m.text.replace(links, (_, words, _id, concept) => words || concept)),
+        make('span', preview(m)),
         make('small', m.targets.map((t) => t.key + ' · ' + t.label).join(' / ')),
       )
       list.append(b)
@@ -633,7 +788,11 @@ function inbox() {
   }
   highlight()
 }
+let historyReturn = null
 function openThread(m, index = 0) {
+  historyReturn = panel === 'versions'
+    ? { key: page.key, id: document.activeElement.id, scroll: $('versionsView').scrollTop }
+    : null
   openPanel('write', m.id)
   jump(m.targets[index] || m.targets[0], index)
 }
@@ -646,7 +805,13 @@ $('all').onclick = () => {
   filterPage = false
   inbox()
 }
-$('back').onclick = () => openPanel('inbox')
+$('back').onclick = () => {
+  if (!historyReturn || historyReturn.key !== page.key) return openPanel('inbox')
+  const saved = historyReturn
+  openPanel('versions')
+  $('versionsView').scrollTop = saved.scroll
+  $(saved.id)?.focus({ preventScroll: true })
+}
 $('composer').onsubmit = async (e) => {
   e.preventDefault()
   if ($('send').disabled) return
@@ -675,6 +840,10 @@ $('composer').onsubmit = async (e) => {
       openPanel('write', parent || m.id)
       $('writeView').scrollTop = $('writeView').scrollHeight
       text.focus()
+    } else if (parent === null && form.parentElement === quick) {
+      pick = false
+      endNote()
+      page.frame.focus()
     }
     notify('Posted to local room')
   } catch (error) {
@@ -717,21 +886,174 @@ $('basis').onclick = () => openPanel('versions')
 // A hover is temporary. A tap or a keyboard invocation holds the palette
 // until an action, Escape or a return to the design.
 const handle = $('restore'), tools = $('tools')
-let held = false, parked = null
+// The host supplies the actions, flyout content and panel. This controller
+// owns only the geometry, dismissal and navigation of one palette.
+function quickActions(root, { activate, canPeek, changed }) {
+  const handle = root.querySelector(':scope > button')
+  const tools = root.querySelector('nav')
+  const buttons = Array.from(tools.children)
+  const passage = root.querySelector('.passage')
+  const active = () => root.dataset.mode
+  let held = false, trigger, menu, timer
+  root.style.setProperty('--actions', buttons.length)
+  function clearPath() {
+    clearTimeout(timer)
+    passage.hidden = true
+  }
+  function dismiss() {
+    if (!menu) return false
+    clearPath()
+    menu.inert = true
+    trigger.setAttribute('aria-expanded', 'false')
+    menu = trigger = null
+    return true
+  }
+  function set(mode, pin = false) {
+    dismiss()
+    held = pin
+    root.dataset.mode = mode
+    handle.inert = mode === 'panel'
+    tools.inert = mode === 'closed'
+    handle.ariaExpanded = String(!tools.inert)
+    changed(mode)
+  }
+  function fly(button, keyboard) {
+    if (active() !== 'quick') return
+    if (trigger !== button) {
+      dismiss()
+      const id = button.getAttribute('aria-controls')
+      if (!id) return
+      menu = root.querySelector('#' + id)
+      trigger = button
+      trigger.setAttribute('aria-expanded', 'true')
+      menu.inert = false
+    }
+    if (keyboard) menu.querySelector('button:enabled')?.focus()
+  }
+  // Bridge only the cone between the last pointer location on the tool
+  // and the near edge of its menu. The embedded page owns all other space.
+  function aim(e) {
+    if (e.currentTarget !== trigger || e.pointerType !== 'mouse') return
+    clearTimeout(timer)
+    passage.hidden = false
+    const edge = passage.getBoundingClientRect()
+    const target = menu.getBoundingClientRect()
+    const x = e.clientX - edge.left, y = e.clientY - edge.top
+    // The menu is still sliding. Use its final layout edge, leaving the
+    // initiating pointer itself on the button so clicks still reach it.
+    const side = menu.offsetLeft + menu.offsetWidth - passage.offsetLeft - 1
+    passage.style.clipPath = 'polygon(' + (x - 1) + 'px ' + y + 'px,' + side + 'px ' +
+      (target.top - edge.top - 3) + 'px,' + side + 'px ' + (target.bottom - edge.top + 3) + 'px)'
+  }
+  function leave() {
+    if (!held && active() === 'quick') set('closed')
+  }
+  passage.onpointerenter = () => {
+    // No dwell penalty when travelling vertically to the next action.
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      dismiss()
+      if (!root.matches(':hover')) leave()
+    }, 400)
+  }
+  buttons.forEach((button, i) => {
+    button.style.setProperty('--index', i)
+    button.onpointerenter = (e) => {
+      if (e.pointerType !== 'mouse') return
+      fly(button, false)
+      aim(e)
+    }
+    if (button.hasAttribute('aria-controls')) {
+      root.querySelector('#' + button.getAttribute('aria-controls')).style.setProperty('--index', i)
+      button.setAttribute('aria-expanded', 'false')
+      button.onpointermove = aim
+    }
+  })
+  for (const item of root.querySelectorAll('.flyout')) {
+    item.onpointerenter = clearPath
+    item.onkeydown = (e) => {
+      if (
+        e.key === 'Escape' ||
+        e.key === 'ArrowRight' &&
+          (!item.hasAttribute('data-horizontal') || item.lastElementChild === e.target)
+      ) {
+        const from = trigger
+        dismiss()
+        from?.focus()
+      } else if (!navigate(e, Array.from(item.querySelectorAll('button:enabled')))) return
+      e.stopPropagation()
+      e.preventDefault()
+    }
+  }
+  function navigate(e, items) {
+    const index = items.indexOf(e.target)
+    if (index < 0) return false
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]
+    if (!step) return false
+    items[(items.length + index + step) % items.length].focus()
+    return true
+  }
+  tools.onkeydown = (e) => {
+    if (active() === 'quick' && e.key === 'ArrowLeft' && e.target.hasAttribute('aria-controls')) {
+      fly(e.target, true)
+    } else if (navigate(e, buttons)) dismiss()
+    else return
+    e.preventDefault()
+  }
+  handle.onclick = (e) => {
+    if (held) set('closed')
+    else activate(e.detail === 0)
+  }
+  root.onpointerenter = (e) => {
+    if (e.pointerType === 'mouse' && active() === 'closed' && canPeek()) set('quick')
+  }
+  handle.onpointerenter = dismiss
+  root.onpointerleave = () => {
+    if (!menu?.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) {
+      dismiss()
+    }
+    leave()
+  }
+  root.onfocusin = (e) => {
+    if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) held = true
+    if (menu && !menu.contains(e.target) && e.target !== trigger) dismiss()
+  }
+  function outside() {
+    if (active() === 'quick') set('closed')
+  }
+  addEventListener('blur', outside)
+  document.addEventListener('focusin', (e) => {
+    if (!root.contains(e.target)) outside()
+  })
+  addEventListener('resize', dismiss)
+  return { set, dismiss }
+}
+
+let parked = null
+const paletteUI = quickActions($('float'), {
+  activate: reveal,
+  canPeek: () => !body.classList.contains('quiet'),
+  changed: (mode) => tell('palette', mode === 'quick'),
+})
+$('side').onclick = () => {
+  const left = $('float').classList.toggle('left')
+  $('side').ariaLabel = $('side').title = left ? 'Move panel to right' : 'Move panel to left'
+}
+
 function launcher() {
   const n = draft().targets.length
   const badge = handle.querySelector('b')
   badge.hidden = !n
   badge.textContent = n
-  handle.toggleAttribute('data-news', !!unread || !connected || !same(page, latest(page.key)))
+  handle.toggleAttribute(
+    'data-news',
+    !!unread || !connected || revisions[occurrence] !== latest(page.key),
+  )
   handle.ariaLabel = 'Review tools' + (n ? ' · ' + n + ' selected' : '') +
     (unread ? ' · ' + unread + ' unread' : '')
 }
 function paletteOpen(on, pin = false) {
-  held = on && pin
-  tools.inert = !panel && !on
-  handle.ariaExpanded = String(!tools.inert)
-  tell('palette', on && !panel)
+  paletteUI.set(panel ? 'panel' : on ? 'quick' : 'closed', pin)
 }
 for (const id of ['pick', 'write', 'hide']) {
   $(id).dataset.keys = '   ⌃ ⇧ ' + ({ pick: 'Enter', write: 'M', hide: 'Space' })[id]
@@ -775,28 +1097,6 @@ function quiet() {
   page?.frame.focus()
 }
 $('hide').onclick = quiet
-handle.onclick = (e) => {
-  if (held) paletteOpen(false)
-  else reveal(e.detail === 0)
-}
-handle.onpointerenter = (e) => {
-  if (
-    e.pointerType === 'mouse' && !held && !body.classList.contains('quiet') &&
-    matchMedia('(min-width:761px) and (min-height:397px)').matches
-  ) paletteOpen(true)
-}
-$('float').onpointerleave = () => {
-  if (!held && !tools.contains(document.activeElement)) paletteOpen(false)
-}
-tools.onfocusin = () => {
-  if (!panel) held = true
-}
-addEventListener('blur', () => {
-  if (!panel) paletteOpen(false)
-})
-document.addEventListener('focusin', (e) => {
-  if (!$('float').contains(e.target)) paletteOpen(false)
-})
 $('link').onclick = async () => {
   const target = rootFor(reply)?.targets
   const i = target?.findIndex((t) => same(page, t))
@@ -822,9 +1122,12 @@ $('download').onclick = () => {
 }
 function shortcut(code) {
   if (!page) return
+  if (code === 'KeyC') return writeHere()
   if (code === 'Space') return panel || !tools.inert || pick ? quiet() : reveal(true)
   if (code === 'Escape') {
     if (voice.listening) voice.stop()
+    else if (form.parentElement === quick) $('foldNote').click()
+    else if (paletteUI.dismiss()) return
     else if (!panel && !tools.inert) {
       paletteOpen(false)
       handle.focus()

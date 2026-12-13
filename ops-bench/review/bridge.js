@@ -7,6 +7,7 @@ globalThis.reviewer = function (live) {
   let fine = false, alt = false, emphasis = 0
   const outlines = new Map()
   let candidates, cursor, announcement = '', palette = false
+  let lastAnchor
   function anchor(el) {
     const child = live && el.querySelector('[data-review-anchor]')
     return child && child.closest('[data-review]') === el ? child : null
@@ -110,6 +111,7 @@ globalThis.reviewer = function (live) {
   function draw() {
     scheduled = false
     const boxes = []
+    let placement = null
     const threads = new Set()
     function outline(mark, number, focused = false) {
       const el = resolve(mark)
@@ -118,6 +120,9 @@ globalThis.reviewer = function (live) {
       // hit area accessible but outline only the visible subject.
       const r = bounds(el)
       if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return
+      if (live && picking && mark === marks.at(-1)) {
+        placement = { number, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }
       if (mark.thread) {
         if (threads.has(mark.id)) return
         threads.add(mark.id)
@@ -156,6 +161,11 @@ globalThis.reviewer = function (live) {
     }
     for (const mark of marks) {
       outline(mark, mark.number, live && picking && !pointer && mark.id === cursor)
+    }
+    if (live && (placement || lastAnchor)) {
+      const current = placement && JSON.stringify(placement)
+      if (current !== lastAnchor) post('placement', placement)
+      lastAnchor = current
     }
     if (picking) {
       const items = live ? targets() : []
@@ -204,6 +214,7 @@ globalThis.reviewer = function (live) {
     if (e.source !== parent || !layer) return
     const { kind, payload } = e.data
     if (kind === 'mode') {
+      lastAnchor = live && payload.pick && payload.marks.length ? 'refresh' : null
       if (live && picking !== payload.pick) {
         pointer = null
         candidates = null
@@ -247,6 +258,12 @@ globalThis.reviewer = function (live) {
   })
   addEventListener('keydown', (e) => {
     if (e.isComposing) return
+    if (live && picking && marks.length && e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (!e.repeat) post('key', 'KeyC')
+      return
+    }
     const shortcut = e.ctrlKey && e.shiftKey &&
       (live && e.code === 'KeyM' ||
         ['Space', 'Enter', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(e.code))

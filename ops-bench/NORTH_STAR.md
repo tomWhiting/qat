@@ -102,6 +102,13 @@ Let someone hear a result and immediately locate the passage, plotted
 mark and source cells it describes. The [workspace proposal](WORKSPACE.md)
 tests these principles on a single investigation.
 
+Make review an optional part of an Ops Bench workspace. A service should
+be able to offer a view for review, name the elements that can be cited
+and say which view settings may travel with a link. Let someone point to
+several elements, write or dictate beside the last one and follow the
+conversation through revisions. Keep drafts private. Show the audience
+before posting and check access again when opening a citation.
+
 ## A small model with room to grow
 
 The [prior art and worked comparison](PRIOR_ART.md) explore whether a
