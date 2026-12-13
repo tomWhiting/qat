@@ -3,7 +3,8 @@
 *13 December 2026 · Design proposal. No service, schema or integration has been adopted.*
 
 [Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
-[Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle)
+[Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle) ·
+[Workspace](WORKSPACE.md)
 
 **Can someone who missed the original discussion discover why a system
 works this way, challenge the evidence and decide what to try next?**
@@ -77,6 +78,26 @@ A faster answer that generalises the wrong measurement fails.
 - **B4 · Follow the learning.** Reconstruct how a question changed from
   the evidence available at each step. Let a reader challenge the account
   and explore it from another perspective.
+- **B5 · Keep your place.** Explore a relationship, inspect its source
+  alongside it and return with focus, selection, history and drafts intact.
+  Share the exact evidence across visual, spoken and programmatic views.
+
+## The workspace belongs to the person using it
+
+Beauty can make a tool easier to understand. A recognisable silhouette
+can bring someone back to familiar territory. A fine line can show which
+claim depends on which observation. A well judged transition can explain
+where a panel went and how to recover it. Give the work the screen.
+Let controls appear within reach and get out of the way again.
+
+Make it possible to see the whole, act locally and recover the detail
+without having to remember the route. Give equal design care to someone
+following a graph, reading a passage, listening, dictating, navigating by
+keyboard or querying through an agent. Preserve the evidence, uncertainty
+and ability to act in each form. Let people switch between them mid-task.
+
+The [workspace proposal](WORKSPACE.md) tests these principles on a single
+investigation. It leaves the visual language and rendering choices open.
 
 ## A small model with room to grow
 

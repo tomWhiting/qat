@@ -1,7 +1,7 @@
 # Ops Bench
 
 *Design for review · 13 December 2026* · [North Star](NORTH_STAR.md) ·
-[Data model](MODEL.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
+[Data model](MODEL.md) · [Workspace design](WORKSPACE.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
 
 **Why did the reader keep portable Rust when the ARM64 kernel was faster?**
 Try answering from the page. Find a workload where adding the probe
@@ -175,6 +175,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [In-memory replay](#challenge-two-claims-about-one-row) checks role reversal, changed citations, task closure and two placements following B while a review cites B@2. | Open | Before adopting a schema, [round-trip the named roles](PRIOR_ART.md#what-must-survive-a-round-trip) in a different order. Reconstruct both claims and the exact review target from the exported records alone. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
+| B5 · Keep your place | [First interaction](WORKSPACE.md#first-interaction) specifies a split view and two forms of the same result. | Open | Before choosing a layout, follow the nested loss by keyboard, open its citation beside it, narrow the window and return. Check the deep link, spoken figures, draft and focus. |
 
 The next useful slice is the B1 reviewer trial. Defer storage selection,
 executable behaviours, background workers and transport until their results
