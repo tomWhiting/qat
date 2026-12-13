@@ -1,7 +1,7 @@
 # Ops Bench
 
 *Design for review · 13 December 2026* · [North Star](NORTH_STAR.md) ·
-[Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
+[Data model](MODEL.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
 
 **Why did the reader keep portable Rust when the ARM64 kernel was faster?**
 Try answering from the page. Find a workload where adding the probe
@@ -65,49 +65,18 @@ switch to the worktree. Discard output on error, since a failed write can
 leave a partial file. This experiment assumes a trusted local checkout.
 Git process time and memory are outside the input bound.
 
-### Proposed record model
+### Review the proposed model
 
-Try **one identity for each independently reviewable thing**. An item
-can represent a task, a claim or an observation. An assertion is an item
-with typed participant roles. Keep the payload open and the following
-rules explicit. Test the [separate relationship alternative](PRIOR_ART.md#what-must-survive-a-round-trip)
-before settling a schema.
+Start with [one decision through four revisions](MODEL.md#a-historical-example-we-can-check-today).
+Keep D42 selected while changing the revision. Its text stays fixed while
+the work it leads to changes. A useful interface should make both visible.
 
-| Question | Proposed answer | Example |
-|---|---|---|
-| What survives a move? | A stable item ID, independent of title and parent | The same task can appear in a plan and a cross-project investigation. |
-| What did the reviewer see? | An immutable version of that item with citations to exact inputs | A comment on CPU time still points at the reviewed version after a correction. |
-| What makes this an assertion? | Named roles, a predicate and scope with their own origin | R52 compares a baseline and candidate on one workload. Exchanging those roles reverses the comparison. |
-| What counts as the same event? | Origin plus attempt ID and immutable version | Replaying a failed attempt adds nothing. A successful retry gets its own ID. |
-| Which facts follow from others? | Only explicit, versioned rules with visible premises | Grouping two runs in a plan cannot establish independent replication. |
-
-For example, the elapsed and CPU comparisons on the same flat prefix
-have the same participants. They need different IDs. A challenge to
-using CPU time as an energy proxy should target that inference alone.
-A payload digest can check content identity. It cannot decide whether
-two independent observations occurred.
-
-Keep containment acyclic and traverse with explicit depth, work and
-output budgets. Permit cross-links between investigations. Let a project
-declare which conventions descend. Compute permissions independently of
-placement. No document, link or view should activate code on import.
-
-### Authority and change
-
-1. **Read a fixed snapshot.** Resolve the revision once. Attach repository,
-   path, content identity and source range to each citation. A proposed
-   new location can be ambiguous. Preserve the original.
-2. **Build a view.** Combine the chosen snapshot with permitted attempt
-   records and review versions. Apply visibility before traversal,
-   aggregation, caching and export. Publish the inputs and extraction
-   version with the result. Keep a failed or incomplete run distinguishable
-   from absent evidence.
-3. **Refresh.** Treat notifications as hints. Compare incremental updates
-   to a full rebuild at the same inputs. Never treat a missing notice as
-   proof that nothing changed.
-4. **Propose an edit.** Produce a patch against the displayed revision.
-   If the source moved, show the conflict. Keep the repository authoritative
-   for documents and code. The original systems own attempts and discussion.
+- [Core and domains](MODEL.md#a-small-core) connect direction, inquiry,
+  measurement and work. A task can close while a hypothesis stays open.
+- [Temporal navigation](MODEL.md#time-belongs-in-the-navigation) separates
+  what a decision cites from what was available and what arrived later.
+- [Document sync](MODEL.md#collect-and-reconcile) uses the existing files
+  as authorities. Test missed updates against a complete reconstruction.
 
 ### Questions for review
 
@@ -125,8 +94,8 @@ placement. No document, link or view should activate code on import.
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows, positions and link targets. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer and try a second decision without changing the renderer. |
-| B2 · Challenge a claim | [Two claims](PRIOR_ART.md#two-claims-one-comparison) share participants. | Open | Before adopting a schema, round-trip both claims, replay one, reverse the roles and revise the other under review. |
-| B3 · Rebuild a view | [Snapshot and attempt example](NORTH_STAR.md#let-documents-participate-directly) defines the reference. | Open | Before adding a service, compare a full rebuild with a missed notice and a repeated notice for a failure and retry. Hide one private review and check counts and links. |
+| B2 · Challenge a claim | [Two claims](PRIOR_ART.md#two-claims-one-comparison) share participants. | Open | Before adopting a schema, round-trip both claims, replay one, reverse the roles and revise the other under review. Closing a task must leave the claim unchanged. |
+| B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 
 The next useful slice is B1. Use the second case to discover what belongs
 in a reusable importer. Defer storage selection, executable behaviours,

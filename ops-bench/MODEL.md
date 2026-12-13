@@ -1,0 +1,201 @@
+# Ops Bench · A project through time
+
+*Design for review · 13 December 2026* · [Working prototype](README.md) ·
+[North Star](NORTH_STAR.md) · [Relationship alternatives](PRIOR_ART.md)
+
+Select a task. **Why are we doing this, what result would change our
+minds, and what did we have to go on when we planned it?** Selecting a
+measurement should work in reverse. Which claims depend on this result?
+Which decisions and tasks would need another look if it were withdrawn?
+
+Keep the selected record and historical context as the user switches
+between a document, a plan, an evidence table and a change history.
+Each view asks a different question of the same records.
+
+## A small core
+
+Try three concepts. The examples are logical records, independent of
+storage format.
+
+| Concept | What it names | What stays fixed |
+|---|---|---|
+| Item | A thing worth referring to independently, such as a principle, metric, decision or task | Origin and stable ID across moves, renames and revisions |
+| Version | A particular statement about that item, with kind, payload, parent versions, provenance and any role bindings | The content, bindings and source references as recorded |
+| Basis | The precise inputs available to a saved view, decision or comparison | Source revisions, attempt and review versions, extraction rules and any gaps in coverage |
+
+A relationship can itself be an item. Its version binds named roles.
+This lets a review challenge the interpretation of a result while leaving
+the result intact. A citation to an exact passage needs only a source
+locator until someone needs to discuss that passage independently.
+
+For example, a comparison could bind the following roles. A review
+can cite the comparison independently of the experiment.
+
+```text
+comparison A
+  baseline     paired walk
+  candidate    shared ARM64 probe
+  workload     128 flat objects per line
+  observation  R52 at d961d9c, line 55, Paired and Shared columns
+  metric       elapsed time to settled page
+  informs      D42
+```
+
+Switch the metric to CPU time. R52 publishes CPU figures for Baseline
+and Paired only. Keep the selected pair and show “CPU time unavailable
+for Shared”. Offer the pair with data as an explicit change. Quietly
+switching implementations would answer a different question.
+
+Distinguish a **reference** to a task that follows it in the selected
+project history from a **citation** to the version assessed. Preserve the
+resolved versions when saving a view. Reordering named roles changes
+nothing. Swapping candidate and baseline reverses a comparison. Preserve
+order and repeats when a role explicitly calls for a sequence.
+
+Content digests can identify reusable bytes. Two attempts that produce
+identical bytes still have separate origin IDs. A retry is a new attempt.
+A duplicate delivery of one version has no effect. Conflicting payloads
+under the same immutable key require investigation.
+
+## Domains supply meaning
+
+Give each domain a short vocabulary, required fields, valid roles and
+useful views. Allow projects to extend them. Keep identity, provenance,
+access and replay rules common. A kind describes what a record is.
+A role describes what it contributes in one relationship.
+
+| Domain | Kinds to try | What the UI should answer |
+|---|---|---|
+| Direction | Philosophy, value, principle, intention, outcome | What matters here? Which outcomes put competing values in tension? |
+| Inquiry | Question, hypothesis, claim, counterexample | What would disprove this, and over which inputs? |
+| Measurement | Metric definition, experiment, attempt, observation | What exactly was compared, how, and under which conditions? |
+| Work | Project, plan, design, decision, task, change, verification | What was chosen, what remains open, and what shipped? |
+
+A hypothesis can be a claim proposed for testing. Evidence is a role an
+observation plays for a particular claim. A lesson is a reviewed claim
+with transfer conditions and a counterexample. Start there before adding
+more kinds. A principle can motivate work without being measurable.
+An intention can have several imperfect measures. These domains are
+ways into the same work. A bug report can start an inquiry before anyone
+has written down the principle at stake.
+
+Projects, plans and tasks can nest at any depth. Try one primary outline
+per project and let other plans reference the same work. Reject loops in
+containment and allow feedback elsewhere. Bound traversal and show an
+incomplete answer on exhaustion. Moving a task changes its placement.
+It cannot prove a hypothesis, change ownership of evidence or grant access.
+
+## Walk one decision
+
+An illustrative interpretation of the [qat principle](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/NORTH_STAR.md#L226)
+and [F5 and Q3](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/SPEC.md#L77-L96)
+follows. The hypothesis and proposed task are examples. The timings and
+decision come from the cited record.
+
+| From | Relationship | To |
+|---|---|---|
+| Require measured evidence for optimisation | constrains | Choosing how the reader filters JSONL |
+| Make the first useful page available quickly | motivates | Test whether adding a static ARM64 probe helps across workloads |
+| Hypothesis | tested by | R52 paired walk versus the shared ARM64 probe |
+| [Flat prefix](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/research/membership.md#L55) | supports a narrower claim | Median settled time fell from 26.86 to 24.33 ms on 128 flat objects per line |
+| [Nested prefix](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/research/membership.md#L56) | challenges a general speedup | The same comparison rose from 26.73 to 28.01 ms |
+| [D42](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/decisions.md#L629-L640) | selects | Portable paired selection, leaving probes experimental |
+| D42 reopening condition | suggests | Plan a mixed workload trial, then vary the first escaped key while checking cancellation and refusal cost |
+
+Give the metric a version defining start and stop events, units, direction
+and aggregation. Here it is the median elapsed milliseconds from Enter to
+the settled page, lower preferred. Bind the implementation, workload,
+environment, sample population and method to the comparison. R51 kernel
+µs per validated record and R52 summed CPU ms answer different questions.
+A chart must show that difference before offering a comparison.
+
+**What would change this decision?** Show supporting and challenging
+observations grouped by scope, the alternatives, the reopening condition
+and linked work. Mark a task complete and leave its hypothesis unchanged.
+Withdraw the nested row in a temporary view. Highlight the claim that
+lost its cited counterexample and invite review of D42. A missing
+counterexample alone cannot establish a general speedup.
+
+## Time belongs in the navigation
+
+Give the user three choices on the same selection.
+
+| View | Answer |
+|---|---|
+| As cited | Follow the exact versions explicitly used by the selected decision. |
+| Available then | Resolve records within the saved basis, including uncited material. If the basis was never captured, show the known sources and mark the rest unknown. |
+| Compared with… | Select a second basis. Separate changed content, moved citations, later evidence and changed interpretation. |
+
+Keep **when something applied** separate from **when it entered the
+record**. Preserve origin history and local receipt separately. A late
+correction can apply to an earlier run. The old decision still cites the
+original. A later view can show the correction beside it. No timestamp
+proves that a person read something.
+
+Suppose a measurement and a review are recorded on Monday. The local
+team receives the measurement, saves a decision on Tuesday and receives
+the review on Wednesday. A correction on Thursday applies to Monday’s
+measurement. Replay Tuesday’s view with the original reading alone.
+Inspect Monday’s result with Thursday’s information and show the
+correction alongside the original.
+
+At capture, pin each source by revision and each independent origin by
+an exact set of versions or a cursor guaranteeing a complete prefix.
+An observed maximum with holes cannot stand for a prefix. Capture the
+extraction and rule versions too. A basis describes available inputs,
+never an access grant. Apply current permissions before revealing links,
+differences, counts or exports. Keep private material out of public files.
+
+### A historical example we can check today
+
+| Select this revision | Expected difference |
+|---|---|
+| [d25c744](https://github.com/tomWhiting/qat/blob/d25c744780d0a67554465450e1157b628b103216/docs/research/compiler.md#L277) | R51 records 6.73 and 5.71 µs for the flat Rust and static ARM64 kernels. D42 is absent. |
+| [b445a78](https://github.com/tomWhiting/qat/commit/b445a78649ce0338b29e8b7d16abd333b9e44b29) | The report identifies the timed revision and explains a later Linux link change. The same row moves to line 282. Count no additional measurement. |
+| [d961d9c](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/design.md#L31) | R52 and D42 appear together. F5 still lists searching visible records as outstanding. |
+| [5c870c6](https://github.com/tomWhiting/qat/blob/5c870c675ed8697b26386eee324e684e7cea610f/docs/design.md#L54) | D42 moves from line 629 to 631 with identical text. R54 joins R52 in the same file. D43 now covers search and F5 has a different open case. |
+
+These snapshots establish repository contents. They cannot reconstruct a
+missing external review history. The [current page](README.md#try-the-review)
+shows the last snapshot. The proposed interaction keeps D42 selected and
+lets the reviewer step back to its introduction without carrying D43 along.
+
+## Collect and reconcile
+
+1. **Start from an explicit scope.** Choose repositories, refs and allowed
+   paths. Index a pinned tree on first use. Keep uncommitted work in a
+   labelled local overlay. Offer earlier revisions on demand and show
+   the history covered. Never infer deletion from a missing object.
+2. **Extract from existing documents.** Use headings, ledger IDs, links,
+   tables and source spans. One file can describe several items. One
+   item can have several sources. Keep a locator with repository, revision,
+   path, blob and half-open byte range. Store each occurrence separately
+   from the item version. Inserting two lines above D42 changes its
+   location alone. Reuse parsing for unchanged bytes and resolve relative
+   links again when their context changes.
+3. **Match conservatively.** Prefer scoped IDs such as qat's D42.
+   Optional front matter can identify a document and its aliases. Use
+   section IDs for records inside it. Suggest ambiguous moves, splits
+   and merges for review. A copied ID is a conflict. Reusing an old path
+   must never silently revive its former item.
+4. **Refresh on change.** On opening, reconnecting or receiving a change
+   hint, resolve the new head and reconcile against the last complete
+   snapshot. Diff the trees, reparse changed documents and check incoming
+   references to moved or removed targets. Follow parent relationships
+   across branches and merges. Keep concurrent versions distinct until
+   resolved. Preserve older citations through history rewrites and report
+   unavailable bytes if retention fails.
+5. **Publish together.** Recompute affected links and views in staging.
+   Publish a complete basis atomically. Keep the previous one visibly
+   stale on failure. Compare the result to a full rebuild after a dropped
+   notice, a duplicate and an interrupted import.
+6. **Return edits to their owner.** Propose a patch against the displayed
+   revision. Show conflicts and re-import accepted changes. Keep extracted
+   facts, inferred associations and authored judgements distinct. Retain
+   reviewed corrections at an authoritative source so rebuilding the index
+   never erases them.
+
+The first design test is the four revisions above, followed by a synthetic
+late correction. Keep the [progress cases](README.md#current-progress)
+open until a caller demonstrates the answers. No schema, storage engine
+or automatic synchroniser is adopted here.
