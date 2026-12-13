@@ -146,11 +146,14 @@ bytes, copies and reference count operations.
 
 ### When does compilation pay?
 
-The [key stencil](../research/compiler.md#a-native-control) showed no
-repeatable advantage over fused Rust. Try a smaller continuation on
-short filters first. Profile scanning, decoding, dispatch and output
-separately. Revisit [copy-and-patch compilation](https://arxiv.org/abs/2011.13127)
-for a larger region only if dispatch still dominates repeated calls. Keep the VM available everywhere.
+[R49](../research/compiler.md#experiment-r49) tested key comparison.
+[R51](../research/compiler.md#experiment-r51) switches a whole element
+between Rust and native scanning. A static entry with data operands
+matched the installed body closely. Try the portable single-pass walk
+in the reader first, including nested input and early termination.
+Revisit [copy-and-patch compilation](https://arxiv.org/abs/2011.13127)
+for a region where specialising control flow can remove more work.
+Keep the VM available everywhere.
 A failed guard after output must resume at the same instruction and
 generator position with the remaining budget. Restarting the record can
 duplicate results or charge work twice.

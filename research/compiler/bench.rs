@@ -28,7 +28,16 @@ pub fn run() {
     let words = constants(&plan).unwrap();
     #[cfg(native)]
     let native = Native::new(words).unwrap();
+    #[cfg(native)]
+    let element = native::Element::new(&plan).unwrap();
+    #[cfg(native)]
+    let direct = native::Direct::new(&plan).unwrap();
     let engines = [
+        #[cfg(native)]
+        "direct",
+        "flat",
+        #[cfg(native)]
+        "element",
         "vm",
         "small",
         "fused",
@@ -57,8 +66,10 @@ pub fn run() {
     {
         let doc = &corpus()[0].1;
         let v = Value::parse(doc.as_bytes()).unwrap();
-        for count in [1, 16, 64, 256] {
-            let mut order = ["vm", "packed", "stencil"];
+        for count in [1, 16, 64, 256, 512, 1024, 4096] {
+            let mut order = [
+                "vm", "packed", "stencil", "flat", "direct", "element", "tier",
+            ];
             for _ in 0..rounds {
                 order.rotate_left(1);
                 for engine in order {
@@ -81,6 +92,25 @@ pub fn run() {
                             return;
                         }
                         let plan = q.lower().unwrap();
+                        if engine == "direct" {
+                            let code = native::Direct::new(&plan).unwrap();
+                            batch!(Fused::new(&plan, &code, black_box(v), limits));
+                            return;
+                        }
+                        if engine == "flat" {
+                            batch!(Fused::new(&plan, &flat::Flat, black_box(v), limits));
+                            return;
+                        }
+                        if engine == "tier" {
+                            let tier = tier::Tier::new(&plan, tier::TRIAL_BYTES);
+                            batch!(Fused::new(&plan, &tier, black_box(v), limits));
+                            return;
+                        }
+                        if engine == "element" {
+                            let code = native::Element::new(&plan).unwrap();
+                            batch!(Fused::new(&plan, &code, black_box(v), limits));
+                            return;
+                        }
                         let words = constants(&plan).unwrap();
                         if engine == "packed" {
                             batch!(Fused::new(&plan, &words, black_box(v), limits));
@@ -147,6 +177,11 @@ pub fn run() {
                         };
                     }
                     match engine {
+                        #[cfg(native)]
+                        "direct" => time!(v, Fused::new(&plan, &direct, v, limits)),
+                        "flat" => time!(v, Fused::new(&plan, &flat::Flat, v, limits)),
+                        #[cfg(native)]
+                        "element" => time!(v, Fused::new(&plan, &element, v, limits)),
                         "vm" => time!(v, q.run(v, limits)),
                         "small" => time!(v, compact.run(v, small::Limits::default())),
                         "fused" => time!(v, Fused::new(&plan, &Decoded, v, limits)),

@@ -68,10 +68,18 @@ fn exercise(filter: &str, record: &str) {
     let plan = q.lower().unwrap();
     let v = Value::parse(record.as_bytes()).unwrap();
     compare(&q, v, &Decoded, Limits::default(), true);
+    compare(&q, v, &flat::Flat, Limits::default(), true);
+    #[cfg(native)]
+    compare(&q, v, &tier::Tier::new(&plan, 0), Limits::default(), true);
     let Some(pair) = constants(&plan) else { return };
     #[cfg(native)]
     let native = Native::new(pair).expect("executable page refused");
+    #[cfg(native)]
+    let tier = tier::Tier::new(&plan, 0);
     let check = |limits, interrupt| {
+        compare(&q, v, &flat::Flat, limits, false);
+        #[cfg(native)]
+        compare(&q, v, &tier, limits, false);
         compare(&q, v, &pair, limits, interrupt);
         #[cfg(native)]
         compare(&q, v, &native, limits, interrupt);
@@ -271,6 +279,16 @@ fn measured_records() {
             }
         }
         compare(&q, v, &Decoded, l, false);
+        compare(&q, v, &flat::Flat, l, true);
+        #[cfg(native)]
+        {
+            let plan = q.lower().unwrap();
+            compare(&q, v, &native::Direct::new(&plan).unwrap(), l, true);
+            compare(&q, v, &native::Element::new(&plan).unwrap(), l, true);
+            for threshold in [0, 4096] {
+                compare(&q, v, &tier::Tier::new(&plan, threshold), l, true);
+            }
+        }
         compare(&q, v, &words, l, true);
         #[cfg(native)]
         compare(&q, v, &native, l, true);
@@ -299,6 +317,10 @@ fn narrowed_results_include_every_observed_value() {
     ];
     let q = Query::compile(FILTER).unwrap();
     let words = constants(&q.lower().unwrap()).unwrap();
+    #[cfg(native)]
+    let plan = q.lower().unwrap();
+    #[cfg(native)]
+    let kernel = native::Element::new(&plan).unwrap();
     for a in &choices {
         for b in &choices {
             for c in &choices {
@@ -327,8 +349,22 @@ fn narrowed_results_include_every_observed_value() {
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(actual, owned, "{json}");
+                compare(&q, v, &flat::Flat, Limits::default(), false);
+                #[cfg(native)]
+                {
+                    let object = v.children().next().unwrap().value;
+                    let tail = &object.raw()[1..];
+                    assert_eq!(
+                        kernel.probe(tail),
+                        flat::probe(tail, &q.lower().unwrap()),
+                        "{json}"
+                    );
+                }
                 compare(&q, v, &words, Limits::default(), false);
             }
         }
     }
 }
+
+#[path = "elements.rs"]
+mod elements;

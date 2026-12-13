@@ -83,7 +83,8 @@ MODE=native sh research/compiler/run.sh "$work/native" > "$work/log"
 "$work/native/time" >> "$work/log"
 ```
 
-Use `TEST_ONLY=1` for just the twelve checks. The [Linux experiment](../../.github/workflows/compiler.yml)
+Use `TEST_ONLY=1` for checks alone. The original twelve checks at
+`06f8f20` grew to 15 portable and 19 native in [R51](#experiment-r51). The [Linux experiment](../../.github/workflows/compiler.yml)
 runs those checks for changes to the driver directory or by manual dispatch.
 Run from the checkout root. Output lines give case, mode, engine and
 nanoseconds per operation. The separate heap build prints three integers
@@ -177,3 +178,120 @@ This is a fixed-size reference-counting model. No update syntax, general
 reuse analysis, cyclic graph, interruption during mutation or collector
 latency is covered. Keep borrowing source spans for selection. Revisit
 when owned constructors have a caller.
+
+## Experiment R51
+
+**Does a whole predicate and projection justify runtime code generation?**
+[R49](#experiment-r49) paid for a native call on each key. Try one call
+per array element. Against the same interpreter, compare a specialised
+Rust walk, static assembly with four constant arguments in memory, a
+copy of that assembly with constants embedded and a live switch between
+Rust and the copy. Keep the interpreter's observable trace at every pull.
+
+### Where execution can switch
+
+The [cursor](../../research/compiler/fused.rs) still resolves the last
+decoded root field, opens the array, accounts for logical work and
+publishes results. It lends a [window](../../research/compiler/window.rs)
+of at most 4,096 validated bytes to a pure probe. A nonzero result packs
+object length, selection bit and projection bounds into one word.
+Commit the object once and preserve the offset into the original input.
+Duplicate fields overwrite independently. On zero, let the existing
+interruptible walker take the untouched element. No result or charge
+escapes a failed probe. The window extension exists only in scratch builds.
+
+[Portable Rust](../../research/compiler/flat.rs) skips clean string words
+eight bytes at a time. [AArch64](../../research/compiler/element.S)
+skips 16 with NEON, checking remaining length before the load. The direct
+entry loads four words and branches into the same body. The installed
+entry uses PC-relative loads from a 544-byte template including padding
+and data. Both accept compact flat objects, keys up to eight bytes and
+predicate literals up to 16 bytes. Rust also accepts longer keys and
+literals. Escapes, nesting, unsupported spacing and a missing delimiter
+within the window are examples of exits.
+
+The [trial policy](../../research/compiler/tier.rs) counts 16 KiB of
+recognised objects across records for one query. Install on demand at
+the next object, including midway through an array. Retire on refusal
+or four consecutive native misses. No retries or background worker.
+On 39-byte objects the first installation is at object 422. This setting
+tests the switch and its cost. It makes no prediction about future demand.
+
+### Rejection cases
+
+- [Cursor tests](../../research/compiler/elements.rs) count installations,
+  successful returns and exits across pulls. Promote after one output,
+  resolve a duplicate, encounter four escaped keys, retire, resume and
+  observe the late type error. Also exhaust a record at the threshold,
+  change records and decline unsupported constants once.
+- Binding an assistant predicate to a user query returned a source byte
+  at 43..44 where the interpreter returned nothing. The failing test now
+  requires all element backends to decline mismatched operands. Query
+  offsets, root name, limits and cancellation belong to the live cursor.
+- Sweep truncations across string lengths 0 through 64 with quotes,
+  backslashes and multibyte text. Test object lengths 4,095–4,097. The
+  [guard-page test](../../research/compiler/bounds.c) puts every prefix
+  of one object and its delimiter against inaccessible memory. Both
+  native entries must return without reading across the supplied end.
+  This is a finite check. No general memory safety proof follows.
+- [Differential checks](../../research/compiler/check.rs) include
+  cancellation before publication, exact work remainders, source and
+  computed null, limits and diagnostic offsets. Scanning can change
+  the number of callbacks. No wall-time bound on installation is claimed.
+
+### Measurements
+
+Use the [R49 commands](#reproduce-r49-and-r50) on this driver. Base
+`06f8f20` plus R51, same M5 Pro, toolchain, flags and 27 rotating samples
+as R49. No concurrent project build. SHA-256 prefixes `44be62a1baac`
+for time and `13bc3cb14104` for heap. All 305 query and batch allocation
+probes recorded zero Rust heap requests. The per-run cursor remains
+80 bytes. A live JIT copy additionally occupies one 16 KiB mapping here.
+Direct assembly needs no new executable mapping. These measurements
+exclude retained input, stack high water and process footprint.
+
+Batch µs, median. Start after common query compilation and record
+validation. Include lowering, binding, first use, installation where
+applicable, exhaustion and release. Each batch repeats the 54-byte hit.
+
+| Records | Interpreter | Flat Rust | Static ARM64 | JIT from start | Tiered |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0.245 | 0.080 | 0.076 | 4.143 | 0.078 |
+| 16 | 3.82 | 1.19 | 1.08 | 5.29 | 1.11 |
+| 64 | 15.33 | 4.82 | 4.35 | 8.11 | 4.70 |
+| 256 | 62.07 | 19.16 | 17.44 | 22.04 | 18.66 |
+| 512 | 124.05 | 38.33 | 35.18 | 39.74 | 41.75 |
+| 1,024 | 246.85 | 78.75 | 69.66 | 74.64 | 75.56 |
+| 4,096 | 972.31 | 309.10 | 276.81 | 281.02 | 272.75 |
+
+The switch made the 512 batch slower than staying in Rust. At 4,096
+the tiered and direct ranges overlap (244–285 and 243–291 µs).
+No reliable native promotion threshold against the static entry emerged.
+
+Warm µs per record, complete traversal after validation. Packed is the
+R49 Rust control in this build. Text contains 32 hits with 512-byte
+strings. Nested contains 128 hits projecting an object.
+
+| Input | Interpreter | Packed | Flat Rust | Static ARM64 | JIT |
+|---|---:|---:|---:|---:|---:|
+| 128 hits | 20.62 | 14.37 | 6.73 | 5.71 | 5.67 |
+| Last only | 12.59 | 12.84 | 5.71 | 4.91 | 4.89 |
+| 128 rejects | 12.40 | 12.40 | 5.62 | 4.79 | 4.79 |
+| Alternating escapes | 24.52 | 18.27 | 14.55 | 13.94 | 14.04 |
+| Text | 36.07 | 26.82 | 10.14 | 9.44 | 9.42 |
+| Nested | 22.38 | 15.98 | 18.75 | 17.84 | 17.86 |
+| Two hits around 64 KiB | 92.71 | 92.73 | 92.66 | 92.53 | 92.49 |
+
+On 128 hits the static range was 5.52–6.12 µs versus 6.51–7.17 in
+flat Rust. First pull was 3.48 versus 3.53 µs. Including validation,
+first-truthy membership changed from 15.06 µs in the interpreter to
+14.81 with static assembly. With only the last hit it went from 22.55
+to 14.80 µs. These are in-memory decisions, excluding terminal I/O.
+
+**Decision.** Prefer the single-pass algorithm. Keep both forms of
+assembly experimental. The direct entry captures nearly all the benefit
+without installation. A failed speculation still costs a partial scan,
+especially on nested input. Test early refusal and the portable cursor
+in the actual filtering caller before any rollout. Revisit runtime
+compilation when the generated control flow itself can remove work that
+a static body with data operands must perform.

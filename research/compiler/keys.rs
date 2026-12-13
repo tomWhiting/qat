@@ -4,16 +4,11 @@ use lodestone_jq::Plan;
 use lodestone_json::{Cancelled, Value};
 
 pub trait Keys {
-    fn lookup(
-        &self,
-        key: Value<'_>,
-        plan: &Plan<'_>,
-        stop: &mut impl FnMut() -> bool,
-    ) -> Result<u32, Cancelled>;
-}
+    // R49 only classifies keys. R51 can recognise a complete element.
+    fn element(&self, _bytes: &[u8], _plan: &Plan<'_>) -> u64 {
+        0
+    }
 
-pub struct Decoded;
-impl Keys for Decoded {
     fn lookup(
         &self,
         key: Value<'_>,
@@ -25,6 +20,9 @@ impl Keys for Decoded {
         Ok(u32::from(a) | (u32::from(b) << 1))
     }
 }
+
+pub struct Decoded;
+impl Keys for Decoded {}
 
 // Neither an ASCII identifier nor a validated raw string contains a
 // literal zero. A decoded NUL must pass through the escaped path.

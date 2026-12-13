@@ -78,6 +78,21 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
                     if cancelled() {
                         return Err(Error::Cancelled);
                     }
+                    let word = self.keys.element(children.window(), self.plan);
+                    if word != 0 {
+                        let len = usize::from(word as u16);
+                        let projection = children.commit_object(
+                            len,
+                            (word >> 32) as u16 as usize,
+                            (word >> 48) as u16 as usize,
+                        );
+                        self.charge(1)?;
+                        self.charge(len)?;
+                        if word & (1 << 16) == 0 {
+                            continue;
+                        }
+                        return self.publish(len, projection, cancelled);
+                    }
                     let Some(child) = children.next_with(&mut *cancelled)? else {
                         self.state = State::Done;
                         return Ok(None);
@@ -185,9 +200,19 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
         if !role.equals_str_with(self.plan.expected, &mut *cancelled)? {
             return Ok(None);
         }
-        // The interpreter opens the same object again for `.content`.
+        self.publish(item.raw().len(), content, cancelled)
+    }
+
+    // Reproduce both charges for the projection even when the physical
+    // second walk has disappeared. Only this point can publish an item.
+    fn publish(
+        &mut self,
+        len: usize,
+        content: Option<Value<'a>>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
         self.charge(1)?;
-        self.charge(item.raw().len())?;
+        self.charge(len)?;
         if cancelled() {
             return Err(Error::Cancelled);
         }
