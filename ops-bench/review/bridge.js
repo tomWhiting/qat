@@ -120,9 +120,6 @@ globalThis.reviewer = function (live) {
       // hit area accessible but outline only the visible subject.
       const r = bounds(el)
       if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return
-      if (live && picking && mark === marks.at(-1)) {
-        placement = { number, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
-      }
       if (mark.thread) {
         if (threads.has(mark.id)) return
         threads.add(mark.id)
@@ -136,6 +133,21 @@ globalThis.reviewer = function (live) {
         pin.onclick = () => post('thread', mark.thread)
         boxes.push(pin)
         return
+      }
+      // Only settled, visible selections count. The host also needs the
+      // last requested number when that mark has scrolled out of sight.
+      const selected = live && picking && number
+      if (selected) {
+        placement ??= {
+          left: innerWidth, top: innerHeight, right: 0, bottom: 0,
+          members: 0, last: marks.at(-1).number,
+        }
+        placement.members++
+        placement.number = number
+        placement.left = Math.min(placement.left, r.left)
+        placement.top = Math.min(placement.top, r.top)
+        placement.right = Math.max(placement.right, r.right)
+        placement.bottom = Math.max(placement.bottom, r.bottom)
       }
       const key = number ? number + '-' + mark.id : 'hover'
       const rect = outlines.get(key) || document.createElement('div')
@@ -151,16 +163,38 @@ globalThis.reviewer = function (live) {
         height: r.height + 4 + 'px',
       })
       const chip = rect.firstChild || document.createElement('span')
-      chip.textContent = focused ? number + ' · ' + mark.label : number || mark.label
-      chip.style.top = (r.top > 24 ? -19 : 3) + 'px'
-      chip.style.left =
-        Math.max(-r.left + 4, Math.min(0, innerWidth - r.left - (number && !focused ? 25 : 190))) +
-        'px'
+      chip.textContent = number || mark.label
+      if (selected) {
+        chip.style.top = Math.max(3 - r.top, Math.min(-6, innerHeight - r.top - 14)) + 'px'
+        chip.style.left = Math.max(3 - r.left, Math.min(-6, innerWidth - r.left - 14)) + 'px'
+      } else {
+        chip.style.top = (r.top > 24 ? -19 : 3) + 'px'
+        chip.style.left =
+          Math.max(-r.left + 4, Math.min(0, innerWidth - r.left - (number ? 25 : 190))) + 'px'
+      }
       if (!chip.parentNode) rect.append(chip)
       boxes.push(rect)
     }
     for (const mark of marks) {
       outline(mark, mark.number, live && picking && !pointer && mark.id === cursor)
+    }
+    if (placement) {
+      const pad = placement.members > 1 ? 10 : 0
+      placement.left = Math.max(0, placement.left - pad)
+      placement.top = Math.max(0, placement.top - pad)
+      placement.right = Math.min(innerWidth, placement.right + pad)
+      placement.bottom = Math.min(innerHeight, placement.bottom + pad)
+      if (pad) {
+        const group = outlines.get('group') || document.createElement('div')
+        outlines.set('group', group)
+        group.className = 'group'
+        const { left, top, right, bottom } = placement
+        Object.assign(group.style, {
+          left: left + 'px', top: top + 'px',
+          width: right - left + 'px', height: bottom - top + 'px',
+        })
+        boxes.push(group)
+      }
     }
     if (live && (placement || lastAnchor)) {
       const current = placement && JSON.stringify(placement)
@@ -169,7 +203,8 @@ globalThis.reviewer = function (live) {
     }
     if (picking) {
       const items = live ? targets() : []
-      for (const item of items) boxes.push(item.hint)
+      const selected = new Set(marks.map((mark) => mark.id))
+      for (const item of items) if (!selected.has(item.mark.id)) boxes.push(item.hint)
       const index = items.findIndex((item) => item.mark.id === cursor)
       const hit = pointer
         ? describe(document.elementFromPoint(...pointer), fine || alt)
@@ -224,6 +259,7 @@ globalThis.reviewer = function (live) {
       marks = payload.marks
       emphasis = 0
       picking = payload.pick
+      if (live) layer.classList.toggle('picking', picking)
       fine = !!payload.fine
       document.documentElement.toggleAttribute('data-picking', picking)
       update()
@@ -353,6 +389,13 @@ globalThis.reviewer = function (live) {
         cursor:pointer;width:23px;height:23px;pointer-events:auto;padding:0}
       .lit{background:#6552ed21;box-shadow:0 0 0 2px #5945da,0 0 0 6px #6853e51c}
       .dim{opacity:.28}
+      .group{background:none;box-shadow:inset 0 0 0 1px #49418399,inset 0 0 0 2px #ffffff59;
+        border-radius:3px}
+      .picking .mark,.picking .hover{background:none;box-shadow:0 0 0 1px #5644cf,0 0 0 2px #ffffff8c;
+        border-radius:2px}
+      .picking .focused{box-shadow:0 0 0 2px #5143ce,0 0 0 3px #ffffffe0}
+      .picking .mark span{padding:0;width:15px;height:15px;font:600 10px/15px system-ui;
+        border-radius:50%;box-shadow:0 0 0 1px #ffffffe0}
       @media(prefers-reduced-motion:no-preference){
         button:hover{transform:translateY(-2px)}button{transition:transform .18s}
         .hover{transition:top .115s ease-out,left .115s ease-out,width .115s ease-out,height .115s ease-out}

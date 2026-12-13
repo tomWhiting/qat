@@ -37,18 +37,44 @@ const dom = (expression) =>
 })()`
 const read = (expression) => client.read(dom(expression))
 const until = (expression) => client.until(dom(expression))
-// The proposal runs in a sandbox. Measure its displayed caption independently
-// of the coordinates the proposal sends to the host.
-async function nestedBounds() {
+// Measure the actual captions and outlines, independently of coordinates
+// posted to the host. CDP can inspect the bridge's closed shadow tree.
+async function selectionBounds() {
   const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
   const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'iframe.current' })
   const { node } = await send('DOM.describeNode', { nodeId, depth: 1, pierce: true })
-  const { nodeId: caption } = await send('DOM.querySelector', {
-    nodeId: node.contentDocument.nodeId,
-    selector: '[data-review="mark-nested"] [data-review-anchor]',
+  const doc = node.contentDocument.nodeId
+  const { nodeId: cover } = await send('DOM.querySelector', {
+    nodeId: doc,
+    selector: 'body > div[aria-hidden=true]',
   })
-  const { model } = await send('DOM.getBoxModel', { nodeId: caption })
-  return { top: model.border[1], bottom: model.border[5] }
+  const { node: host } = await send('DOM.describeNode', { nodeId: cover, pierce: true })
+  const shadow = host.shadowRoots[0].nodeId
+  async function boxes(nodeId, selector) {
+    const { nodeIds } = await send('DOM.querySelectorAll', { nodeId, selector })
+    return Promise.all(nodeIds.map(async (nodeId) => {
+      const { model } = await send('DOM.getBoxModel', { nodeId })
+      const [left, top, right, , , bottom] = model.border
+      return { left, top, right, bottom }
+    }))
+  }
+  const captions = await boxes(doc, '[data-review^="mark-"] [data-review-anchor]')
+  const marks = await boxes(shadow, '.mark')
+  const groups = await boxes(shadow, '.group')
+  assert.equal(captions.length, 2)
+  assert.equal(marks.length, 2)
+  assert.equal(groups.length, 1)
+  const [group] = groups
+  for (const side of ['left', 'top', 'right', 'bottom']) {
+    const lower = side === 'left' || side === 'top'
+    const edge = (lower ? Math.min : Math.max)(...captions.map((r) => r[side]))
+    assert(Math.abs(group[side] - edge - (lower ? -10 : 10)) <= 1, 'Combined selection ' + side)
+    assert(
+      marks.every((m) => lower ? m[side] > group[side] : m[side] < group[side]),
+      'Mark outside group',
+    )
+  }
+  return group
 }
 const digest = (html) => createHash('sha256').update(html).digest('hex')
 const settle = () =>
@@ -56,8 +82,8 @@ const settle = () =>
     'new Promise(resolve=>requestAnimationFrame(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))).then(()=>resolve(true))))',
   )
 async function capture(name) {
-  await settle()
   if (!shots) return
+  await settle()
   const { data } = await send('Page.captureScreenshot')
   writeFileSync(join(shots, 'room-' + name + '.png'), Buffer.from(data, 'base64'))
 }
@@ -85,7 +111,18 @@ async function identify(text) {
 }
 async function key(code, modifiers = 0) {
   for (const type of ['keyDown', 'keyUp']) {
-    await send('Input.dispatchKeyEvent', { type, modifiers, code, key: code === 'Space' ? ' ' : code })
+    // A code-only Enter reaches key handlers but never activates a native
+    // button in Chromium. Include the character on key down.
+    const enter = code === 'Enter' && !modifiers
+      ? { windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' }
+      : {}
+    await send('Input.dispatchKeyEvent', {
+      type,
+      modifiers,
+      code,
+      key: code === 'Space' ? ' ' : code,
+      ...enter,
+    })
   }
 }
 const full = 'frame.offsetWidth===innerWidth && frame.offsetHeight===innerHeight'
@@ -108,6 +145,7 @@ try {
     await settle()
     return session
   }
+  const posted = async () => (await (await fetch(new URL('/state', url))).json()).messages
   const first = await start()
   await capture('idle')
   const file = join(designs, 'a.html')
@@ -115,15 +153,24 @@ try {
   const original = digest(initialHTML)
   assert(await read(full), 'The untouched design must occupy the viewport')
   const handle = await center('#restore')
+  const glyph = await center('#restore svg')
+  const aligned = async () => {
+    const [x, y] = await center('#restore svg')
+    assert(Math.hypot(x - handle[0], y - handle[1]) < 1, 'Launcher glyph off centre')
+    assert(Math.hypot(x - glyph[0], y - glyph[1]) < 1, 'Launcher glyph moved')
+  }
+  await aligned()
   assert(handle[0] > 1380 && handle[1] > 840, 'Toolbox should start in the bottom right corner')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
   await until('!$("tools").inert')
+  await settle()
   await capture('peek')
   assert(await read(full))
   const [x, y] = await center('#pages')
   assert(Math.abs(handle[0] - x) < 1 && y < handle[1], 'Expand in the same column')
   await move(x, y)
   await until('!$("variants").inert')
+  await settle()
   await capture('flyout')
   const [endX, endY] = await center('#variants button:last-child')
   // Track a steep path into the low end of the menu over the next tool.
@@ -143,26 +190,51 @@ try {
   await until('$("tools").inert')
   await key('Enter', 10)
   await until('picking && $("cursor").textContent')
+  // Choose the upper left caption last. A pen following the last selection
+  // would now miss the group's far corner, even with the correct padding.
+  await key('ArrowRight')
   await key('Space')
   await until('marks().length===1')
-  await key('ArrowRight')
+  await key('ArrowLeft')
   await key('Enter')
   await until('marks().length===2')
+  await settle()
   await capture('keyboard')
-  assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-flat', 'mark-nested'])
+  assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-nested', 'mark-flat'])
   assert(await read(full + ' && $("tools").inert'))
+  await aligned()
+  assert(
+    await read(
+      '!/[0-9]/.test($("restore").innerText) && getComputedStyle($("restore")).backgroundColor==="rgba(0, 0, 0, 0)"',
+    ),
+    'Selection filled or numbered the launcher',
+  )
+  const group = await selectionBounds()
+  const pen = await read('$("quick").getBoundingClientRect().toJSON()')
+  assert(
+    Math.abs(group.right - pen.right) <= 1 && Math.abs(pen.top - group.bottom - 8) <= 1,
+    'Pen must follow the lower right of the combined selection',
+  )
   await key('KeyC')
   await until('$("quick").contains(text) && document.activeElement===text')
   assert(await read('$("drawer").inert && $("noteScope").textContent.includes("2 marks")'))
-  await identify('Reviewer')
   await type('Keep this')
+  await settle()
   await capture('inline')
-  const anchor = await nestedBounds()
+  assert(
+    await read(
+      `!Array.from(document.querySelectorAll('#noteBar,#foldNote,#quick #author,#quick [data-listen=draft]')).some(el=>el.checkVisibility())`,
+    ),
+    'Unexpected controls in the inline draft',
+  )
   const note = await read('$("quick").getBoundingClientRect().toJSON()')
   assert(
-    note.bottom <= anchor.top - 21 || note.top >= anchor.bottom,
+    note.bottom <= group.top - 21 || note.top >= group.bottom,
     'Leave the mark and its label visible',
   )
+  await click('#send')
+  await identify('Reviewer')
+  assert.deepEqual(await posted(), [])
   await key('Escape')
   await until('$("quick").querySelector("form")===null && picking')
   await key('KeyC')
@@ -179,6 +251,15 @@ try {
   await settle()
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
   await until('!$("tools").inert')
+  assert(
+    await read(`(() => {
+    const count=$('count')
+    if (!count.checkVisibility() || count.textContent !== '2') return false
+    const style=getComputedStyle(count)
+    return style.position==='absolute' && parseFloat(style.borderRadius)>=count.offsetHeight/2
+  })()`),
+    'Selection count should be a round badge',
+  )
   await key('Escape')
   await settle()
   await until('$("tools").inert')
@@ -191,7 +272,7 @@ try {
   await click('#targets .row button:last-child')
   assert.equal(await read('text.value'), 'Keep [this](#1)')
   await click('#targets .row button:last-child')
-  assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-nested'])
+  assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-flat'])
   await read('text.select()')
   await send('Input.insertText', { text: '' })
   await click('#targets .row button:last-child')
@@ -237,6 +318,7 @@ try {
   const line = await center('#pages')
   const last = await center('#restore')
   assert(Math.abs(line[1] - last[1]) < 1 && last[0] - line[0] > 240 && last[1] > 800)
+  await aligned()
   assert(Math.hypot(last[0] - handle[0], last[1] - handle[1]) < 1, 'Launcher moved on expansion')
   assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-flat', 'mark-nested'])
   assert.equal(await read('marks().length'), 2)
@@ -290,21 +372,47 @@ try {
   await settle()
   await key('ArrowLeft')
   assert(await read('$("variants").contains(document.activeElement)'))
+  // The same flyout trades proposals for the selected design's saves.
+  await key('Enter')
+  assert.deepEqual(
+    await read('Array.from($("variants").querySelectorAll("[data-save]"), b=>b.textContent)'),
+    ['ARevision 2', 'ARevision 1'],
+  )
+  assert(await read('document.activeElement === $("variants").firstElementChild'))
+  await key('Enter')
+  assert(await read('document.activeElement?.dataset.key==="A" && $("variants").children.length===5'))
   await key('ArrowRight')
   assert(await read('document.activeElement===$("pages")'))
+  const clock = await center('#versions svg[data-glyph=time]')
   await key('ArrowDown')
-  assert(await read('document.activeElement===$("versions")'))
+  assert(await read('document.activeElement===$("versions") && $("versions").ariaDisabled==="true"'))
   await key('ArrowLeft')
-  assert(await read('document.activeElement===$("older") && $("newer").disabled'))
+  assert(await read('document.activeElement===$("older")'))
+  await key('ArrowRight')
+  assert(await read('document.activeElement===$("versions")'))
+  await key('Escape')
+  assert(await read('$("steps").inert && !$("tools").inert'))
+  await move(...clock)
+  await until('!$("steps").inert')
+  await settle()
   await capture('steps')
+  assert(
+    await read(
+      '!$("position") && !$("newer") && $("versions").ariaDisabled==="true" && !$("versions").disabled',
+    ),
+  )
+  const next = await center('#versions svg[data-glyph=timeForward]')
+  const prev = await center('#older svg[data-glyph=timeBack]')
+  assert(Math.hypot(next[0] - clock[0], next[1] - clock[1]) < 1, 'Clock should become Forward in place')
+  assert(prev[0] < next[0] && Math.abs(prev[1] - next[1]) < 1, 'Back and Forward glyphs must align')
   await pointer(...await center('#older'))
   await until(
     '$("older").disabled && location.hash.split("/")[1]==="' + original +
       '" && frame.title==="A · Slipstream"',
   )
-  await pointer(...await center('#newer'))
+  await pointer(...next)
   await until(
-    '$("newer").disabled && location.hash.split("/")[1]==="' + revised +
+    '$("versions").ariaDisabled==="true" && location.hash.split("/")[1]==="' + revised +
       '" && frame.title==="A · Revised"',
   )
   assert(await read(full + ' && $("drawer").inert'))
@@ -322,8 +430,10 @@ try {
   await click('#threads button')
   await until('location.hash.split("/")[1]==="' + original + '" && frame.title==="A · Slipstream"')
   assert.equal(await read('text.value'), '')
-  await identify('Designer')
   await type('Do the two marks still read clearly together?')
+  await click('#send')
+  await identify('Designer')
+  assert.equal((await posted()).length, 1)
   await click('#send')
   await until('document.querySelectorAll("#discussion article").length===2')
   await capture('conversation')
@@ -347,8 +457,21 @@ try {
       true,
     ],
   )
-  await click('#hide')
+  // The moving edge crosses the stationary pointer. A scripted click
+  // would miss the resulting leave/enter pair and immediate reopening.
+  await settle()
+  const [edgeX, edgeY] = await center('#hide')
+  await pointer(edgeX, edgeY)
+  await settle()
   assert(await read('$("float").hasAttribute("data-tucked") && $("drawer").inert'))
+  await move(500, 100)
+  await move(1437, edgeY)
+  await until('!$("drawer").inert')
+  assert.equal(await read('text.value'), 'Unsent reply')
+  // Hover leaves keyboard focus in the design. The shortcut comes
+  // back to the parent asynchronously via the frame bridge.
+  await key('Space', 10)
+  await until('$("float").hasAttribute("data-tucked") && $("drawer").inert')
   use(second)
   await click('#targets .row:nth-child(2) button')
   await until('location.hash.endsWith("/1")')
@@ -390,11 +513,11 @@ try {
   assert.equal(await read('$("history").querySelectorAll(".feedback").length'), 2)
   assert.equal(await read('$("history").querySelector(".repeat").textContent'), 'Same page as v1')
   await click('#history section:last-child .save')
-  await until('$("position").textContent.includes("v1 / 3")')
-  assert(await read('$("older").disabled && !$("newer").disabled'))
+  await until('$("basis").textContent.includes("v1 ·") && $("history").children.length===3')
+  assert(await read('$("older").disabled && $("versions").dataset.canAdvance==="true"'))
   await click('#history .save')
-  await until('$("position").textContent.includes("v3 / 3")')
-  assert(await read('!$("older").disabled && $("newer").disabled'))
+  await until('$("basis").textContent.includes("v3 ·") && $("history").children.length===3')
+  assert(await read('!$("older").disabled && $("versions").dataset.canAdvance==="false"'))
   assert.equal(await read('location.hash.split("/")[1]'), original)
   await capture('revert')
   await click('#pages')
@@ -482,7 +605,6 @@ try {
   await key('Space', 10)
   await click('#inbox')
   await until('$("threads").textContent.includes("Inline from the narrow screen")')
-  const posted = async () => (await (await fetch(new URL('/state', url))).json()).messages
   const beforeStaging = await posted()
   const received = beforeStaging.at(-1)
   assert.equal(received.text, 'Inline from the narrow screen')
@@ -537,7 +659,9 @@ try {
     await key('Enter')
     await until('marks().length===1')
     await type('[' + label + '](#1)')
-    await click('#stage')
+    if (!index) await click('#delivery')
+    assert(await read('$("delivery").textContent==="Staged" && $("send").dataset.icon==="stage"'))
+    await click('#send')
     await until(
       '!text.value && !marks().length && $("collection").querySelectorAll("input").length===' +
         (index + 1),
@@ -552,7 +676,9 @@ try {
   assert.equal(await read('$("collection").querySelectorAll("input").length'), 2)
   assert.deepEqual(await posted(), beforeStaging)
   await click('#walk')
-  assert(await read('$("send").disabled'))
+  assert(await read('$("send").disabled && $("delivery").textContent==="Staged"'))
+  await click('#delivery')
+  assert(await read('$("send").disabled && $("delivery").textContent==="Live"'))
   for (
     const [index, line, question] of [[1, 'Start with the curve.', ''], [
       2,

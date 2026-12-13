@@ -64,10 +64,7 @@ type Options = {
   notify: (message: string) => void
 }
 
-export function collect({ root, take, accept, notify }: Options): void {
-  const button = document.getElementById('stage')
-  if (!(button instanceof HTMLButtonElement)) throw Error('Missing stage button')
-  const stage = button
+export function collect({ root, take, accept, notify }: Options) {
   const selected = new Set<Note>()
   let raw: string | null
   let notes: Note[]
@@ -83,8 +80,7 @@ export function collect({ root, take, accept, notify }: Options): void {
       return combine([{ text: item.text, targets: item.targets }])
     })
   } catch {
-    stage.onclick = () => notify('Cannot read staged notes. Draft kept.')
-    return
+    return () => notify('Cannot read staged notes. Draft kept.')
   }
 
   // Serialize across tabs. Never overwrite a newer copy or clear the
@@ -120,9 +116,8 @@ export function collect({ root, take, accept, notify }: Options): void {
     for (const note of selected) if (!notes.includes(note)) selected.delete(note)
     render()
   }
-  stage.onclick = () =>
+  const stage = () =>
     edit(() => {
-      if (stage.disabled) return
       if (notes.length >= limit) throw Error('32 notes staged. Remove one to make space.')
       const note = combine([take()])
       save([...notes, note])
@@ -181,7 +176,7 @@ export function collect({ root, take, accept, notify }: Options): void {
         edit(() => {
           save(notes.filter((n) => n !== note))
           const boxes = root.querySelectorAll('input')
-          const focus = boxes[Math.min(i, notes.length - 1)] ?? stage
+          const focus = boxes[Math.min(i, notes.length - 1)] ?? root
           focus.focus()
         }, false)
       row.append(label, remove)
@@ -189,4 +184,5 @@ export function collect({ root, take, accept, notify }: Options): void {
     })
   }
   render()
+  return stage
 }

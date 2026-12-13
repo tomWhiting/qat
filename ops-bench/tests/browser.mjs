@@ -17,7 +17,7 @@ export function chromium(browser) {
   ], { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] })
   let serial = 0, sessionId, pending = ''
   const calls = new Map(), errors = []
-  let loaded, waiting
+  let loaded, waiting, stopped
   async function navigate(method, params) {
     const complete = new Promise((resolve) => {
       loaded = resolve
@@ -26,6 +26,7 @@ export function chromium(browser) {
     await complete
   }
   function send(method, params = {}) {
+    if (stopped) return Promise.reject(stopped)
     const id = ++serial
     return new Promise((resolve, reject) => {
       calls.set(id, (msg) => msg.error ? reject(Error(msg.error.message)) : resolve(msg.result))
@@ -47,7 +48,10 @@ export function chromium(browser) {
     rmSync(profile, { recursive: true, force: true })
   })
   const deadline = setTimeout(() => {
-    for (const fail of calls.values()) fail({ error: { message: 'Review trace stalled: ' + waiting } })
+    // A deadline can fall between load and the next call, with no
+    // in-flight command to reject. Never send to the dead pipe.
+    stopped = Error('Review trace stalled: ' + waiting)
+    for (const fail of calls.values()) fail({ error: { message: stopped.message } })
     loaded?.()
     child.kill()
   }, 18000)

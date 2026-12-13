@@ -1,6 +1,6 @@
 ---
 name: ops-bench-ui
-description: Design or review an Ops Bench workspace interaction, visualisation or shared UI component. Use for navigation, accessible alternatives and state across views. Excludes terminal pager work.
+description: Design or review an Ops Bench workspace interaction, visualisation or shared UI component. Use for glyph design, animation, review tools, navigation, accessibility and state across views. Excludes terminal pager work.
 ---
 
 # Keep your place
@@ -8,6 +8,27 @@ description: Design or review an Ops Bench workspace interaction, visualisation 
 Read the [workspace conventions](../../../ops-bench/WORKSPACE.md) and the
 affected [outcome](../../../ops-bench/README.md#current-progress). Keep
 proposed interactions distinct from shipped behaviour.
+
+## Shared design context
+
+Read the original, relevant user discussion and its latest correction.
+Give every contributor the same source brief and conventions within
+their access. Use the exact interaction when one was specified. Keep
+optional ideas separate. If only a summary is available, name what is
+unknown. A private brief stays private.
+
+Identify the subject, the controls it meets, the expected gesture and
+what should stay still. Share that reading before implementation.
+One person owns the composed experience across drawing, placement,
+motion and behaviour. A passing component check can leave a bad join.
+
+- For layout, reading, colour or diagrams, read [Visual language](references/visual-language.md).
+- For symbols, controls or counts, read [Glyphs and complements](references/glyphs.md).
+- For state changes, hover or gestures, read [Motion and input](references/motion.md).
+- For review work, read [Review room interactions](references/review-room.md).
+  Keep these specific arrangements separate from the general principles.
+
+## Design and assess
 
 Start with a real question and a record. Name what must survive a change
 of view, what follows the latest version and what stays pinned. Pick a
@@ -31,3 +52,8 @@ Exercise the affected paths in a real browser when implementing. Vary
 width, text size, input method, theme and motion as relevant. Report
 which paths were observed and which remain proposals. A screenshot
 cannot establish keyboard operation, speech or recovery.
+
+Evaluate function, intended behaviour, visual composition and ease of use
+separately. Inspect the actual glyph and its neighbours in the live
+application. Include changed data and interrupted motion. Report where
+the result diverges from the brief even when every automated test passes.

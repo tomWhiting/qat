@@ -15,9 +15,10 @@
   stroke: var(--glyph-accent, currentColor);
 }
 .ob-glyph[data-glyph=review] > g {transform-origin: 5px 18px}
-.ob-glyph[data-glyph=review] {--ob-glyph-travel: rotate(-31deg)}
+.ob-glyph[data-glyph=review] {--ob-glyph-travel: rotate(-10deg)}
 .ob-glyph[data-glyph=designs] {--ob-glyph-travel: translate(-2px, 1px) rotate(6deg)}
-.ob-glyph[data-glyph=time] {--ob-glyph-travel: rotate(-105deg)}
+.ob-glyph[data-glyph=timeBack] {--ob-glyph-travel: translateX(-1px)}
+.ob-glyph[data-glyph=timeForward] {--ob-glyph-travel: translateX(1px)}
 .ob-glyph[data-glyph=select] {--ob-glyph-travel: translate(-4px, -4px)}
 .ob-glyph[data-glyph=similar] > g {transform-origin: 17.5px 6.5px}
 .ob-glyph[data-glyph=similar] {--ob-glyph-travel: rotate(45deg)}
@@ -31,7 +32,8 @@
 .ob-glyph[data-glyph=dock] {--ob-glyph-travel: translateX(3px)}
 .ob-glyph[data-glyph=stage] {--ob-glyph-travel: translateY(2px)}
 .ob-glyph[data-glyph=export] {--ob-glyph-travel: translateY(2px)}
-.ob-glyph[data-glyph=mic] {--ob-glyph-travel: translate(-1px, 2px)}
+.ob-glyph[data-glyph=mic], .ob-glyph[data-glyph=caret] {--ob-glyph-travel: translateX(1.5px)}
+.ob-glyph[data-glyph=anchor] {--ob-glyph-travel: translateY(1.5px)}
 .ob-glyph[data-glyph=listen] > g {transform-origin: 19px 12px}
 .ob-glyph[data-glyph=listen] {--ob-glyph-travel: scaleY(1.55)}
 .ob-glyph[data-glyph=keys] {--ob-glyph-travel: translateY(2px)}

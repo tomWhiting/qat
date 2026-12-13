@@ -45,13 +45,27 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
   box-shadow:inset 0 1px #ffffff1c,0 3px 9px #12122514,0 10px 36px #08092326
 }
 .palette::before {content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit}
-#quick {position:fixed;z-index:2;border-radius:7px;animation:enter .18s var(--ease)}
+#quick {position:fixed;z-index:2;border-radius:5px;animation:enter .18s var(--ease)}
 #commentHere {width:34px;padding:0;color:var(--accent)}
-#quick:has(form) {width:min(340px,100vw - 16px);max-height:calc(100dvh - 16px);
-  overflow:auto;border-radius:10px;--pad:15px;animation:note .22s var(--ease)}
+#quick:has(form) {width:min(344px,100vw - 16px);max-height:calc(100dvh - 16px);
+  overflow:auto;--pad:12px;animation:note .22s var(--ease)}
+@media (prefers-reduced-transparency:no-preference) and (forced-colors:none) {
+  @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+    #quick {
+      background:linear-gradient(to bottom,color-mix(in srgb,var(--paper) 60%,transparent),color-mix(in srgb,var(--paper) 70%,transparent));
+      box-shadow:0 5px 24px #0609121f;
+      backdrop-filter:blur(9px) saturate(120%);-webkit-backdrop-filter:blur(9px) saturate(120%)
+    }
+  }
+}
 @keyframes note {from{opacity:.3;transform:translateY(4px)}}
-#noteBar {padding:5px 6px 0 15px;font-size:13px}
 #quick #composer {max-height:none;padding-top:3px}
+#quick #text {min-height:54px;border-bottom-color:color-mix(in srgb,currentColor 34%,transparent)}
+#quick #composeTools {color:var(--ink);gap:4px}
+#quick #composeTools :is(#insertMark,#returnToMarks,#expandNote) {--glyph-size:16px}
+#quick #composeTools #send {color:var(--ink)}
+#quick #composeTools #delivery[aria-pressed=true] {color:var(--accent)}
+#quick :is([data-listen=draft],#topic),#drawer :is(#returnToMarks,#expandNote) {display:none}
 .palette[data-mode=quick] {height:calc(var(--size) + var(--actions) * var(--step))}
 .palette[data-mode=panel] {width:var(--wide);height:var(--tall);border-radius:11px}
 .palette .clip {position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none}
@@ -80,7 +94,7 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 .palette[data-mode=panel] #pick {display:none}
 .palette[data-mode=panel] #expand {--index:5!important}
 .palette nav button[aria-pressed=true],.palette nav button:hover,.palette nav button[aria-expanded=true] {color:var(--accent)}
-.palette nav button[aria-expanded=true] {background:var(--wash)}
+.palette[data-mode=quick] nav button:is([aria-expanded=true],[aria-pressed=true]) {background:none}
 .palette nav button::after {content:attr(aria-label) attr(data-keys);position:absolute;right:calc(100% + 10px);font-size:12px;
   background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:5px 9px;
   opacity:0;white-space:nowrap;transform:translateX(4px);transition:opacity .16s,transform .18s;pointer-events:none}
@@ -95,29 +109,40 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 .palette .passage {position:absolute;inset:0 0 0 -220px;z-index:3}
 .palette[data-edge=left] .passage{inset:0 -220px 0 0}
 .palette[data-edge=left] .flyout{right:auto;left:calc(100% + 7px)}
-#variants {top:0;width:min(158px,100vw - 78px);max-height:100%;display:grid;gap:4px}
+#variants {top:0;width:min(144px,100vw - 78px);max-height:100%;display:grid;gap:4px}
 #variants button {text-align:left;width:100%;justify-content:start;font-weight:450;gap:9px;height:var(--step);min-height:0}
 #variants span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#variants [aria-pressed=true] {color:var(--accent)}
 #variants b {width:14px;text-align:center;color:var(--accent)}
 #variants svg {width:15px}
-#steps {display:flex;align-items:center;gap:3px;top:calc(var(--index) * var(--step));white-space:nowrap}
-[data-edge=top] #steps{top:auto;bottom:calc(var(--index) * var(--step))}
+#variants button {border-radius:4px;animation:leaf .21s var(--ease)}
+@keyframes leaf {from{opacity:0;translate:calc(9px * var(--axis)) 0}}
+/* The clock and its companion share a baseline even while the rail
+   unfolds. Only the hands change inside the original dial. */
+#steps {bottom:4px;right:calc(100% + 2px);height:min(38px,var(--step));width:38px;
+  translate:0 calc(var(--up) * (var(--index) - var(--actions)) * var(--step));
+  transition:translate var(--slide),transform .22s var(--ease),opacity .16s}
+[data-edge=left] #steps {right:auto;left:calc(100% + 2px)}
+[data-edge=top] #steps{bottom:auto;top:4px}
 [data-edge=top] #variants{bottom:0;top:auto}
-#position {font-variant-numeric:tabular-nums;color:var(--ink)}
+#older {height:100%;width:100%;min-height:0;padding:0;color:var(--accent)}
+#versions > [data-glyph=timeForward] {position:absolute;opacity:0;transition:opacity .18s}
+#versions > [data-glyph=timeForward] > path {display:none}
+#versions > [data-glyph=time] > g {transition:opacity .16s,transform .2s var(--ease)}
+#versions[aria-expanded=true] > [data-glyph=time] > g {opacity:0;transform:rotate(45deg)}
+#versions[aria-expanded=true] > [data-glyph=timeForward] {opacity:1}
+[data-edge=left] :is(#versions [data-glyph=timeForward],#older svg) {scale:-1 1}
+#versions[aria-disabled=true] {cursor:default;color:var(--soft)}
+#versions[aria-disabled=true] svg {filter:opacity(.52)}
 #letter {border:1.4px solid currentColor;color:var(--accent);border-radius:6px;line-height:20px;width:22px;
   background:var(--paper);font-size:13px;transition:transform .25s;z-index:1}
 #pages i {position:absolute;width:21px;height:21px;border:1px solid var(--accent);border-radius:6px;opacity:.65;transform:rotate(9deg) translate(2px,-2px);transition:transform .25s}
 #pages:hover i {transform:rotate(18deg) translate(3px,-3px)}
 #pages:hover b {transform:translate(-2px,2px)}
 #count,#unread {position:absolute;top:-3px;right:-2px;min-width:17px;padding:0 4px;line-height:17px;font-size:10px;border-radius:12px;background:var(--accent);color:var(--button);animation:enter .3s var(--ease)}
-#signal {position:absolute;top:6px;right:6px;background:var(--warn);width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 2px var(--paper)}
-.live #signal {background:var(--live)}
-#restore {color:var(--ink)}
-#restore {--glyph-size:22px;z-index:2}
-#restore[data-news]::after {content:'';position:absolute;top:1px;right:1px;background:var(--warn);
+#restore {color:var(--ink);--glyph-size:22px;z-index:2}
+[data-mode=closed] #restore[data-news]::after {content:'';position:absolute;top:1px;right:1px;background:var(--warn);
   width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
-.picking #restore {background:var(--accent);color:var(--button)}
-.picking #restore b {color:var(--accent);background:var(--button);box-shadow:0 0 0 1px var(--accent)}
 #hide {position:absolute;z-index:6;right:calc(-1 * var(--r));bottom:0;height:100%;width:var(--r);padding:0;border-radius:0;background:none}
 #hide::before{content:'';width:3px;height:min(65%,48px);background:var(--soft);border-radius:2px;opacity:.35;transition:opacity .2s}
 #hide:is(:hover,:focus-visible)::before,.palette[data-tucked] #hide::before{opacity:1;background:var(--accent)}
@@ -204,10 +229,17 @@ input::placeholder,textarea::placeholder {opacity:1;color:var(--soft)}
 #identity {font-size:13px;gap:14px;white-space:nowrap}
 #identity input {flex:1}
 #text {font-size:16px;line-height:1.55;resize:none;min-height:70px;max-height:35dvh;field-sizing:content}
-#composeTools {gap:0;padding:3px 0;color:var(--soft)}
-#composeTools button {padding:6px;width:34px;--glyph-size:18px}
-#send {color:var(--accent);--glyph-size:21px}
+#composeTools {gap:1px;padding:3px 0;color:var(--soft);flex-wrap:wrap}
+#composeTools button {padding:3px;width:31px;--glyph-size:17px}
+#composeTools :is(#send,#mic) {--glyph-size:20px}
+#composeTools .speechTools {display:flex;align-items:center}
+#composeTools #speechMode {width:25px;--glyph-size:15px}
+#composeTools #delivery {width:auto;min-width:48px;font-size:12px;background:none}
+#composeTools #delivery:hover {text-decoration:underline;text-underline-offset:4px}
+#composeTools #mic[aria-pressed=true] {background:none}
+#send {color:var(--accent)}
 #saving {display:block;min-height:0;font-size:12px;color:var(--soft);text-align:right}
+#saving:empty {display:none}
 #voice,#interim {font-size:13px;margin:8px 0;overflow-wrap:anywhere}
 #voice button,#speechMode:not([data-mode=caret]) {color:var(--accent)}
 #composeTools #mic[aria-pressed=true] {color:var(--warn)}

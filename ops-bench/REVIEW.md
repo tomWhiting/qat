@@ -83,10 +83,20 @@ the rail. Put tools beside what they affect. Keep workspace controls at
 the edge. Prefer a fine baseline, modest corners and translucent material
 over a stack of framed fields. Keep contrast and an opaque alternative.
 Use original glyphs legible at rest. Animate the meaning of the action.
-A short flyout can turn a clock into revision arrows or reveal individual
-proposals like sliding sheets. Keep full history one action away.
+A root glyph carries a recognisable feature through complementary
+actions. Keep the dial and index as the hands change to Forward. Back
+alone slides out along the same line. Mirror the actions on the left
+edge. Keep the full history destination in the workspace. Let a chosen
+design give way to its own saves like sliding sheets. A count belongs
+once at its destination, outside the layout of the drawing.
 
-Set identity once with a gentle invitation on first use. Keep custom
+Give each mark a pin. Draw one common boundary around visible selections
+and put the pen just below its lower right corner when space permits.
+Open writing there with a quiet blur, a baseline and no title strip.
+Keep the selection across pages. Offer Live or Staged at the point of
+submission. A switch should never send a draft.
+
+Ask for a missing name at the first live submission. Keep custom
 bindings and appearance in settings. Use a separate contextual help layer
 to label the controls in place. Disclose audience and delivery failures
 where the user acts. A healthy connection says nothing about whether a

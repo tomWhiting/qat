@@ -5,6 +5,7 @@ type Actions = {
   activate: (keyboard: boolean) => void
   close: () => void
   changed: (mode: Mode) => void
+  choices?: (id: string, open: boolean) => void
 }
 export function quickActions(root: HTMLElement, actions: Actions) {
   function need<T extends HTMLElement>(selector: string) {
@@ -30,6 +31,7 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     clearPath()
     menu.inert = true
     trigger?.setAttribute('aria-expanded', 'false')
+    if (trigger) actions.choices?.(trigger.id, false)
     menu = trigger = null
     return true
   }
@@ -51,6 +53,7 @@ export function quickActions(root: HTMLElement, actions: Actions) {
       trigger = button
       trigger.setAttribute('aria-expanded', 'true')
       menu.inert = false
+      actions.choices?.(button.id, true)
     }
     if (keyboard) menu?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
   }
@@ -102,8 +105,8 @@ export function quickActions(root: HTMLElement, actions: Actions) {
             (forward() === 'ArrowLeft' ? item.lastElementChild : item.firstElementChild) === e.target))
       ) {
         const from = trigger
-        dismiss()
         from?.focus()
+        if (e.key === 'Escape' || !from?.hasAttribute('data-pair')) dismiss()
       } else if (!navigate(e, Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled')))) {
         return
       }
@@ -135,8 +138,9 @@ export function quickActions(root: HTMLElement, actions: Actions) {
           return active() === 'quick' ? r.top - s.top : r.left - s.left
         }),
       )
-    ) dismiss()
-    else return
+    ) {
+      if (document.activeElement !== trigger) dismiss()
+    } else return
     e.preventDefault()
   }
   handle.onclick = (e) => {
@@ -145,14 +149,17 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     else if (held) set('closed')
     else actions.activate(e.detail === 0)
   }
-  root.onpointerenter = (e) => {
-    if (e.pointerType !== 'mouse') return
+  // Sliding the rail past a stationary pointer generates boundary
+  // crossings. Only an actual pointer move over the edge reveals it.
+  root.onpointermove = (e) => {
+    if (e.pointerType !== 'mouse' || e.buttons) return
     if (tucked()) actions.activate(false)
-    else if (active() === 'closed') set('quick')
+    else if (active() === 'closed' && handle.contains(e.target as Node)) set('quick')
   }
   handle.onpointerenter = dismiss
   root.onpointerleave = () => {
-    if (!menu?.contains(document.activeElement) || !document.activeElement?.matches(':focus-visible')) {
+    const focused = document.activeElement
+    if (!focused?.matches(':focus-visible') || !(menu?.contains(focused) || focused === trigger)) {
       dismiss()
     }
     leave()
@@ -161,6 +168,10 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     if (!(e.target instanceof HTMLElement)) return
     if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) held = true
     if (menu && !menu.contains(e.target) && e.target !== trigger) dismiss()
+    if (
+      e.target instanceof HTMLButtonElement && e.target.hasAttribute('data-pair') &&
+      e.target.matches(':focus-visible')
+    ) fly(e.target, false)
   })
   function outside() {
     if (active() === 'quick' && !tucked()) set('closed')
@@ -170,5 +181,5 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     if (e.target instanceof Node && !root.contains(e.target)) outside()
   })
   addEventListener('resize', dismiss)
-  return { set, dismiss }
+  return { set, dismiss, fly }
 }

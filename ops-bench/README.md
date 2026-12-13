@@ -20,8 +20,11 @@ node ops-bench/review/server.mjs
 
 The design keeps the full window. Hover over the toolbox at bottom right
 to reveal one column of actions. Click, tap or press Ctrl Shift Space
-to keep it open. Hover over the letter to switch designs or the clock
-to step through saves. Use ↑ ↓ to browse actions, ← for choices and
+to keep it open. Hover over the letter to switch designs. Choose a
+design with multiple saves to see its recent revisions in the same
+space. Hover over the clock or move to it with ↑ ↓. On the right rail
+the hands become Forward and Back slides out to the left. On the left
+rail Back stays under the pointer. Use ← → to move between them and
 Escape to return. Open the full panel with the action nearest the
 toolbox. That action also returns to the column. The toolbox itself
 stays put and closes the panel. Settings holds name, theme, export,
@@ -33,23 +36,23 @@ remains available if the system intercepts a shortcut.
 | Compare | Choose the letter, then a view and a design. Ctrl Shift 1–5 switches proposals. |
 | Mark | Ctrl Shift Enter shows corners on named targets. Arrows step through the visible targets in sequence. Space or Enter toggles each mark. Escape keeps the marks and returns control to the design. |
 | Point | With selection on, click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
-| Comment in place | With selection on, press C or choose the pen beside the last mark. The note covers all selected marks. Escape keeps the draft and returns to selection. |
+| Comment in place | With selection on, press C or choose the pen at the lower right of the group. Individual pins show citation order. The note includes selections on other pages too. Escape keeps the draft and returns to selection. |
 | Expand | Open the note in the panel or press Ctrl Shift M. The same draft, marks and selected words travel with it. Find named elements with the magnifier. With no marks, comment on the whole design. |
 | Cite | Select words in a draft and choose the link beside a mark. After posting, follow the underlined words back to that page revision and view. Replies can cite the same marks. |
 | Connect | Choose Tag concept beside the microphone or type `[[reading order]]`. The dotted link finds conversations in this room using that tag. |
 | Find similar | Beside a named mark on the current page, ask for other visible marks with matching role and appearance. Toggle each candidate independently. |
 | Inspect | Choose the angle brackets beside a named mark. Inspect up to six possible declarations in its exact archived page. A generated ID can have no literal declaration. |
 | Dictate | Read the microphone disclosure before starting. The adjacent control cycles between the current selection, a separate insertion point and append. Correct provisional words directly in the comment. |
-| Listen | Use the sound glyph on a draft, comment or step. Requires a local browser voice for the page language. Posted text highlights at word boundaries when supplied and otherwise as a passage. |
-| Collect | Stage a comment privately. Select staged notes and combine them into an empty draft. Their citations move with them in staging order. The originals stay private until removed. |
+| Listen | Use the sound glyph on a panel draft, comment or step. Requires a local browser voice for the page language. Posted text highlights at word boundaries when supplied and otherwise as a passage. |
+| Collect | Switch Live to Staged beside the submit glyph. Ctrl or Command Enter now keeps the note in this browser. The setting persists when storage is available. Select staged notes and combine them into an empty draft. Their citations move with them in staging order. The originals stay private until removed. |
 | Guide | Mark elements in order, choose Walkthrough, add captions and optional questions, write a summary and post. Choose a conversation to step through its views. Play advances on a reading timer and stops for a question. |
 | Answer | Choose Answer this step. Moving on leaves the answer attached to that question. Return walkthrough opens a new draft starting with its mark. Add your own marks and captions. Both conversations link back to one another. |
 | Arrange | The edge control cycles right, left, bottom and top. Dock to give the design its own space. Resize from the two inward edges with drag or arrow keys. Double-click or press Enter on the separator to reset. |
 | Split | In Designs or Revisions use the split action or drag the other tab into the panel. Resize between the two views with the divider. |
-| Post | Set a display name once. Ctrl or Command Enter posts to everyone in this room. Drafts stay in browser storage where available. |
+| Post | In Live, Ctrl or Command Enter posts to everyone in this room. The first attempt asks for a missing name. Enter one and submit again. Change it later in Settings. Replies and walks require Live. Drafts stay in browser storage where available. |
 | Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. |
 | Rewind | Open Revisions to see saves and their conversations together. Follow a thread and use Back to return. Pin a save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
-| Dismiss | Escape steps back. Ctrl Shift Space tucks the tools away and restores the panel on the same page, including a reply selection. Hover at the tucked edge to bring the tools back. |
+| Dismiss | Escape steps back. Ctrl Shift Space tucks the tools away and restores the panel on the same page, including a reply selection. Move the pointer back to the tucked edge to reveal the same tools. A stationary pointer leaves them tucked. |
 
 For example, `Compare [this curve](#1) with [these labels](#2) for [[reading order]]`
 connects two marks in one comment. The numbers refer to the thread's
@@ -440,7 +443,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) correct provisional dictation, combine private notes across proposals, resize a docked split and exchange [walks](REVIEW.md) anchored to the original question. The [service test](tests/review-server.mjs) checks persistence and invalid references. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) check the aligned revision pair and group pen, correct provisional dictation, combine private notes across proposals, resize a docked split and exchange [walks](REVIEW.md) anchored to the original question. The [service test](tests/review-server.mjs) checks persistence and invalid references. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
 The next useful slice is the B1 reviewer trial. The local room tests
 one review workflow. Storage and transport for the wider project remain open.

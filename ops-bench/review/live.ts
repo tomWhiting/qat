@@ -13,6 +13,7 @@ import { listen } from '../ui/listen.ts'
 
 declare function reviewer(live: boolean): void
 installGlyphs()
+$('versions').insertAdjacentHTML('beforeend', glyph('timeForward'))
 
 type Pin = { key: string; version: string }
 type Revision = Pin & { name: string; at: number }
@@ -25,7 +26,15 @@ type Page = Revision & {
 type View = Record<string, unknown>
 type Mark = { id: string; label: string; state?: View | null }
 type Target = Pin & { id?: string | null; label: string; state?: View | null }
-type Placement = { number: number; left: number; right: number; top: number; bottom: number }
+type Placement = {
+  number: number
+  last: number
+  members: number
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
 type Attempt = { id: string; author: string }
 type ReturnLink = { thread: string; step: number }
 type Guided = { walk?: Cue[]; answer?: number; responds?: ReturnLink }
@@ -55,7 +64,8 @@ function validList(value: unknown): value is { items: Mark[]; state: View } {
     value.items.every(validMark)
 }
 function placement(value: unknown): value is Placement {
-  return object(value) && Number.isInteger(value.number) &&
+  return object(value) && Number.isInteger(value.number) && Number.isInteger(value.last) &&
+    Number.isInteger(value.members) &&
     [value.left, value.right, value.top, value.bottom].every(Number.isFinite)
 }
 function validPin(value: View): boolean {
@@ -105,7 +115,9 @@ function validPost(value: unknown): value is Post {
 
 function $(id: 'author' | 'filter' | 'find'): HTMLInputElement
 function $(id: 'text'): HTMLTextAreaElement
-function $(id: 'send' | 'stage' | 'insertMark' | 'mic' | 'topic' | 'older' | 'newer'): HTMLButtonElement
+function $(
+  id: 'send' | 'insertMark' | 'mic' | 'topic' | 'older' | 'delivery',
+): HTMLButtonElement
 function $(id: string): HTMLElement
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -242,6 +254,12 @@ function persist(d: Draft) {
     d.previous = JSON.stringify(record)
   }
 }
+let staged = stored('delivery') === 'staged'
+$('delivery').onclick = () => {
+  staged = !staged
+  remember('delivery', staged ? 'staged' : 'live')
+  formStatus()
+}
 function formStatus() {
   const d = draft(reply)
   const sending = pending.has(reply)
@@ -260,26 +278,38 @@ function formStatus() {
     ? 'Changed in another tab · session only'
     : volatile
     ? 'Session only'
-    : d.text || d.targets.length
-    ? 'Private draft'
     : ''
+  const ordinary = !reply && !d.walk
+  if (staged && form.contains($('identity'))) identity()
+  const delivery = $('delivery')
+  delivery.disabled = sending || (!ordinary && !staged)
+  delivery.textContent = staged ? 'Staged' : 'Live'
+  delivery.title = delivery.ariaLabel = staged
+    ? 'Staged · switch to live posting'
+    : ordinary
+    ? 'Live · switch to local staging'
+    : 'Live only'
+  pressed(delivery, staged)
+  if (!ordinary && staged) $('saving').textContent = 'Switch to Live to post a reply or walk'
   const incomplete = d.walk && !validWalk(d.walk, d.targets.length)
   if (incomplete && !d.conflict) $('saving').textContent = 'Add a caption to every step'
   $('send').disabled = !!incomplete ||
     (d.answer !== undefined && !validAnswer(d.answer, rootFor(reply)?.walk)) || sending || !!missing ||
     voice.listening || !d.text.trim() ||
-    !$('author').value.trim() ||
+    (staged && !ordinary) ||
     d.text.length > 12000
   const send = $('send')
-  const kind = reply ? 'reply' : 'send'
+  const kind = staged ? 'stage' : reply ? 'reply' : 'send'
   if (send.dataset.icon !== kind) {
     send.dataset.icon = kind
     send.innerHTML = glyph(kind)
   }
-  send.title = send.ariaLabel = reply ? 'Reply to room' : 'Post to room'
+  send.title = send.ariaLabel = staged
+    ? 'Stage in this browser'
+    : reply
+    ? 'Reply to room'
+    : 'Post to room'
   $('insertMark').disabled = sending || !targetList().length || voice.listening
-  $('stage').hidden = !!reply || !!d.walk
-  $('stage').disabled = !!reply || sending || !d.text.trim() || !!missing || voice.listening
   $('citations').hidden = true
   $('text').readOnly = sending
   $('mic').disabled = sending
@@ -294,16 +324,10 @@ $('author').oninput = () => {
   remember('author', $('author').value)
   formStatus()
 }
-// The name is a room-local signature, never a credential. Ask once
-// at the first note, then keep the editable field in Settings.
+// Name the first live post here, then return the signature to Settings.
 function identity() {
   const item = $('identity')
-  if (panel === 'guide' || $('author').value.trim()) {
-    if (item.parentElement !== $('profile')) $('profile').append(item)
-  } else if (item.parentElement !== form) form.prepend(item)
-}
-$('author').onblur = () => {
-  if ($('author').value.trim()) identity()
+  if (item.parentElement !== $('profile')) $('profile').append(item)
 }
 $('help').onclick = () => {
   const copy = $('instructions')
@@ -526,12 +550,12 @@ const sections = {
   inbox: 'Conversations',
   guide: 'Settings',
 }
-// The pen follows the last visible selection. Move the existing composer,
+// The pen follows the visible bounds of the selection. Move the existing composer,
 // so a mark, a multi-page comment and a dictated edit share one draft.
 const quick = $('quick'), form = $('composer')
 let anchor: Placement | null = null
 function placeNote(rect: Placement | null) {
-  if (rect && rect.number !== draft().targets.length) return
+  if (rect && rect.last !== draft().targets.findLastIndex((t) => t.id && same(t, page)) + 1) return
   anchor = rect
   quick.hidden = !rect && form.parentElement !== quick
   if (!quick.hidden) positionNote()
@@ -548,15 +572,32 @@ function positionNote() {
     }
     : { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2 }
   const w = quick.offsetWidth, h = quick.offsetHeight
-  const left = form.parentElement === quick ? r.left : r.right + 6
-  // Leave room for the chip above the outline as well as the element.
-  const top = r.top >= h + 36
-    ? r.top - h - 28
-    : r.bottom + h + 14 <= innerHeight
-    ? r.bottom + 6
-    : r.top + 6
-  quick.style.left = Math.max(8, Math.min(left, innerWidth - w - 8)) + 'px'
-  quick.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px'
+  // Prefer the lower-right corner. Keep the outline and numbered pins
+  // visible even as the writing surface grows or the viewport shrinks.
+  let left = r.right - w, top = r.bottom + 8
+  if (top + h > innerHeight - 8) {
+    if (r.right + w + 16 <= innerWidth) {
+      left = r.right + 8
+      top = r.bottom - h
+    } else if (r.left >= w + 16) {
+      left = r.left - w - 8
+      top = r.bottom - h
+    } else if (r.top >= h + 32) {
+      top = r.top - h - 24
+    }
+  }
+  const clampX = (x: number) => Math.max(8, Math.min(x, innerWidth - w - 8))
+  const clampY = (y: number) => Math.max(8, Math.min(y, innerHeight - h - 8))
+  left = clampX(left)
+  top = clampY(top)
+  const button = $('restore').getBoundingClientRect()
+  if (top + h >= button.top && top <= button.bottom && left + w >= button.left && left <= button.right) {
+    if (button.left >= w + 16) left = button.left - w - 8
+    else if (button.right + w + 16 <= innerWidth) left = button.right + 8
+    else top = button.top > h ? button.top - h - 8 : button.bottom + 8
+  }
+  quick.style.left = clampX(left) + 'px'
+  quick.style.top = clampY(top) + 'px'
 }
 const tracking = new ResizeObserver(positionNote)
 tracking.observe(quick)
@@ -569,14 +610,12 @@ function endNote() {
   playback.stop()
   form.hidden = true
   $('guideView').before(form)
-  $('noteBar').hidden = true
   $('commentHere').hidden = false
 }
 function writeHere() {
   if (!pick || panel || !draft().targets.length) return
   quick.hidden = false
   $('commentHere').hidden = true
-  $('noteBar').hidden = false
   quick.append(form)
   identity()
   form.hidden = false
@@ -587,7 +626,7 @@ function writeHere() {
   text.focus({ preventScroll: true })
 }
 $('commentHere').onclick = writeHere
-$('foldNote').onclick = () => {
+$('returnToMarks').onclick = () => {
   endNote()
   highlight()
   page?.frame.focus()
@@ -655,12 +694,12 @@ function refresh() {
   const label = following && isCurrent ? 'Live' : isCurrent ? 'Pinned' : 'Newer available'
   const number = position() + 1
   $('basis').textContent = page.key + ' · v' + number + ' · ' + label
-  $('versions').ariaLabel = 'Revisions · ' + label
+  if ($('versions').ariaExpanded !== 'true') $('versions').ariaLabel = 'Revisions · ' + label
   body.classList.toggle('live', connected && isCurrent && following)
   $('status').textContent = connected ? '' : 'Reconnecting…'
   $('status').hidden = connected
   $('count').textContent = String(draft().targets.length)
-  $('count').hidden = !draft().targets.length
+  $('count').hidden = !count || panel === 'write'
   $('unread').textContent = String(unread)
   $('unread').hidden = !unread
   $('write').ariaLabel = draft().targets.length
@@ -683,22 +722,90 @@ function position() {
   if (!page) return -1
   return historyFor(page.key).findIndex((r) => r === revisions[occurrence])
 }
-function quickChoices() {
+// The root keeps its position and focus at either end of the sequence.
+function rootStep() {
+  return rail.dataset.edge === 'left' ? -1 : 1
+}
+function directions() {
   if (!page) return
   const list = historyFor(page.key), index = position()
-  if (
-    (index === 0 && document.activeElement === $('older')) ||
-    (index === list.length - 1 && document.activeElement === $('newer'))
-  ) $('position').focus()
-  $('older').disabled = index <= 0
-  $('newer').disabled = index < 0 || index + 1 >= list.length
-  $('position').textContent = page.key + ' · v' + (index + 1) + ' / ' + list.length
+  const forward = index >= 0 && index + 1 < list.length
+  const root = $('versions'), other = $('older')
+  const right = rootStep() === 1
+  root.dataset.canAdvance = String(forward)
+  const unavailable = right ? index <= 0 : !forward
+  if (unavailable && document.activeElement === other) root.focus()
+  other.disabled = unavailable
+  other.ariaLabel = right ? 'Previous revision' : 'Next revision'
+  if (root.ariaExpanded === 'true') {
+    root.ariaDisabled = String(right ? !forward : index <= 0)
+    root.ariaLabel = (right ? 'Next revision' : 'Previous revision') + ' · ' + (index + 1) + ' of ' +
+      list.length
+  } else {
+    root.removeAttribute('aria-disabled')
+    root.ariaLabel = 'Revisions · ' + $('basis').textContent
+  }
+}
+function stepRevision(delta: number) {
+  if (!page) return
+  const next = historyFor(page.key)[position() + delta]
+  if (next) show(next, false)
+}
+let browsing = ''
+function revisionChoices(key: string) {
+  const menu = $('variants')
+  const list = historyFor(key)
+  browsing = key
+  menu.replaceChildren()
+  const back = action('Designs', () => {
+    resetChoices()
+    menu.querySelector('button')?.focus()
+  })
+  back.insertAdjacentHTML('afterbegin', glyph('back'))
+  menu.append(back)
+  for (const r of list.slice(-4).reverse()) {
+    const b = action('', () => {
+      paletteUI.dismiss()
+      $('pages').focus()
+      show(r, false)
+    })
+    b.dataset.save = String(revisions.indexOf(r))
+    b.append(make('b', key), make('span', 'Revision ' + (list.indexOf(r) + 1)))
+    pressed(b, r === revisions[occurrence])
+    menu.append(b)
+  }
+  if (list.length > 4) menu.append(action('Full history', () => openPanel('versions')))
+  if (!menu.matches(':hover')) back.focus()
+}
+// Returning to the letter brings the proposal list back without
+// crossing the palette or leaving a stale set of saves behind.
+$('pages').addEventListener('pointerenter', (e) => {
+  if (e.pointerType === 'mouse') resetChoices()
+})
+function resetChoices() {
+  if (!browsing) return
+  browsing = ''
+  $('variants').replaceChildren()
+  quickChoices()
+}
+function quickChoices() {
+  if (!page) return
+  directions()
+  if (browsing) {
+    for (const b of $('variants').querySelectorAll<HTMLElement>('[data-save]')) {
+      pressed(b, Number(b.dataset.save) === occurrence)
+    }
+    return
+  }
   for (const key of 'ABCDE') {
     const r = latest(key)
     if (!r) continue
     let b = $('variants').querySelector<HTMLButtonElement>('[data-key="' + key + '"]')
     if (!b) {
-      b = action('', () => show(latest(key)))
+      b = action('', () => {
+        show(latest(key))
+        if (historyFor(key).length > 1) revisionChoices(key)
+      })
       b.dataset.key = key
       b.append(make('b', key), make('span'))
       b.insertAdjacentHTML('beforeend', glyph('check'))
@@ -710,9 +817,7 @@ function quickChoices() {
     pressed(b, page.key === key)
   }
 }
-$('older').onclick = () => page && show(historyFor(page.key)[position() - 1], false)
-$('newer').onclick = () => page && show(historyFor(page.key)[position() + 1], false)
-$('position').onclick = () => openPanel('versions')
+$('older').onclick = () => stepRevision(-rootStep())
 function pageList() {
   if (!page) return
   $('proposals').replaceChildren()
@@ -880,7 +985,7 @@ $('insertMark').onclick = () => {
   )
   list.querySelector('button')?.focus()
 }
-collect({
+const stageNote = collect({
   root: $('collection'),
   notify,
   take() {
@@ -1363,9 +1468,19 @@ $('back').onclick = () => {
 $('composer').onsubmit = async (e) => {
   e.preventDefault()
   if ($('send').disabled) return
+  if (staged) {
+    await stageNote()
+    return
+  }
   const parent = reply
   const d = draft(parent)
   const author = $('author').value.trim()
+  if (!author) {
+    form.append($('identity'))
+    $('author').focus()
+    return
+  }
+  identity()
   const targets = parent ? [] : d.targets.length ? d.targets : [d.whole || whole()]
   if (!d.attempt || d.attempt.author !== author) d.attempt = { id: crypto.randomUUID(), author }
   const submission = {
@@ -1488,6 +1603,15 @@ $('expand').onclick = () => {
 }
 for (const key of Object.keys(sections) as (keyof typeof sections)[]) {
   $(key).onclick = () => {
+    if (rail.dataset.mode === 'quick' && key === 'versions') {
+      if ($(key).ariaExpanded !== 'true') paletteUI.fly($(key) as HTMLButtonElement, false)
+      else stepRevision(rootStep())
+      return
+    }
+    if (rail.dataset.mode === 'quick' && key === 'pages') {
+      if (browsing) return resetChoices()
+      if ($(key).ariaExpanded !== 'true') return paletteUI.fly($(key) as HTMLButtonElement, false)
+    }
     if (panel === key && !reply) return close()
     openPanel(key)
     if (key === 'write') text.focus()
@@ -1500,6 +1624,10 @@ $('basis').onclick = () => openPanel('versions')
 const handle = $('restore'), tools = $('tools')
 let parked: HTMLElement | null = null
 const paletteUI = quickActions(rail, {
+  choices(id, open) {
+    if (id === 'versions') directions()
+    if (id === 'pages' && !open) resetChoices()
+  },
   activate: reveal,
   close,
   changed: (mode) => tell('palette', mode === 'quick' && !rail.hasAttribute('data-tucked')),
@@ -1507,14 +1635,7 @@ const paletteUI = quickActions(rail, {
 function launcher() {
   const n = draft().targets.length
   if (!page) return
-  const badge = handle.querySelector('b')
-  if (!badge) return
-  badge.hidden = !n
-  badge.textContent = String(n)
-  handle.toggleAttribute(
-    'data-news',
-    !!unread || !connected || revisions[occurrence] !== latest(page.key),
-  )
+  handle.toggleAttribute('data-news', !!unread)
   handle.ariaLabel = 'Review tools' + (n ? ' · ' + n + ' selected' : '') +
     (unread ? ' · ' + unread + ' unread' : '')
 }
@@ -1606,7 +1727,7 @@ function shortcut(code: string) {
     } else if (!$('citations').hidden) {
       $('citations').hidden = true
       text.focus()
-    } else if (form.parentElement === quick) $('foldNote').click()
+    } else if (form.parentElement === quick) $('returnToMarks').click()
     else if (paletteUI.dismiss()) return
     else if (!panel && !tools.inert) {
       paletteOpen(false)
