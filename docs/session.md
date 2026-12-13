@@ -323,7 +323,7 @@ fail an experiment but never establishes readiness.
 | Fixture or intervention | Required observation |
 |---|---|
 | H=5, W=40, rows `a\nb\nc\nd\n`, then EOF or `e\n` | Four rows print once. Fifth requires paging when eligible. In the live trial the first four stay in normal history, `e` is visible in the pager, and quit adds no document rows. |
-| Pipe carries `q\n`, then stalls after entry | Document shows q. A control-side q exits 0, restores modes and closes every read copy. Producer observes closed reader. Repeat with continuous data and blocked output. |
+| Pipe carries `q\n`, then stalls after entry | Document shows q. A control-side q exits 0, restores modes and closes every read copy. Producer observes closed reader. A second trace sends quit while live input has filled terminal output, then drains. With an independent terminal, the release suite also withholds all reads through failure. Require exit 1, a diagnostic, restored attributes and a closed pipe even if screen control bytes cannot be delivered. |
 | Control A, stdout B, then control A plus a late stdin operand on A | No keyboard consumption or mode changes. Retain sentinels on unused input queues. Repeat with no controlling terminal. |
 | Missing first operand, valid long second operand, quit | Diagnostic once, no dropped valid prefix, status 1. Bad option exits 2 before acquisition. Ordinary downstream broken pipe is quiet. |
 | Fail each setup step or interrupt after the first mode change | Rollback precedes fallback or exit. Record any unrecovered state. Never replay committed bytes. |

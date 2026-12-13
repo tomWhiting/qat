@@ -366,6 +366,9 @@ def exercise():
     configuration(short, long)
     recovery(long)
     streams()
+    stalled_output()
+    if sys.argv[2:] == ["--require-device"]:
+        stalled_output(permanent=True)
 
 
 def streaming_recognition():
@@ -771,6 +774,47 @@ def streams():
             pass
         else:
             raise AssertionError("document pipe still open")
+
+
+def stalled_output(permanent=False):
+    # Publish a real frame, then withhold master reads. Enough short rows
+    # to fill the slave output queue on both Darwin and Linux. Keep the
+    # document writer open and ready until quit.
+    height = 1024
+    with run("--paging=always", pipe=True, height=height, typeahead=b"" if permanent else b"after\n") as trial:
+        writer = trial.child.stdin.fileno()
+        os.write(writer, FOUR)
+        trial.frame(height=height)
+        os.set_blocking(writer, False)
+        block = (b"x" * 63 + b"\n") * 64
+        total = 0
+        deadline = time.monotonic() + 4
+        while select.select([], [1], [], 0)[1] or total == 0:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0 and total < 4 << 20, ("no output pressure", total)
+            # There is no event for *loss* of writability. If the input
+            # pipe fills too, recheck the slave, never infer it from time.
+            ready, writable, _ = select.select([trial.events], [writer], [], min(remaining, 0.01))
+            assert not ready, ("child exited during pressure", total)
+            if writable:
+                total += os.write(writer, block)
+        assert select.select([master], [], [], 0)[0], "no pending frame"
+        # Submit the key while the terminal cannot accept another write.
+        # Resume draining so the owner can deliver the leave sequence.
+        if permanent:
+            # No drain. Screen cleanup may fail, attributes still must be
+            # restored. Only the independent device is nonblocking.
+            assert trial.child.wait(timeout=5) == 1
+            trial.errors.seek(0)
+            assert b"qat:" in trial.errors.read()
+        else:
+            trial.finish(b"qafter\n")
+        try:
+            os.write(writer, block)
+        except BrokenPipeError:
+            pass
+        else:
+            raise AssertionError("a producer endpoint survived quit")
 
 
 def ensure_nonleader():

@@ -17,9 +17,9 @@ A library test alone cannot close a reader interaction.
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
 | P1 · Byte copy | [Process tests](../tests/cli.rs) cover opaque bytes, operand order and configuration bypass. | Guard | On dispatch changes, redirect invalid UTF-8, NUL and an unterminated tail with invalid configuration. Compare stdout byte for byte and check exit status. |
-| P2 · Presentation | [R41](research/terminal.md#experiment-r41) now passes all 67 cuts. [PTY tests](../tests/pager.py) include stalled prefixes and escaped filenames. | Open | Before changing rendering, bound work on unmatched Markdown emphasis and code delimiters. Keep the stalled-writer checks for shebangs and NUL. |
+| P2 · Presentation | [R41](research/terminal.md#experiment-r41) passes all 67 cuts. [PTY tests](../tests/pager.py) exercise stalled prefixes and filenames. [Delimiter tests](../src/markdown/ticks.rs) and [work counters](../src/markdown.rs) cover unmatched code and emphasis. | Guard | On syntax changes, compare styled bytes, opener suffixes and failed scans on full windows. Keep the shebang and NUL stall cases. |
 | P3 · Fit and promotion | [PTY cases](../tests/pager.py) exercise auto, forced, suppressed and monochrome paging. | Guard | On fit or device changes, cross the last available row with a stalled writer. Check published rows appear once and document input stays separate from keys. |
-| P4 · Live progress | [Session](session.md#implementation-status) bounds retained history. [Search](../tests/search.py) exercises expiry and backpressure. | Open | Before increasing concurrency, stall output during continuous input. Quit must restore modes and release all producer endpoints. |
+| P4 · Live progress | [Search](../tests/search.py) exercises expiry and backpressure. [PTY tests](../tests/pager.py) cover quit under output pressure and permanent blockage on an independent terminal. | Guard | On producer or owner changes, stall both directions. Verify modes, typeahead, group exit and writer closure separately. |
 | N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. | Open | Before reusing the [reverse walk](../src/pager/records/reverse.rs) for counts, check cache fills with and without forward reads of each row. Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
@@ -37,8 +37,8 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-1. **Reader.** Check P2 delimiter work and P4 backpressure.
-   Keep N3 and Q4 failure cases in the release review.
+1. **Reader.** Keep P2 and P4 regression cases in the release review.
+   Inject N3 setup and rollback failures and check Q4 source changes.
    For F1, measure cold lexical recovery separately from raw navigation.
 2. **Lodestone.** [R52](research/membership.md#experiment-r52) brings
    paired selection to F5. Next compare search within selected records

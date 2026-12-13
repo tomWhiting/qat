@@ -10,6 +10,11 @@ use crate::out::Out;
 use crate::style::{ITALIC, Style, theme};
 
 mod fence;
+mod ticks;
+#[cfg(test)]
+std::thread_local! {
+    static PROBES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
 use fence::Scan;
 
 /// An open code fence.
@@ -228,6 +233,8 @@ fn table_row<W: Write>(body: &[u8], out: &mut Out<W>) -> io::Result<()> {
 fn find_close(text: &[u8], from: usize, close: &[u8]) -> Option<usize> {
     let mut k = from + 1;
     while k + close.len() <= text.len() {
+        #[cfg(test)]
+        PROBES.set(PROBES.get() + 1);
         if text[k] == b'\\' {
             k += 2;
             continue;
@@ -247,6 +254,8 @@ fn find_close(text: &[u8], from: usize, close: &[u8]) -> Option<usize> {
 /// Renders inline spans: code, strong, emphasis, strikethrough and links.
 fn inline<W: Write>(text: &[u8], base: Style, out: &mut Out<W>, depth: u8) -> io::Result<()> {
     let mut next_link = 0;
+    let mut ticks = None;
+    let mut exhausted = [[false; 2]; 3];
     let mut plain_from = 0;
     let mut i = 0;
     while i < text.len() {
@@ -259,26 +268,22 @@ fn inline<W: Write>(text: &[u8], base: Style, out: &mut Out<W>, depth: u8) -> io
                 Some(2)
             }
             b'`' => {
-                let ticks = rest.iter().take_while(|&&c| c == b'`').count();
-                let fence = &rest[..ticks];
-                let found = (ticks..rest.len().saturating_sub(ticks - 1)).find(|&k| {
-                    rest[k..].starts_with(fence)
-                        && rest.get(k + ticks) != Some(&b'`')
-                        && rest[k - 1] != b'`'
-                });
-                if let Some(close) = found {
-                    out.paint(base, &text[plain_from..i])?;
-                    let code = &rest[ticks..close];
-                    let code = if code.len() > 2 && code.starts_with(b" ") && code.ends_with(b" ") {
-                        &code[1..code.len() - 1]
-                    } else {
-                        code
-                    };
-                    out.paint(base.under(theme::INLINE_CODE), code)?;
-                    Some(close + ticks)
+                let width = ticks::width(rest);
+                let end = i + width;
+                let index = ticks.get_or_insert_with(|| ticks::Ticks::new(text));
+                let Some((used, close)) = index.span(text, end, width) else {
+                    i = end;
+                    continue;
+                };
+                out.paint(base, &text[plain_from..end - used])?;
+                let code = &text[end..close];
+                let code = if code.len() > 2 && code.starts_with(b" ") && code.ends_with(b" ") {
+                    &code[1..code.len() - 1]
                 } else {
-                    None
-                }
+                    code
+                };
+                out.paint(base.under(theme::INLINE_CODE), code)?;
+                Some(close + used - i)
             }
             b'*' | b'_' | b'~' if depth < MAX_NESTING => {
                 let double = rest.get(1) == Some(&b);
@@ -294,22 +299,30 @@ fn inline<W: Write>(text: &[u8], base: Style, out: &mut Out<W>, depth: u8) -> io
                     (_, true) => Some(theme::STRONG),
                     (_, false) => Some(theme::EMPHASIS),
                 };
+                let kind = match b {
+                    b'*' => 0,
+                    b'_' => 1,
+                    _ => 2,
+                };
+                let absent = &mut exhausted[kind][usize::from(double)];
                 match style {
-                    Some(style) if opens && !word_inside => {
-                        find_close(rest, delim.len() - 1, delim)
-                            .filter(|&c| c > delim.len())
-                            .map(|close| {
-                                out.paint(base, &text[plain_from..i])
-                                    .and_then(|()| {
-                                        inline(
-                                            &rest[delim.len()..close],
-                                            base.under(style),
-                                            out,
-                                            depth + 1,
-                                        )
-                                    })
-                                    .map(|()| close + delim.len())
-                            })
+                    Some(style) if opens && !word_inside && !*absent => {
+                        // Only a complete miss rules out this delimiter in
+                        // the suffix. An empty pair says nothing about it.
+                        let close = find_close(rest, delim.len() - 1, delim);
+                        *absent = close.is_none();
+                        close.filter(|&c| c > delim.len()).map(|close| {
+                            out.paint(base, &text[plain_from..i])
+                                .and_then(|()| {
+                                    inline(
+                                        &rest[delim.len()..close],
+                                        base.under(style),
+                                        out,
+                                        depth + 1,
+                                    )
+                                })
+                                .map(|()| close + delim.len())
+                        })
                     }
                     _ => None,
                 }
@@ -482,6 +495,33 @@ mod tests {
         );
         assert_eq!(marked("a ** b"), "a ** b");
         assert_eq!(marked("\\*x\\*"), "*x*");
+    }
+
+    #[test]
+    fn failed_emphasis_lookups_have_linear_work() {
+        for token in [" *x", " _x", " ~~x"] {
+            let text = token.repeat(512);
+            PROBES.set(0);
+            assert_eq!(marked(&text), text);
+            assert!(
+                PROBES.get() <= text.len() * 3,
+                "{} candidates",
+                PROBES.get()
+            );
+        }
+    }
+
+    #[test]
+    fn unmatched_ticks_have_linear_work() {
+        let text = format!("x{}{}", "`".repeat(512), "y".repeat(1024));
+        PROBES.set(0);
+        assert_eq!(marked(&text), text);
+        assert!(
+            PROBES.get() <= text.len() * 3,
+            "{} candidates",
+            PROBES.get()
+        );
+        assert_eq!(marked("x```a`b``"), "x`<code>a`b</>");
     }
 
     #[test]

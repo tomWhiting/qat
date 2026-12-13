@@ -199,3 +199,29 @@ publication before the writer continued, the false alias, the NUL case
 and an escaped filename. `cargo test --locked --release -p qat --test cli`
 passed all 21 cases. The [unit cases](../../src/reader.rs) cover numbered
 output and NUL on either side of the 16 KiB threshold. See [D34](../decisions.md#2026-12-13--d34--streaming-recognition).
+
+## Experiment R53
+
+**Can rejected inline syntax rescan a whole line per opener?** At
+`d961d9c`, 512 repetitions of a space, star and x made 392,960 closer
+probes. A prefix x, 512 backticks and 1,024 y bytes made 393,472.
+Both fail the [work bound](../../src/markdown.rs). Run
+`cargo test --locked --bin qat markdown::`. A complete miss excludes
+that emphasis delimiter for the remaining suffix at this depth.
+An empty pair alone excludes nothing. For code, [index](../../src/markdown/ticks.rs)
+the last end of each tick width once on demand. Preserve the longest
+usable suffix, then scan to its first exact closer. Only successful
+spans scan forward and they consume that range. Each wide lookup costs
+at most 128 comparisons after at least 129 ticks. Index payload is
+768 stack bytes per inline level for the 16 KiB reader window. Depth
+is bounded at eight nested calls. Counters cover candidate scans, not
+CPU time or the whole renderer. The suffix oracle tries every width.
+
+**Terminal pressure.** [The fixture](../../tests/pager.py) fills the PTY
+with output from a live pipe. Test loss of writability directly since a
+full producer pipe can stop issuing wakeups at the same time. Submit quit
+and typeahead before draining. Check leave sequence, status, foreground
+attributes, unread shell input, process group and broken producer pipe.
+`just release-pty` also withholds reads permanently on an independent
+device and requires a reported failure and restoration. A full output
+queue cannot guarantee delivery of the screen restoration sequence.
