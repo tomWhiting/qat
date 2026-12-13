@@ -42,6 +42,22 @@ a drop witness. Integration reproduced two failures and verified the fix
 against the unchanged assertions in [R46](pipeline.md#experiment-r46).
 There was no paired handoff or time measurement. The comparison stays open.
 
+**Reciprocal pilot, 2026-12-13.** At `96b2f6c` a visiting reviewer
+spent about one active minute and no reported waiting time on the public
+executor. The [crossing case](../../lodestone/crates/lodestone-pipeline/tests/retention.rs)
+puts a one-item limit between two generators. Spend the last grant on the
+upstream emission. Before publication, only downstream may still hold
+state. Cancel with work exhausted. Cancellation wins and releases both.
+
+Run `cargo test --locked -p lodestone-pipeline --test retention`. All four
+tests passed. In a scratch copy, guard the release in `Take::drive` with
+`turn.grant != 0`. Only the crossing case failed, with both holders live
+at yield. The contributor also reported that checking work before
+cancellation failed only this case among the four. This adds coverage
+without establishing a production defect. Integration cost was unmeasured.
+Repeat at a different boundary under the [review protocol](../../CONTRIBUTING.md#reciprocal-review)
+before drawing conclusions about productivity.
+
 ## Experiment R37
 
 **Does earlier notice of overlapping work reduce the cost of integration?**

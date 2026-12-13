@@ -107,6 +107,24 @@ independent judgement. A [second trial](docs/research/collaboration.md#experimen
 asks when telling contributors about overlapping edits actually helps them
 bring their work together.
 
+### Reciprocal review
+
+At a meaningful interface change, offer a reviewer from another project
+one claim and a pinned revision. Choose someone who did not design the
+change. Start with source only, up to ten active minutes. Ask for one
+counterexample or a reason the guarantee holds, including assumptions.
+Agree on audience before sharing. Use public or synthetic inputs for a
+wider exchange. A private review stays with its agreed participants.
+
+The receiving owner reproduces the case and checks whether existing tests
+already catch it. If it adds coverage, keep the smallest regression and
+report what failed in a deliberately broken copy. Return the result to the
+reviewer. Record active and waiting time separately when known. Rotate
+reviewers on the next suitable change. Skip a round if the question repeats
+existing work. Never block integration on a courtesy review.
+
+### Improve the handoff
+
 At the next handoff, ask whether a contributor could reproduce the result
 from the linked material alone. If they needed a missing flag, input,
 assumption or decision, fix the command, fixture or contract where the
