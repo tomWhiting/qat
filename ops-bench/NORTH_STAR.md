@@ -110,12 +110,19 @@ source browser own file history and comparison. Move the branch between
 opening a decision and following a citation. The cited bytes must stay
 fixed even when the current location changes.
 
+Private communications stay private by default. With permission, link
+a review message to the exact source span it questions, the experiment
+it prompted and the decision it informed.
+Keep the message under its original access rules. A separately approved
+finding can survive in the ledger even if the discussion becomes
+unavailable. Check that a public view reveals no private link or count.
+
 An edit in the bench should produce a reviewable patch against the
 revision displayed. If the file has advanced, show the conflicting
 changes. Refresh from the accepted revision. Replaying a notification
 must neither duplicate a run nor overwrite a newer edit. Preserve access
 restrictions through links, search results, aggregates and generated
-briefings. Private communications stay private by default.
+briefings.
 
 The screen can combine refresh notifications. A history of attempts needs
 the underlying records. Import a failed run and its successful retry,

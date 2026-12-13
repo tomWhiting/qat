@@ -52,14 +52,28 @@ Bind the following roles once for each of two example assertions.
 A reviewer questions whether summed CPU time predicts energy use. Attach
 the question to B. It should leave A, the original samples and the
 measured CPU result intact. Neither assertion establishes a result for
-another workload. The [R51 kernel trial](../docs/research/compiler.md#experiment-r51)
-answers a different question even where implementations overlap.
+another workload.
+
+Claims can also differ in kind. In the
+[R51 kernel trial](../docs/research/compiler.md#experiment-r51), static
+ARM64 took 5.71 µs against flat Rust's 6.73 µs per validated record on
+the warm 128-hit case. A reviewer might judge the assembly more costly
+to maintain. Both claims concern the same implementations. Only the
+timing comes from the experiment. Each needs its own grounds for revision.
 
 **Could a relationship be an item with named roles?** Give A and B their
 own identities. A review could then cite a specific version of B in the
 same way it cites a version of a document. A later qualification could
 refer to the review itself. Compare that representation with a distinct
 relationship type using the same examples.
+
+**What can nest?** A comparison across workloads could contain a
+comparison per workload, each with its own baseline, candidate and
+evidence. Keep that grouping separate from a hierarchy of meanings.
+For example, “reproduces” could be a more specific kind of “supports”.
+Grouping three supporting comparisons together cannot establish that
+anyone independently reproduced the result. Make each such inference
+explicit and test it against a counterexample.
 
 ## What must survive a round trip
 
