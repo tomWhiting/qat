@@ -46,7 +46,7 @@ reverse both accounts. Keep the losing case in a short summary.
 | View | Question | Useful interaction |
 |---|---|---|
 | Chronicle | How did the explanation change? | Scrub between revisions. Watch a new relationship appear even when the original paragraph stays unchanged. |
-| Map | What depends on this? | Follow a labelled relationship in either direction. Isolate the claims affected by withdrawing one observation. |
+| Atlas | What depends on this? | Follow a labelled relationship in either direction. Isolate the claims affected by withdrawing one observation. |
 | Analysis | Where does the result reverse? | Brush a range, split by workload and inspect the source samples, units and missing values. |
 | Library | What does the original say? | Browse files, headings, code and references. Open a cited span beside its current version. |
 | Planning | What should happen next? | Follow an open question into a plan, task or capability matrix. Return to the evidence that would close it. |
@@ -55,19 +55,64 @@ Each view can occupy the whole workspace. The [perspectives](MODEL.md#domains-su
 cut across them. Looking at a graph through the lens of work should still
 let someone inspect the observation behind a task.
 
-**First spatial hypothesis.** Give places a stable meaning. Try decisions
-as landmarks surrounded by the questions they settle, the observations
-they rely on and the work they leave open. Changing the question lights
-different paths through familiar places. Keep a shared observation in one
-place when several paths reach it. Use labelled relations for support,
-contradiction and dependency. Proximity alone carries no verdict.
+## Atlas
 
-Borrow the strategic overview, selectable layers and local actions of a
-strategy game. At a distance show regions and change. Closer in, reveal
-named connections, then exact passages and values. Let a compact overview
-stay visible over a document or disappear entirely. Offer the same paths
-as a navigable list. Test whether people can return to a landmark after
-filters change before committing to the spatial arrangement.
+**Zoom changes the detail. Turn changes the question. Follow changes
+the subject.** Try these as three independent actions. Each should work
+from a keyboard and a list as well as on the map.
+
+Treat a place as a holon, a whole with its own interior that can belong
+to several larger wholes. Zoom from the whole estate through a project
+and an experiment into a single observation, or through a collaboration
+to one person's contribution. The R52 row can belong to a performance
+study and a decision review. Keep both routes back. A region can group
+it differently in each frame. Count the observation once across regions
+and keep supporting and contrary paths distinct when bundling lines.
+
+Try two planes meeting at the selected row. In one, move across workloads
+to see where the improvement reverses. Turn through the same row into
+history to see when that evidence became available. Lay the planes flat
+beside each other to compare. Link the selection while allowing independent
+scales, filters and dates. If a pinned revision predates the row, show
+its absence there. Never project later evidence into the earlier scene.
+
+Give the user two independent ways to see more. A region can open into
+parts when there's room. A mark can open into readable text or a table
+on focus, even at the widest scale. Use different thresholds for opening
+and closing so a small movement cannot flicker between them. Keep nearby
+landmarks still. Bind focus and return paths to identities and versions
+even when the renderer recycles a card. Test a deep link after changing
+the grouping, zooming out and restoring a dismissed overview.
+
+## Listen across a section
+
+Give a section, paragraph, table row or plotted mark a spoken cue tied
+to the evidence it describes. Let the reader start there or follow a
+continuous account. Highlight the current words in the spoken transcript
+and the corresponding clause, cells and stroke in the visible views.
+“About one and a quarter milliseconds slower” points to **1.28 ms slower**
+and its two source cells, even when the table has been sorted.
+
+Use actual speech boundaries where available. If wording differs or
+timing is coarse, highlight the smallest aligned phrase or element.
+Never estimate a word from elapsed time. Let a listener explore elsewhere
+without moving playback, explicitly seek from a mark, or return to the
+current cue. Keep keyboard focus independent. Preserve pause through
+reflow and pane changes. Discard callbacks from a previous utterance,
+including after returning to the same selection.
+
+## Glyphs
+
+The [first study](glyphs.svg) tries a shared vocabulary. Atlas uses
+contours around a focus. Cite brackets a passage. Ask puts that selection
+inside a speech bubble. A symbol should identify the action even if the
+service answering changes. Show the actual recipient before sending.
+
+Use motion to preview a consequence. Split opens its brackets. Listen
+moves a cursor. Keep each state legible in one colour and still. Test
+recognition at rail size with labels hidden, then restore the labels
+and ask which symbols people confused. The sheet tests geometry and
+response. Recognition remains an open question.
 
 ## Interaction conventions
 
@@ -113,12 +158,14 @@ ignore duplicate delivery. Combine paints during bursts. Leave the idle
 workspace asleep. Show incoming changes without taking focus, reordering
 the item under the pointer, interrupting speech or advancing a pinned view.
 
-Share meaning across surfaces. A component should describe its data,
-actions, selection, focus, accessible representation and change events.
-Try composing the same comparison from a local document and from a
-LuaD function in Liminal. Give agents stable references, named actions,
-bounded results and explicit omissions. Check the same permissions and
-consequences for each caller.
+Try generating the same comparison from a local document and from a
+Liminal service using LuaD. Let the service compose a versioned description
+of a table, plot, cues and actions from the result. Refer to the same
+cells by identity in every component. The host owns rendering, accessible
+names, permissions and limits on data and work. Keep a readable data view
+when a component is unknown. Test a revision that changes a plot to a
+table while a reply is in progress. Preserve its target, draft and focus.
+Give agents the same references, named actions and explicit omissions.
 
 Start with accessible web controls and a small scene. Bind visual channels
 to declared properties with units, scale and a missing-value treatment.

@@ -96,8 +96,11 @@ following a graph, reading a passage, listening, dictating, navigating by
 keyboard or querying through an agent. Preserve the evidence, uncertainty
 and ability to act in each form. Let people switch between them mid-task.
 
-The [workspace proposal](WORKSPACE.md) tests these principles on a single
-investigation. It leaves the visual language and rendering choices open.
+Treat each subject as a whole worth exploring and a part of larger
+wholes. Change scale or frame of reference without losing the subject.
+Let someone hear a result and immediately locate the passage, plotted
+mark and source cells it describes. The [workspace proposal](WORKSPACE.md)
+tests these principles on a single investigation.
 
 ## A small model with room to grow
 

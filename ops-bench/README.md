@@ -79,6 +79,27 @@ version 3, which reports only summed CPU time. The open question about
 energy use still cites version 2, where that interpretation was proposed.
 Closing the task and replaying old entries leave the question intact.
 
+## Follow a spoken comparison
+
+Run the [narration example](examples/narration.rs) with `5c870c6` available.
+
+```sh
+cargo run --locked -p ops-bench --example narration
+```
+
+The example reads two R52 rows from Git. It checks the subject, baseline,
+direction and missing CPU figures, then follows one result through three
+different display orders. Phrases and playback events are simulated.
+It exits silently on success. Browser speech and highlighting remain
+[designs for review](WORKSPACE.md#listen-across-a-section).
+
+Open [glyphs.svg](glyphs.svg) directly in a browser and tab through the
+samples. To try one in a same-origin page, use
+`<svg width="20" height="20" aria-hidden="true"><use href="glyphs.svg#listen"/></svg>`
+inside a named control. The host supplies colour and state. Split and
+Listen accept `--glyph-gap` and `--glyph-cursor` lengths respectively.
+Set `--glyph-motion` to a duration only when motion is welcome.
+
 ## Replay the Chronicle
 
 With the same binary and the [two historical revisions](MODEL.md#chronicle-replay)
@@ -175,7 +196,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [In-memory replay](#challenge-two-claims-about-one-row) checks role reversal, changed citations, task closure and two placements following B while a review cites B@2. | Open | Before adopting a schema, [round-trip the named roles](PRIOR_ART.md#what-must-survive-a-round-trip) in a different order. Reconstruct both claims and the exact review target from the exported records alone. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | [First interaction](WORKSPACE.md#first-interaction) specifies a split view and two forms of the same result. | Open | Before choosing a layout, follow the nested loss by keyboard, open its citation beside it, narrow the window and return. Check the deep link, spoken figures, draft and focus. |
+| B5 · Keep your place | [Narration example](#follow-a-spoken-comparison) checks reordered marks, reversed comparisons and stale playback events. | Open | Before choosing a layout, follow the nested loss by keyboard, open its citation beside it, narrow the window and return. Check the deep link, real speech and highlighting, draft and focus. |
 
 The next useful slice is the B1 reviewer trial. Defer storage selection,
 executable behaviours, background workers and transport until their results
