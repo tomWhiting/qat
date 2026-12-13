@@ -343,7 +343,7 @@ function graph(){
   paths.push(`<g class="pulse ${i?'lower':'upper'}" opacity="${active?1:.83}">
     <path d="M${end} ${py}V419" stroke="${c}" opacity=".58" vector-effect="non-scaling-stroke" stroke-dasharray="2 4"/>
     <g fill="none" stroke="url(#flow-${i})">${Array.from({length:26},(_,n)=>`<path d="${contour(n/25)}" stroke-width="${n===0||n===25?1.55:active?1.03:.88}" vector-effect="non-scaling-stroke"/>`).join('')}</g></g>`);
-  let text=`<span class="caption"><strong>${rows[i].short}</strong><b>${signed(d)}<span> ms</span></b><span class="percent">${percent}</span></span>
+  let text=`<span class="caption" data-review-anchor><strong>${rows[i].short}</strong><b>${signed(d)}<span> ms</span></b><span class="percent">${percent}</span></span>
     <span aria-hidden="true" class="pin ${active?'active':''}" style="left:${end/10}%;top:${(5+.82*py/4-(i?44:3))/43*100}%"></span>`;
   marks.push(btn('mark-'+id,status(rows[i])+' Inspect the source row.','inspect:'+i,text,`mark ${tone} ${i?'bottom':'top'} ${d>0?'right':''}`,`aria-pressed="${active}"`))
  });

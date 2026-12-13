@@ -273,6 +273,13 @@ design made the connection clearer, add that element to the same note.
 Hide the tools and retrace the path. Can the next person follow the
 connection without an explanation from the designer?
 
+Keep one window on the live page. In another, leave a reply half
+written. Save a change to the design. The first window should follow,
+the second should offer the revision without moving the draft. Send a
+reply from the first window. Check the caret and open the original
+marks by link. The [two-browser trace](tests/live.mjs) exercises this
+distinction between following a page and citing it.
+
 Open the [five-view workspace](README.md#open-the-workspace).
 Try finding the same exception starting from a place, a paragraph and
 a table. Keep the workload fixed for the first pass. On the second,

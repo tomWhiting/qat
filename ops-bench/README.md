@@ -10,6 +10,58 @@ What evidence would change the answer?
 
 ## Review five designs
 
+Start the live review app from the repository root with Node 26. Open
+[the local room](http://127.0.0.1:4317/) in two browser windows to try
+an exchange. No package install or build is needed.
+
+```sh
+node ops-bench/review/server.mjs
+```
+
+The right rail moves below the design on a narrow screen.
+
+| Action | How |
+|---|---|
+| Compare | Choose the letter, then a view and a design. Ctrl Shift 1–5 switches proposals. |
+| Mark | Choose the selection cursor or press Ctrl Shift Enter. Click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
+| Comment | Choose the pen or press Ctrl Shift M. Search for named elements with the magnifier. With no marks, comment on the whole design. |
+| Speak | Use the microphone, review the browser disclosure and correct the transcript. System dictation also works in the text field. |
+| Post | Set a display name. Ctrl or Command Enter posts to everyone in this room. Drafts stay in browser storage where available. |
+| Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. |
+| Rewind | Use Revisions to pin an observed save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
+| Dismiss | Escape steps back. Ctrl Shift Space hides or restores everything. The keyboard icon opens help, theme and export. |
+
+The [server](review/server.mjs) watches the five self-contained pages
+in `review/designs/`. It groups saves over 40 ms and keeps the last good
+HTML when a file disappears or is incomplete. It records observed
+revisions, so intermediate writes can be missed. Marks cite exact
+page bytes by SHA-256, plus a named element or guarded structural path
+and public view settings. Identical content after a revert reuses its
+address. Posted threads and pages survive a restart in
+`~/.local/share/qat/review/review.sqlite`. The static review file below
+has separate notes. Nothing publishes reviews to GitHub.
+
+Use this with trusted designs on one machine. Loopback clients can read
+and post. Display names are self-reported. The app has no remote accounts
+or automatic chat relay. A local tool can read `GET /state`, subscribe to
+`GET /events` for full snapshots, and reply with `POST /messages` using
+the [same message contract](tests/review-server.mjs). Each submission
+has a unique ID for safe retries. Browser speech may send audio to its
+provider. The service receives posted text and target metadata.
+
+The prototype accepts 32 listeners, 32 marks per comment, 1 MiB per
+page and 640 KiB per submission. The snapshot budget is 8 MiB excluding
+archived HTML. Use `--data DIR` for a separate archive and `--port N`
+for a distinct browser origin. To verify against disposable copies,
+set `CHROMIUM` to a Chromium executable and run both checks.
+
+```sh
+node ops-bench/tests/review-server.mjs
+node ops-bench/tests/live.mjs "$CHROMIUM"
+```
+
+### Offline review file
+
 Build from the repository root, then open `target/studio.html` in a
 browser. The file includes five independent proposals with curated
 R52 evidence. It needs neither a server nor local Git history.
@@ -298,6 +350,7 @@ Review history ───────► assertions ───────┘     
 | [Measurements](src/chart.rs) | Read hundredths from two published tables. Keep kernel µs per record, elapsed ms and summed CPU ms separate. Compare explicitly named columns. | Shifted columns, duplicate workloads, absent values or numeric overflow |
 | [Page](src/page.rs) | Render escaped excerpts, four comparisons and links back to the evidence. One common scale per comparison. | Failed writes or a missing destination in the generated page |
 | [Chronicle](src/chronicle.rs) | Read five blobs across two fixed trees. Resolve D41's follow-up within each tree. Keep revision and perspective independently navigable. | Later evidence in the earlier account, duplicate observations or a lost counterexample |
+| [Live review](review/live.js) | Open five designs and exchange comments pinned to observed saves. | A later save moves a mark, an incoming reply steals focus or a private draft gets posted |
 
 One Rust package shares workspace checks. It has no package dependencies.
 The reader and Lodestone do not depend on it. Split a crate when a second
@@ -347,8 +400,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [design review](#review-five-designs) restores feedback across proposals. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) exchange feedback across a design change and reopen a pinned mark without losing the reply draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
-The next useful slice is the B1 reviewer trial. Defer storage selection,
-executable behaviours, background workers and transport until their results
-can be compared with a local reference.
+The next useful slice is the B1 reviewer trial. The local room tests
+one review workflow. Storage and transport for the wider project remain open.

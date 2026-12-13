@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Review · Ops Bench</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/live.css">
+<body>
+<main id="canvas" aria-label="Design"></main>
+<nav id="tools" aria-label="Review">
+  <button id="pages" aria-label="Designs"><b id="letter">A</b><i></i></button>
+  <hr>
+  <button id="pick" aria-label="Select elements" data-icon="select"></button>
+  <button id="write" aria-label="Comment" data-icon="write"><b id="count" hidden></b></button>
+  <button id="inbox" aria-label="Conversations" data-icon="inbox"><b id="unread" hidden></b></button>
+  <button id="versions" aria-label="Revisions" data-icon="time"><i id="signal"></i></button>
+  <hr>
+  <button id="guide" aria-label="Review controls" data-icon="keys"></button>
+  <button id="hide" aria-label="Hide review tools" data-icon="hide"></button>
+</nav>
+<button id="restore" aria-label="Show review tools" title="Show review tools · Ctrl Shift Space"></button>
+<aside id="drawer" aria-labelledby="heading" inert>
+  <header><button id="back" data-icon="back" aria-label="All conversations" hidden></button>
+  <h1 id="heading"></h1><button id="link" data-icon="link" aria-label="Copy link" title="Copy link"></button>
+  <button id="close" data-icon="close" aria-label="Close panel" title="Close panel · Escape"></button></header>
+  <div id="pagesView" class="scroll" hidden>
+    <div id="proposals"></div>
+    <h2>Compare a view</h2>
+    <div id="lenses"></div>
+  </div>
+  <div id="versionsView" class="scroll" hidden>
+    <div class="row"><strong id="revisionTitle"></strong><button id="follow"></button></div>
+    <div id="history"></div>
+  </div>
+  <div id="inboxView" class="scroll" hidden>
+    <input type="search" id="find" aria-label="Search conversations" placeholder="Find a comment or element">
+    <div class="row filters"><button id="all">All designs</button><button id="here">On this design</button></div>
+    <div id="threads"></div>
+  </div>
+  <div id="writeView" class="scroll" hidden>
+    <div class="row"><strong id="scope"></strong><button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
+    <div id="chooser" hidden><input type="search" id="filter" aria-label="Find an element" placeholder="Find on this page"><div id="matches"></div></div>
+    <div id="targets"></div>
+    <div class="row" id="options"><button id="more" data-icon="select">Select elements</button><button id="precise" aria-pressed="false" title="Select the smallest shape or text under the pointer">Fine detail</button></div>
+    <div id="discussion"></div>
+  </div>
+  <form id="composer" hidden>
+    <div class="row"><label for="author">Posting as</label><input id="author" maxlength="48" value="Reviewer" aria-label="Display name"></div>
+    <textarea id="text" rows="4" maxlength="12000" aria-label="Comment" placeholder="Leave a comment…"></textarea>
+    <div id="voice" hidden><p></p><button type="button" id="startVoice">Start dictation</button><button type="button" id="dismissVoice">Close</button></div>
+    <div id="interim" hidden role="status"></div>
+    <div class="row"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
+      <span id="saving" role="status"></span><button type="submit" id="send">Post</button></div>
+  </form>
+  <div id="guideView" class="scroll" hidden>
+    <div class="row"><strong>Appearance</strong><button id="theme"></button></div>
+    <h2>Shortcuts</h2>
+    <dl><dt>Change design</dt><dd>Ctrl ⇧ 1–5</dd><dt>Select elements</dt><dd>Ctrl ⇧ Enter</dd>
+    <dt>Comment</dt><dd>Ctrl ⇧ M</dd><dt>Show or hide tools</dt><dd>Ctrl ⇧ Space</dd>
+    <dt>Post</dt><dd>⌘ / Ctrl Enter</dd><dt>Step back</dt><dd>Esc</dd></dl>
+    <h2>Review together</h2>
+    <p>Select several marks, even on different designs. Choose the pen to comment. With nothing selected, your comment covers the whole design.</p>
+    <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
+    <p>Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
+    <button id="download" data-icon="export">Export conversations</button>
+  </div>
+  <footer><span id="status" role="status">Connecting…</span><button id="basis"></button></footer>
+</aside>
+<div id="toast" role="status"></div>
+<script src="/bridge.js"></script>
+<script src="/icons.js"></script>
+<script src="/voice.js"></script>
+<script src="/live.js"></script>
+</body></html>
