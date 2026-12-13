@@ -11,6 +11,7 @@ members = [
     "lodestone/crates/lodestone-pipeline",
     "lodestone/crates/lodestone-regex",
     "lodestone/crates/lodestone-search",
+    "ops-bench",
 ]
 resolver = "3"
 

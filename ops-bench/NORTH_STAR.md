@@ -2,6 +2,8 @@
 
 *13 December 2026 · Design proposal. No service, schema or integration has been adopted.*
 
+[Try the local review and inspect the proposed design](README.md)
+
 **Can someone who missed the original discussion discover why a system
 works this way, challenge the evidence and decide what to try next?**
 
@@ -42,6 +44,15 @@ a missing result from a failed one and suggest an independent challenge?
 Record wrong conclusions, missing inputs, time and upkeep alongside
 [the handoff trial](../docs/research/collaboration.md#experiment-r36).
 A faster answer that generalises the wrong measurement fails.
+
+## Outcomes under review
+
+- **B1 · Trace a decision.** Follow a comparison to its exact inputs and
+  caller, find a losing case and identify what could change the decision.
+- **B2 · Challenge a claim.** Keep independent claims, review history and
+  alternative interpretations intact across replay, moves and revisions.
+- **B3 · Rebuild a view.** Recover the same permitted evidence from a
+  fixed source snapshot and attempt history after missed or repeated events.
 
 ## A small model with room to grow
 

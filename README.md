@@ -298,7 +298,7 @@ the old name. Examples there are hypotheses unless adopted in the ledger.
 | Question | Record |
 |---|---|
 | How does the implementation compare with the original goals? | [North Star review](docs/design.md#north-star-review) |
-| How could a separate application connect project intent, evidence and source? | [Ops Bench North Star](ops-bench/NORTH_STAR.md) · proposal |
+| How can I follow a performance result into the reader? | [Ops Bench · local review and design](ops-bench/README.md) |
 | What CPU and memory should a change be compared against? | [Baseline](docs/research/runtime.md#experiment-r13) and [interactive comparisons](docs/research/interactive.md#experiment-r20) |
 | How did the original binary behave under test? | [Original kat baseline](docs/baseline.md) |
 | Which ideas have evidence, and how can it be reproduced? | [Research and experiments](docs/research.md) |

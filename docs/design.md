@@ -22,8 +22,9 @@ passed both checks after the [terminal pressure fixes](research/terminal.md#expe
 Kani, Verus and mutations were not rerun for this revision.
 [R48](research/runtime.md#experiment-r48) predates filtered search.
 
-The [Ops Bench proposal](../ops-bench/NORTH_STAR.md#first-investigation)
-uses F5 to test how much of a decision a new contributor can recover.
+The [Ops Bench review](../ops-bench/README.md) uses F5 to test how much
+of a decision a new contributor can recover. Its B outcomes appear
+alongside the reader in `just gaps`.
 
 ### Current progress
 
@@ -250,6 +251,10 @@ and [Lodestone](../lodestone/README.md) under `lodestone/crates/`. The root
 owns command dispatch, process exit and [executable tests](../tests/cli.rs).
 Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
+
+The [Ops Bench executable](../ops-bench/README.md) shares those checks.
+It reads published files through Git. The [dependency check](../tests/boundaries.py)
+keeps the bench and reader independent in both directions.
 
 **Present.** The root wires together ten libraries across three paths.
 The [jq reference](../lodestone/crates/lodestone-jq/src/lib.rs) and

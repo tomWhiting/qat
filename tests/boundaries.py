@@ -17,6 +17,8 @@ def violations(packages):
                 yield f"{owner} depends on external {dep['name']}"
             elif owner.startswith("lodestone-") and not target.startswith("lodestone-"):
                 yield f"{owner} depends on host {target}"
+            elif target == "ops-bench" or (owner == "ops-bench" and target.startswith("qat")):
+                yield f"{owner} crosses the bench boundary to {target}"
 
 
 def main():
@@ -27,17 +29,23 @@ def main():
     errors = list(violations(packages))
     if errors:
         raise SystemExit("\n".join(errors))
-    # Challenge the same graph with two otherwise invisible edges.
+    # Challenge the same graph with optional, build and cross-project edges.
     caller = next(p for p in packages if p["name"] == "lodestone-json")
     host = next(p for p in packages if p["name"] == "qat-source")
+    bench = next(p for p in packages if p["name"] == "ops-bench")
+    for owner, target in ((host, bench), (bench, host)):
+        owner["dependencies"].append(dict(kind=None, name=target["name"],
+                                         path=str(Path(target["manifest_path"]).parent)))
     caller["dependencies"].extend([
         dict(kind="build", name="outside"),
         dict(kind=None, name=host["name"], path=str(Path(host["manifest_path"]).parent),
              rename="bytes", optional=True, target="cfg(windows)"),
     ])
-    if list(violations(packages)) != [
+    if sorted(violations(packages)) != [
         "lodestone-json depends on external outside",
         "lodestone-json depends on host qat-source",
+        "ops-bench crosses the bench boundary to qat-source",
+        "qat-source crosses the bench boundary to ops-bench",
     ]:
         raise SystemExit("dependency guard missed an illegal edge")
 

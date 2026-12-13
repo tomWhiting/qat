@@ -1,4 +1,4 @@
-"""Keep the live outcome table in sync with SPEC.md. Run from the repo root."""
+"""Keep each project's progress table in sync with its outcomes. Run from the repo root."""
 from collections import Counter
 from pathlib import Path
 import re
@@ -8,10 +8,10 @@ import sys
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
 
-def check(spec, design):
+def check(spec, design, report=Path("docs/design.md")):
     ids = re.findall(r"^[-|] \*\*([A-Z][0-9]+)\b", spec, re.M)
     if not ids or len(ids) != len(set(ids)):
-        raise ValueError("expected unique product outcome IDs in SPEC.md")
+        raise ValueError("expected unique product outcome IDs")
     section = design.partition("\n### Current progress\n")[2].split("\n#", 1)[0]
     rows = {}
     seen = Counter()
@@ -33,7 +33,7 @@ def check(spec, design):
             raise ValueError(f"{key} needs a regression test link")
         for link in links + [url for _, url in LINK.findall(action)]:
             file, _, anchor = link.partition("#")
-            target = Path("docs") / file if file else Path("docs/design.md")
+            target = report.parent / file if file else report
             if not target.is_file():
                 raise ValueError(f"{key} missing evidence file {link}")
             if anchor:
@@ -67,12 +67,14 @@ def challenge():
 
 
 def main():
-    spec = Path("SPEC.md").read_text(encoding="utf-8")
-    design = Path("docs/design.md").read_text(encoding="utf-8")
-    try:
-        rows = check(spec, design)
-    except ValueError as error:
-        raise SystemExit(f"docs/design.md: {error}") from error
+    rows = []
+    for spec, report in (("SPEC.md", "docs/design.md"),
+                         ("ops-bench/NORTH_STAR.md", "ops-bench/README.md")):
+        try:
+            rows.extend(check(Path(spec).read_text(encoding="utf-8"),
+                              Path(report).read_text(encoding="utf-8"), Path(report)))
+        except ValueError as error:
+            raise SystemExit(f"{report}: {error}") from error
     if sys.argv[1:] == ["--open"]:
         for name, state, action in rows:
             if state == "Open":
@@ -81,7 +83,7 @@ def main():
         raise SystemExit("usage: progress.py [--open]")
     else:
         challenge()
-        print(f"{len(rows)} product outcomes tracked in docs/design.md")
+        print(f"{len(rows)} reader and bench outcomes tracked")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Ops Bench · D42 · JSONL filtering</title>
+<style>{css}</style></head>
+<body id="top">
+<header><nav>
+<strong><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+<path fill="#a4e5c5" d="M0 0h11v11H0zM15 0h11v26H15zM0 15h11v11H0z"/></svg>Ops Bench</strong>
+<span>qat / Decisions</span><a href="#evidence">Evidence ↓</a>
+<a class="rev" href="https://github.com/tomWhiting/qat/tree/{rev}">5c870c6 ↗</a></nav></header>
+<main>
+<div class="lead">
+<div><div class="eyebrow">Decision 42 &nbsp; / &nbsp; JSONL filtering</div>
+<h1>Why keep the portable walk?</h1>
+<p>ARM64 was faster on flat records in isolation. In the pager, one pass in Rust kept most of the gain and avoided the cost of a failed probe.</p></div>
+<aside><div class="eyebrow">Adopted · 13 Dec 2026</div>
+<strong>Paired selection</strong>
+<a href="#decision">Read the decision ↓</a></aside>
+</div>
+<div class="grid">
+<article><div class="eyebrow">R52 &nbsp; / &nbsp; Terminal</div><h2>Time to a settled page</h2>
+<div class="meta">Apple M5 Pro · 6 rounds · warm files · medians in ms</div>
+<fieldset><legend>Choose a comparison</legend>
+<input id="probe" type="radio" name="metric" checked><label for="probe">Add ARM64</label>
+<input id="portable" type="radio" name="metric"><label for="portable">Rust vs ARM64</label>
+<input id="elapsed" type="radio" name="metric"><label for="elapsed">Paired walk</label>
+<input id="cpu" type="radio" name="metric"><label for="cpu">CPU time</label>
