@@ -138,4 +138,5 @@ the next open case in [current progress](docs/design.md#current-progress).
 Promote a [transferable lesson](docs/research.md#transferable-engineering-lessons)
 when another project can tell where it applies and what would disprove it.
 The [reader North Star](NORTH_STAR.md) and [Lodestar](lodestone/NORTH_STAR.md)
-preserve the original design intent.
+preserve the original design intent. The [Ops Bench proposal](ops-bench/NORTH_STAR.md)
+explores how to connect these records without requiring another maintained copy.

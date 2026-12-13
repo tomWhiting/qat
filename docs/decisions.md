@@ -9,8 +9,8 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -640,7 +640,6 @@ error order and logical charges. Static probes helped flat rejects,
 lost on some irregular inputs and gave no consistent advantage over the
 portable probe through the terminal. Keep them in research. Reopen with
 a mixed caller win, including cancellation and the cost of refusal.
-
 
 ## 2026-12-13 · D43 · Search within a filter
 

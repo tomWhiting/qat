@@ -22,13 +22,8 @@ passed both checks after the [terminal pressure fixes](research/terminal.md#expe
 Kani, Verus and mutations were not rerun for this revision.
 [R48](research/runtime.md#experiment-r48) predates filtered search.
 
-For the next discussion of project practice, follow one change from
-[F5](../SPEC.md#further-outcomes) through the [compiler trial](research/compiler.md#experiment-r51),
-[reader comparison](research/membership.md#experiment-r52),
-[decision](decisions.md#2026-12-13--d42--paired-selection-for-membership)
-and [caller tests](../tests/records.py). The F5 row below keeps the
-remaining gap visible. Compare what a new contributor can recover from
-that record with the [handoff trial](research/collaboration.md#experiment-r36).
+The [Ops Bench proposal](../ops-bench/NORTH_STAR.md#first-investigation)
+uses F5 to test how much of a decision a new contributor can recover.
 
 ### Current progress
 
@@ -84,7 +79,11 @@ still apply.
 The [reader discussion](../NORTH_STAR.md) asks how little work the next
 action needs. [Lodestar](../lodestone/NORTH_STAR.md) applies the same
 question to the next output of a suspended generator. Keep both original
-discussions intact. Opening a document requires no query compilation.
+discussions intact. The [Ops Bench North Star](../ops-bench/NORTH_STAR.md)
+extends the research practice in a sibling project. The reader remains
+independent of its storage, interface and services.
+
+Opening a document requires no query compilation.
 The [first interaction](#first-interaction) now includes byte regex.
 A decoded match can return to JSON source in a library test. The pager
 searches original bytes within each kept JSONL record. F1 token
