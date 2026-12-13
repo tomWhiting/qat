@@ -124,7 +124,11 @@ mod tests {
     fn walk(pages: &mut Pages, before: u64, grant: usize) -> (Vec<Range<u64>>, usize, Step) {
         let mut reverse = Reverse::new(before);
         let (mut rows, mut spent) = (Vec::new(), 0);
+        // Each nonterminal step either charges a byte or returns a row.
+        let mut fuel = 2 * before + 2;
         loop {
+            assert!(fuel > 0, "reverse walk stalled");
+            fuel -= 1;
             let mut budget = grant;
             let step = reverse.next(pages, &mut budget).expect("step");
             spent += grant - budget;
@@ -220,7 +224,25 @@ mod tests {
         let step = resumed.next(&mut pages, &mut rest).expect("resumed");
         assert_eq!(step, Step::Row(5..data.len() as u64));
         assert_eq!(usize::MAX - rest, 2 * LIMIT + 1);
-        feed(&mut pages, &vec![b'y'; 1 << 20]);
+        // Lose the scan cursor but keep the row end. A test that
+        // evicts both only exercises the earlier end-of-history guard.
+        let cursor = data.len() as u64 - 1 - LIMIT as u64;
+        for _ in 0..=1024 {
+            if pages.start() > cursor {
+                break;
+            }
+            feed(&mut pages, &[b'y'; 1024]);
+        }
+        assert!(cursor < pages.start() && pages.start() < data.len() as u64);
+        let mut budget = LIMIT;
+        assert_eq!(
+            reverse
+                .next(&mut pages, &mut budget)
+                .expect("partial eviction"),
+            Step::Expired
+        );
+        assert_eq!(budget, LIMIT);
+        feed(&mut pages, &vec![b'y'; 2 * LIMIT]);
         assert!(pages.start() > data.len() as u64);
         let mut budget = LIMIT;
         assert_eq!(

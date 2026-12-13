@@ -50,7 +50,13 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   Escape for up to 50 ms to distinguish a lone cancel from the CSI or SS3
   prefix of a cursor key. Pause that work while waiting. Other idle input
   still blocks indefinitely. Retain outstanding vertical movement in
-  counters, including across partial table records.
+  counters, including across partial table records. In JSONL, defer a
+  reversal until an unresolved forward move reaches a row or boundary.
+  [Compact turns](../src/pager/records/motion.rs) only when clamping at
+  either edge gives the same result. The first reversal can reserve 128
+  up/down pairs (2 KiB on 64-bit). If another pair cannot fit, report
+  skipped input and preserve accepted moves. An absolute jump supersedes
+  queued moves. Quit and cancellation remain available during the scan.
 - [Number resolution](../src/pager/rank.rs) scans at most four 16 KiB
   windows per batch. One 4,088-byte grid follows the last indexed regular
   file. Live counts start at the retained physical line. A numbered jump

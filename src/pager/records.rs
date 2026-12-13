@@ -2,6 +2,7 @@
 //! syntax errors. Only complete records are visible. All offsets are source
 //! bytes, so searching and leaving this view need no coordinate conversion.
 mod filtered;
+mod motion;
 mod paint;
 mod project;
 mod reverse;
@@ -35,6 +36,7 @@ pub(super) struct View {
     pending: Pending,
     filter: Option<filtered::Filter>,
     ahead: usize,
+    turns: motion::Turns,
     back: Option<Back>,
     start: u64,
     cursor: u64,
@@ -62,6 +64,7 @@ impl View {
             pending,
             filter: None,
             ahead: 0,
+            turns: motion::Turns::default(),
             back: None,
             start: 0,
             cursor: 0,
@@ -106,6 +109,8 @@ impl View {
         reason = "move the validated bounded draft into the active filter"
     )]
     pub(super) fn activate(&mut self, text: Vec<u8>) {
+        self.turns.clear();
+        self.ahead = 0;
         self.filter = (!text.is_empty()).then(|| filtered::Filter::new(text));
     }
 
@@ -128,6 +133,11 @@ impl View {
     }
 
     pub fn reset(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
+        self.turns.clear();
+        self.reposition(byte, pages)
+    }
+
+    fn reposition(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
         if let Some(filter) = &mut self.filter {
             filter.reset();
         }
@@ -177,7 +187,7 @@ impl View {
             job.number
         };
         let ahead = self.ahead;
-        self.reset(start, pages)?;
+        self.reposition(start, pages)?;
         self.ahead = ahead;
         Ok(true)
     }
@@ -209,7 +219,7 @@ impl View {
                 .first()
                 .is_some_and(|row| row.notice == Some(project::REBASE))
             {
-                self.reset(top.byte, pages)?;
+                self.reposition(top.byte, pages)?;
             }
             self.busy = true;
         } else if page && pages.paused(top.byte) && self.rows.is_empty() && !self.busy {
@@ -238,12 +248,25 @@ impl View {
     ) -> io::Result<()> {
         self.anchor = None;
         let height = self.height(size);
-        if self.filtered()
-            && matches!(
-                key,
-                Action::End | Action::Up | Action::PageUp | Action::Down | Action::PageDown
-            )
-        {
+        match key {
+            Action::Start | Action::End => self.turns.clear(),
+            Action::Up | Action::PageUp => {
+                let steps = if key == Action::Up { 1 } else { height };
+                if self.ahead != 0 || self.turns.pending() {
+                    self.turns.reverse(steps)?;
+                } else {
+                    self.previous(steps, top, pages);
+                }
+                return Ok(());
+            }
+            Action::Down | Action::PageDown if self.turns.pending() => {
+                self.turns
+                    .forward(if key == Action::Down { 1 } else { height });
+                return Ok(());
+            }
+            _ => (),
+        }
+        if self.filtered() && matches!(key, Action::End | Action::Down | Action::PageDown) {
             let mut filter = self.filter.take().expect("active filter");
             let result = filter.navigate(self, key, pages, top, height);
             self.filter = Some(filter);
@@ -267,18 +290,6 @@ impl View {
             Action::End if pages.end() > pages.start() => {
                 self.ahead = 0;
                 self.backward(pages.end() - 1, 1, None);
-            }
-            Action::Up | Action::PageUp => {
-                let steps = if key == Action::Up { 1 } else { height };
-                let remaining = steps.saturating_sub(self.ahead);
-                self.ahead = self.ahead.saturating_sub(steps);
-                let rank = |n: u64| n.saturating_sub(remaining as u64);
-                if let Some(job) = &mut self.back {
-                    job.lines = job.lines.saturating_add(remaining);
-                    job.number = job.number.map(rank);
-                } else if remaining > 0 && top.byte > pages.start() {
-                    self.backward(top.byte - 1, remaining, top.number.map(rank));
-                }
             }
             Action::Down => self.forward(false, 1, pages, top)?,
             Action::PageDown => self.forward(true, height, pages, top)?,
@@ -324,6 +335,43 @@ impl View {
         if !self.busy {
             return Ok(false);
         }
+        let changed = self.fill(pages, top, size, interrupted)?;
+        if self.ahead == 0
+            && self.back.is_none()
+            && !self.seeking()
+            && let Some((up, down)) = self.turns.pop()
+        {
+            self.previous(up, top, pages);
+            self.ahead = down;
+            self.busy = true;
+        }
+        Ok(changed)
+    }
+
+    fn previous(&mut self, steps: usize, top: &Place, pages: &Pages) {
+        if let Some(filter) = &mut self.filter {
+            if self.back.is_none() && (filter.seeking() || top.byte > pages.start()) {
+                filter.previous(steps, top);
+                self.busy = true;
+            }
+        } else {
+            let rank = |n: u64| n.saturating_sub(steps as u64);
+            if let Some(job) = &mut self.back {
+                job.lines = job.lines.saturating_add(steps);
+                job.number = job.number.map(rank);
+            } else if top.byte > pages.start() {
+                self.backward(top.byte - 1, steps, top.number.map(rank));
+            }
+        }
+    }
+
+    fn fill(
+        &mut self,
+        pages: &mut Pages,
+        top: &mut Place,
+        size: Size,
+        interrupted: &mut impl FnMut() -> bool,
+    ) -> io::Result<bool> {
         if self.back.is_some() && !self.rewind(pages, top)? {
             return Ok(false);
         }

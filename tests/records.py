@@ -154,7 +154,9 @@ def filter_pages(path):
         frame(trial, b" ", b"filtered byte %d " % last)
         frame(trial, b"b", b"filtered byte 0 ")
         frame(trial, b"33006g", b"filtered byte %d " % last)
-        frame(trial, b"\x1b[A", b"filtered byte %d " % (3 * len(row)))
+        # Down cannot pass the last match. Up must still move, even
+        # when the tail is being scanned as the arrow arrives.
+        frame(trial, b"j\x1b[A", b"filtered byte %d " % (3 * len(row)))
         # An entire scan can finish in one PTY read. The intermediate
         # status must be emitted even if the screen has moved on.
         before = len(trial.trace)

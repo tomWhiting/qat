@@ -58,6 +58,18 @@ without establishing a production defect. Integration cost was unmeasured.
 Repeat at a different boundary under the [review protocol](../../CONTRIBUTING.md#reciprocal-review)
 before drawing conclusions about productivity.
 
+**Direction change, 2026-12-13.** A second source review spent about
+five active minutes looking at rapid direction changes in `73897f0`.
+With two truthy rows followed by a long false tail, filter on `.` and
+press `j j k`. At `ecee1a1` the [controlled scan](../../src/pager/records/filtered.rs)
+ended at byte 5 in a burst and byte 0 with a settled scan after each
+key. A long final record reproduced the same error without a filter.
+[The terminal case](../../tests/records.py) stayed at byte 99,032 instead
+of 24. The implementation subtracted a reverse move from a forward move
+that could never succeed. Preserve the order until the boundary is known.
+This was an internal challenge by a contributor to related tests. Keep
+it separate from the independent comparison. No waiting time measured.
+
 ## Experiment R37
 
 **Does earlier notice of overlapping work reduce the cost of integration?**

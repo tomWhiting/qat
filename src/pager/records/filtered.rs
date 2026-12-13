@@ -99,6 +99,14 @@ impl Filter {
         self.searched_prefix = false;
     }
 
+    pub(super) const fn previous(&mut self, steps: usize, top: &Place) {
+        if let Some(seek) = &mut self.seek {
+            seek.remaining = seek.remaining.saturating_add(steps);
+        } else {
+            self.seek = Some(Seek::new(top.byte, steps, top.number));
+        }
+    }
+
     pub(super) fn navigate(
         &mut self,
         view: &mut View,
@@ -112,16 +120,6 @@ impl Filter {
                 view.back = None;
                 view.ahead = 0;
                 self.seek = Some(Seek::new(pages.end(), 1, None));
-            }
-            Action::Up | Action::PageUp => {
-                let count = if key == Action::Up { 1 } else { height };
-                let steps = count.saturating_sub(view.ahead);
-                view.ahead = view.ahead.saturating_sub(count);
-                if let Some(seek) = &mut self.seek {
-                    seek.remaining = seek.remaining.saturating_add(steps);
-                } else if steps > 0 && top.byte > pages.start() && view.back.is_none() {
-                    self.seek = Some(Seek::new(top.byte, steps, top.number));
-                }
             }
             Action::Down | Action::PageDown => {
                 if key == Action::PageDown
@@ -166,7 +164,7 @@ impl Filter {
         top.number = top.number.map(|n| n + (row.rank - view.rows[0].rank));
         let remaining = view.ahead - steps;
         if row.notice == Some(project::REBASE) {
-            view.reset(top.byte, pages)?;
+            view.reposition(top.byte, pages)?;
             self.reset();
         } else {
             view.rows.drain(..steps);
@@ -209,7 +207,7 @@ impl Filter {
                 top.byte = at;
                 top.number = number;
                 let ahead = view.ahead;
-                view.reset(at, pages)?;
+                view.reposition(at, pages)?;
                 view.ahead = ahead;
                 self.rank = 0;
             }
@@ -377,6 +375,79 @@ mod tests {
     use crate::pager::table::TablePrefs;
     use qat_terminal::Size;
 
+    const SIZE: Size = Size { rows: 7, cols: 80 };
+
+    fn table() -> (View, Place) {
+        let prefs = TablePrefs {
+            row: true,
+            column: true,
+            detail: crate::config::Settings::default().detail,
+        };
+        let mut view = View::new(0, prefs).expect("table");
+        view.active = true;
+        let top = Place {
+            file: 0,
+            header: false,
+            byte: 0,
+            number: Some(1),
+            anchor: 0,
+        };
+        (view, top)
+    }
+
+    fn settle(view: &mut View, pages: &mut Pages, top: &mut Place) {
+        for _ in 0..64 {
+            if !view.busy {
+                return;
+            }
+            view.advance(pages, top, SIZE, &mut || false).expect("scan");
+        }
+        panic!("scan did not settle");
+    }
+
+    #[test]
+    fn a_reversal_observes_the_boundary_even_during_a_scan() {
+        for filtered in [false, true] {
+            let mut data = b"true\n".to_vec();
+            if filtered {
+                data.extend_from_slice(b"true\n");
+                data.extend_from_slice(&b"false\n".repeat(2048));
+            } else {
+                data.resize(6 * LIMIT * 4, b' ');
+                data.extend_from_slice(b"true\n");
+            }
+            let mut pages = Pages::live().expect("history");
+            let mut input = data.as_slice();
+            while pages.is_live() {
+                pages.ingest(&mut input, 0).expect("feed");
+            }
+            for burst in [false, true] {
+                let (mut view, mut top) = table();
+                if filtered {
+                    view.activate(b".".to_vec());
+                }
+                view.reset(0, &mut pages).expect("open");
+                view.advance(&mut pages, &mut top, SIZE, &mut || false)
+                    .expect("start");
+                for key in [Action::Down, Action::Down, Action::Up] {
+                    view.navigate(key, &mut pages, &mut top, SIZE)
+                        .expect("move");
+                    view.advance(&mut pages, &mut top, SIZE, &mut || false)
+                        .expect("turn");
+                    if !burst {
+                        settle(&mut view, &mut pages, &mut top);
+                    }
+                }
+                settle(&mut view, &mut pages, &mut top);
+                assert_eq!(
+                    (top.byte, top.number),
+                    (0, Some(1)),
+                    "burst {burst}, filter {filtered}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn space_can_release_the_last_match_to_unblock_live_input() {
         let mut pages = Pages::live().expect("history");
@@ -384,33 +455,11 @@ mod tests {
         while !pages.paused(0) {
             pages.ingest(&mut io::repeat(b' '), 0).expect("pending row");
         }
-        let prefs = TablePrefs {
-            row: true,
-            column: true,
-            detail: crate::config::Settings::default().detail,
-        };
-        let mut view = View::new(0, prefs).expect("table");
-        let mut top = Place {
-            file: 0,
-            header: false,
-            byte: 0,
-            number: Some(1),
-            anchor: 0,
-        };
-        let size = Size { rows: 7, cols: 80 };
+        let (mut view, mut top) = table();
         view.replace(b".".to_vec(), 0, &mut pages).expect("filter");
-        let settle = |view: &mut View, pages: &mut Pages, top: &mut Place| {
-            for _ in 0..64 {
-                if !view.busy {
-                    return;
-                }
-                view.advance(pages, top, size, &mut || false).expect("scan");
-            }
-            panic!("scan did not settle");
-        };
         settle(&mut view, &mut pages, &mut top);
         assert_eq!(view.rows.len(), 1);
-        view.navigate(Action::PageDown, &mut pages, &mut top, size)
+        view.navigate(Action::PageDown, &mut pages, &mut top, SIZE)
             .expect("release");
         settle(&mut view, &mut pages, &mut top);
         assert_eq!((top.byte, top.number), (5, Some(2)));

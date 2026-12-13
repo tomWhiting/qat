@@ -188,6 +188,9 @@ impl Pager {
         let pages = &self.inputs.docs[self.top.file].pages;
         let mut buf = [0; 256];
         let mut label = &mut buf[..];
+        if view.turns.overflowed() {
+            write!(label, "scroll input skipped  ")?;
+        }
         write!(label, "q quit  JSONL ")?;
         if view.filtered() {
             write!(label, "filtered ")?;
