@@ -1,0 +1,200 @@
+//! Two example assertions share one participant set. The R52 header,
+//! row, units, environment and D42 come from pinned Git. Identities,
+//! versions, the review question and the task are simulated in memory.
+use ops_bench::{Investigation, source::Document};
+use std::io;
+
+const EARLIER: &str = "d961d9c427236c66fa5205e6e59e38431658ff73";
+const ROW: usize = 55;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Metric {
+    ElapsedMs,
+    CpuMs,
+}
+
+impl Metric {
+    /// This metric's part of one `elapsed (cpu)` cell.
+    fn read(self, cell: &str) -> &str {
+        let (elapsed, cpu) = cell.split_once(" (").expect("elapsed (cpu)");
+        match self {
+            Self::ElapsedMs => elapsed,
+            Self::CpuMs => cpu.strip_suffix(')').expect("closing parenthesis"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Claim<'a> {
+    /// Column label and value for each compared role.
+    baseline: (&'a str, &'a str),
+    candidate: (&'a str, &'a str),
+    workload: &'a str,
+    environment: &'a str,
+    decision: &'a str,
+    /// Revision, path and one-based row of the published cell pair.
+    evidence: (&'static str, &'static str, usize),
+    metric: Metric,
+    review: Option<&'a str>,
+}
+
+impl Claim<'_> {
+    /// The rejected alternative: identity by the unordered participants.
+    fn participants(&self) -> ([&str; 5], (&str, &str, usize)) {
+        let (b, c) = (self.baseline.0, self.candidate.0);
+        let mut set = [b, c, self.workload, self.environment, self.decision];
+        set.sort_unstable();
+        (set, self.evidence)
+    }
+
+    /// The row supports a claim only under its own columns and metric.
+    fn supported(&self, header: [&str; 3], row: [&str; 3]) -> bool {
+        let at = |label| {
+            header
+                .iter()
+                .position(|h| *h == label)
+                .map(|i| self.metric.read(row[i]))
+        };
+        let pairs = [self.baseline, self.candidate];
+        row[0] == self.workload && pairs.iter().all(|&(label, value)| at(label) == Some(value))
+    }
+
+    fn candidate_lower(&self) -> bool {
+        let value = |text: &str| text.parse::<f64>().expect("published decimal");
+        value(self.candidate.1) < value(self.baseline.1)
+    }
+}
+
+fn cells(line: &str) -> [&str; 3] {
+    let mut cells = line.split('|').map(str::trim).skip(1);
+    [(); 3].map(|()| cells.next().expect("three cells"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Body<'a> {
+    Claim(Claim<'a>),
+    Task { target: &'a str, done: bool },
+}
+
+/// Append-only immutable versions. An ID and version name one event.
+#[derive(Default)]
+struct Log<'a> {
+    entries: [Option<(&'a str, u32, Body<'a>)>; 8],
+    len: usize,
+}
+
+impl<'a> Log<'a> {
+    /// A replay changes nothing. A different body under a used version fails.
+    fn append(&mut self, id: &'a str, version: u32, body: Body<'a>) -> Result<bool, &'static str> {
+        match self.get(id, version) {
+            Some(seen) if seen == body => return Ok(false),
+            Some(_) => return Err("conflicting replay"),
+            None if version != self.latest(id).map_or(1, |(next, _)| next + 1) => {
+                return Err("version gap");
+            }
+            None => (),
+        }
+        *self.entries.get_mut(self.len).ok_or("capacity")? = Some((id, version, body));
+        self.len += 1;
+        Ok(true)
+    }
+
+    fn get(&self, id: &str, version: u32) -> Option<Body<'a>> {
+        let mut all = self.entries.iter().flatten();
+        all.find(|seen| (seen.0, seen.1) == (id, version))
+            .map(|seen| seen.2)
+    }
+
+    fn latest(&self, id: &str) -> Option<(u32, Body<'a>)> {
+        let all = self.entries.iter().flatten().filter(|seen| seen.0 == id);
+        all.max_by_key(|seen| seen.1).map(|seen| (seen.1, seen.2))
+    }
+}
+
+fn main() -> io::Result<()> {
+    Investigation::Membership.read(|account| {
+        let published = account.measurements.expect("R52 tables");
+        let (table, notes) = (published.table, published.terminal);
+        assert_eq!((table.path, table.first), (notes.path, 52));
+        assert!(notes.first <= table.first && table.last <= notes.last);
+        let note = |n: usize| notes.text.lines().nth(n - notes.first).expect("R52 line");
+        assert!(note(18).contains("Apple M5 Pro"));
+        assert!(note(19).contains("release, fat LTO"));
+        assert!(note(20).starts_with("native CPU."));
+        assert_eq!(
+            note(45),
+            "Median ms from Enter to settled page. Parentheses give summed owner and"
+        );
+        assert!(note(46).starts_with("renderer CPU ms."));
+        assert!(account.decision.expect("D42").text.contains("D42 ·"));
+        let line = table.text.lines().nth(ROW - table.first).expect("row 55");
+        let header = cells(table.text.lines().next().expect("header"));
+        let row = cells(line);
+        assert_eq!(header, ["Rejected prefix", "Baseline", "Paired"]);
+        assert_eq!(row[0], "128 flat objects per line");
+
+        let measure = |metric: Metric| Claim {
+            baseline: (header[1], metric.read(row[1])),
+            candidate: (header[2], metric.read(row[2])),
+            workload: row[0],
+            environment: "Apple M5 Pro, native release",
+            decision: "D42",
+            evidence: (table.revision, table.path, ROW),
+            metric,
+            review: None,
+        };
+        let (a, b) = (measure(Metric::ElapsedMs), measure(Metric::CpuMs));
+        let values = [a.baseline.1, a.candidate.1, b.baseline.1, b.candidate.1];
+        assert_eq!(values, ["113.39", "26.86", "29.49", "13.54"]);
+        let mut reversed = a;
+        (reversed.baseline, reversed.candidate) = (a.candidate, a.baseline);
+        let mut crossed = [a, b];
+        (crossed[0].metric, crossed[1].metric) = (b.metric, a.metric);
+        let holds = |claim: &Claim<'_>| claim.supported(header, row);
+        assert!([a, b, reversed].iter().all(holds) && !crossed.iter().any(holds));
+
+        // Keyed by participants, B and the reversal would each overwrite A.
+        assert_eq!(a.participants(), b.participants());
+        assert_eq!(a.participants(), reversed.participants());
+        assert!(a.candidate_lower() && b.candidate_lower() && !reversed.candidate_lower());
+
+        // The identical row at an earlier revision is a different citation.
+        let earlier = Document::at(EARLIER, table.path)?;
+        assert_eq!(earlier.lines().nth(ROW - 1), Some(line));
+        let mut moved = a;
+        moved.evidence.0 = earlier.revision();
+
+        let mut qualified = b;
+        qualified.review = Some("Does summed CPU time predict energy use?");
+        let (claim, task) = (Body::Claim, |done| Body::Task { target: "B", done });
+        let mut log = Log::default();
+        let conflict = Err("conflicting replay");
+        for (id, version, body, expected) in [
+            ("A", 1, claim(a), Ok(true)),
+            ("B", 1, claim(b), Ok(true)),
+            ("A", 1, claim(a), Ok(false)),
+            ("A", 1, claim(moved), conflict),
+            ("A", 1, claim(b), conflict),
+            ("A~", 1, claim(reversed), Ok(true)),
+            ("B", 3, claim(qualified), Err("version gap")),
+            ("B", 2, claim(qualified), Ok(true)),
+            ("B", 1, claim(b), Ok(false)),
+            ("T", 1, task(false), Ok(true)),
+            ("T", 2, task(true), Ok(true)),
+        ] {
+            assert_eq!(log.append(id, version, body), expected, "{id}@{version}");
+        }
+        // Completing the task leaves both claims and the open review alone.
+        assert_eq!(log.latest("T"), Some((2, task(true))));
+        assert_eq!(log.latest("A"), Some((1, claim(a))));
+        assert_eq!(log.latest("B"), Some((2, claim(qualified))));
+        assert_eq!(log.get("B", 1), Some(claim(b)));
+        let Some(Body::Claim(back)) = log.get("A~", 1) else {
+            panic!("reversal")
+        };
+        let labels = (back.baseline, back.candidate);
+        assert_eq!(labels, (("Paired", "26.86"), ("Baseline", "113.39")));
+        assert_eq!(log.len, 6);
+        Ok(())
+    })
+}

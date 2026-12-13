@@ -56,6 +56,26 @@ keeping the test definition must break that chain. The audit requires
 the published D42 tables only for the filtering investigation. It exits
 silently on success and never runs the pager.
 
+## Challenge two claims about one row
+
+Run the [claims example](examples/claims.rs) with `5c870c6` and its
+ancestor `d961d9c` in local Git.
+
+```sh
+cargo run --locked -p ops-bench --example claims
+```
+
+The [two claims](PRIOR_ART.md#two-claims-one-comparison) use the same
+R52 row. A compares elapsed milliseconds and B compares summed CPU
+milliseconds. The example checks the published environment, units,
+columns, values and D42 heading at `5c870c6`. The earlier revision
+contains the same row. Substituting its citation changes the claim and
+must fail replay under the same ID and version.
+
+The claim history, review and task are simulated in memory. Questioning
+whether CPU time predicts energy use revises B alone. Replaying its old
+version or closing the task leaves the question open.
+
 ## Replay the Chronicle
 
 With the same binary and the [two historical revisions](MODEL.md#chronicle-replay)
@@ -149,7 +169,7 @@ the work it leads to changes. A useful interface should make both visible.
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
-| B2 · Challenge a claim | [Two claims](PRIOR_ART.md#two-claims-one-comparison) share participants. | Open | Before adopting a schema, round-trip both claims, replay one, reverse the roles and revise the other under review. Closing a task must leave the claim unchanged. |
+| B2 · Challenge a claim | [In-memory replay](#challenge-two-claims-about-one-row) checks role reversal, changed citations, independent review and task closure. | Open | Before adopting a schema, move B to another collection and replay its first version. Its identity and open review must survive while A stays unchanged. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
 
