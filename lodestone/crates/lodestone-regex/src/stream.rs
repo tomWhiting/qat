@@ -84,6 +84,19 @@ impl Regex {
 }
 
 impl Stream {
+    /// Begin a separate search with the same pattern and a new step cap.
+    ///
+    /// Discard any pending result, history and end marker. Retain scratch
+    /// capacity. Supply the new domain starting at [`Self::next_offset`],
+    /// including any left context. To continue a yield, use [`Self::feed`].
+    pub fn restart(&mut self, order: Order, starts: RangeInclusive<usize>, budget: usize) {
+        self.state.reset(&self.re, order, &starts);
+        self.state.cap(budget);
+        self.offset = self.state.position().saturating_sub(self.re.left);
+        self.final_end = None;
+        self.prior.clear();
+    }
+
     /// Cap total machine steps. Input stalls spend no steps.
     #[must_use]
     pub fn with_budget(mut self, limit: usize) -> Self {

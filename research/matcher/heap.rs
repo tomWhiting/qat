@@ -9,6 +9,18 @@ static CALLS: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(heap_peak)]
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(heap_peak)]
+pub fn peak<T>(op: impl FnOnce() -> T) -> (T, usize, usize, usize) {
+    let base = LIVE.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let (value, calls, bytes, retained) = measure(op);
+    assert_eq!(retained, 0, "operation must release its scratch");
+    (value, calls, bytes, PEAK.load(Relaxed) - base)
+}
+
 // SAFETY: all four operations forward the supplied layout and pointer to
 // the same allocator. The counters neither allocate nor access the storage.
 unsafe impl GlobalAlloc for Probe {
@@ -44,6 +56,8 @@ fn record(ptr: *mut u8, size: usize, old: usize) -> *mut u8 {
         BYTES.fetch_add(size, Relaxed);
         LIVE.fetch_add(size, Relaxed);
         LIVE.fetch_sub(old, Relaxed);
+        #[cfg(heap_peak)]
+        PEAK.fetch_max(LIVE.load(Relaxed), Relaxed);
     }
     ptr
 }

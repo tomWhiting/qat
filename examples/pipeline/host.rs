@@ -53,7 +53,7 @@ pub fn plan<'a>(
         .limit(count)
 }
 
-struct Select<'q>(&'q Query<'q>);
+pub struct Select<'q>(pub &'q Query<'q>);
 
 impl<'q, 'a> Stage<&'a [u8], Fault> for Select<'q> {
     type Output = Output<'a>;
@@ -86,13 +86,13 @@ impl<'q, 'a> Stage<&'a [u8], Fault> for Select<'q> {
     }
 }
 
-struct Matches<'r>(&'r Regex);
+pub struct Matches<'r>(pub &'r Regex);
 
-struct Search<'a> {
+pub struct Search<'a> {
     token: Output<'a>,
     text: Option<Text<'a>>,
     cursor: Option<Stream>,
-    start: usize,
+    restart: Option<usize>,
 }
 
 impl<'a> Stage<Output<'a>, Fault> for Matches<'_> {
@@ -106,7 +106,7 @@ impl<'a> Stage<Output<'a>, Fault> for Matches<'_> {
             token,
             text: None,
             cursor: None,
-            start: 0,
+            restart: None,
         }
     }
 
@@ -127,14 +127,15 @@ impl<'a> Stage<Output<'a>, Fault> for Matches<'_> {
             return Ok(Action::Continue);
         }
         let end = text.bytes.len();
-        if search.start > end {
-            return Ok(Action::Done);
+        let stream = search
+            .cursor
+            .get_or_insert_with(|| self.0.stream(Order::Forward, 0..=end).with_budget(1 << 20));
+        if let Some(start) = search.restart.take() {
+            if start > end {
+                return Ok(Action::Done);
+            }
+            stream.restart(Order::Forward, start..=end, 1 << 20);
         }
-        let stream = search.cursor.get_or_insert_with(|| {
-            self.0
-                .stream(Order::Forward, search.start..=end)
-                .with_budget(1 << 20)
-        });
         let offset = stream.next_offset();
         match stream
             .feed(offset, &text.bytes[offset..], true, 1024)
@@ -154,8 +155,7 @@ impl<'a> Stage<Output<'a>, Fault> for Matches<'_> {
                     return Ok(Action::Done);
                 }
                 let source = first..text.boundary(decoded.end).map_err(Fault::Text)?;
-                search.cursor = None;
-                search.start = decoded.start + 1;
+                search.restart = Some(decoded.start + 1);
                 Ok(Action::Emit(Hit { decoded, source }))
             }
         }

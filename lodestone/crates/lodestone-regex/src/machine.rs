@@ -302,22 +302,37 @@ pub struct State {
 
 impl State {
     pub(super) fn new(re: &Regex, order: Order, starts: &std::ops::RangeInclusive<usize>) -> Self {
-        let mut main = Machine::default();
+        let mut state = Self {
+            order,
+            last: 0,
+            main: Machine::default(),
+            sub: Machine::default(),
+            check: None,
+            remaining: None,
+            done: None,
+        };
+        state.reset(re, order, starts);
+        state
+    }
+
+    pub(super) fn reset(
+        &mut self,
+        re: &Regex,
+        order: Order,
+        starts: &std::ops::RangeInclusive<usize>,
+    ) {
         let start = if let Order::At(i) = order {
             i
         } else {
             *starts.start()
         };
-        main.reset(re.code.len(), re.entry, start);
-        Self {
-            order,
-            last: *starts.end(),
-            main,
-            sub: Machine::default(),
-            check: None,
-            remaining: None,
-            done: (!starts.contains(&start)).then_some(Progress::Miss),
-        }
+        self.order = order;
+        self.last = *starts.end();
+        self.main.reset(re.code.len(), re.entry, start);
+        // Assertion scratch is reset on entry to every new check.
+        self.check = None;
+        self.remaining = None;
+        self.done = (!starts.contains(&start)).then_some(Progress::Miss);
     }
 
     pub(super) fn cap(&mut self, limit: usize) {

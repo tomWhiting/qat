@@ -9,7 +9,7 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32 |
 
 ## 2026-12-12 · D1 · Name
@@ -458,6 +458,7 @@ Retaining every pending match would copy an unbounded prefix for `a+b`.
 cover priority, exact step budgets and missing context. [R38](research/search.md#experiment-r38)
 measures the grant chosen for the first caller. Revisit retained context
 for variable-width assertions or a host that cannot replay selected bytes.
+[D39](#2026-12-13--d39--regex-scratch-lifetime) adds explicit restart.
 
 ## 2026-12-13 · D31 · Live regex in the pager
 
@@ -582,3 +583,13 @@ ability to stop before discovering a terminal result. Revisit static
 composition when runtime binding needs a different representation, or
 when a measured barrier needs shared storage. Require matching traces,
 including release and first failure, before adopting a rewrite.
+
+## 2026-12-13 · D39 · Regex scratch lifetime
+
+Keep suspension and a fresh search distinct. Expose restart with a new
+step cap and the same compiled program. Begin the next search only when
+requested. In the pipeline example retain capacity within one selected
+string, releasing it with the stage cursor. [R47](research/pipeline.md#experiment-r47)
+found repeated allocation in the direct loop too. Reuse reduced calls
+with unchanged measured peak heap. Reconsider longer retention only
+with evidence on mixed program sizes, sparse inputs and idle memory.

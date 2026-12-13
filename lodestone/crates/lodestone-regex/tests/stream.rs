@@ -143,3 +143,41 @@ fn exhausted_start_range_does_not_revisit_its_last_boundary() {
         .stream(Order::Forward, starts);
     assert_eq!(s.feed(s.next_offset(), b"", true, 5), Ok(Progress::Miss));
 }
+
+#[test]
+fn restart_discards_history_pending_assertions_end_and_budget() {
+    let re = Regex::new(br"(?<=b)a+(?=xy)|^z$").expect("compile");
+    let mut cursor = re.stream(Order::Forward, 0..=55);
+    assert_eq!(cursor.feed(0, b"baax", false, 100), Ok(Progress::NeedInput));
+    assert!(cursor.retained() > 0);
+    for (order, lo, data, budget) in [
+        (Order::At(0), 0, b"z".as_slice(), 500),
+        (Order::Forward, 1, b"baaxy", 0),
+        (Order::Backward, 1, b"baaxybaxy", 500),
+        (Order::Forward, 0, b"", 500),
+        (Order::Forward, 1, b"baaxy", 500),
+    ] {
+        let range = lo..=data.len();
+        let mut fresh = re.stream(order, range.clone()).with_budget(budget);
+        cursor.restart(order, range, budget);
+        assert_eq!(cursor.retained(), 0);
+        for _ in 0..=budget {
+            let pos = fresh.next_offset();
+            assert_eq!(cursor.next_offset(), pos);
+            assert_eq!(cursor.earliest_start(), fresh.earliest_start());
+            let expected = fresh.feed(pos, &data[pos..], true, 1).expect("closed");
+            assert_eq!(
+                cursor.feed(pos, &data[pos..], true, 1),
+                Ok(expected.clone())
+            );
+            if expected != Progress::Yield {
+                break;
+            }
+        }
+    }
+    // Abandon after a single step with a closed end. The next domain has a different end.
+    cursor.restart(Order::Forward, 0..=5, 500);
+    assert_eq!(cursor.feed(0, b"baaxy", true, 1), Ok(Progress::Yield));
+    cursor.restart(Order::At(0), 0..=1, 500);
+    assert_eq!(cursor.feed(0, b"z", true, 500), Ok(Progress::Hit(0..1)));
+}

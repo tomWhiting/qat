@@ -56,6 +56,13 @@ left and right assertion widths plus one byte of input between grants.
 compare exact work and answers. [R38](../research/search.md#experiment-r38)
 measures cancellation opportunities.
 
+`restart(order, starts, budget)` starts a separate search on the same
+program. It clears history, pending assertions, the prior result and end
+marker, retaining scratch capacity. Start feeding at the new offset.
+Continue a suspended search with `feed` to preserve its spent work.
+[R47](../research/pipeline.md#experiment-r47) measures repeated searches
+in the pipeline example.
+
 ## From pattern to result
 
 1. Parse into a span-carrying syntax tree with an explicit depth limit.

@@ -45,6 +45,7 @@ retains a decoder snapshot per interval of up to 4,096 source bytes.
 Each hit endpoint replays at most one interval. Each search attempt
 uses grants of 1,024 regex steps and a cap of 1,048,576. The next search
 starts one byte after the previous start, including for empty matches.
+Reuse matcher scratch within one selected string on renewed demand.
 Exit 5 reports a data or language error. Exit 6 marks an incomplete run.
 
 ## One trace through the system
@@ -139,9 +140,10 @@ semantic limit from display pagination and host safety caps in both reports.
 
 ## Delivery
 
-1. Compare the [serial implementation](#serial-execution) with direct
-   calls for first output, completion, retained bytes and cancellation
-   latency. Vary schedules against the same trace before using workers.
+1. [R47](../research/pipeline.md#experiment-r47) compares first output,
+   completion and scratch allocations with direct calls. Measure
+   cancellation latency and account for the entire retained input and
+   stack. Vary schedules against the same trace before using workers.
 2. Lower the example expression to the same typed plan. Reject bad quoting
    and unknown stages before source access. Exercise cancelled drafts and
    expired source return when connecting the reader.
