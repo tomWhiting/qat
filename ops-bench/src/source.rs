@@ -20,11 +20,24 @@ pub struct Document {
     reason = "bounded diagnostics for fixed repository paths"
 )]
 impl Document {
-    pub fn load(path: &'static str) -> io::Result<Self> {
-        Self::at(REV, path)
+    #[must_use]
+    pub const fn revision(&self) -> &'static str {
+        self.revision
     }
 
+    /// # Errors
+    /// Requires a full object ID in this repository's SHA-1 format.
+    /// Fails on a missing Git blob, invalid UTF-8 or more than 64 KiB.
+    ///
+    /// # Panics
+    /// Panics if Git starts without the requested stdout pipe.
     pub fn at(revision: &'static str, path: &'static str) -> io::Result<Self> {
+        if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a full Git object ID",
+            ));
+        }
         let mut child = Command::new("git")
             .args([
                 "--no-replace-objects",
@@ -74,6 +87,8 @@ impl Document {
         self.body.lines()
     }
 
+    /// # Errors
+    /// Fails if the inclusive line range or its marker is absent.
     pub fn cite(&self, first: usize, last: usize, marker: &str) -> io::Result<Citation<'_>> {
         let mut at = 0;
         let mut start = None;
@@ -130,6 +145,14 @@ mod tests {
         for (start, end) in [(0, 1), (1, 4), (3, 2), (1, 2)] {
             assert!(doc.cite(start, end, "end").is_err());
         }
+    }
+
+    #[test]
+    fn a_symbolic_revision_cannot_identify_a_citation() {
+        assert!(matches!(
+            Document::at("HEAD", "SPEC.md"),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
     }
 
     #[test]

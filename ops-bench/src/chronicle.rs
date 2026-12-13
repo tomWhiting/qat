@@ -43,7 +43,7 @@ impl Cut {
     }
 
     fn account(&self) -> io::Result<Account<'_>> {
-        let later = self.membership.is_some();
+        let later = self.ledger.revision() == LATE;
         let follow = if let Some(doc) = &self.membership {
             let rows = chart::parse(doc.cite(52, 61, "| Rejected prefix")?.text)?;
             Some(Follow {
@@ -146,7 +146,7 @@ fn terminal(out: &mut impl Write, view: Perspective, next: &Follow<'_>) -> io::R
 
 impl Account<'_> {
     fn write(&self, dir: &Path, view: Perspective) -> io::Result<()> {
-        let later = self.follow.is_some();
+        let later = self.d41.revision == LATE;
         let file = view.file(later);
         let other = match view {
             Perspective::Compiler => Perspective::Reader,

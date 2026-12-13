@@ -28,7 +28,33 @@ have their own provenance. Generating this page runs no benchmarks.
 The first cut is deliberately curated. The question, links between
 records and commentary are authored here. The numbers, source excerpts
 and positions come from Git. The page contains public evidence only.
-It cannot yet discover a second investigation or read live run records.
+The second investigation is also curated. Neither reads live run records.
+
+## Audit the comment search decision
+
+Why can a match start in a comment and still be wrong? In
+`/*abc*//*def*/`, every byte of `*//*` belongs to a comment. No single
+comment contains the match. The lexer marks each opener so the matcher
+can start over even when two comments touch.
+
+With the two F1 revisions and the D42 review revision in local Git,
+run the [evidence audit](examples/evidence.rs).
+
+```sh
+cargo run --locked -p ops-bench --example evidence
+```
+
+At `4b9e3b1` F1 has a plan and a hand-labelled trace. At `78f6bc5` the
+same trace accompanies D44, the implementation and PTY assertions. Byte 9
+is the correct first plain hit. D44 reports it as an earlier failure when
+searching only comments. The assertions expect 18 and 35. These passages
+give no run receipt or timing result. Both cuts leave F1 open.
+
+The audit checks each F1 span against Git, including registration in the
+Rust PTY harness on supported targets. Removing the Python call while
+keeping the test definition must break that chain. The audit requires
+the published D42 tables only for the filtering investigation. It exits
+silently on success and never runs the pager.
 
 ## Replay the Chronicle
 
@@ -72,8 +98,8 @@ Review history ───────► assertions ───────┘     
 
 | Boundary | Responsibility | Failure to expose |
 |---|---|---|
-| [Source](src/source.rs) | Read seven fixed Git blobs by full commit and path. Preserve zero-based, half-open byte ranges and one-based inclusive display lines. | Missing local history, invalid UTF-8, oversized input or a missing passage |
-| [Investigation](src/main.rs) | Choose the F5 goal, R51 and R52 experiments, D42 decision, Rust caller, terminal regression and unresolved F5 case. | A citation no longer resolves at the chosen revision |
+| [Source](src/source.rs) | Read fixed Git blobs by full commit and path. Preserve zero-based, half-open byte ranges and one-based inclusive display lines. | Missing local history, invalid UTF-8, oversized input or a missing passage |
+| [Investigation](src/lib.rs) | Resolve one account at its chosen revision. Keep plans, expectations, reports, assertions and optional measurements distinct. | A citation no longer resolves or a report is mistaken for a run |
 | [Measurements](src/chart.rs) | Read hundredths from two published tables. Keep kernel µs per record, elapsed ms and summed CPU ms separate. Compare explicitly named columns. | Shifted columns, duplicate workloads, absent values or numeric overflow |
 | [Page](src/page.rs) | Render escaped excerpts, four comparisons and links back to the evidence. One common scale per comparison. | Failed writes or a missing destination in the generated page |
 | [Chronicle](src/chronicle.rs) | Read five blobs across two fixed trees. Resolve D41's follow-up within each tree. Keep revision and perspective independently navigable. | Later evidence in the earlier account, duplicate observations or a lost counterexample |
@@ -82,9 +108,11 @@ One Rust package shares workspace checks. It has no package dependencies.
 The reader and Lodestone do not depend on it. Split a crate when a second
 consumer needs an independently testable contract. Avoid service stubs.
 
-The importer retains up to seven 64 KiB inputs, plus a one-byte overflow
-probe per read, allocator capacity and process overhead. It validates the
-inputs before emitting HTML. Missing history fails locally. Never silently
+The importer retains up to seven 64 KiB inputs per account, plus a one-byte
+overflow probe per read, allocator capacity and process overhead. The audit
+compares two F1 accounts together (two and seven inputs) with a separate
+Git blob for verification. The importer validates the inputs before
+emitting HTML. Missing history fails locally. Never silently
 switch to the worktree. Discard output on error, since a failed write can
 leave a partial file or an incomplete Chronicle directory. This experiment
 assumes a trusted local checkout. Git process time and memory are outside
@@ -120,12 +148,11 @@ the work it leads to changes. A useful interface should make both visible.
 
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
-| B1 · Trace a decision | [D42 review](tests/review.py) checks published rows, positions and link targets. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer and try a second decision without changing the renderer. |
+| B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
 | B2 · Challenge a claim | [Two claims](PRIOR_ART.md#two-claims-one-comparison) share participants. | Open | Before adopting a schema, round-trip both claims, replay one, reverse the roles and revise the other under review. Closing a task must leave the claim unchanged. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
 
-The next useful slice is B1. Use the second case to discover what belongs
-in a reusable importer. Defer storage selection, executable behaviours,
-background workers and transport until their results can be compared
-with a local reference.
+The next useful slice is the B1 reviewer trial. Defer storage selection,
+executable behaviours, background workers and transport until their results
+can be compared with a local reference.

@@ -2,9 +2,8 @@
 mod chart;
 mod chronicle;
 mod page;
-mod source;
 
-use source::Document;
+use ops_bench::{Account, Investigation, source};
 use std::io::{self, Write};
 
 fn main() -> io::Result<()> {
@@ -16,61 +15,44 @@ fn main() -> io::Result<()> {
         }
         _ => return Err(io::Error::other("usage: ops-bench [--chronicle NEW_DIR]")),
     }
-    let spec = Document::load("SPEC.md")?;
-    let compiler = Document::load("docs/research/compiler.md")?;
-    let membership = Document::load("docs/research/membership.md")?;
-    let ledger = Document::load("docs/decisions.md")?;
-    let reader = Document::load("src/pager/records/filtered.rs")?;
-    let test = Document::load("tests/records.py")?;
-    let progress = Document::load("docs/design.md")?;
+    Investigation::Membership.read(review)
+}
+
+fn review(account: Account<'_>) -> io::Result<()> {
+    let (Some(measured), Some(decision), [reader], [test]) = (
+        account.measurements,
+        account.decision,
+        account.implementation,
+        account.assertions,
+    ) else {
+        return Err(io::Error::other("incomplete D42 review"));
+    };
     let evidence = [
-        (
-            "goal",
-            "F5",
-            "Filter a collection",
-            spec.cite(77, 77, "F5 · Filter")?,
-        ),
+        ("goal", "F5", "Filter a collection", account.goal),
         (
             "kernel",
             "R51",
             "Complete traversal after validation",
-            compiler.cite(242, 295, "Warm µs per record")?,
+            measured.compiler,
         ),
         (
             "reader",
             "R52",
             "Terminal setup, commands and observations",
-            membership.cite(3, 81, "Median ms from Enter")?,
+            measured.terminal,
         ),
         (
             "decision",
             "D42",
             "Paired selection for membership",
-            ledger.cite(631, 642, "D42 ·")?,
+            decision,
         ),
-        (
-            "caller",
-            "Rust",
-            "Membership in the pager",
-            reader.cite(20, 41, "query.any_truthy")?,
-        ),
-        (
-            "test",
-            "PTY",
-            "Projection and error order",
-            test.cite(221, 241, "def filter_projection")?,
-        ),
-        (
-            "gap",
-            "F5",
-            "Remaining work at this revision",
-            progress.cite(54, 54, "F5 · Filtering")?,
-        ),
+        ("caller", "Rust", "Membership in the pager", *reader),
+        ("test", "PTY", "Projection and error order", *test),
+        ("gap", "F5", "Remaining work at this revision", account.gap),
     ];
-    let warm = compiler.cite(280, 282, "| 128 hits |")?;
-    let kernel = chart::kernel(warm.text)?;
-    let table = membership.cite(52, 61, "| Rejected prefix")?;
-    let rows = chart::parse(table.text)?;
+    let kernel = chart::kernel(measured.warm.text)?;
+    let rows = chart::parse(measured.table.text)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
     page::render(&mut out, &kernel, &rows, &evidence)?;
     out.flush()
