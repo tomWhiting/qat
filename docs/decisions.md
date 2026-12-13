@@ -611,3 +611,14 @@ can turn an expired prefix into a syntax error. Retain the release decision
 and check continuation at the new anchor. Revisit buffering for giant
 records with a streaming evaluator that preserves duplicate-key resolution,
 error order, work accounting and cancellation.
+
+## 2026-12-13 · D41 · Specialisation follows demand
+
+Keep the instruction interpreter in the reader. [R49](research/compiler.md#experiment-r49)
+compared reducing capacity, fusing lookups and patching a native key guard.
+Fusion saved a second walk on hits. The gain largely disappeared for
+first-truthy membership on dense input. The native guard never won a short
+batch median against packed Rust. Keep executable memory in the isolated
+experiment. Preserve logical work at each suspension even when removing
+a physical scan. Reopen for a measured caller win against the best portable
+path, including first execution, rare hits, fallback and retained storage.

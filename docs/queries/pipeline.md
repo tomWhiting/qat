@@ -172,7 +172,10 @@ implements the first single-record cases. No persistent cache exists yet.
    occurrence. Bound any parallel reorder buffer. Commit results and
    errors in serial order even when a later partition finishes first.
    Use original ordinals to break ties for stable sorts. Require a
-   declared ordering for sources with no intrinsic sequence.
+   declared ordering for sources with no intrinsic sequence. Distinguish
+   set membership from an emission stream. Two equal IDs can keep one
+   record and still produce two matches with distinct origins. A set of
+   pending identities promises no historical order.
 3. **Account consistently.** Specify work units and error precedence in
    the evaluator version. A query's explicit limit defines its answer.
    Input, work and output safety caps can interrupt evaluation. A faster

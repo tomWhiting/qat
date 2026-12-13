@@ -31,7 +31,7 @@ A library test alone cannot close a reader interaction.
 | F5 · Filtering | [JSONL membership](../tests/records.py) uses [R42](research/search.md#experiment-r42) selection and [R44](research/search.md#experiment-r44) cancellation. | Open | Before extending to other collections, search within visible records and reject matches across gaps. Search currently returns to source. Before background execution, reject publication after filter replacement, including after the last check. |
 | F6 · Pipelines | [R46](research/pipeline.md#experiment-r46) checks the typed cursor against serial iterators and a [direct walk](../tests/selection.rs) through equal IDs and a late error. | Open | Before fusion or parallelism, vary worker order against the [serial trace](queries/pipeline.md#determinism-and-identity). Check pulls, errors, spans, charges and explanation. Compare expression binding with the typed builder. |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
-| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38) and [R47](research/pipeline.md#experiment-r47) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
+| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47) and [R49–50](research/compiler.md) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
 | Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
 | Q4 · Honest failure | [Process cases](../tests/cli.rs) and [terminal cases](../tests/pager.py) cover specific errors. [R24](research/tables.md#experiment-r24) records native Linux at one revision. | Open | Before release, check both native Linux jobs at the candidate revision, plus ordinary macOS terminal access. Inject stale source and closed output and verify cleanup independently. |
 
@@ -40,10 +40,11 @@ A library test alone cannot close a reader interaction.
 1. **Reader.** Check P2 delimiter work and P4 backpressure.
    Keep N3 and Q4 failure cases in the release review.
    For F1, measure cold lexical recovery separately from raw navigation.
-2. **Lodestone.** Measure the [jq selection reference](queries/jq.md#first-integration)
-   against a direct host loop under F5, Q1 and Q2 budgets. Include cancellation
-   before any output and long scans after the first result. Preserve [R13](research/runtime.md#experiment-r13)
-   when evaluating the cost of any new reader dependency.
+2. **Lodestone.** [R49](research/compiler.md#experiment-r49) separates
+   membership from full traversal. Compare a compact continuation on common
+   short predicates against the actual F5 caller. Preserve all 64 operations,
+   interruptibility, Q1 and Q2 budgets and [R13](research/runtime.md#experiment-r13).
+   Check sparse rejects and a late error after the first result.
 3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
    for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
    and [host responsibilities](decisions.md#2026-12-13--d25--pipeline-execution)

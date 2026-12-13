@@ -1,0 +1,29 @@
+name: Compiler experiment
+on:
+  push:
+    branches: [main]
+    paths: ['research/compiler/**', '.github/workflows/compiler.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  traces:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            mode: portable
+          - runner: ubuntu-24.04-arm
+            mode: native
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustc -Vv
+      - run: sh research/compiler/run.sh "$RUNNER_TEMP/compiler"
+        env:
+          TEST_ONLY: '1'
+          MODE: ${{ matrix.mode }}

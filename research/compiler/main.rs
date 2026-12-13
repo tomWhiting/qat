@@ -1,0 +1,43 @@
+#[cfg(not(test))]
+mod bench;
+#[cfg(test)]
+mod check;
+mod fused;
+#[cfg(heap_peak)]
+#[path = "../matcher/heap.rs"]
+mod heap;
+mod keys;
+#[cfg(native)]
+mod native;
+mod reuse;
+#[cfg(test)]
+mod shapes;
+
+use fused::Fused;
+use keys::{Decoded, constants};
+use lodestone_jq::{Limits, Query};
+use lodestone_json::Value;
+#[cfg(native)]
+use native::Native;
+
+const FILTER: &str = r#".messages[] | select(.role == "assistant") | .content"#;
+#[cfg(not(test))]
+fn main() {
+    bench::run()
+}
+
+fn corpus() -> [(&'static str, String); 6] {
+    let yes = r#"{"role":"assistant","content":1,"id":0}"#;
+    let no = r#"{"role":"user","content":1,"id":0}"#;
+    let slow = r#"{"ro\u006ce":"assistant","c\u006fntent":1,"id":0}"#;
+    let doc = |items: Vec<&str>| format!(r#"{{"messages":[{}]}}"#, items.join(","));
+    let big = format!(r#"{{"role":"user","content":"{}"}}"#, "x".repeat(65536));
+    [
+        ("short", doc(vec![yes])),
+        ("dense", doc(vec![yes; 128])),
+        ("late", doc([vec![no; 127], vec![yes]].concat())),
+        ("reject", doc(vec![no; 128])),
+        ("mixed", doc([yes, slow].repeat(64))),
+        ("tail", doc(vec![yes, &big, yes])),
+    ]
+}

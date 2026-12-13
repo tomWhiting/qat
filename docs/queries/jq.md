@@ -90,7 +90,8 @@ compiler owns every operator inside the quoted filter.
 
 ## Compiler experiments
 
-Start with one filter on one validated value.
+[R49](../research/compiler.md#experiment-r49) exercises a family of
+four-instruction programs. The reference case is
 
 ```jq
 .messages[] | select(.role == "assistant") | .content
@@ -102,16 +103,15 @@ the caller before a later type error. The compiler must preserve that
 prefix. A consumer that stops after the first output need never request
 the failing message.
 
-**Reference first.** Compare a direct walk, a small owned interpreter and
-a resumable bytecode VM. Record pulls, outputs with origins, pauses, end,
-errors, cancellation and remaining budgets. Pause or drop at each output.
-Also interrupt a long run of rejected messages. Test each resource at
-its limit and one below. Keep jq execution independent of the pager and
-let the pipeline request one result at a time.
+The instruction interpreter, owned model and fused cursor agree on
+selected cases. The owned model covers values and failure only. The
+fused cursor preserves per-pull origins and charges. Keep these as controls
+for a future generator VM. Add handler stacks, environments and nested
+resumption one at a time. Recheck both early drop and full consumption.
 
 ### What can the compiler prove?
 
-Try a bounded analysis over the same instructions. [MLsub and biunification](https://www.bcs.org/media/2128/algebraic-subtyping.pdf)
+Extend the [shape model](../../research/compiler/shapes.rs) to nested programs. [MLsub and biunification](https://www.bcs.org/media/2128/algebraic-subtyping.pdf)
 suggest separating what a producer can supply from what a consumer needs.
 [MLstruct](https://cse.hkust.edu.hk/~parreaux/publication/oopsla22a/)
 provides a model for structural records, unions, intersections and negation.
@@ -135,7 +135,8 @@ Borrow unchanged spans first. Measure retained source bytes as well as
 allocations. A tiny suspended result can pin a large record. Compare copying
 the result with retaining its window under the same budget.
 
-Once constructors and updates exist, compare simple copying and shared
+[R50](../research/compiler.md#experiment-r50) measures one owned array
+with a suspended reader. Once updates exist, compare copying and shared
 immutable nodes with [Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/)-inspired
 last-use and reuse analysis. Only reuse uniquely owned constructed storage.
 Count references held by suspended arms, handlers and escaped results.
@@ -145,11 +146,11 @@ bytes, copies and reference count operations.
 
 ### When does compilation pay?
 
-Profile scanning, decoding, dispatch and output separately. First compare
-a fused Rust instruction for the filter above with ordinary VM dispatch.
-If dispatch still dominates repeated calls, try [copy-and-patch compilation](https://arxiv.org/abs/2011.13127).
-Copy precompiled machine-code templates and patch constants, branches and
-helper addresses for one hot region. Keep the VM available everywhere.
+The [key stencil](../research/compiler.md#a-native-control) showed no
+repeatable advantage over fused Rust. Try a smaller continuation on
+short filters first. Profile scanning, decoding, dispatch and output
+separately. Revisit [copy-and-patch compilation](https://arxiv.org/abs/2011.13127)
+for a larger region only if dispatch still dominates repeated calls. Keep the VM available everywhere.
 A failed guard after output must resume at the same instruction and
 generator position with the remaining budget. Restarting the record can
 duplicate results or charge work twice.

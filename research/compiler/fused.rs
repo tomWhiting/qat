@@ -1,0 +1,201 @@
+//! One resumable array walk. Fuse two lookups without fusing their
+//! logical charges. Specialisation may change the number of cancellation
+//! checks. Every walk remains interruptible, including before publication.
+use super::keys::Keys;
+use lodestone_jq::{Error, Limits, Output, Plan};
+use lodestone_json::{Children, Value};
+
+enum State<'a> {
+    Start(Value<'a>),
+    Messages(Children<'a>),
+    Done,
+}
+
+pub struct Fused<'a, 'q, K> {
+    plan: &'q Plan<'q>,
+    keys: &'q K,
+    state: State<'a>,
+    remaining: Limits,
+}
+
+impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
+    #[must_use]
+    pub const fn new(plan: &'q Plan<'q>, keys: &'q K, input: Value<'a>, limits: Limits) -> Self {
+        Self {
+            plan,
+            keys,
+            state: State::Start(input),
+            remaining: limits,
+        }
+    }
+
+    /// Logical work left after the last successful charge.
+    #[must_use]
+    pub const fn remaining_work(&self) -> usize {
+        self.remaining.work
+    }
+
+    /// Pull one output, as [`lodestone_jq::Run::pull`] would.
+    ///
+    /// # Errors
+    /// Any cancellation, budget or evaluation error ends this cursor.
+    pub fn pull(
+        &mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        let result = self.evaluate(&mut cancelled);
+        if result.is_err() {
+            self.state = State::Done;
+        }
+        result
+    }
+
+    fn charge(&mut self, units: usize) -> Result<(), Error> {
+        self.remaining.work = self.remaining.work.checked_sub(units).ok_or(Error::Work)?;
+        Ok(())
+    }
+
+    fn evaluate(
+        &mut self,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        loop {
+            let message = match &mut self.state {
+                State::Done => return Ok(None),
+                State::Start(root) => {
+                    let root = *root;
+                    if cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    if root.raw().len() > self.remaining.input_bytes {
+                        return Err(Error::InputBytes);
+                    }
+                    let children = self.messages(root, cancelled)?;
+                    self.state = State::Messages(children);
+                    continue;
+                }
+                State::Messages(children) => {
+                    if cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let Some(child) = children.next_with(&mut *cancelled)? else {
+                        self.state = State::Done;
+                        return Ok(None);
+                    };
+                    child.value
+                }
+            };
+            if let Some(output) = self.message(message, cancelled)? {
+                return Ok(Some(output));
+            }
+        }
+    }
+
+    /// Root lookup then iteration, including every charge and error position.
+    fn messages(
+        &mut self,
+        root: Value<'a>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Children<'a>, Error> {
+        self.charge(1)?;
+        let [array, each, _] = self.plan.offsets;
+        let field = match root.raw()[0] {
+            b'n' => None,
+            b'{' => {
+                self.charge(root.raw().len())?;
+                let mut found = None;
+                let mut children = root.children();
+                while let Some(child) = children.next_with(&mut *cancelled)? {
+                    if let Some(key) = child.key
+                        && key.equals_str_with(self.plan.array, &mut *cancelled)?
+                    {
+                        found = Some(child.value);
+                    }
+                }
+                found
+            }
+            _ => {
+                return Err(Error::Type {
+                    query: array,
+                    input: Some(root.span().start),
+                });
+            }
+        };
+        self.charge(1)?;
+        // A missing field is a computed null without a source offset.
+        let Some(value) = field else {
+            return Err(Error::Type {
+                query: each,
+                input: None,
+            });
+        };
+        match value.raw()[0] {
+            b'[' => {
+                self.charge(value.raw().len())?;
+                Ok(value.children())
+            }
+            b'{' => Err(Error::ObjectIteration {
+                query: each,
+                input: value.span().start,
+            }),
+            _ => Err(Error::Type {
+                query: each,
+                input: Some(value.span().start),
+            }),
+        }
+    }
+
+    /// `select(.role == "assistant") | .content` for one array element.
+    fn message(
+        &mut self,
+        item: Value<'a>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        self.charge(1)?;
+        let (role, content) = match item.raw()[0] {
+            b'n' => return Ok(None),
+            b'{' => {
+                self.charge(item.raw().len())?;
+                let (mut role, mut content) = (None, None);
+                let mut children = item.children();
+                while let Some(child) = children.next_with(&mut *cancelled)? {
+                    let Some(key) = child.key else { continue };
+                    // One member can fill both slots. Later decoded keys
+                    // overwrite earlier matches independently.
+                    let mask = self.keys.lookup(key, self.plan, cancelled)?;
+                    if mask & 1 != 0 {
+                        role = Some(child.value);
+                    }
+                    if mask & 2 != 0 {
+                        content = Some(child.value);
+                    }
+                }
+                (role, content)
+            }
+            _ => {
+                return Err(Error::Type {
+                    query: self.plan.offsets[2],
+                    input: Some(item.span().start),
+                });
+            }
+        };
+        let Some(role) = role else {
+            return Ok(None);
+        };
+        if !role.equals_str_with(self.plan.expected, &mut *cancelled)? {
+            return Ok(None);
+        }
+        // The interpreter opens the same object again for `.content`.
+        self.charge(1)?;
+        self.charge(item.raw().len())?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        self.remaining.outputs = self
+            .remaining
+            .outputs
+            .checked_sub(1)
+            .ok_or(Error::Outputs)?;
+        Ok(Some(content.map_or(Output::Null, Output::Source)))
+    }
+}
