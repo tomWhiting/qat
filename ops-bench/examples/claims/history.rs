@@ -1,5 +1,6 @@
-//! Published D42 and R52 spans come from Git. The two attempts and the
-//! late private correction are simulated. They never edit the cited result.
+//! Published D42 and R52 spans come from Git. The two attempts, the late
+//! private correction and the public review are simulated. Attempts and
+//! reviews advance independently. None of them edits the cited result.
 use super::{Claim, Metric};
 use ops_bench::source::Document;
 use std::io;
@@ -34,95 +35,112 @@ struct Attempt {
     succeeded: bool,
 }
 
-enum Event<'a> {
-    Run(Attempt),
-    Correction(Cell<'a>, &'static str),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Review<'a> {
+    cell: Cell<'a>,
+    public: bool,
+    text: &'static str,
 }
 
-/// No internal cursor or count that could reveal a hidden correction.
+/// A saved selection pins each prefix and the cited cell, never an access grant.
+#[derive(Clone, Copy)]
+struct Saved<'a> {
+    runs: usize,
+    notes: usize,
+    cited: Cut<'a>,
+}
+
+/// Visible links and counts only. No cursor that could reveal a hidden review.
 #[derive(Debug, PartialEq, Eq)]
 struct View<'a> {
     cited: Cut<'a>,
     attempts: [Option<Attempt>; 2],
-    alongside: Option<&'static str>,
+    reviews: [Option<Review<'a>>; 2],
+    counts: (usize, usize),
 }
 
-/// Direct query of the selected prefix under current access.
-fn rebuild<'a>(history: &[Event<'_>], cited: Cut<'a>, access: bool) -> View<'a> {
-    let mut runs = history.iter().filter_map(|event| match *event {
-        Event::Run(run) if run.revision == cited.cell.0 => Some(run),
-        _ => None,
-    });
-    let alongside = history.iter().find_map(|event| match *event {
-        Event::Correction(cell, value) if access && cell == cited.cell => Some(value),
-        _ => None,
-    });
+/// Query the two permitted prefixes directly, independently of the reader.
+fn rebuild<'a>(runs: &[Attempt], notes: &[Review<'a>], cited: Cut<'a>, access: bool) -> View<'a> {
+    let mut attempts = runs.iter().copied().filter(|r| r.revision == cited.cell.0);
+    let mut reviews = notes
+        .iter()
+        .copied()
+        .filter(|r| r.cell == cited.cell && (r.public || access));
     View {
         cited,
-        attempts: [runs.next(), runs.next()],
-        alongside,
+        counts: (attempts.clone().count(), reviews.clone().count()),
+        attempts: [attempts.next(), attempts.next()],
+        reviews: [reviews.next(), reviews.next()],
     }
 }
 
-/// Index one append-only history with two attempts and one correction.
-/// A notification prompts a read of the complete prefix, never a new attempt.
-#[derive(Clone, Copy, Default)]
+/// Two immutable prefixes, two records each. Index public labels only.
+/// The viewer's access to private reviews can change at any time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Reader {
-    through: usize,
+    runs: usize,
+    notes: usize,
     attempts: [Option<Attempt>; 2],
-    correction: Option<usize>,
+    public: [bool; 2],
 }
 
 impl Reader {
-    fn refresh<'a>(
+    fn open<'a>(
         &mut self,
-        history: &[Event<'_>],
-        cited: Cut<'a>,
+        runs: &[Attempt],
+        notes: &[Review<'a>],
+        saved: Saved<'a>,
         access: bool,
     ) -> Result<View<'a>, &'static str> {
-        let mut staged = if history.len() < self.through {
+        let cited = saved.cited;
+        let runs = runs.get(..saved.runs).ok_or("missing attempts")?;
+        if runs.len() > self.attempts.len() || saved.notes > self.public.len() {
+            return Err("history exceeds capacity");
+        }
+        let mut staged = if saved.runs < self.runs || saved.notes < self.notes {
             Self::default()
         } else {
             *self
         };
-        for (index, event) in history.iter().enumerate().skip(staged.through) {
-            match *event {
-                Event::Run(run) => {
-                    if let Some(id) = run.retry_of {
-                        let failed = |prior: &Attempt| {
-                            prior.id == id && prior.revision == run.revision && !prior.succeeded
-                        };
-                        if !staged.attempts.iter().flatten().any(failed) {
-                            return Err("missing failed run");
-                        }
-                    }
-                    let slot = staged.attempts.iter_mut().find(|slot| slot.is_none());
-                    *slot.ok_or("too many attempts")? = Some(run);
+        for &run in &runs[staged.runs..] {
+            if let Some(id) = run.retry_of {
+                let failed = |prior: &Attempt| {
+                    prior.id == id && prior.revision == run.revision && !prior.succeeded
+                };
+                if !staged.attempts.iter().flatten().any(failed) {
+                    return Err("missing failed run");
                 }
-                Event::Correction(..) => assert!(staged.correction.replace(index).is_none()),
             }
+            staged.attempts[staged.runs] = Some(run);
+            staged.runs += 1;
         }
-        staged.through = history.len();
+        // The review source can fall short after the retry has been staged.
+        let notes = notes.get(..saved.notes).ok_or("missing reviews")?;
+        for (index, review) in notes.iter().enumerate().skip(staged.notes) {
+            staged.public[index] = review.public;
+        }
+        staged.notes = notes.len();
         *self = staged;
 
-        // Even at the same head, reevaluate the selection and access. Only
-        // the position of the correction is cached, never its private value.
-        let mut runs = self
+        // Apply today's permissions before forming links or counting them.
+        let mut attempts = self
             .attempts
             .into_iter()
             .flatten()
             .filter(|r| r.revision == cited.cell.0);
-        let alongside = self
-            .correction
-            .filter(|_| access)
-            .and_then(|index| match history[index] {
-                Event::Correction(cell, value) if cell == cited.cell => Some(value),
-                _ => None,
-            });
+        let mut reviews = notes.iter().enumerate().filter_map(|(i, review)| {
+            ((access || self.public[i]) && review.cell == cited.cell).then_some(*review)
+        });
+        let attempts = [attempts.next(), attempts.next()];
+        let reviews = [reviews.next(), reviews.next()];
         Ok(View {
             cited,
-            attempts: [runs.next(), runs.next()],
-            alongside,
+            counts: (
+                attempts.iter().flatten().count(),
+                reviews.iter().flatten().count(),
+            ),
+            attempts,
+            reviews,
         })
     }
 }
@@ -152,51 +170,86 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
         succeeded: true,
         ..failed
     };
-    let correction = "SIMULATED 26.91 ms";
-    let history = [
-        Event::Run(failed),
-        Event::Run(retry),
-        Event::Correction(early.cell, correction),
-    ];
+    let runs = [failed, retry];
+    let review = |public, text| Review {
+        cell: early.cell,
+        public,
+        text,
+    };
+    let correction = review(false, "SIMULATED private correction: 26.91 ms");
+    let public = review(true, "SIMULATED public review of the retry");
+    let notes = [correction, public];
     let mut reader = Reader::default();
+    let saved = Saved {
+        runs: 1,
+        notes: 1,
+        cited: early,
+    };
+    let retried = Saved { runs: 2, ..saved };
+    let latest = Saved {
+        notes: 2,
+        ..retried
+    };
     // Missing a notice is recoverable. A source missing the cited run is incomplete.
     assert_eq!(
-        reader.refresh(&history[1..2], early, true),
+        reader.open(&runs[1..], &notes, saved, true),
         Err("missing failed run")
     );
-    assert_eq!(reader.through, 0);
-    let mut check = |head, selection, access| {
-        let prefix = &history[..head];
+    assert_eq!((reader.runs, reader.notes), (0, 0));
+    let mut check = |basis, access| {
         let view = reader
-            .refresh(prefix, selection, access)
+            .open(&runs, &notes, basis, access)
             .expect("complete history");
-        assert_eq!(view, rebuild(prefix, selection, access));
+        let expected = rebuild(
+            &runs[..basis.runs],
+            &notes[..basis.notes],
+            basis.cited,
+            access,
+        );
+        assert_eq!(view, expected);
         view
     };
 
-    // Miss the failed run's notice, then replay the retry's notice.
-    let before = check(2, early, true);
-    assert_eq!(before.attempts, [Some(failed), Some(retry)]);
-    assert_eq!(before.alongside, None);
-    assert_eq!(check(2, early, true), before);
+    // The correction notice recovers a missed notice for the first attempt.
+    let authorised = check(saved, true);
+    assert_eq!(authorised.attempts, [Some(failed), None]);
+    assert_eq!(authorised.reviews, [Some(correction), None]);
+    assert_eq!(authorised.counts, (1, 1));
 
-    // Same history, two selections and a change of access without a notice.
-    assert_eq!(check(3, early, false), before);
-    let corrected = check(3, early, true);
-    assert_eq!(corrected.cited, before.cited);
-    assert_eq!(corrected.alongside, Some(correction));
-    // Same row and attempts, but a different metric or column.
-    for selection in [cpu, swapped] {
-        let other = check(3, cut(&selection, &first), true);
-        assert_eq!(other.attempts, before.attempts);
-        assert_eq!(other.alongside, None);
+    // Advancing one origin must not advance the other.
+    let interim = check(retried, true);
+    assert_eq!(check(retried, true), interim);
+    assert_eq!(interim.attempts, [Some(failed), Some(retry)]);
+    assert_eq!(interim.counts, (2, 1));
+    let full = check(latest, true);
+    assert_eq!(full.reviews, [Some(correction), Some(public)]);
+    for cited in [cut(&cpu, &first), cut(&swapped, &first), later] {
+        let other = check(Saved { cited, ..latest }, true);
+        assert_eq!(other.reviews, [None, None]);
     }
-    let other = check(3, later, true);
-    assert_eq!(other.attempts, [None, None]);
-    assert_eq!(other.alongside, None);
-    assert_eq!(check(3, early, true), corrected);
-    assert_eq!(check(3, early, false), before);
-    assert_eq!(check(3, early, true), corrected);
-    assert_eq!(check(2, early, true), before);
+
+    // The saved selection has no authority. Under revocation it must be
+    // indistinguishable from the same selection with no review history.
+    let revoked = check(saved, false);
+    assert_eq!(revoked, rebuild(&runs[..1], &[], early, true));
+    assert_eq!(revoked.counts, (1, 0));
+    assert_eq!(check(saved, true), authorised);
+    let current = check(latest, false);
+    assert_eq!(current.reviews, [Some(public), None]);
+    assert_eq!(current.counts, (2, 1));
+    assert_eq!(check(latest, true), full);
+    assert_eq!(check(latest, false), current);
+
+    // Lose access while catching up. A partial refresh must leave both
+    // cursors untouched, but the visible view must lose the private link.
+    assert_eq!(check(saved, true), authorised);
+    let before = reader;
+    assert_eq!(
+        reader.open(&runs, &notes[..1], latest, false),
+        Err("missing reviews")
+    );
+    assert_eq!(reader, before);
+    assert_eq!(reader.open(&runs, &notes[..1], saved, false), Ok(revoked));
+    assert_eq!(reader.open(&runs, &notes, latest, false), Ok(current));
     Ok(())
 }
