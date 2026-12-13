@@ -1,6 +1,7 @@
 """Public literal and regex search and context recovery on a private command PTY."""
 
 import os
+import re
 from pathlib import Path
 import sys
 import termios
@@ -134,6 +135,132 @@ def comments():
         trial.child.stdin.close()
         trial.frame(marker=b"EOF")
         trial.finish()
+
+
+def json_keys():
+    path = Path("names.json")
+    data = br'{"id":"id","\u0069d":2}'
+    path.write_bytes(data)
+    with pager.run("--paging=always", path) as trial:
+        trial.frame()
+        first = search(trial, b"/", b"\x0bid", b"key match")
+        assert INVERSE + b"id" in first[1] and b"byte 2 " in trial.screen.pending, first
+        last = trial.frame(b"]", marker=b"byte 12 ")
+        # Syntax can split the escape and its remaining digits into
+        # different colours. Inspect the entire selected spelling.
+        assert b"".join(re.findall(rb"\x1b\[7m(.*?)\x1b\[27m", last[1])) == br"\u0069d", last
+        trial.frame(b"]", marker=b"end")
+        trial.frame(b"]", marker=b"byte 2 ")
+        trial.frame(b"G")
+        search(trial, b"?", b"", b"byte 12 ")
+        trial.frame(b"[", marker=b"byte 2 ")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x0bi", marker=b"not found")
+        trial.frame(b"d", marker=b"/ key id  ^N next")
+        assert trial.frame(b"\x0e", marker=b"^N next") == last
+        assert trial.frame(b"\x10", marker=b"^N next") == first
+        trial.frame(b"\x0b", marker=b"/ id  ^N next")
+        trial.frame(b"\x0e", marker=b"^N next")
+        assert trial.frame(b"\x1b", marker=b"byte 2 ") == first
+        assert trial.frame(b"]", marker=b"byte 12 ") == last
+        trial.finish()
+
+    # Reject an early candidate even on reverse search. The aliases
+    # control colour only. The grammar used for key search is strict.
+    invalid = Path("strict.jsonc")
+    invalid.write_bytes(data + b" // trailing comment\n")
+    with pager.run("--paging=always", invalid) as trial:
+        original = trial.frame()
+        assert search(trial, b"/", b"\x0bid", b"invalid JSON") == original
+        trial.frame(b"G")
+        search(trial, b"?", b"", b"invalid JSON")
+        trial.finish()
+
+    # A large object needs multiple validation grants even after a hit.
+    # JSONL can still use the containing row as a restart in either direction.
+    path = Path("rows.ndjson")
+    rows = [br'{"x":"id"}', br'{"id":1}!', br'{"id":0,"s":"' + b"a" * 85000
+            + br'","items":[{"\u0069d":1}]}', br'{"id":2}']
+    data = b"\r\n".join(rows)
+    path.write_bytes(data)
+    expected = [data.index(rows[2])+2, data.index(b"\\u"), data.index(rows[3])+2]
+    def at(i):
+        return b"byte %d " % expected[i]
+    with pager.run("--paging=always", path) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x0bid", at(0))
+        assert b"skipped malformed, key match" in trial.screen.pending
+        for key, i in [(b"]", 1), (b"]", 2), (b"[", 1), (b"[", 0)]:
+            trial.frame(key, marker=at(i))
+        trial.frame(b"G")
+        search(trial, b"?", b"\x0bid", at(2))
+        trial.frame(b"g")
+        search(trial, b"/", b"\x0bmissing", b"skipped malformed, no match")
+        trial.finish()
+
+
+def json_keys_live():
+    # One complete candidate on both pipes. Only the record stream
+    # may commit at LF. The single document is invalidated by a suffix.
+    for lang in ("json", "jsonl"):
+        with pager.run("--paging=always", "-l", lang, pipe=True) as trial:
+            trial.frame()
+            search(trial, b"/", b"\x0bid", b"waiting")
+            trial.child.stdin.write(b'{"\\u00')
+            trial.frame(marker=b"0..6")
+            trial.child.stdin.write(b'69d":0}\r\n')
+            if lang == "json":
+                trial.frame(marker=b"0..15")
+                assert b"waiting" in trial.screen.pending and INVERSE not in trial.screen.body[1]
+                trial.child.stdin.write(b"!")
+                trial.frame(marker=b"invalid JSON")
+            else:
+                trial.frame(marker=b"byte 2 ")
+                trial.frame(b"]", marker=b"waiting")
+                trial.child.stdin.write(b'{"id":2}')
+                trial.frame(marker=b"0..23")
+                assert b"waiting" in trial.screen.pending
+                trial.child.stdin.close()
+                trial.frame(marker=b"byte 17 ")
+            trial.finish()
+
+    with pager.run("--paging=always", "-ljson", pipe=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x0bid", b"waiting")
+        trial.child.stdin.write(b'{"id":1}')
+        trial.frame(marker=b"0..8")
+        trial.frame(b"\x1b", marker=b"live")
+        trial.child.stdin.close()
+        assert INVERSE not in trial.frame(marker=b"EOF")[1]
+        search(trial, b"/", b"\x0bid", b"byte 2 ")
+        trial.finish()
+
+
+def json_key_pressure():
+    history = (1 << 20) - 2 * (1 << 14) - 9
+    for lang, prefix in [("json", b'{"id":1,'), ("json", b'{"other":1,'),
+                         ("jsonl", b'{"other":1,')]:
+        with pager.run("--paging=always", "-l", lang, pipe=True) as trial:
+            trial.frame()
+            search(trial, b"/", b"\x0bid", b"waiting")
+            remaining = memoryview(prefix.ljust(history, b" "))
+            while remaining:
+                n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+                remaining = remaining[n:]
+                marker = b"0..%d" % (history - len(remaining)) if remaining else b"paused: Space"
+                trial.frame(marker=marker)
+            if prefix.startswith(b'{"id"'):
+                trial.observe(lambda: b"JSON exceeds live history" in trial.screen.pending)
+                assert INVERSE not in trial.screen.body[1]
+            else:
+                trial.frame(b" ", marker=b"waiting")
+                trial.child.stdin.write(b'"id":1}')
+                trial.child.stdin.close()
+                trial.frame(marker=b"byte %d " % (history+1))
+                if lang == "json":
+                    trial.frame(b"g")
+                    search(trial, b"/", b"\x0bid", b"history expired")
+            trial.finish()
 
 
 def exercise():
@@ -444,6 +571,9 @@ def regex():
 
 def run_all():
     comments()
+    json_keys()
+    json_keys_live()
+    json_key_pressure()
     regex()
     incremental()
     exercise()

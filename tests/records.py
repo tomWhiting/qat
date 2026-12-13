@@ -54,6 +54,7 @@ def exercise():
     filter_errors(path)
     filter_projection(path)
     filtered_search(path)
+    filtered_keys(path)
     search_boundaries(path)
     search_pressure()
     filter_limits(path)
@@ -132,6 +133,56 @@ def filtered_search(path):
         frame(trial, rb"/" + b"\x12" + rb"left[\s\S]*right" + b"\r", b"filtered no match", 8)
         match(trial, b"/\x12(?<=right )hit\r", 0)
         frame(trial, b"t", b"byte %d" % hits[0], 8)
+        trial.finish()
+
+
+def filtered_keys(path):
+    # Ctrl-K compares the decoded text of a whole key. Only rows the
+    # filter shows are searched and a malformed row has no keys.
+    records = [
+        rb'{"id":1,"keep":true,"names":"name","v":["name"]}',
+        rb'{"id":2,"keep":false,"name":0}',
+        rb'{"id":3,"keep":true,"a":[{"n\u0061me":"name"}]}',
+        rb'{"name":4,"keep":true,}',
+        rb'{"id":5,"keep":null,"name":0}',
+        rb'[{"name":"name"}]',
+        rb'{"id":7,"keep":true,"v":"name"}',
+    ]
+    raw = b"\n".join(records)
+    path.write_bytes(raw)
+    start = [sum(len(r) + 1 for r in records[:i]) for i in range(len(records))]
+    valid = []
+    for record in records:
+        try:
+            valid.append(json.loads(record) is not None)
+        except ValueError:
+            valid.append(False)
+    assert valid == [True, True, True, False, True, True, True]
+    nested = raw.index(rb"n\u0061me")
+    array = start[5] + 3
+    assert raw[array-1:array+5] == b'"name"' and start[2] < nested < start[3]
+
+    def hit(trial, keys, at, skipped=False):
+        note = b"skipped malformed, " if skipped else b""
+        rows = frame(trial, keys, b"filtered %skey match byte %d " % (note, at), 8)
+        line = b"3" if at == nested else b"6"
+        assert rows[2].split()[0] == line, rows
+        assert at == nested or b"filter type" in rows[2], rows
+        return rows
+
+    with pager.run("--table=jsonl", "-n", path, height=8) as trial:
+        frame(trial, height=8)
+        rows = frame(trial, b"f.keep\r", b"filtered byte 0 ", 8)
+        assert [row.split()[0] for row in rows[2:]] == [b"1", b"3", b"4", b"6", b"7"], rows
+        assert rows[4] == b"4 malformed" and b"filter type" in rows[5], rows
+        frame(trial, b"/", b"/ ", 8)
+        hit(trial, b"\x0bname\r", nested)
+        hit(trial, b"]", array, True)
+        hit(trial, b"[", nested, True)
+        frame(trial, b"G", b"filtered byte %d " % start[6], 8)
+        frame(trial, b"?", b"? ", 8)
+        hit(trial, b"\x0bname\r", array)
+        hit(trial, b"[", nested, True)
         trial.finish()
 
 

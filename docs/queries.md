@@ -105,6 +105,12 @@ Choose the access pattern before deciding what to retain.
   children in source order with quoted key tokens where present. Every
   child has its original spelling and record-relative span. A walk can
   rescan nested containers when descending. No tree or index is built.
+- [KeyScan](../lodestone/crates/lodestone-json/src/keys.rs) searches
+  exact decoded object names at all depths. Use the same compiled key
+  across consecutive feeds. Restrict starts by the first interior byte.
+  Finish validates the entire record and releases the first or last
+  eligible interior span in its original spelling. [Cut tests](../lodestone/crates/lodestone-json/tests/keys.rs)
+  distinguish duplicate names, a surrogate pair and malformed tails.
 - `Selector::new(steps, limit)` accepts up to 1,024 typed steps. `Key`
   matches decoded object names, `Index` a zero-based array position and
   `Each` every immediate value. Preserve duplicate occurrences. Missing

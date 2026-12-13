@@ -152,6 +152,20 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   eligible start and visits the preceding interval on a miss. A cold
   reverse search can require replay from the start. No token index is
   built. Missing lexical history stops the scan explicitly.
+- Ctrl-K searches [decoded JSON keys](../src/pager/search/keys.rs).
+  Each query keeps at most one UTF-16 unit per UTF-8 query byte. The
+  active scan holds one grammar stack (1,024 containers), a partial
+  scalar or escape and one candidate. Validate up to 64 KiB per turn.
+  An ordinary JSON operand needs replay from byte zero through EOF
+  on each edit or repeat, even backwards. Reject expired entry state.
+  JSONL restarts at LF and commits at LF or final EOF. Forward source
+  search streams at most 256 records per turn. Space can release bytes
+  before an unfinished key or candidate. Reverse or filtered walks
+  have a separate 64 KiB row discovery grant. A filtered search needs
+  the whole record for admission. Stop on depth exhaustion or an
+  unretainable candidate. Report malformed JSONL rows skipped on a hit
+  or miss. [Source tests](../tests/search.py) cover split input and
+  pressure. [Filter tests](../tests/records.py) pin membership.
 - Ctrl-R in the prompt compiles a [byte regex](queries/regex.md).
   A [search job](../src/pager/search/job.rs) offers one 16 KiB window
   and at most [65,536 steps](research/search.md#experiment-r38) between

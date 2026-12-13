@@ -4,12 +4,14 @@
 #![forbid(unsafe_code)]
 
 mod grammar;
+mod keys;
 mod select;
 mod text;
 mod token;
 mod value;
 
 use grammar::{Grammar, Observer};
+pub use keys::{Key, KeyOrder, KeyScan};
 pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
 pub use text::{Decoder, TextError};

@@ -163,6 +163,11 @@ impl<'a> Value<'a> {
 // Compare UTF-16 units so an isolated surrogate never aliases U+FFFD.
 pub struct TextMatch<'a> {
     expected: EncodeUtf16<'a>,
+    part: Part,
+}
+
+#[derive(Default)]
+pub struct Part {
     buf: [u8; 6],
     len: usize,
 }
@@ -171,18 +176,27 @@ impl<'a> TextMatch<'a> {
     pub fn new(key: &'a str) -> Self {
         Self {
             expected: key.encode_utf16(),
-            buf: [0; 6],
-            len: 0,
+            part: Part::default(),
         }
     }
 
     pub fn complete(mut self) -> bool {
-        self.len == 0 && self.expected.next().is_none()
+        self.part.is_empty() && self.expected.next().is_none()
     }
 
     pub fn push(&mut self, b: u8) -> bool {
+        self.part.push(b, || self.expected.next())
+    }
+}
+
+impl Part {
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn push(&mut self, b: u8, mut next: impl FnMut() -> Option<u16>) -> bool {
         if self.len == 0 && b.is_ascii() && b != b'\\' {
-            return self.expected.next() == Some(u16::from(b));
+            return next() == Some(u16::from(b));
         }
         self.buf[self.len] = b;
         self.len += 1;
@@ -192,13 +206,13 @@ impl<'a> TextMatch<'a> {
                 return true;
             }
             self.len = 0;
-            unit(&mut bytes.iter().copied().map(u16::from)) == self.expected.next()
+            unit(&mut bytes.iter().copied().map(u16::from)) == next()
         } else {
             let Ok(s) = str::from_utf8(bytes) else {
                 return true;
             };
             self.len = 0;
-            s.encode_utf16().all(|u| Some(u) == self.expected.next())
+            s.encode_utf16().all(|u| Some(u) == next())
         }
     }
 }

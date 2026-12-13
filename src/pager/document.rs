@@ -248,6 +248,13 @@ impl Document {
         Ok(self.language)
     }
 
+    pub fn json(&self) -> bool {
+        self.language
+            .unwrap_or_else(|| lang::detect(Some(&self.name), b""))
+            .name
+            == lang::JSON.name
+    }
+
     pub fn has_comments(&self) -> bool {
         let lang = self
             .language

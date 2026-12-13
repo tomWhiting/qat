@@ -65,6 +65,7 @@ In tables, h/l or left/right move by column. Press t to switch to source.
 w wraps the selected value (preview_rows = 4), u switches decoded/raw text.
 / and ? search source bytes as you type. Ctrl-R toggles regex in the prompt.
 Ctrl-T toggles literal search within comments in supported code files.
+Ctrl-K toggles exact decoded JSON key search (strict JSON or JSON Lines).
 In filtered JSONL each visible record is searched separately.
 Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.

@@ -42,6 +42,7 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | `/` / `?` | Search source bytes forward / backward, within kept records when filtered |
 | Ctrl-R in search | Toggle between literal and regular expression search |
 | Ctrl-T in search | Toggle between a literal in comments and a literal anywhere |
+| Ctrl-K in search | Toggle exact decoded JSON key search |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
@@ -71,6 +72,18 @@ without a comment grammar, including Markdown and JSONL. On a pipe,
 a short unfinished line can wait for a newline or EOF. Ctrl-T again
 searches all source bytes. Ctrl-R switches to source regex. Both keys
 keep the text you typed.
+
+In JSON or JSON Lines, press `/` or `?`, then Ctrl-K and type a whole
+key name. In `{"id":"id","\u0069d":2}`, `id` finds both names in their
+original spelling and skips the value. Matching is case-sensitive at
+every depth. Ctrl-K again returns to ordinary literal search.
+
+A JSON document must validate through EOF before a hit appears, even
+when searching backwards. This uses strict JSON for `.jsonc` and `.json5`
+too. JSON Lines validates one record at a time and reports skipped
+malformed records. On a pipe use `-l json` or `-l jsonl`. Space can
+release an earlier prefix during a paused forward search. If a pending
+hit itself pins the full history, the search reports the limit.
 
 For a regular expression, press `/`, then Ctrl-R, and type
 `(?<=id=)[0-9]{4}(?=;)` to select only the digits in `id=9021;`.
@@ -166,9 +179,10 @@ regex, Ctrl-N or Ctrl-P to preview another hit, Enter to accept, then
 `]` or `[` to repeat. Escape in the search prompt restores your row,
 column and headings. Press `t` on a hit to see its exact source position.
 
-Each record is searched separately, including diagnostic rows. Search
-uses the original JSON spelling, even when the cell preview decodes
-escapes. Regex anchors refer to the record without its LF or CRLF.
+Each record is searched separately, including diagnostic rows. Ctrl-K
+searches decoded keys in the kept records, including valid records that
+raised filter errors. Literal and regex searches use the original JSON
+spelling, even when the cell preview decodes escapes. Regex anchors refer to the record without its LF or CRLF.
 A live record becomes searchable at LF or EOF.
 
 Malformed records, evaluation errors and [budget limits](docs/session.md#implementation-status)

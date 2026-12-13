@@ -463,7 +463,11 @@ impl Pager {
         {
             return pages.start();
         }
-        let current = protect_at(self.top);
+        let current = protect_at(self.top).min(
+            self.search
+                .key_floor(file, &self.inputs.docs)
+                .unwrap_or_else(|| pages.end()),
+        );
         if let Some(grid) = self
             .grid
             .as_ref()

@@ -46,7 +46,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover whole-comment literals, reverse replay, cancellation, mixed files and pipe expiry. [Field controls](../tests/selection.rs) exercise library calls. | Open | Before JSON key search, distinguish a decoded key from an equal value and preserve escaped source spans. Before comment regex, pin assertions and empty hits at adjacent delimiters. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comment containment and decoded JSON keys through reverse search, cancellation and live expiry. [Filtered records](../tests/records.py) pin membership. | Open | Before column search, map a decoded quote to its exact spelling in the [CSV trace](#hand-labelled-traces-for-the-first-reference). Before comment regex, pin assertions and empty hits at adjacent delimiters. Measure JSON key replay per edit and repeat on a large document. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -59,14 +59,14 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** In `{"id":"id","\u0069d":2}`, searching decoded
-keys for `id` should select the two key interiors in source order,
-including the full escape. Skip the equal value. Preserve both source
-occurrences even though field lookup uses the last one. Use
-[the library controls](../tests/selection.rs) before wiring the pager.
-Keep selected columns and Markdown fences open. The
-[comment trace](#hand-labelled-traces-for-the-first-reference) now
-runs in the [pager suite](../tests/search.py).
+**Next F1 case.** In the [CSV trace](#hand-labelled-traces-for-the-first-reference),
+search the second column for a literal quote. Select both source bytes
+at [7,9) and ignore the embedded line break as a record boundary.
+Keep Markdown fences open. The [pager suite](../tests/search.py) now
+covers the comment trace and exact decoded JSON keys. For
+`{"id":"id","\u0069d":2}`, select [2,4) and [12,19) in order,
+skipping the equal value. [Cut tests](../lodestone/crates/lodestone-json/tests/keys.rs)
+check both spellings at every split.
 
 Measure cold lexical recovery separately from matching and frame delivery.
 Repeat the unchanged [R13](research/runtime.md#experiment-r13) workload

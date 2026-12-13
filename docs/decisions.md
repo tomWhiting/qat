@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -673,3 +673,20 @@ Releasing pipe history also exposed an obsolete lower bound. Advance it
 with the settled cursor while protecting a possible match suffix. Reopen
 for regex once assertions and zero-width boundaries have explicit domains,
 or for a measured reverse replay cost that justifies an index.
+
+## 2026-12-14 · D45 · Exact decoded JSON keys
+
+Ctrl-K selects whole decoded names at every object depth. A raw search
+can select a value or miss an escape. Path selection returns values and
+jq lookup collapses duplicate names. Instead compare each name during
+validation and keep one eligible source interior until the domain closes.
+[Cut tests](../lodestone/crates/lodestone-json/tests/keys.rs) retain
+both occurrences through separate starts and reject an invalid suffix.
+
+Use strict JSON per operand and per physical JSONL record. Preserve
+[D43](#2026-12-13--d43--search-within-a-filter) admission under a filter.
+[The pressure trace](../tests/search.py) could not reach a late key when
+the forward JSONL search held its entire row. Stream unfiltered records
+and protect pending spans. Reopen for checkpoints if repeated edits or
+reverse hits on large documents justify their cost. Require equivalent
+late-error rejection, duplicate order and exact source offsets.

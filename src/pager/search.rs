@@ -4,8 +4,11 @@
 use std::io::{self, Write};
 
 mod job;
-use job::Job;
+mod keys;
 pub(super) use job::Progress;
+use job::{Extent, Job};
+pub(super) use keys::Keys as KeyDomain;
+use lodestone_json::Key;
 use lodestone_regex::{Error, ErrorKind, Regex};
 use lodestone_search::{Direction, Evidence, Pattern};
 use qat_session::Bindings;
@@ -56,6 +59,7 @@ enum Mode {
     Source,
     Regex,
     Comments,
+    Key,
 }
 
 impl Mode {
@@ -73,6 +77,7 @@ pub(super) enum Scope {
 pub(super) enum Query {
     Literal(Pattern, Scope),
     Regex(Regex),
+    Key(Key),
 }
 
 #[expect(
@@ -128,6 +133,23 @@ impl Search {
         pages
             .paused(protect)
             .then(|| (job.file, job.keep(pattern, pages.end()).max(pages.start())))
+    }
+
+    // Key search can need bytes before the viewport for validation or
+    // reverse replay. While scanning hold the floor, while waiting retain
+    // the unfinished record or earliest possible JSON key.
+    pub fn key_floor(&self, file: usize, docs: &[Document]) -> Option<u64> {
+        let job = self.job.as_ref().filter(|j| j.file == file)?;
+        let query = self
+            .pattern
+            .as_ref()
+            .filter(|q| matches!(q, Query::Key(_)))?;
+        let pages = &docs[file].pages;
+        Some(if job.waiting {
+            job.keep(query, pages.end()).max(pages.start())
+        } else {
+            pages.start()
+        })
     }
 
     pub const fn wake(&mut self) {
@@ -215,6 +237,7 @@ impl Search {
                     Direction::Backward
                 }));
             }
+            11 => prompt.mode = prompt.mode.toggle(Mode::Key),
             18 => prompt.mode = prompt.mode.toggle(Mode::Regex),
             20 => prompt.mode = prompt.mode.toggle(Mode::Comments),
             21 => {
@@ -248,17 +271,33 @@ impl Search {
             self.pattern = None;
             return Ok(Edit::Restore(saved));
         }
-        if prompt.mode == Mode::Regex {
+        let mode = prompt.mode;
+        if let Some(error) = self.compile(mode)? {
+            self.editing.as_mut().expect("open prompt").error = Some(error);
+            return Ok(Edit::Restore(saved));
+        }
+        Ok(Edit::Preview(saved, direction))
+    }
+
+    fn compile(&mut self, mode: Mode) -> io::Result<Option<Error>> {
+        if mode == Mode::Key {
+            let mut name = match self.pattern.take() {
+                Some(Query::Key(name)) => name,
+                _ => Key::default(),
+            };
+            name.replace(str::from_utf8(&self.query).expect("complete query"))
+                .map_err(io::Error::other)?;
+            self.pattern = Some(Query::Key(name));
+        } else if mode == Mode::Regex {
             match Regex::new(&self.query) {
                 Ok(re) => self.pattern = Some(Query::Regex(re)),
                 Err(error) => {
                     self.pattern = None;
-                    prompt.error = Some(error);
-                    return Ok(Edit::Restore(saved));
+                    return Ok(Some(error));
                 }
             }
         } else {
-            let scope = if prompt.mode == Mode::Comments {
+            let scope = if mode == Mode::Comments {
                 Scope::Comments
             } else {
                 Scope::Source
@@ -270,7 +309,7 @@ impl Search {
                 self.pattern = Some(Query::Literal(Pattern::new(&self.query)?, scope));
             }
         }
-        Ok(Edit::Preview(saved, direction))
+        Ok(None)
     }
 
     pub fn draw_prompt(
@@ -305,8 +344,12 @@ impl Search {
             out.write_all(&buffer[..n])?;
             room -= n;
         }
-        if prompt.mode == Mode::Comments {
-            let label = b"comments ";
+        if matches!(prompt.mode, Mode::Comments | Mode::Key) {
+            let label: &[u8] = if prompt.mode == Mode::Key {
+                b"key "
+            } else {
+                b"comments "
+            };
             let n = room.min(label.len());
             out.write_all(&label[..n])?;
             room -= n;
@@ -319,9 +362,12 @@ impl Search {
             })
         };
         let hint = match self.message {
-            "match" | "wrapped match" | "comment match" | "wrapped comment match" => {
-                "  ^N next  ^P prev"
-            }
+            "key match"
+            | "wrapped key match"
+            | "match"
+            | "wrapped match"
+            | "comment match"
+            | "wrapped comment match" => "  ^N next  ^P prev",
             "empty match" | "wrapped empty match" => "  empty  ^N next  ^P prev",
             "history expired" => "  history expired",
             "searching source" => "  scanning",
@@ -330,8 +376,25 @@ impl Search {
             "no match in retained bytes" => "  absent in retained bytes",
             "start" => "  ^P wrap",
             "end" => "  ^N wrap",
+            "JSON keys unavailable" => "  JSON keys unavailable",
+            "invalid JSON" => "  invalid JSON",
+            "JSON depth limit" => "  JSON depth limit",
+            "JSON exceeds live history" => "  JSON exceeds live history",
+            "skipped malformed, key match" | "skipped malformed, wrapped key match" => {
+                "  skipped malformed  ^N next"
+            }
+            "skipped malformed, no match in retained bytes" => {
+                "  skipped malformed, absent in retained bytes"
+            }
+            "record exceeds live history" => "  record exceeds live history",
+            "skipped malformed, no match" => "  skipped malformed, not found",
+            "skipped malformed, end" => "  skipped malformed  ^N wrap",
+            "skipped malformed, start" => "  skipped malformed  ^P wrap",
             "comments unavailable" => "  comments unavailable",
-            _ if prompt.mode == Mode::Source && self.query.is_empty() => "  ^R regex  ^T comments",
+            _ if prompt.mode == Mode::Source && self.query.is_empty() => {
+                "  ^R regex  ^T comments  ^K JSON key"
+            }
+            _ if prompt.mode == Mode::Key && self.query.is_empty() => "  ^K source",
             _ if prompt.mode == Mode::Comments && self.query.is_empty() => "  ^T source",
             _ => "",
         };
@@ -400,7 +463,7 @@ impl Search {
             })
             .map(|prompt| &mut prompt.evidence);
         let mut job = Job::new(
-            pages,
+            &docs[file],
             pattern,
             direction,
             file,
@@ -408,8 +471,13 @@ impl Search {
             repeat.is_some() && !wrapped,
             preview,
         );
-        job.wrapped = wrapped;
-        job.partial = partial;
+        job.extent = if wrapped {
+            Extent::Wrapped
+        } else if partial {
+            Extent::Partial
+        } else {
+            Extent::Full
+        };
         if (wrapped || repeat.is_some())
             && let Some(prompt) = &mut self.editing
         {
@@ -442,29 +510,50 @@ impl Search {
             }
             Progress::Found(hit) => {
                 result = Some((hit, job.row()));
-                match (job.wrapped, hit.start == hit.end, comments) {
-                    (true, _, true) => "wrapped comment match",
-                    (false, _, true) => "comment match",
-                    (true, true, _) => "wrapped empty match",
-                    (false, true, _) => "empty match",
-                    (true, false, _) => "wrapped match",
-                    (false, false, _) => "match",
+                if matches!(pattern, Query::Key(_)) {
+                    match (job.skipped, job.extent == Extent::Wrapped) {
+                        (true, true) => "skipped malformed, wrapped key match",
+                        (true, false) => "skipped malformed, key match",
+                        (false, true) => "wrapped key match",
+                        (false, false) => "key match",
+                    }
+                } else {
+                    match (
+                        job.extent == Extent::Wrapped,
+                        hit.start == hit.end,
+                        comments,
+                    ) {
+                        (true, _, true) => "wrapped comment match",
+                        (false, _, true) => "comment match",
+                        (true, true, _) => "wrapped empty match",
+                        (false, true, _) => "empty match",
+                        (true, false, _) => "wrapped match",
+                        (false, false, _) => "match",
+                    }
                 }
+            }
+            Progress::Malformed => "invalid JSON",
+            Progress::Exhausted
+                if matches!(pattern, Query::Key(_))
+                    && !docs.iter().any(|d| d.json() || d.records()) =>
+            {
+                "JSON keys unavailable"
             }
             Progress::Stop(reason) => reason,
             Progress::Exhausted
                 if comments
-                    && (!job.partial || docs.len() == 1)
+                    && (job.extent != Extent::Partial || docs.len() == 1)
                     && !docs.iter().any(Document::has_comments) =>
             {
                 "comments unavailable"
             }
-            Progress::Exhausted if job.partial => {
+            Progress::Exhausted if job.extent == Extent::Partial => {
                 self.boundary = Some(job.direction);
-                if job.direction == Direction::Forward {
-                    "end"
-                } else {
-                    "start"
+                match (job.direction, job.skipped) {
+                    (Direction::Forward, true) => "skipped malformed, end",
+                    (Direction::Backward, true) => "skipped malformed, start",
+                    (Direction::Forward, false) => "end",
+                    (Direction::Backward, false) => "start",
                 }
             }
             Progress::Exhausted
@@ -473,8 +562,13 @@ impl Search {
                         && (d.pages.start() != 0 || d.pages.is_live())
                 }) =>
             {
-                "no match in retained bytes"
+                if job.skipped {
+                    "skipped malformed, no match in retained bytes"
+                } else {
+                    "no match in retained bytes"
+                }
             }
+            Progress::Exhausted if job.skipped => "skipped malformed, no match",
             Progress::Exhausted => "no match",
         };
         self.job = None;

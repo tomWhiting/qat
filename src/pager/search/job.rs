@@ -1,6 +1,6 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
-use super::{Document, Hit, Query, Scope};
+use super::{Document, Hit, KeyDomain, Query, Scope};
 use crate::pager::records::{Find, View};
 use crate::pager::syntax::Comments;
 use lodestone_regex::{Order, Progress as Status, Regex, Stream};
@@ -12,26 +12,36 @@ pub enum Progress {
     Pending,
     Found(Hit),
     Exhausted,
+    Malformed,
     Stop(&'static str),
+}
+
+#[derive(PartialEq, Eq)]
+pub enum Extent {
+    Full,
+    Partial,
+    Wrapped,
 }
 
 pub struct Job {
     pub direction: Direction,
     pub file: usize,
     pub waiting: bool,
-    pub wrapped: bool,
-    pub partial: bool,
+    pub extent: Extent,
+    pub skipped: bool,
     cursor: Cursor,
 }
 
 #[expect(
     clippy::disallowed_types,
-    reason = "box only the larger comment, regex and filtered cursors, leaving plain literals inline"
+    reason = "one boxed cursor for structural, regex and filtered searches, leaving plain literals inline"
 )]
 enum Cursor {
     Literal(Scan),
     Comments(Box<Comments>),
     Records(Box<Find>),
+    Lines(Box<Find>),
+    Document(Box<KeyDomain>),
     Regex(Box<Window>),
     Empty,
 }
@@ -130,15 +140,16 @@ impl Window {
 impl Cursor {
     #[expect(
         clippy::disallowed_types,
-        reason = "allocate a single bounded cursor for comments or regex"
+        reason = "allocate a single bounded cursor for structural or regex search"
     )]
     fn new(
-        pages: &Pages,
+        doc: &Document,
         query: &Query,
         direction: Direction,
         origin: Option<u64>,
         exclusive: bool,
     ) -> Self {
+        let pages = &doc.pages;
         let first = pages.start();
         let origin = if exclusive {
             let Some(at) = origin.and_then(|n| n.checked_sub(1)) else {
@@ -163,6 +174,19 @@ impl Cursor {
                     Scope::Comments => Self::Comments(Box::new(Comments::new(direction, starts))),
                 }
             }
+            Query::Key(_) if doc.records() => {
+                Self::Lines(Box::new(Find::source(pages, direction, origin)))
+            }
+            Query::Key(_) if doc.json() => {
+                let starts = match direction {
+                    Direction::Forward => origin.unwrap_or(0)..u64::MAX,
+                    Direction::Backward => {
+                        0..origin.unwrap_or_else(|| pages.end()).saturating_add(1)
+                    }
+                };
+                Self::Document(Box::new(KeyDomain::new(0, starts, direction)))
+            }
+            Query::Key(_) => Self::Empty,
             Query::Regex(re) => {
                 let at = match direction {
                     Direction::Forward => origin,
@@ -187,7 +211,7 @@ impl Cursor {
 
 impl Job {
     pub fn new(
-        pages: &Pages,
+        doc: &Document,
         query: &Query,
         direction: Direction,
         file: usize,
@@ -195,13 +219,14 @@ impl Job {
         repeat: bool,
         preview: Option<&mut Evidence>,
     ) -> Self {
+        let pages = &doc.pages;
         let cursor = if let (Some(memory), Query::Literal(pattern, Scope::Source), Some(at)) =
             (preview, query, origin)
         {
             Cursor::Literal(memory.scan(0, direction, at, pages.end(), pattern))
         } else {
             Cursor::new(
-                pages,
+                doc,
                 query,
                 direction,
                 origin,
@@ -213,8 +238,8 @@ impl Job {
             file,
             cursor,
             waiting: false,
-            wrapped: false,
-            partial: false,
+            extent: Extent::Full,
+            skipped: false,
         }
     }
 
@@ -233,12 +258,18 @@ impl Job {
             direction,
             file,
             waiting: false,
-            wrapped: head.is_none(),
-            partial: repeat.is_some()
-                || head.is_some_and(|at| match direction {
-                    Direction::Forward => at > pages.start(),
-                    Direction::Backward => true,
-                }),
+            extent: match head {
+                None => Extent::Wrapped,
+                Some(at)
+                    if direction == Direction::Backward
+                        || repeat.is_some()
+                        || at > pages.start() =>
+                {
+                    Extent::Partial
+                }
+                Some(_) => Extent::Full,
+            },
+            skipped: false,
             cursor: Cursor::Records(Box::new(Find::new(pages, direction, head, repeat))),
         }
     }
@@ -254,6 +285,8 @@ impl Job {
     pub fn keep(&self, query: &Query, end: u64) -> u64 {
         match (&self.cursor, query) {
             (Cursor::Records(find), _) => find.head,
+            (Cursor::Lines(find), _) => find.keep(),
+            (Cursor::Document(keys), _) => keys.keep(),
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
             (Cursor::Comments(scan), Query::Literal(pattern, _)) => {
                 scan.keep(end, pattern.bytes().len())
@@ -275,18 +308,42 @@ impl Job {
             let Some(view) = view.filter(|v| v.active && v.filtered()) else {
                 return Ok(Progress::Stop("filter changed"));
             };
-            return find.step(
-                view,
+            let progress = find.step(
+                self.file,
+                Some(view),
                 &mut docs[self.file].pages,
                 query,
                 &mut self.waiting,
                 stop,
-            );
+            )?;
+            self.skipped |= find.skipped;
+            return Ok(progress);
         }
         for _ in 0..4 {
             let doc = &mut docs[self.file];
             doc.pages.verify()?;
             match (&mut self.cursor, query) {
+                (Cursor::Document(scan), Query::Key(key)) => {
+                    let result =
+                        scan.document(&mut doc.pages, key, self.file, &mut self.waiting)?;
+                    if !matches!(result, Progress::Exhausted) {
+                        return Ok(result);
+                    }
+                }
+                (Cursor::Lines(find), Query::Key(_)) => {
+                    let result = find.step(
+                        self.file,
+                        None,
+                        &mut doc.pages,
+                        query,
+                        &mut self.waiting,
+                        stop,
+                    )?;
+                    self.skipped |= find.skipped;
+                    if !matches!(result, Progress::Exhausted) {
+                        return Ok(result);
+                    }
+                }
                 (Cursor::Comments(scan), Query::Literal(pattern, Scope::Comments)) => {
                     let status = scan.step(doc, pattern, self.file, &mut self.waiting)?;
                     if !matches!(status, Progress::Exhausted) {
@@ -331,7 +388,7 @@ impl Job {
                 return Ok(Progress::Exhausted);
             };
             self.file = next;
-            self.cursor = Cursor::new(&doc.pages, query, self.direction, None, false);
+            self.cursor = Cursor::new(doc, query, self.direction, None, false);
             if !matches!(query, Query::Literal(_, Scope::Source)) {
                 return Ok(Progress::Pending);
             }
