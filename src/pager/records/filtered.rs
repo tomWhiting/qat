@@ -1,6 +1,8 @@
 //! Filter membership is existential. An error before the first truthy
 //! result keeps the source row accessible with a diagnostic. Retain only
 //! the viewport and one reusable record buffer, even for a sparse match.
+pub(in crate::pager) mod find;
+
 use super::reverse::{Reverse, Step};
 use super::{Action, LIMIT, Pages, Place, View, project};
 use lodestone_jq::{Error, Limits, Query};
@@ -93,6 +95,10 @@ impl Filter {
         self.rank = 0;
         self.seek = None;
         self.searched_prefix = false;
+    }
+
+    pub(super) const fn release_prefix(&mut self) {
+        self.searched_prefix = true;
     }
 
     pub(super) const fn previous(&mut self, steps: usize, top: &Place) {
@@ -213,7 +219,7 @@ impl Filter {
             if view.rows.len() >= height || budget == 0 {
                 break;
             }
-            let Some(end) = forward(view, pages, &mut budget)? else {
+            let Some(end) = forward(view.start, &mut view.cursor, pages, &mut budget)? else {
                 break;
             };
             let decision = if let Some(note) = view.pending.notice {
@@ -259,21 +265,23 @@ impl Filter {
 
 // Advance the LF search independently of evaluation. Leave the final
 // segment unconsumed until the decision commits, so a key can interrupt it.
-fn forward(view: &mut View, pages: &mut Pages, budget: &mut usize) -> io::Result<Option<u64>> {
-    while view.cursor < pages.end() && *budget > 0 {
-        let bytes = pages.window(view.cursor)?;
+fn forward(
+    start: u64,
+    cursor: &mut u64,
+    pages: &mut Pages,
+    budget: &mut usize,
+) -> io::Result<Option<u64>> {
+    while *cursor < pages.end() && *budget > 0 {
+        let bytes = pages.window(*cursor)?;
         let n = bytes.len().min(*budget);
         if let Some(i) = bytes[..n].iter().position(|&b| b == b'\n') {
             *budget -= i + 1;
-            return Ok(Some(view.cursor + i as u64 + 1));
+            return Ok(Some(*cursor + i as u64 + 1));
         }
-        view.cursor += n as u64;
+        *cursor += n as u64;
         *budget -= n;
     }
-    Ok(
-        (view.cursor == pages.end() && !pages.is_live() && view.cursor > view.start)
-            .then_some(view.cursor),
-    )
+    Ok((*cursor == pages.end() && !pages.is_live() && *cursor > start).then_some(*cursor))
 }
 
 struct Batch<'a, F> {

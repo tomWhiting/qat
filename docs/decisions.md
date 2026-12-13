@@ -612,6 +612,8 @@ and check continuation at the new anchor. Revisit buffering for giant
 records with a streaming evaluator that preserves duplicate-key resolution,
 error order, work accounting and cancellation.
 
+[D43](#2026-12-13--d43--search-within-a-filter) defines search over these rows.
+
 ## 2026-12-13 · D41 · Specialisation follows demand
 
 Keep the instruction interpreter in the reader. [R49](research/compiler.md#experiment-r49)
@@ -638,3 +640,20 @@ error order and logical charges. Static probes helped flat rejects,
 lost on some irregular inputs and gave no consistent advantage over the
 portable probe through the terminal. Keep them in research. Reopen with
 a mixed caller win, including cancellation and the cost of refusal.
+
+
+## 2026-12-13 · D43 · Search within a filter
+
+Use one byte domain per admitted JSONL record, including diagnostics.
+Searching a whole operand exposed hidden matches. Concatenating survivors
+could invent a match across a gap. Searching the rendered grid would
+depend on clipping and escape display. Preserve the source range, omit
+LF or CRLF and reset anchors and assertions at each boundary. Retain the
+filter when moving between hits. Opening source returns to operand search.
+
+[Terminal tests](../tests/records.py) exercise overlapping and empty
+matches in both directions. A 128-column preview displaced the original
+headings, so save one bounded schema for rollback. A live search also lost
+its cursor when Space released history. Keep the unfinished candidate
+until LF or EOF. Reopen for decoded search with a source-span oracle or
+a cross-record operator with explicit separator semantics.

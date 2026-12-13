@@ -4,7 +4,8 @@
 use std::io::{self, Write};
 
 mod job;
-use job::{Job, Progress};
+use job::Job;
+pub(super) use job::Progress;
 use lodestone_regex::{Error, ErrorKind, Regex};
 use lodestone_search::{Direction, Evidence, Pattern};
 use qat_session::Bindings;
@@ -27,6 +28,7 @@ pub(super) struct Bookmark {
     pub hit: Option<Hit>,
     pub cell: Option<Hit>,
     pub origin: (usize, u64),
+    pub column: Option<usize>,
 }
 
 struct Prompt {
@@ -49,7 +51,7 @@ pub(super) enum Edit {
     Stay,
 }
 
-enum Query {
+pub(super) enum Query {
     Literal(Pattern),
     Regex(Regex),
 }
@@ -300,15 +302,26 @@ impl Search {
         &mut self,
         docs: &[Document],
         direction: Direction,
-        file: usize,
-        origin: u64,
+        (file, origin): (usize, u64),
         repeat: Option<Hit>,
+        filtered: bool,
     ) {
         let Some(pattern) = &self.pattern else {
             self.message = "no previous query";
             return;
         };
         let wrapped = self.boundary.take() == Some(direction);
+        if filtered {
+            self.job = Some(Job::filtered(
+                &docs[file].pages,
+                direction,
+                file,
+                (!wrapped).then_some(origin),
+                repeat.filter(|_| !wrapped).map(|h| h.start),
+            ));
+            self.message = "searching source";
+            return;
+        }
         let forward = direction == Direction::Forward;
         let (file, from) = if wrapped {
             (if forward { 0 } else { docs.len() - 1 }, None)
@@ -359,13 +372,18 @@ impl Search {
         self.message = "searching source";
     }
 
-    pub fn tick(&mut self, docs: &mut [Document]) -> io::Result<Option<Hit>> {
+    pub fn tick(
+        &mut self,
+        docs: &mut [Document],
+        view: Option<&mut super::records::View>,
+        stop: &mut impl FnMut() -> bool,
+    ) -> io::Result<Option<(Hit, Option<u64>)>> {
         let (Some(job), Some(pattern)) = (&mut self.job, &self.pattern) else {
             return Ok(None);
         };
         let mut result = None;
         let evidence = self.editing.as_mut().map(|prompt| &mut prompt.evidence);
-        self.message = match job.step(docs, pattern, evidence)? {
+        self.message = match job.step(docs, pattern, evidence, view, stop)? {
             Progress::Pending => {
                 self.message = if job.waiting {
                     "waiting for input"
@@ -375,7 +393,7 @@ impl Search {
                 return Ok(None);
             }
             Progress::Found(hit) => {
-                result = Some(hit);
+                result = Some((hit, job.row()));
                 match (job.wrapped, hit.start == hit.end) {
                     (true, true) => "wrapped empty match",
                     (false, true) => "empty match",
@@ -393,9 +411,10 @@ impl Search {
                 }
             }
             Progress::Exhausted
-                if docs
-                    .iter()
-                    .any(|d| d.pages.start() != 0 || d.pages.is_live()) =>
+                if docs.iter().enumerate().any(|(i, d)| {
+                    (i == job.file || job.row().is_none())
+                        && (d.pages.start() != 0 || d.pages.is_live())
+                }) =>
             {
                 "no match in retained bytes"
             }

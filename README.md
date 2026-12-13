@@ -39,7 +39,7 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | Space / `b`, Page Down / Page Up | Move by one screen |
 | `g` / `G` | Jump to the start or the last available screen |
 | `42g` | Jump to source line 42 in the current document |
-| `/` / `?` | Search forward / backward in the original source |
+| `/` / `?` | Search source bytes forward / backward, within kept records when filtered |
 | Ctrl-R in search | Toggle between literal and regular expression search |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
@@ -148,8 +148,19 @@ Move by visible records with `j/k`, Space and `b`. Line numbers and `42g`
 refer to physical input. The selected row stays put if it qualifies.
 Otherwise qat looks ahead, then back. Press `f` again to replace the filter.
 Escape discards a draft. Empty Enter in the prompt or Escape in the
-filtered table clears the filter at the current row. Opening source,
-pretty view or source search also leaves the filter.
+filtered table clears the filter at the current row. Opening source or
+pretty view also leaves the filter.
+
+While filtered, press `/` or `?` to search the kept records, starting
+with the selected one. Try `/id` on the example above. Use Ctrl-R for
+regex, Ctrl-N or Ctrl-P to preview another hit, Enter to accept, then
+`]` or `[` to repeat. Escape in the search prompt restores your row,
+column and headings. Press `t` on a hit to see its exact source position.
+
+Each record is searched separately, including diagnostic rows. Search
+uses the original JSON spelling, even when the cell preview decodes
+escapes. Regex anchors refer to the record without its LF or CRLF.
+A live record becomes searchable at LF or EOF.
 
 Malformed records, evaluation errors and [budget limits](docs/session.md#implementation-status)
 appear as labelled rows you can open. The reader allows up to 1 MiB per

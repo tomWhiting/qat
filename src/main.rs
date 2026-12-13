@@ -64,6 +64,7 @@ Press f to filter JSONL with a jq expression. Enter applies, empty Enter clears.
 In tables, h/l or left/right move by column. Press t to switch to source.
 w wraps the selected value (preview_rows = 4), u switches decoded/raw text.
 / and ? search source bytes as you type. Ctrl-R toggles regex in the prompt.
+In filtered JSONL each visible record is searched separately.
 Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.
 ] and [ find later and earlier matches. Repeat at a boundary to wrap.

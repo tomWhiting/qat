@@ -61,6 +61,8 @@ impl Pager {
                     prompt.error = Some(e);
                     return Ok(());
                 }
+                self.search.cancel();
+                self.scratch.hit = None;
                 let prompt = self.filter_prompt.take().expect("draft");
                 if self.records() {
                     let view = self.records.as_mut().expect("active");

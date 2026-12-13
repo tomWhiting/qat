@@ -53,6 +53,9 @@ def exercise():
     filtering(path)
     filter_errors(path)
     filter_projection(path)
+    filtered_search(path)
+    search_boundaries(path)
+    search_pressure()
     filter_limits(path)
     filter_pages(path)
     filter_live()
@@ -91,6 +94,98 @@ def filtering(path):
         rows = frame(trial, b"f\r", b"JSONL byte %d col 2" % last)
         assert rows[2].split()[:2] == [b"4", b"4"] and rows[3].split()[:2] == [b"5", b"5"], rows
         frame(trial, b"\r", b"cell %d.." % (last + records[3].index(b'"y')))
+        trial.finish()
+
+
+def filtered_search(path):
+    records = [
+        b'{"id":1,"keep":true,"v":"left"}',
+        b'{"id":2,"keep":false,"v":"hidden hit"}',
+        b'{"id":3,"keep":true,"v":"right hit hit"}',
+        b'{bad hit',
+        b'{"id":5,"keep":true,"v":"last hit"}',
+    ]
+    raw = b"\n".join(records)
+    path.write_bytes(raw)
+    hits = [i for i in range(len(raw)) if raw.startswith(b"hit", i)][1:]
+
+    def match(trial, keys, index):
+        return frame(trial, keys, b"match byte %d " % hits[index], 8)
+
+    with pager.run("--table=jsonl", "-n", path, height=8) as trial:
+        frame(trial, height=8)
+        before = frame(trial, b"f.keep\r", b"filtered byte 0 ", 8)
+        preview = frame(trial, b"/hit", b"filtered byte %d  / hit  ^N next" % hits[0], 8)
+        assert preview[2].split()[:2] == [b"3", b"3"], preview
+        frame(trial, b"\x0e", b"filtered byte %d  / hit  ^N next" % hits[1], 8)
+        assert frame(trial, b"\x1b", b"filtered byte 0 ", 8) == before
+        match(trial, b"/hit\r", 0)
+        match(trial, b"]", 1)
+        assert b"malformed" in match(trial, b"]", 2)[2]
+        match(trial, b"]", 3)
+        frame(trial, b"]", b"filtered end", 8)
+        match(trial, b"]", 0)
+        frame(trial, b"[", b"filtered start", 8)
+        match(trial, b"[", 3)
+        match(trial, b"?hit\r", 3)
+        frame(trial, b"g/hidden\r", b"filtered no match", 8)
+        frame(trial, rb"/" + b"\x12" + rb"left[\s\S]*right" + b"\r", b"filtered no match", 8)
+        match(trial, b"/\x12(?<=right )hit\r", 0)
+        frame(trial, b"t", b"byte %d" % hits[0], 8)
+        trial.finish()
+
+
+def search_boundaries(path):
+    # A materialised reference. Keep each record's original base and
+    # enumerate overlapping starts before reversing the result.
+    data = [
+        (True, b'{"v":"' + b"a" * (16384 - 7) + b'ababa"}'),
+        (False, b'{"v":false,"x":"aba"}' + b" " * 70000),
+        (True, b'{"v":"aba"}'),
+    ]
+    path.write_bytes(b"\r\n".join(row for _, row in data))
+    starts, ends, hits = [], [], []
+    at = 0
+    for keep, row in data:
+        if keep:
+            starts.append(at)
+            ends.append(at + len(row))
+            hits.extend(at+i for i in range(len(row)) if row.startswith(b"aba", i))
+        at += len(row) + 2
+
+    with pager.run("--table=jsonl", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"f.v\r", b"filtered byte 0 ")
+        for query in (b"/aba\r", b"/\x12aba\r"):
+            frame(trial, b"g", b"filtered byte 0 ")
+            for key, expected in zip([query, b"]", b"]", b"[", b"["], hits + hits[-2::-1], strict=True):
+                frame(trial, key, b"match byte %d " % expected)
+        for query, offsets in [(b"^", starts), (b"$", ends)]:
+            for key, expected in zip([b"/\x12" + query + b"\r", b"]", b"["], offsets + offsets[:1], strict=True):
+                frame(trial, key, b"empty match byte %d " % expected)
+        trial.finish()
+
+
+def search_pressure():
+    # Release only complete records before an incomplete live candidate.
+    history = (1 << 20) - 2 * (1 << 14) - 9
+    with pager.run("--table=jsonl", pipe=True, height=7) as trial:
+        frame(trial, marker=b"waiting live")
+        trial.child.stdin.write(b'{"v":1}\n')
+        frame(trial, b"f.v\r", b"filtered byte 0 ")
+        frame(trial, b"/needle\r", b"filtered waiting for input")
+        prefix = b'{"v":"nee'
+        gap = history - 8 - len(prefix)
+        block = b"{}" + b" " * (16384-3) + b"\n"
+        remaining = memoryview(block * (gap//len(block)) + block[:gap%len(block)-1] + b"\n" + prefix)
+        while remaining:
+            n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+            remaining = remaining[n:]
+            marker = b"0..%d" % (history - len(remaining)) if remaining else b"paused: Space"
+            frame(trial, marker=marker)
+        frame(trial, b" ", b"filtered waiting for input  live")
+        trial.child.stdin.write(b'dle"}\n')
+        frame(trial, marker=b"filtered match byte %d " % (history-3))
         trial.finish()
 
 
@@ -199,8 +294,12 @@ def filter_live():
         assert not any(rows[2:]), rows
         trial.child.stdin.write(b'\n{"v":1}')
         assert frame(trial, marker=b"filtered byte 3 ")[2:] == [b"2 0", b"", b"", b""]
+        frame(trial, b"/1\r", b"filtered waiting for input")
+        frame(trial, b"f.missing\r", b"filtered waiting live")
+        frame(trial, b"f.v\r", b"filtered byte 3 ")
+        frame(trial, b"/1\r", b"filtered waiting for input")
         trial.child.stdin.close()
-        assert frame(trial, marker=b"  t source")[3] == b"3 1"
+        assert frame(trial, marker=b"filtered match byte 16 ")[2] == b"3 1"
         trial.finish()
 
 
@@ -233,6 +332,11 @@ def changing_schema(path):
     path.write_bytes(raw + tail)
     with pager.run("--table=jsonl", path, height=7) as trial:
         frame(trial, marker=b"byte 0 col 1")
+        before = frame(trial, b"f.\rl", b"filtered byte 0 col 2")
+        preview = frame(trial, b"/new", b"/ new  ^N next")
+        assert b"#2" in preview[0], preview
+        assert frame(trial, b"\x1b", b"filtered byte 0 col 2") == before
+        frame(trial, b"f\rh", b"JSONL byte 0 col 1")
         rows = frame(trial, b"j", b"byte %d col 1" % len(raw))
         assert b"#2" in rows[0] and rows[2].split()[0] == b"2", rows
         second = len(raw) + tail.index(b"3")
@@ -296,6 +400,10 @@ def retention():
         trial.child.stdin.write(b'"\n{"key":"after"}\n')
         rows = frame(trial, marker=b"expired prefix")
         assert rows[2:4] == [b"expired prefix", b'"after"'], rows
+        # The expired fragment ends with a quote. Start at the next
+        # complete record even though that quote looks searchable.
+        frame(trial, b'/"\r', b"filtered match byte %d " % (history+3))
+        frame(trial, b"g", b"expired prefix")
         rows = frame(trial, b"\x1b", b"JSONL byte ")
         assert rows[2:4] == [b"expired prefix", b'"after"'], rows
         frame(trial, b"j", b"byte %d col 1" % (history+2))

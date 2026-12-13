@@ -30,6 +30,7 @@ impl Row {
     }
 }
 
+#[derive(Clone)]
 struct Name {
     key: Option<Range<usize>>,
     occurrence: usize,
@@ -51,6 +52,13 @@ impl Schema {
             .try_reserve_exact(COLUMNS)
             .map_err(io::Error::other)?;
         self.data.try_reserve_exact(LIMIT).map_err(io::Error::other)
+    }
+
+    // Both buffers have a full reservation. A preview may append columns
+    // or rebase the whole schema, so lengths alone cannot undo it.
+    pub fn restore(&mut self, original: &Self) {
+        self.names.clone_from(&original.names);
+        self.data.clone_from(&original.data);
     }
 
     pub fn clear(&mut self) {

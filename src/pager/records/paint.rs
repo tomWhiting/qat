@@ -180,13 +180,27 @@ impl Pager {
         if let Some(prompt) = &self.filter_prompt {
             return prompt.draw(size.cols, out);
         }
+        if let Some(direction) = self.search.editing() {
+            let mut buf = [0; 48];
+            let mut prefix = &mut buf[..];
+            write!(prefix, "filtered ")?;
+            if let Some(hit) = self.scratch.hit {
+                write!(prefix, "byte {}  ", hit.start)?;
+            }
+            let n = size.cols.saturating_sub(16).min(48 - prefix.len());
+            if n == 48 - prefix.len() {
+                out.write_all(&buf[..n])?;
+                return self.search.draw_prompt(direction, size.cols - n, out);
+            }
+            return self.search.draw_prompt(direction, size.cols, out);
+        }
         self.record_status(out, reserved)
     }
 
     fn record_status(&self, out: &mut impl Write, reserved: usize) -> io::Result<()> {
         let view = self.records.as_ref().expect("active projection");
         let pages = &self.inputs.docs[self.top.file].pages;
-        let mut buf = [0; 256];
+        let mut buf = [0; 384];
         let mut label = &mut buf[..];
         if view.turns.overflowed() {
             write!(label, "scroll input skipped  ")?;
@@ -194,9 +208,22 @@ impl Pager {
         write!(label, "q quit  JSONL ")?;
         if view.filtered() {
             write!(label, "filtered ")?;
+            if !self.search.message.is_empty() {
+                write!(label, "{} ", self.search.message)?;
+                if let Some(key) = self.search.wrap_key() {
+                    write!(label, "{} wrap  ", char::from(key))?;
+                } else if let Some(hit) = self.scratch.hit {
+                    write!(label, "byte {}  ", hit.start)?;
+                }
+            }
         }
         if let Some(row) = view.rows.first() {
-            write!(label, "byte {} col {} ", row.at, view.column + 1)?;
+            let unit = if self.scratch.hit.is_some() {
+                "row"
+            } else {
+                "byte"
+            };
+            write!(label, "{unit} {} col {} ", row.at, view.column + 1)?;
             if let Some(note) = row.notice {
                 write!(label, "{note}")?;
             } else if let Some(span) = row.selected(view.column) {
@@ -204,7 +231,7 @@ impl Pager {
             } else {
                 write!(label, "missing")?;
             }
-        } else if !view.busy {
+        } else if !view.busy && self.search.message != "waiting for input" {
             write!(
                 label,
                 "{}",
@@ -229,7 +256,7 @@ impl Pager {
             char::from(self.search.keys.pretty),
             char::from(self.search.keys.filter)
         )?;
-        let len = 256 - label.len();
+        let len = 384 - label.len();
         out.write_all(&buf[..len.min(self.size.cols)])
     }
 }

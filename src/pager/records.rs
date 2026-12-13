@@ -8,6 +8,7 @@ mod project;
 mod reverse;
 
 use super::{Pager, Place, search::Hit, table::TablePrefs};
+pub(super) use filtered::find::Find;
 use project::{Pending, ROWS, Row, Schema};
 use qat_session::Action;
 use qat_source::pages::{LIMIT, Pages};
@@ -26,6 +27,7 @@ pub(super) struct View {
     pub busy: bool,
     prefs: TablePrefs,
     schema: Schema,
+    preview: Option<Schema>,
     column: usize,
     pub anchor: Option<u64>,
     #[expect(
@@ -54,6 +56,7 @@ impl View {
             busy: false,
             prefs,
             schema,
+            preview: None,
             column: 0,
             anchor: None,
             #[expect(
@@ -97,6 +100,18 @@ impl View {
     pub(super) fn seeking(&self) -> bool {
         self.active
             && (self.back.is_some() || self.filter.as_ref().is_some_and(filtered::Filter::seeking))
+    }
+
+    pub(super) fn begin_preview(&mut self) -> io::Result<()> {
+        let mut original = Schema::default();
+        original.reserve()?;
+        original.restore(&self.schema);
+        self.preview = Some(original);
+        Ok(())
+    }
+
+    pub(super) fn finish_preview(&mut self) {
+        self.preview = None;
     }
 
     pub(super) fn leave(&mut self) {
@@ -456,10 +471,44 @@ impl Pager {
         Ok(())
     }
 
+    pub(super) fn filtered_column(&self) -> Option<usize> {
+        self.records
+            .as_ref()
+            .filter(|v| v.active && v.filtered())
+            .map(|v| v.column)
+    }
+
+    pub(super) fn locate_record(&mut self, column: usize, anchor: Option<u64>) -> io::Result<()> {
+        let view = self.records.as_mut().expect("active records");
+        if anchor.is_none()
+            && let Some(original) = &view.preview
+        {
+            view.schema.restore(original);
+        }
+        view.column = column;
+        view.anchor = anchor;
+        view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)
+    }
+
     fn reveal_record(&mut self) -> io::Result<()> {
         let view = self.records.as_mut().expect("active projection");
         view.leave();
         let pages = &mut self.inputs.docs[view.file].pages;
+        self.search.cancel();
+        if let Some(hit) = self.scratch.hit {
+            self.scratch.cell = None;
+            self.search.message = if hit.start == hit.end {
+                "empty match"
+            } else {
+                "match"
+            };
+            self.top.byte = pages.containing(
+                hit.start
+                    .min(pages.end().saturating_sub(1))
+                    .max(pages.start()),
+            )?;
+            return Ok(());
+        }
         self.scratch.cell = view
             .rows
             .first()
@@ -476,6 +525,40 @@ impl Pager {
     }
 
     pub(super) fn record_key(&mut self, key: Action) -> io::Result<bool> {
+        if self.filtered_column().is_some() {
+            match key {
+                Action::SearchForward
+                | Action::SearchBackward
+                | Action::NextMatch
+                | Action::PreviousMatch => return Ok(false),
+                Action::ToggleNumbers | Action::ToggleTable | Action::Quit => {}
+                Action::PageDown
+                    if let Some((file, keep)) = self.search.paused(&self.inputs.docs, self.top) =>
+                {
+                    self.scratch.hit = None;
+                    let pages = &mut self.inputs.docs[file].pages;
+                    if keep <= pages.start() {
+                        self.search.cancel();
+                        self.search.message = "record exceeds live history";
+                    } else {
+                        self.top.byte = keep;
+                        self.top.number = None;
+                        let view = self.records.as_mut().expect("filtered records");
+                        view.anchor = None;
+                        view.reset(keep, pages)?;
+                        view.filter
+                            .as_mut()
+                            .expect("active filter")
+                            .release_prefix();
+                    }
+                    return Ok(true);
+                }
+                _ => {
+                    self.search.cancel();
+                    self.scratch.hit = None;
+                }
+            }
+        }
         match key {
             Action::Quit | Action::Line(_) => return Ok(false),
             Action::ToggleTable => self.reveal_record()?,

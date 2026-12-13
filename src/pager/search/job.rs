@@ -1,6 +1,7 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
 use super::{Document, Hit, Query};
+use crate::pager::records::{Find, View};
 use lodestone_regex::{Order, Progress as Status, Regex, Stream};
 use lodestone_search::{Direction, Evidence, Pattern, Scan};
 use qat_source::pages::{LIMIT, Pages};
@@ -24,10 +25,11 @@ pub struct Job {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "only regex jobs need the two machines and assertion history"
+    reason = "box only the larger regex and filtered cursors, leaving plain literals inline"
 )]
 enum Cursor {
     Literal(Scan),
+    Records(Box<Find>),
     Regex(Box<Window>),
     Empty,
 }
@@ -210,8 +212,42 @@ impl Job {
         }
     }
 
+    #[expect(
+        clippy::disallowed_types,
+        reason = "one resumable matcher only for active filtered search"
+    )]
+    pub fn filtered(
+        pages: &Pages,
+        direction: Direction,
+        file: usize,
+        head: Option<u64>,
+        repeat: Option<u64>,
+    ) -> Self {
+        Self {
+            direction,
+            file,
+            waiting: false,
+            wrapped: head.is_none(),
+            partial: repeat.is_some()
+                || head.is_some_and(|at| match direction {
+                    Direction::Forward => at > pages.start(),
+                    Direction::Backward => true,
+                }),
+            cursor: Cursor::Records(Box::new(Find::new(pages, direction, head, repeat))),
+        }
+    }
+
+    pub fn row(&self) -> Option<u64> {
+        if let Cursor::Records(find) = &self.cursor {
+            Some(find.head)
+        } else {
+            None
+        }
+    }
+
     pub fn keep(&self, query: &Query, end: u64) -> u64 {
         match (&self.cursor, query) {
+            (Cursor::Records(find), _) => find.head,
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
             (_, Query::Literal(pattern)) => end.saturating_sub(pattern.bytes().len() as u64 - 1),
             _ => end,
@@ -223,7 +259,21 @@ impl Job {
         docs: &mut [Document],
         query: &Query,
         mut evidence: Option<&mut Evidence>,
+        view: Option<&mut View>,
+        stop: &mut impl FnMut() -> bool,
     ) -> io::Result<Progress> {
+        if let Cursor::Records(find) = &mut self.cursor {
+            let Some(view) = view.filter(|v| v.active && v.filtered()) else {
+                return Ok(Progress::Stop("filter changed"));
+            };
+            return find.step(
+                view,
+                &mut docs[self.file].pages,
+                query,
+                &mut self.waiting,
+                stop,
+            );
+        }
         for _ in 0..4 {
             let pages = &mut docs[self.file].pages;
             pages.verify()?;

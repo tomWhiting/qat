@@ -58,6 +58,8 @@ impl Pager {
 
     fn toggle_pretty(&mut self) -> io::Result<()> {
         if let Some(view) = self.records.as_mut().filter(|view| view.active) {
+            self.search.cancel();
+            self.scratch.hit = None;
             view.leave();
             self.scratch.pretty = true;
             return Ok(());
@@ -86,6 +88,9 @@ impl Pager {
     }
 
     fn search_origin(&mut self, direction: Direction) -> io::Result<(usize, u64)> {
+        if self.filtered_column().is_some() {
+            return Ok((self.top.file, self.top.byte));
+        }
         if let Some(hit) = self.scratch.cell {
             return Ok((hit.file, hit.start));
         }
@@ -104,20 +109,28 @@ impl Pager {
             hit: self.scratch.hit,
             cell: self.scratch.cell,
             origin: self.search_origin(direction)?,
+            column: self.filtered_column(),
         };
+        if saved.column.is_some() {
+            self.records
+                .as_mut()
+                .expect("filtered view")
+                .begin_preview()?;
+        }
         self.search.prompt(direction, saved);
         Ok(())
     }
 
     fn repeat(&mut self, direction: Direction) -> io::Result<()> {
         let hit = self.scratch.hit;
-        let (file, origin) = if let Some(position) = hit {
+        let filtered = self.filtered_column().is_some();
+        let (file, origin) = if let Some(position) = hit.filter(|_| !filtered) {
             (position.file, position.start)
         } else {
             self.search_origin(direction)?
         };
         self.search
-            .start(&self.inputs.docs, direction, file, origin, hit);
+            .start(&self.inputs.docs, direction, (file, origin), hit, filtered);
         Ok(())
     }
 
@@ -135,16 +148,29 @@ impl Pager {
                 self.end_origin = saved.end;
                 self.scratch.hit = saved.hit;
                 self.scratch.cell = saved.cell;
+                if let Some(column) = saved.column {
+                    self.locate_record(column, None)?;
+                }
                 if let Edit::Preview(_, direction) = edit {
                     self.scratch.hit = None;
                     self.scratch.cell = None;
                     let (file, origin) = saved.origin;
-                    self.search
-                        .start(&self.inputs.docs, direction, file, origin, None);
+                    self.search.start(
+                        &self.inputs.docs,
+                        direction,
+                        (file, origin),
+                        None,
+                        saved.column.is_some(),
+                    );
                 }
             }
             Edit::Jump(direction) => self.repeat(direction)?,
             Edit::Stay => {}
+        }
+        if self.search.editing().is_none()
+            && let Some(view) = &mut self.records
+        {
+            view.finish_preview();
         }
         Ok(())
     }
@@ -308,6 +334,34 @@ impl Pager {
         Ok(false)
     }
 
+    fn select_hit(&mut self, hit: super::search::Hit, row: Option<u64>) -> io::Result<()> {
+        self.end_origin = None;
+        self.scratch.cell = None;
+        self.scratch.hit = Some(hit);
+        let pages = &mut self.inputs.docs[hit.file].pages;
+        // EOF is a searchable boundary without a row of its own.
+        let at = hit
+            .start
+            .min(pages.end().saturating_sub(1))
+            .max(pages.start());
+        let byte = if let Some(row) = row {
+            row
+        } else {
+            pages.containing(at)?
+        };
+        self.top = Place {
+            file: hit.file,
+            header: false,
+            byte,
+            anchor: 0,
+            number: (byte == pages.start()).then(|| pages.first_line()),
+        };
+        if row.is_some() {
+            self.locate_record(0, Some(hit.start))?;
+        }
+        Ok(())
+    }
+
     fn advance(&mut self, work: &mut Work, control: &mut Control) -> io::Result<()> {
         if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
             work.dirty |= grid.advance(
@@ -317,46 +371,35 @@ impl Pager {
             )?;
             return Ok(());
         }
-        if self.records() {
-            if work.jumping {
-                if let Some(job) = work.rank.take() {
-                    work.rank = self.resolve(job)?;
-                }
-                if work.rank.is_some() {
-                    return Ok(());
-                }
-                work.jumping = false;
-                let view = self.records.as_mut().expect("active records");
-                view.anchor = None;
-                view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)?;
-                work.dirty = true;
+        let mut checks = 0;
+        let mut stop = || {
+            if work.deferred.is_some() {
+                return true;
             }
+            checks += 1;
+            if checks < 32 {
+                return false;
+            }
+            checks = 0;
+            let event = control.poll(None, 0);
+            if matches!(event, Ok(Event::Timeout)) {
+                return false;
+            }
+            work.deferred = Some(event);
+            true
+        };
+        if self.records() && work.jumping {
+            if let Some(job) = work.rank.take() {
+                work.rank = self.resolve(job)?;
+            }
+            if work.rank.is_some() {
+                return Ok(());
+            }
+            work.jumping = false;
             let view = self.records.as_mut().expect("active records");
-            let old = self.top.byte;
-            let mut checks = 0;
-            work.dirty |= view.advance(
-                &mut self.inputs.docs[self.top.file].pages,
-                &mut self.top,
-                self.size,
-                &mut || {
-                    // Only busy queries probe between batches. Preserve any
-                    // event for normal dispatch before retrying this record.
-                    checks += 1;
-                    if checks < 32 {
-                        return false;
-                    }
-                    checks = 0;
-                    let event = control.poll(None, 0);
-                    if matches!(event, Ok(Event::Timeout)) {
-                        return false;
-                    }
-                    work.deferred = Some(event);
-                    true
-                },
-            )?;
-            if old != self.top.byte {
-                work.rank = None;
-            }
+            view.anchor = None;
+            view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)?;
+            work.dirty = true;
         }
         if work.back != 0 {
             // Many arrows can arrive during one cold replay. Keep the
@@ -370,28 +413,28 @@ impl Pager {
         }
         if self.search.active() {
             let last = self.search.message;
-            if let Some(hit) = self.search.tick(&mut self.inputs.docs)? {
-                self.end_origin = None;
-                self.scratch.cell = None;
-                self.scratch.hit = Some(hit);
-                let pages = &mut self.inputs.docs[hit.file].pages;
-                // EOF is a searchable boundary without a row of its own.
-                let at = hit
-                    .start
-                    .min(pages.end().saturating_sub(1))
-                    .max(pages.start());
-                let byte = pages.containing(at)?;
-                self.top = Place {
-                    file: hit.file,
-                    header: false,
-                    byte,
-                    anchor: 0,
-                    number: (byte == pages.start()).then(|| pages.first_line()),
-                };
+            if let Some((hit, row)) =
+                self.search
+                    .tick(&mut self.inputs.docs, self.records.as_mut(), &mut stop)?
+            {
+                self.select_hit(hit, row)?;
                 work.rank = None;
                 work.dirty = true;
             }
             work.dirty |= last != self.search.message;
+        }
+        if self.records() {
+            let view = self.records.as_mut().expect("active records");
+            let old = self.top.byte;
+            work.dirty |= view.advance(
+                &mut self.inputs.docs[self.top.file].pages,
+                &mut self.top,
+                self.size,
+                &mut stop,
+            )?;
+            if old != self.top.byte {
+                work.rank = None;
+            }
         }
         if work.dirty && self.numbers && self.top.number.is_none() && work.rank.is_none() {
             work.rank = Some(self.rank(Goal::Byte(self.top.byte)));
@@ -416,7 +459,7 @@ impl Pager {
             && self
                 .records
                 .as_ref()
-                .is_some_and(super::records::View::seeking)
+                .is_some_and(|v| v.seeking() || v.active && v.filtered() && self.search.active())
         {
             return pages.start();
         }

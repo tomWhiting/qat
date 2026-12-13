@@ -114,6 +114,15 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   the query or publishes rows. A live tail waits for LF or EOF. Space may
   release a full history even if no second match exists. Never seek back
   automatically into the released prefix.
+- [Search inside a filter](../src/pager/records/filtered/find.rs)
+  shares the membership buffer. Keep one cursor per active search and
+  at most one extra schema (128 names and 16 KiB of spelling) while
+  previewing. Check each physical row before handing its original
+  bytes to the matcher. Reset assertion history between rows. Both
+  directions include the selected record. Repeat excludes the previous
+  start and admits overlaps. On live input Space releases completed
+  misses and keeps the unfinished record. Report a record that alone
+  fills history. Skip an expired fragment until the next LF.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../lodestone/crates/lodestone-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
