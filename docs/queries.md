@@ -64,6 +64,9 @@ comments belong to that input. A line comment ends before LF or CRLF.
 Anchors and lookaround use the same boundaries as consuming matches.
 At a shared boundary merge identical spans and order distinct spans by
 both endpoints ([D47](decisions.md#2026-12-14--d47--regex-within-comments)).
+In Markdown, [D48](decisions.md#2026-12-14--d48--comments-in-markdown-fences)
+limits each nested lexer to one fence body. The matcher receives source
+bytes and learns nothing about the surrounding document format.
 Keep token classification, decoding and source mapping outside the matcher.
 
 ### Incomplete input

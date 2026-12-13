@@ -595,3 +595,35 @@ The [pager trace](../../tests/search.py) distinguishes a true comment
 end from an input cut. R55 itself uses complete slices with unrestricted
 grants. It exercises neither lexical recovery nor reader interaction,
 cancellation, resource cost or throughput.
+
+## Experiment R56
+
+**Can a code lexer alone identify comment hits in Markdown?**
+On 2026-12-14 at `f11a6e2` plus the [standalone reference](../../research/fence_scope.rs),
+five tests passed with rustc 1.100.1 on macOS arm64, including one
+expected refusal. Run at the repository root.
+
+```sh
+out=$(mktemp -d)
+rustc --edition=2024 --test research/fence_scope.rs -o "$out/fence_scope"
+"$out/fence_scope"
+```
+
+Append `/*fn*/` to the [Markdown fixture](../design.md#hand-labelled-traces-for-the-first-reference).
+Only [12,14) belongs to a Rust comment. Whole-file lexing adds [33,35)
+and makes it the first reverse result. Another fixture rejects a short
+run, the wrong marker and a late word as closers. Adjacent fences reset
+an unterminated block. The reference covers literal occurrences in simple
+Rust block comments inside closed, unindented fences on complete LF lines.
+It declines `~~ ~~` as a closer for `~~~~`. The [current scanner](../../src/markdown/fence.rs)
+counts the markers on either side of spaces. That [grammar question](../design.md#next-work)
+remains open.
+
+**Caller follow-up.** The [pager](../../tests/search.py) initially reported
+`comments unavailable` on both the fixture and a live Markdown stream.
+With [D48](../decisions.md#2026-12-14--d48--comments-in-markdown-fences),
+`~~~rust\n/*\n` followed by 16,385 tildes leaves `~|$` pending. Appending
+LF produces [11,11). Appending `!\n` produces [11,12). A longer ambiguous
+line can exhaust live history. Outside an open comment, holding the same
+marker prefix needlessly prevented reaching a later `/*ok*/`. The scanner
+now advances there. These are correctness checks, with no timing claim.

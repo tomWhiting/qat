@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 use qat_source::lines::{End, Fragment};
 
-use crate::highlight::Highlighter;
+use crate::highlight::{Highlighter, Tokens};
 use crate::out::Out;
 use crate::style::{ITALIC, Style, theme};
 
@@ -15,6 +15,7 @@ mod ticks;
 std::thread_local! {
     static PROBES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
 }
+pub use fence::Closer;
 use fence::Scan;
 
 /// An open code fence.
@@ -35,6 +36,25 @@ pub struct Markdown {
 /// How deeply inline spans may nest before the rest is shown as written.
 const MAX_NESTING: u8 = 8;
 
+enum Content {
+    Nested(usize),
+    Delimiter,
+    PlainCode,
+    Prose,
+}
+
+fn consumed(part: &Fragment<'_>) -> usize {
+    part.bytes.len() - usize::from(part.end == End::Open && part.bytes.ends_with(b"\r"))
+}
+
+struct Discard;
+
+impl Tokens for Discard {
+    fn paint(&mut self, _: Style, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Markdown {
     pub const fn new() -> Self {
         Self {
@@ -54,59 +74,104 @@ impl Markdown {
         width: usize,
         out: &mut Out<W>,
     ) -> io::Result<usize> {
-        if part.starts_line {
-            self.scan = Scan::begin(self.fence.as_ref());
-        }
-        let complete = part.end != End::Open;
-        let whole = part.starts_line && complete;
+        let whole = part.starts_line && part.end != End::Open;
         let line = part.bytes;
         // Leave a provisional CR in the input window until LF or EOF is known.
-        let consumed = line.len() - usize::from(!complete && line.ends_with(b"\r"));
+        let consumed = consumed(part);
         let text = match part.end {
             End::CrLf => line.strip_suffix(b"\r\n").unwrap_or(line),
             End::Lf => line.strip_suffix(b"\n").unwrap_or(line),
             End::Open | End::Eof => &line[..consumed],
         };
 
-        // A possible closer may turn out to be code. Keep the nested lexer
-        // current until the close is certain. It can defer a suffix for lookahead.
+        match self.lex(part, text, out)? {
+            Content::Nested(used) => return Ok(used),
+            Content::Delimiter => out.paint(theme::FENCE, text)?,
+            Content::PlainCode => out.paint(
+                Style {
+                    bg: None,
+                    ..theme::INLINE_CODE
+                },
+                text,
+            )?,
+            Content::Prose if whole => {
+                let indent = text.iter().take_while(|&&b| b == b' ').count();
+                out.paint(Style::PLAIN, &text[..indent])?;
+                Self::block(&text[indent..], width.saturating_sub(indent), out)?;
+            }
+            Content::Prose => out.paint(Style::PLAIN, text)?,
+        }
+        if matches!(part.end, End::Lf | End::CrLf) {
+            out.paint(Style::PLAIN, b"\n")?;
+        }
+        Ok(consumed)
+    }
+
+    // Paint and semantic walks must consume exactly the same suffix and
+    // leave interchangeable checkpoints, including inside a long line.
+    fn lex(
+        &mut self,
+        part: &Fragment<'_>,
+        text: &[u8],
+        out: &mut impl Tokens,
+    ) -> io::Result<Content> {
+        if part.starts_line {
+            self.scan = Scan::begin(self.fence.as_ref());
+        }
+        let complete = part.end != End::Open;
+        let whole = part.starts_line && complete;
+        // Until the last byte a possible closer can still be code.
         if !whole && let Some(code) = self.fence.as_mut().and_then(|f| f.code.as_mut()) {
             let used = code.fragment(part, out)?;
             self.scan.push(&text[..used.min(text.len())])?;
             if complete {
                 self.scan.finish(&mut self.fence);
             }
-            return Ok(used);
+            return Ok(Content::Nested(used));
         }
-
         let fenced = self.fence.is_some();
         self.scan.push(text)?;
         let delimiter = complete && self.scan.finish(&mut self.fence);
         if whole && delimiter {
-            out.paint(theme::FENCE, text)?;
-        } else if fenced {
-            if let Some(code) = self.fence.as_mut().and_then(|f| f.code.as_mut()) {
-                code.line(line, out)?;
-                return Ok(consumed);
-            }
-            out.paint(
-                Style {
-                    bg: None,
-                    ..theme::INLINE_CODE
-                },
-                text,
-            )?;
-        } else if whole {
-            let indent = text.iter().take_while(|&&b| b == b' ').count();
-            out.paint(Style::PLAIN, &text[..indent])?;
-            Self::block(&text[indent..], width.saturating_sub(indent), out)?;
+            return Ok(Content::Delimiter);
+        }
+        if !fenced {
+            return Ok(Content::Prose);
+        }
+        if let Some(code) = self.fence.as_mut().and_then(|f| f.code.as_mut()) {
+            code.line(part.bytes, out)?;
+            return Ok(Content::Nested(part.bytes.len()));
+        }
+        Ok(Content::PlainCode)
+    }
+
+    pub(crate) const fn continues_comment(&self) -> bool {
+        matches!(self.fence, Some(Fence { code: Some(code), .. }) if code.continues_comment())
+    }
+
+    /// Search supplies fragments without row terminators and preflights
+    /// split closing lines. Their speculative code tokens must stay hidden.
+    pub(crate) fn comments(
+        &mut self,
+        part: &Fragment<'_>,
+        closing: bool,
+        out: &mut impl Tokens,
+    ) -> io::Result<usize> {
+        let n = consumed(part);
+        let text = &part.bytes[..n];
+        let content = if closing {
+            self.lex(part, text, &mut Discard)?
         } else {
-            out.paint(Style::PLAIN, text)?;
+            self.lex(part, text, out)?
+        };
+        let used = match content {
+            Content::Nested(used) => used,
+            _ => n,
+        };
+        if closing {
+            out.paint(Style::PLAIN, &part.bytes[..used])?;
         }
-        if matches!(part.end, End::Lf | End::CrLf) {
-            out.paint(Style::PLAIN, b"\n")?;
-        }
-        Ok(consumed)
+        Ok(used)
     }
 
     /// Renders a line outside any fence, its indentation already written.

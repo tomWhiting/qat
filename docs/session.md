@@ -164,6 +164,20 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   Queue up to 64 repeat directions during a scan, as for column search.
   The [pager cases](../tests/search.py) cover cancellation, early
   reversal, expiry and waiting for a close across writes.
+- For Markdown (`md`, `markdown`, `mdown`, `mkd`, `mdx`), both comment
+  modes use the [renderer’s fence scanner](../src/markdown/fence.rs)
+  and the nested [language](../src/lang.rs). Skip leading ASCII whitespace
+  after the opening run. The name ends at whitespace, a comma or `{`.
+  Match code names and aliases case-insensitively within 32 bytes. Skip
+  absent or unknown names, prose and languages with no comment rules.
+  A Markdown document with no eligible comments gives a miss.
+  A closing line ends a pending block at its first byte, after the
+  preceding line break. An unclosed fence extends through actual EOF.
+  [Lookahead](../src/pager/syntax/scope.rs) and replay share the lexer
+  grant. Hold the unsettled cut across yields, cancel by dropping the
+  cursor and report a candidate that fills history. After eviction,
+  recover the marker, partial run and nested lexer from a restart.
+  Never infer a fresh comment at a retained edge.
 - Ctrl-K searches [decoded JSON keys](../src/pager/search/keys.rs).
   Each query keeps at most one UTF-16 unit per UTF-8 query byte. The
   active scan holds one grammar stack (1,024 containers), a partial

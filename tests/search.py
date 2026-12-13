@@ -428,6 +428,107 @@ def markdown():
         trial.finish()
 
 
+def inverse(frame):
+    return re.findall(rb"\x1b\[7m([^\x1b]*)", b"".join(frame.values()))
+
+
+def markdown_comments():
+    # Only the comment inside the Rust fence is searchable with Ctrl-T.
+    # The same spelling in prose stays ordinary source text.
+    path = Path("fenced.md")
+    data = b"~~~~rust\n/*\nfn\n*/\n~~~~\n**aaa**\n/*fn*/\n"
+    path.write_bytes(data)
+    assert data[12:14] == data[33:35] == b"fn"
+    found = b"comment match  [] prev/next  byte 12 "
+    with pager.run("--paging=always", path, mono=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"fn", b"  match  [] prev/next  byte 12 ")
+        trial.frame(b"]", marker=b"  match  [] prev/next  byte 33 ")
+        for mode in (b"\x14", b"\x14\x12"):
+            trial.frame(b"g")
+            hit = search(trial, b"/", mode + b"fn", found)
+            assert inverse(hit) == [b"fn"], hit
+            trial.frame(b"]", marker=b"end  ] wrap")
+            assert trial.frame(b"]", marker=b"wrapped " + found) == hit
+            trial.frame(b"G")
+            assert search(trial, b"?", mode + b"fn", found) == hit
+            trial.frame(b"[", marker=b"start  [ wrap")
+            assert trial.frame(b"[", marker=b"wrapped " + found) == hit
+        trial.finish()
+
+
+def markdown_live_closer(tail, text):
+    # A run of tildes cannot close the fence, or become comment text,
+    # until its line ends. The run spans more than one page and write.
+    run = 16385
+    with pager.run("--paging=always", "-lmd", pipe=True, mono=True) as trial:
+        trial.frame()
+        trial.child.stdin.write(b"~~~rust\n/*\n")
+        trial.frame(marker=b"0..11")
+        search(trial, b"/", b"\x14\x12~|$", b"waiting")
+        remaining = memoryview(b"~" * run)
+        while remaining:
+            n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+            remaining = remaining[n:]
+            frame = trial.frame(marker=b"0..%d" % (11 + run - len(remaining)))
+            assert b"waiting" in trial.screen.pending and not inverse(frame), frame
+        # A true closer ends the comment at 11, where only $ can match.
+        # A late byte makes the line code, whose first tilde is at 11.
+        trial.child.stdin.write(tail)
+        label = b"comment match" if text else b"empty match"
+        frame = trial.frame(marker=label + b"  [] prev/next  byte 11 ")
+        assert inverse(frame) == ([text] if text else []), frame
+        trial.child.stdin.close()
+        trial.frame(marker=b"EOF")
+        trial.finish()
+
+
+def markdown_languages():
+    # An alias with options selects Rust. Keep the same span in both
+    # modes, ignoring metadata, strings, prose and unrecognised code.
+    path = Path("modes.mdown")
+    data = (b"~~~unknown\n/*hit*/\n~~~\n~~~jsonl\n//hit\n~~~\n"
+            b"~~~~RS,ignore /*hit*/\r\n\"//hit\"\r\n/* hit\n~~~\n~~~~ hit\n~~~~~\r\n"
+            b"~~~python\nhit #hit\n~~~\n~~~rust\n//hit")
+    path.write_bytes(data)
+    hits = [data.index(token) + token.index(b"hit")
+            for token in (b"/* hit", b"~~~~ hit", b"#hit", b"~~~rust\n//hit")]
+    with pager.run(path, mono=True) as trial:
+        trial.frame()
+        for mode in (b"\x14", b"\x14\x12"):
+            trial.frame(b"g")
+            search(trial, b"/", mode + b"hit", b"byte %d " % hits[0])
+            for at in hits[1:]:
+                comment_hit(trial, b"]", at, b"hit")
+            trial.frame(b"]", marker=b"end  ] wrap")
+            trial.frame(b"G")
+            search(trial, b"?", mode + b"hit", b"byte %d " % hits[-1])
+            for at in reversed(hits[:-1]):
+                comment_hit(trial, b"[", at, b"hit")
+            trial.frame(b"[", marker=b"start  [ wrap")
+        trial.finish()
+
+
+def markdown_replay():
+    # Long lines cross several lexer grants. The first closing run is
+    # disproved at its last byte. The second closes at EOF, even if a
+    # reverse walk restarts inside the run with a pending block comment.
+    path = Path("wide.md")
+    run = b"~" * (5 * 16384 - 1)
+    head = b"~~~rust\n/*\n"
+    path.write_bytes(head + run + b"!\n" + run)
+    last = len(head) + len(run) - 1
+    with pager.run(path, mono=True) as trial:
+        trial.frame()
+        for mode in (b"\x14", b"\x14\x12"):
+            trial.frame(b"G")
+            search(trial, b"?", mode + b"~", b"byte %d " % last)
+            trial.frame(b"]", marker=b"end  ] wrap")
+        trial.frame(b"g")
+        search(trial, b"/", b"\x14\x12$", b"empty match  [] prev/next  byte %d " % (last + 3))
+        trial.finish()
+
+
 def boundaries():
     first, second = Path("one"), Path("two")
     first.write_bytes(b"alpha\nsplit")
@@ -530,23 +631,62 @@ def live():
         trial.finish()
 
 
-def retention(query):
+HISTORY = (1 << 20) - 2 * (1 << 14) - 9
+
+
+def fill_history(trial, data):
+    assert len(data) == HISTORY
+    remaining = memoryview(data)
+    while remaining:
+        n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+        remaining = remaining[n:]
+        trial.frame(marker=b"0..%d" % (HISTORY - len(remaining)))
+    assert b"paused" in trial.screen.pending
+
+
+def markdown_unambiguous():
+    # Without an open block, no comment can start in marker bytes alone.
+    # A much later suffix can still disprove the close and start a comment.
+    with pager.run("--paging=always", "-lmd", pipe=True, mono=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x14ok", b"waiting")
+        fill_history(trial, b"~~~rust\n".ljust(HISTORY, b"~"))
+        trial.observe(lambda: b"waiting" in trial.screen.pending)
+        trial.frame(b" ", marker=b"waiting")
+        trial.child.stdin.write(b"! /*ok*/\n")
+        trial.frame(marker=b"comment match  [] prev/next  byte %d " % (HISTORY + 4))
+        trial.finish()
+
+
+def markdown_pressure():
+    # The whole prefix could still be code. After releasing the view,
+    # even the candidate alone would overrun retained input.
+    head = b"~~~rust\n/*\n"
+    with pager.run("--paging=always", "-lmd", pipe=True, mono=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x14~", b"waiting")
+        fill_history(trial, head.ljust(HISTORY, b"~"))
+        trial.observe(lambda: b"waiting" in trial.screen.pending)
+        trial.frame(b" ", marker=b"waiting")
+        trial.child.stdin.write(b"~" * len(head))
+        trial.frame(marker=b"query exceeds live history")
+        search(trial, b"/", b"\x14\x12~", b"query exceeds live history")
+        trial.finish()
+
+
+def retention(query, markdown=False):
     # Force expiry and backpressure. The next match begins in the
     # protected suffix and finishes after the user releases the old view.
-    history = (1 << 20) - 2 * (1 << 14) - 9
     scoped_regex = query == b"\x14\x12needle"
-    with pager.run("--paging=always", "-lrs", pipe=True) as trial:
+    prefix = b"~~~rust\n/*old\n" if markdown else b"/*old\n"
+    with pager.run("--paging=always", "-lmd" if markdown else "-lrs", pipe=True) as trial:
         trial.frame()
         # A greedy hit from the opener would need every byte retained.
-        initial = b"\x14\x12" + rb"^[\s\S]*" if scoped_regex else query
+        greedy = scoped_regex and not markdown
+        initial = b"\x14\x12" + rb"^[\s\S]*" if greedy else query
         search(trial, b"/", initial, b"waiting")
-        remaining = memoryview(b"/*old\n" + b"x" * (history - 9) + b"nee")
-        while remaining:
-            n = os.write(trial.child.stdin.fileno(), remaining[:16384])
-            remaining = remaining[n:]
-            trial.frame(marker=f"0..{history - len(remaining)}".encode())
-        assert b"paused" in trial.screen.pending
-        if scoped_regex:
+        fill_history(trial, prefix.ljust(HISTORY - 3, b"x") + b"nee")
+        if greedy:
             trial.observe(lambda: b"query exceeds live history" in trial.screen.pending)
             search(trial, b"/", query, b"waiting")
         trial.frame(b" ", marker=b"waiting")
@@ -560,7 +700,7 @@ def retention(query):
         assert b"38;2;" in expired[1], expired
         search(trial, b"/", b"old", b"no match in retained")
         search(trial, b"/", b"\x14old", b"no match in retained")
-        search(trial, b"/", b"\x14needle", f"byte {history-3}".encode())
+        search(trial, b"/", b"\x14needle", f"byte {HISTORY-3}".encode())
         trial.frame(b"g")
         search(trial, b"/", b"\x12(?<!a)x", b"history expired")
         if scoped_regex:
@@ -714,6 +854,13 @@ def run_all():
     incremental()
     exercise()
     markdown()
+    markdown_comments()
+    markdown_live_closer(b"\n", None)
+    markdown_live_closer(b"!\n", b"~")
+    markdown_languages()
+    markdown_replay()
+    markdown_pressure()
+    markdown_unambiguous()
     boundaries()
     config()
     configured_mode()
@@ -722,6 +869,7 @@ def run_all():
     retention(b"needle")
     retention(b"\x14needle")
     retention(b"\x14\x12needle")
+    retention(b"\x14\x12needle", markdown=True)
     operands()
 
 

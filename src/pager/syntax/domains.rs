@@ -1,7 +1,10 @@
 //! Stream lexical comment boundaries independently of regex execution.
 //! One settled window of boundary flags lets the matcher yield anywhere
 //! without replaying a dense line or retaining the comment text.
-use super::{Budget, LIMIT, Restart, Syntax};
+use super::{
+    Budget, LIMIT, Restart,
+    scope::{Gate, Step},
+};
 use crate::highlight::Tokens;
 use crate::pager::document::Document;
 use crate::style::Style;
@@ -70,6 +73,7 @@ impl Tokens for Marks<'_> {
 
 pub(in crate::pager) struct Domains {
     cursor: Option<Restart>,
+    gate: Gate,
     open: Option<u64>,
     base: u64,
     next: usize,
@@ -80,6 +84,7 @@ impl Domains {
     pub const fn new() -> Self {
         Self {
             cursor: None,
+            gate: Gate::New,
             open: None,
             base: 0,
             next: 0,
@@ -91,7 +96,7 @@ impl Domains {
         self.cursor.as_ref().map_or(self.base, |c| c.at)
     }
 
-    fn mark(&mut self, doc: &mut Document, budget: &mut Budget) -> io::Result<bool> {
+    fn mark(&mut self, doc: &mut Document, budget: &mut Budget) -> io::Result<Step> {
         let cursor = self.cursor.as_mut().expect("active restart");
         let at = cursor.at;
         let mut out = Marks {
@@ -99,28 +104,21 @@ impl Domains {
             pos: 0,
             comment: self.open.is_some(),
         };
-        if !cursor.walk(&mut doc.pages, |syntax, part| {
-            let Syntax::Code(code) = syntax else {
-                unreachable!("comment language")
-            };
-            let n = code.fragment(part, &mut out)?;
-            // A block continuation includes the raw line separator.
-            // A line comment closes before it, even for CRLF.
-            if !code.continues_comment() {
-                out.close();
-            }
-            Ok(n)
-        })? {
-            return Ok(false);
+        let step = self.gate.walk(cursor, &mut doc.pages, budget, &mut out)?;
+        if !matches!(step, Step::Advanced) {
+            return Ok(step);
         }
-        budget.lines -= 1;
-        budget.bytes -= cursor.at - at;
+        // A block continuation includes the raw line separator.
+        // A line comment closes before it, even for CRLF.
+        if !cursor.syntax.continues_comment() {
+            out.close();
+        }
         self.base = at;
         self.next = 0;
         if cursor.at >= doc.pages.start() && (cursor.at < doc.pages.end() || cursor.starts_line) {
             doc.history.remember(at, cursor.clone());
         }
-        Ok(true)
+        Ok(Step::Advanced)
     }
 
     fn piece(&mut self, through: u64) -> Option<Part> {
@@ -176,7 +174,7 @@ impl Domains {
             let Some(cursor) = doc.history.predecessor(lang, floor, target) else {
                 return Ok(Part::Expired);
             };
-            if matches!(&cursor.syntax, Syntax::Code(code) if code.continues_comment()) {
+            if cursor.syntax.continues_comment() {
                 // The opener predates every accessible assertion. Absolute
                 // coordinates keep zero outside the restarted suffix.
                 self.open = Some(0);
@@ -199,11 +197,10 @@ impl Domains {
                     closed: true,
                 }));
             }
-            if budget.bytes < LIMIT as u64 || budget.lines == 0 {
-                return Ok(Part::Yield);
-            }
-            if !self.mark(doc, budget)? {
-                return Ok(Part::Wait);
+            match self.mark(doc, budget)? {
+                Step::Advanced => {}
+                Step::Yield => return Ok(Part::Yield),
+                Step::Wait => return Ok(Part::Wait),
             }
         }
     }

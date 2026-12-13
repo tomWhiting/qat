@@ -1,7 +1,10 @@
 //! Feed a literal matcher only settled bytes from one comment at a time.
 //! Reverse search replays a forward lexer from a predecessor and keeps
 //! the last eligible start, then moves to the preceding interval on miss.
-use super::{Budget, LIMIT, Restart, Syntax};
+use super::{
+    Budget, LIMIT, Restart,
+    scope::{Gate, Step},
+};
 use crate::highlight::Tokens;
 use crate::pager::document::Document;
 use crate::pager::search::{Hit, Progress};
@@ -14,6 +17,7 @@ pub(in crate::pager) struct Comments {
     direction: Direction,
     starts: Range<u64>,
     cursor: Option<Restart>,
+    gate: Gate,
     scan: Option<Scan>,
     found: Option<u64>,
 }
@@ -24,6 +28,7 @@ impl Comments {
             direction,
             starts,
             cursor: None,
+            gate: Gate::New,
             scan: None,
             found: None,
         }
@@ -82,29 +87,28 @@ impl Comments {
         let end = self.starts.end.saturating_add(length - 1);
         let mut budget = Budget::new();
         while cursor.at < end && (cursor.at < pages.end() || pages.is_live()) {
-            if budget.lines == 0 || budget.bytes < LIMIT as u64 {
-                return Ok(Progress::Pending);
-            }
             let at = cursor.at;
-            if !cursor.walk(pages, |syntax, part| {
-                let Syntax::Code(code) = syntax else {
-                    unreachable!("only code languages declare comments")
-                };
-                let mut sink = Match {
-                    at,
-                    pattern,
-                    forward,
-                    starts: &self.starts,
-                    scan: &mut self.scan,
-                    found: &mut self.found,
-                };
-                code.fragment(part, &mut sink)
-            })? {
-                *waiting = true;
-                return Ok(Progress::Pending);
+            let mut sink = Match {
+                at,
+                pattern,
+                forward,
+                starts: &self.starts,
+                scan: &mut self.scan,
+                found: &mut self.found,
+            };
+            match self.gate.walk(cursor, pages, &mut budget, &mut sink)? {
+                Step::Advanced => {}
+                Step::Yield => return Ok(Progress::Pending),
+                Step::Wait => {
+                    let keep = at.saturating_sub(length - 1).max(first);
+                    let anchor = pages.containing(keep)?;
+                    if pages.paused(anchor) {
+                        return Ok(Progress::Stop("query exceeds live history"));
+                    }
+                    *waiting = true;
+                    return Ok(Progress::Pending);
+                }
             }
-            budget.bytes -= cursor.at - at;
-            budget.lines -= 1;
             if forward {
                 // Space can release the already searched prefix of a live
                 // pipe. Only an unfinished match and deferred input remain.
@@ -127,6 +131,7 @@ impl Comments {
         if !forward && self.starts.start > first {
             self.starts = first..self.starts.start;
             self.cursor = None;
+            self.gate = Gate::New;
             self.scan = None;
             return Ok(Progress::Pending);
         }

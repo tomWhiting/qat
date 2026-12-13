@@ -3,8 +3,42 @@
 
 use std::io;
 
-use super::{Fence, Highlighter};
+use super::{Fence, Highlighter, Markdown};
 use crate::lang;
+
+/// Probe only the unsettled suffix of a possible closer. An existing
+/// rendering checkpoint can already be partway through the marker.
+pub struct Closer(Scan);
+
+impl Markdown {
+    pub(crate) fn closer(&self, starts_line: bool) -> Option<Closer> {
+        // No current comment opener can consist of just fence markers
+        // and spaces. Without a pending comment, the nested lexer can
+        // advance safely until a byte disproves the closer.
+        if !self.continues_comment() {
+            return None;
+        }
+        let scan = if starts_line {
+            Scan::begin(self.fence.as_ref())
+        } else {
+            self.scan.clone()
+        };
+        matches!(scan, Scan::Close { .. }).then_some(Closer(scan))
+    }
+}
+
+impl Closer {
+    pub(crate) fn push(&mut self, bytes: &[u8], complete: bool) -> io::Result<Option<bool>> {
+        self.0.push(bytes)?;
+        Ok(if complete {
+            Some(self.0.finish(&mut None))
+        } else if matches!(self.0, Scan::Literal) {
+            Some(false)
+        } else {
+            None
+        })
+    }
+}
 
 /// Only a supported language name must fit. Longer labels select plain code.
 const NAME_LIMIT: usize = 32;
@@ -145,6 +179,22 @@ mod tests {
         for language in lang::ALL.iter().filter(|l| l.kind == lang::Kind::Code) {
             for name in std::iter::once(language.name).chain(language.aliases.iter().copied()) {
                 assert!(name.len() <= NAME_LIMIT, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_possible_closer_cannot_begin_a_comment() {
+        for lang in lang::ALL {
+            let block = lang.block_comment.map(|(open, _)| open);
+            for open in lang.line_comments.iter().copied().chain(block) {
+                for &marker in b"`~" {
+                    assert!(
+                        open.iter().any(|&b| b != marker && b != b' '),
+                        "{}",
+                        lang.name
+                    );
+                }
             }
         }
     }

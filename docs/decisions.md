@@ -9,7 +9,7 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D48 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46 |
 
 ## 2026-12-12 · D1 · Name
@@ -730,3 +730,25 @@ as soon as no later eligible start can change it.
 Reopen for a new grammar if its boundaries cannot be recovered from
 the highlighting lexer, or for a measured repeat cost that warrants
 an index. Require the same isolated assertions, order and live results.
+
+[D48](#2026-12-14--d48--comments-in-markdown-fences) adds nested Markdown scope.
+
+## 2026-12-14 · D48 · Comments in Markdown fences
+
+Use the same language choice, lexer and restart state for highlighting
+and Ctrl-T, including Ctrl-R. A lexer over all Markdown also searches
+prose in [R56](research/search.md#experiment-r56). Each recognised
+fence body starts with fresh language state. A real closing line ends
+even an unterminated block comment before the first delimiter-line byte.
+
+As [D7](#2026-12-12--d7--streaming-presentation) permits speculative paint
+on oversized delimiters, defer semantic claims while a line could still
+close a fence inside a comment. Probe with a copy of the scanner and
+replay from the saved cut with the verdict. Probing every possible
+closer caused an unnecessary live history refusal outside comments.
+No supported comment opener consists solely of marker bytes and spaces.
+Check that premise [against the language list](../src/markdown/fence.rs).
+
+Reopen if a language breaks this premise, or when deciding whether
+spaces may separate markers in a closer. Keep both consumers aligned
+and rerun the [split closer and pressure trials](../tests/search.py).

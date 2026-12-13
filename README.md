@@ -68,9 +68,16 @@ Enter on an empty prompt reuses the last accepted query and its mode.
 
 To find a note in code, press `/` or `?`, then Ctrl-T and type `TODO`.
 The whole match must fit inside one comment, including its delimiters.
-The pager uses the same lexer with colour on or off. It skips files
-without a comment grammar, including Markdown and JSONL. On a pipe,
-a short unfinished line can wait for a newline or EOF.
+The pager uses the same lexer with colour on or off. It skips languages
+without a comment grammar, including JSONL. On a pipe, a short
+unfinished line can wait for a newline or EOF.
+
+In Markdown, Ctrl-T searches comments in labelled code fences.
+For example, `~~~rust` and `~~~RS,ignore` both select Rust. Prose,
+fence markers, language labels and code without a recognised language
+are excluded. Use `-l md` for Markdown on stdin. A possible closing
+line inside a block comment can delay a hit. If the unresolved text
+fills live history, the pager reports the limit.
 
 Press Ctrl-T and Ctrl-R in either order for a regular expression in
 comments. Ctrl-R now keeps the comment restriction. Press Ctrl-T again

@@ -181,7 +181,7 @@ impl Search {
             matches!(
                 q,
                 Query::Key(_)
-                    | Query::Literal(_, Scope::Column(..))
+                    | Query::Literal(_, Scope::Column(..) | Scope::Comments)
                     | Query::Regex(_, Scope::Comments)
             )
         })?;

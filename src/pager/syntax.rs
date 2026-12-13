@@ -3,6 +3,7 @@
 
 mod comments;
 mod domains;
+mod scope;
 pub(super) use comments::Comments;
 pub(super) use domains::{Domains, Part};
 
@@ -25,6 +26,13 @@ enum Syntax {
 }
 
 impl Syntax {
+    const fn continues_comment(&self) -> bool {
+        match self {
+            Self::Code(code) => code.continues_comment(),
+            Self::Prose(md) => md.continues_comment(),
+        }
+    }
+
     const fn initial(lang: &'static Lang) -> Option<Self> {
         match lang.kind {
             Kind::Code => Some(Self::Code(Highlighter::new(lang))),
@@ -78,34 +86,19 @@ impl Restart {
         width: usize,
         out: &mut Out<impl Write>,
     ) -> io::Result<bool> {
-        self.walk(pages, |syntax, part| match syntax {
-            Syntax::Code(code) => code.fragment(part, out),
-            Syntax::Prose(md) => md.fragment(part, width, out),
-        })
+        let Some((part, raw)) = fragment(pages, self.at, self.starts_line)? else {
+            return Ok(false);
+        };
+        let n = match &mut self.syntax {
+            Syntax::Code(code) => code.fragment(&part, out),
+            Syntax::Prose(md) => md.fragment(&part, width, out),
+        }?;
+        self.consume(&part, raw, n)?;
+        Ok(true)
     }
 
-    fn walk(
-        &mut self,
-        pages: &mut Pages,
-        consume: impl FnOnce(&mut Syntax, &Fragment<'_>) -> io::Result<usize>,
-    ) -> io::Result<bool> {
-        let live = pages.is_live();
-        let end = pages.end();
-        let bytes = pages.context_window(self.at)?;
-        let newline = bytes.iter().position(|&b| b == b'\n');
-        let open = newline.is_none() && end - self.at > LIMIT as u64;
-        if bytes.is_empty() || (!open && newline.is_none() && live) {
-            return Ok(false);
-        }
-        let raw = newline.map_or(bytes, |n| &bytes[..=n]);
-        // Row separators are outside the token stream. Both search and
-        // paint must defer exactly the same suffix of an open fragment.
-        let part = Fragment {
-            bytes: content(raw),
-            starts_line: self.starts_line,
-            end: if open { End::Open } else { End::Eof },
-        };
-        let n = consume(&mut self.syntax, &part)?;
+    fn consume(&mut self, part: &Fragment<'_>, raw: &[u8], n: usize) -> io::Result<()> {
+        let open = part.end == End::Open;
         if n > part.bytes.len() || (!open && n != part.bytes.len()) || (open && n == 0) {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -118,9 +111,32 @@ impl Restart {
             }
         }
         self.at += used as u64;
-        self.starts_line = newline.is_some();
-        Ok(true)
+        self.starts_line = raw.ends_with(b"\n");
+        Ok(())
     }
+}
+
+// Search, fence lookahead and paint agree on provisional line ends.
+fn fragment(
+    pages: &mut Pages,
+    at: u64,
+    starts_line: bool,
+) -> io::Result<Option<(Fragment<'_>, &[u8])>> {
+    let live = pages.is_live();
+    let end = pages.end();
+    let bytes = pages.context_window(at)?;
+    let newline = bytes.iter().position(|&b| b == b'\n');
+    let open = newline.is_none() && end - at > LIMIT as u64;
+    if bytes.is_empty() || (!open && newline.is_none() && live) {
+        return Ok(None);
+    }
+    let raw = newline.map_or(bytes, |n| &bytes[..=n]);
+    let part = Fragment {
+        bytes: content(raw),
+        starts_line,
+        end: if open { End::Open } else { End::Eof },
+    };
+    Ok(Some((part, raw)))
 }
 
 type Entry = Option<Restart>;
