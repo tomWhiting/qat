@@ -1,11 +1,34 @@
 # Reader design and implementation
 
-Use the [progress table](#current-progress) to find the next open case.
+Start at the [checkpoint](#checkpoint) and use the [progress table](#current-progress) for open cases.
 The [outcomes](../SPEC.md) give the criteria. The [ledger](decisions.md) records settled decisions.
 [The original baseline](baseline.md) preserves the starting implementation.
 See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 
 ## Implementation order
+
+### Checkpoint
+
+**2026-12-13 · Reader revision [`3e89f5b`](https://github.com/tomWhiting/qat/commit/3e89f5b0ce77aefe709b67785e595c4e0eb8e462).**
+The installed macOS arm64 release matches the [R54](research/membership.md#experiment-r54)
+shared-grant build. [Filtered JSONL search](../README.md#filter-json-lines)
+is available through the pager. The [typed pipeline](research/pipeline.md#experiment-r46)
+runs serially in the library. [ARM64 and JIT probes](research/compiler.md#experiment-r51)
+remain experiments. The reader uses [portable paired selection](research/membership.md#experiment-r52).
+
+At this revision, `just check` passed 354 tests with no skips and
+`just release-pty` passed six suites on macOS. [Linux x86-64 and ARM64](https://github.com/tomWhiting/qat/actions/runs/49072774588)
+passed both checks after the [terminal pressure fixes](research/terminal.md#experiment-r53).
+Kani, Verus and mutations were not rerun for this revision.
+[R48](research/runtime.md#experiment-r48) predates filtered search.
+
+For the next discussion of project practice, follow one change from
+[F5](../SPEC.md#further-outcomes) through the [compiler trial](research/compiler.md#experiment-r51),
+[reader comparison](research/membership.md#experiment-r52),
+[decision](decisions.md#2026-12-13--d42--paired-selection-for-membership)
+and [caller tests](../tests/records.py). The F5 row below keeps the
+remaining gap visible. Compare what a new contributor can recover from
+that record with the [handoff trial](research/collaboration.md#experiment-r36).
 
 ### Current progress
 
@@ -24,31 +47,37 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Field controls](../tests/selection.rs) exercise library calls. The pager searches source bytes. | Open | Before structural regex, find a literal only inside one verified comment. Reject a cross-token hit and report expired context as incomplete. |
+| F1 · Structural search | [Field controls](../tests/selection.rs) exercise library calls. The pager searches source bytes. | Open | Before structural regex, run the [comment trace](#hand-labelled-traces-for-the-first-reference) through the pager. Reject a cross-token hit and report expired context as incomplete. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
 | F5 · Filtering | [JSONL tests](../tests/records.py) compare literal and regex hits with a materialised reference across omitted rows, overlaps and CRLF. [D43](decisions.md#2026-12-13--d43--search-within-a-filter) preserves [R52](research/membership.md#experiment-r52) admission. | Open | Before extending beyond JSONL, preserve selection on filter replacement across multiline records. Before background execution, reject stale publication even after the last cancellation check. |
 | F6 · Pipelines | [R46](research/pipeline.md#experiment-r46) checks the typed cursor against serial iterators and a [direct walk](../tests/selection.rs) through equal IDs and a late error. | Open | Before fusion or parallelism, vary worker order against the [serial trace](queries/pipeline.md#determinism-and-identity). Check pulls, errors, spans, charges and explanation. Compare expression binding with the typed builder. |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
-| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47), [R49–51](research/compiler.md) and [R52](research/membership.md#experiment-r52) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
+| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47), [R49–51](research/compiler.md), [R52](research/membership.md#experiment-r52) and [R54](research/membership.md#experiment-r54) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
 | Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
-| Q4 · Honest failure | [Process cases](../tests/cli.rs) and [terminal cases](../tests/pager.py) cover specific errors. [R24](research/tables.md#experiment-r24) records native Linux at one revision. | Open | Before release, check both native Linux jobs at the candidate revision, plus ordinary macOS terminal access. Inject stale source and closed output and verify cleanup independently. |
+| Q4 · Honest failure | [Process cases](../tests/cli.rs) and [terminal cases](../tests/pager.py) cover specific errors. The [checkpoint](#checkpoint) records native release coverage. | Open | Before release, check both native Linux jobs at the candidate revision, plus ordinary macOS terminal access. Inject stale source and closed output and verify cleanup independently. |
 
 ### Next work
 
-1. **Reader.** Keep P2 and P4 regression cases in the release review.
-   Inject N3 setup and rollback failures and check Q4 source changes.
-   For F1, measure cold lexical recovery separately from raw navigation.
-2. **Lodestone.** Use [record boundaries](decisions.md#2026-12-13--d43--search-within-a-filter)
-   as the control for F1. Start with literal matches inside verified
-   comments. Check interruption, expired lexical context and original
-   byte ranges before adding structural regex. Preserve [R13](research/runtime.md#experiment-r13).
-3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
-   for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
-   and [host responsibilities](decisions.md#2026-12-13--d25--pipeline-execution)
-   explicit. Build and collaboration trials have their own open questions in
-   the [experiment index](research.md#experiment-index).
+**Resume with F1 when implementation restarts.** The reader integrator
+should first add a failing [pager case](../tests/search.py). Use the Rust
+[comment trace](#hand-labelled-traces-for-the-first-reference) below.
+Compare both directions with ordinary literal search, then cancel a
+preview and check that the prior selection and query return. Keep token
+classification in the reader and use [settled source spans](queries.md#regex)
+for containment. Leave the binding and syntax open until the interaction
+is designed. [D43](decisions.md#2026-12-13--d43--search-within-a-filter)
+provides a working example of independent search domains.
+
+Measure cold lexical recovery separately from matching and frame delivery.
+Repeat the unchanged [R13](research/runtime.md#experiment-r13) workload
+before claiming unchanged ordinary reading costs. Keep P2 and P4 under
+regression tests. The next reliability work is N3 rollback and Q4 source
+failure injection. For F6 follow the [serial reference and delivery order](queries/pipeline.md#delivery)
+before introducing workers. [Library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
+and [host responsibilities](decisions.md#2026-12-13--d25--pipeline-execution)
+still apply.
 
 ## North Star review
 
@@ -58,7 +87,8 @@ question to the next output of a suspended generator. Keep both original
 discussions intact. Opening a document requires no query compilation.
 The [first interaction](#first-interaction) now includes byte regex.
 A decoded match can return to JSON source in a library test. The pager
-filters JSON Lines. F1 containment and F2 navigation remain open.
+searches original bytes within each kept JSONL record. F1 token
+containment and F2 navigation remain open.
 
 | Original aim | Evidence and consequence |
 |---|---|
@@ -182,11 +212,13 @@ and any future optimised implementation.
 
 | Input | Expected trace |
 |---|---|
+| Rust `let s = "hit"; /* hit */ hit(); // hit` | Plain `hit` starts at 9, 18, 25 and 35. Comment-only search returns [18,21) then [35,38), reversed from EOF. Reject `*/ hit` at [22,28) even though it starts inside a comment. |
 | Rust `fn\nf\n() {}` | Byte [3,4) names a function even after restart at 3. No same-line parenthesis supplies that information. |
 | Markdown `~~~~rust\n/*\nfn\n*/\n~~~~\n**aaa**\n` | [12,14) is comment text. [25,28) paints three bold cells [0,3) on its row without a gutter. Source `aa` starts at 25 and 26. From EOF, previous twice then next yields 26,25,26. Source `**` starts at 23 and 28 although both markers are hidden. |
 | CSV `a,"b\r\nc""d",e\r\nx,y,z` | Payload [0,13), delimiter [13,15), last record [15,20) settled at EOF. Field [2,11) decodes to `b\r\nc"d`. Its literal quote maps to [7,9). No record starts at 6. |
 
-Split at every byte, especially 27 in Markdown and 5, 8 and 14 in CSV.
+Split at every byte, especially inside the Rust comment delimiters,
+at 27 in Markdown and at 5, 8 and 14 in CSV.
 For each cut compare uninterrupted parsing, restart from the previous
 checkpoint, eviction and replay. Force a narrower viewport and restore the
 original width. Require identical settled spans, selection and final cells.
