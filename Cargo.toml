@@ -7,6 +7,7 @@ members = [
     "crates/qat-terminal",
     "crates/qat-view",
     "lodestone/crates/lodestone-json",
+    "lodestone/crates/lodestone-jq",
     "lodestone/crates/lodestone-regex",
     "lodestone/crates/lodestone-search",
 ]
@@ -36,6 +37,7 @@ qat-terminal = { path = "crates/qat-terminal" }
 qat-view = { path = "crates/qat-view" }
 
 [dev-dependencies]
+lodestone-jq = { path = "lodestone/crates/lodestone-jq" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 # Whole-program optimisation. A panic is a bug, so it aborts instead of unwinding.

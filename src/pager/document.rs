@@ -248,7 +248,7 @@ impl Document {
         if self.pages.start() == 0
             && self.language.is_none()
             && let Some(head) = self.pages.at(0)?
-            && (!pending || head.bytes.ends_with(b"\n") || head.bytes.len() >= 1024)
+            && (!pending || head.bytes.ends_with(b"\n") || head.bytes.len() >= lang::SHEBANG_LIMIT)
         {
             self.language = Some(lang::detect(Some(&self.name), head.bytes));
         }

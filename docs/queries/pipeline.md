@@ -109,3 +109,51 @@ semantic limit from display pagination and host safety caps in both reports.
    Refuse an unbounded barrier before execution unless the host provides
    storage and a cleanup policy. Keep formula languages independently
    compilable. Require an actual second host before sharing an adapter.
+
+## Determinism and identity
+
+**Target contract.** For the same immutable inputs, evaluator semantics,
+declared limits and pull sequence, preserve each result, its origin and
+the first observable error. Include an end marker. A consumer stopping
+after one output need never observe a subsequent error. Record a stop
+separately from successful exhaustion. The [selection reference](jq.md)
+implements the first single-record cases. No persistent cache exists yet.
+
+1. **Declare inputs.** Pin the ordered source snapshot, record framing,
+   exact query bytes, language and builtin versions, bindings and imported
+   content. A clock, random stream or environment lookup must be supplied
+   as an explicit replayable input or excluded from reusable evaluation.
+   A live subscription needs a recorded frontier before it can describe
+   a closed input.
+2. **Preserve order.** Give each source occurrence an ordinal, including
+   equal values. Preserve the generator's emission order within that
+   occurrence. Bound any parallel reorder buffer. Commit results and
+   errors in serial order even when a later partition finishes first.
+   Use original ordinals to break ties for stable sorts. Require a
+   declared ordering for sources with no intrinsic sequence.
+3. **Account consistently.** Specify work units and error precedence in
+   the evaluator version. Separate scheduling quanta from logical budgets.
+   A faster implementation must still charge the agreed work. Treat a
+   deadline, cancellation or missing history as incomplete execution.
+4. **Challenge reuse.** Vary worker count, hash seeds, input cuts, pause
+   points and execution strategy. Compare the ordered trace including error
+   positions and logical charges. Challenge a cache hit by changing one
+   dependency at a time. [R42](../research/search.md#experiment-r42)
+   shows why object reordering can invalidate a result.
+
+### What gets an address?
+
+| Identity | Required distinction |
+|---|---|
+| Source | Bind immutable bytes and record boundaries. Two spellings of the same decoded string can have different spans. |
+| Evaluation request | Bind the declared inputs above, duplicate and number policies, semantic limits and requested output contract. Keep execution strategy out only once equivalence is demonstrated. |
+| Result | Encode ordered, length-delimited typed values, multiplicity and terminal outcome. Include origins when the caller can inspect them. A page cursor also needs the snapshot and next emission position. |
+| Native artifact | Include code generator, target, ABI, CPU features and stencil set. A different artifact may implement the same evaluation. |
+
+Use versioned, domain-separated encodings. Define test vectors before
+choosing a digest or promising cross-host reuse. Canonical encoding of
+an envelope must preserve order inside observable inputs. Sorting JSON
+members before execution can change iteration. The [JSON Canonicalization
+Scheme](https://www.rfc-editor.org/rfc/rfc8785#section-3.1) also excludes
+duplicate names. Keep an optional canonical value export separate from
+source identity.

@@ -415,5 +415,37 @@ Both tools passed all eight new cases on 2026-12-13.
 Keep these cases for the [compiler comparison](../queries/jq.md#compiler-experiments).
 The update is a future ownership test beyond initial selection. Process
 output establishes neither suspension behaviour nor error location.
-No Lodestone jq execution, allocation or speed result yet. R28's arithmetic
+[R42](#experiment-r42) subsequently exercises the Lodestone selection subset. Allocation and speed remain unmeasured. R28's arithmetic
 disagreement still stands.
+
+## Experiment R42
+
+Can the same filter be replayed without losing order, spellings or errors?
+On macOS arm64, Python 3.14.10, jq 1.7.1-apple and jaq 3.1.2, start from
+`9a0c664` with the [selection interpreter](../../lodestone/crates/lodestone-jq/src/lib.rs)
+and [comparison](../../research/query_order.py) in this change.
+
+```sh
+cargo build --locked -p lodestone-jq --example filter
+python3 -IB research/query_order.py target/debug/examples/filter
+cargo test --locked -p lodestone-jq
+cargo test --locked --test selection
+```
+
+All three engines agreed on the decoded scalar outputs, order and status
+for all 49 ordered pairs of seven hand-labelled messages. The driver also
+checks the exact raw spellings from Lodestone. The [direct walk](../../tests/selection.rs)
+compares the jq cursor with an independent field traversal on one mixed
+array. Two equal IDs with different source spellings, a missing field and
+a third hit precede the same type error. Nothing after that error appears.
+
+| Probe | Observations |
+|---|---|
+| Iterate `{"b":1,"a":2,"\u0062":3}` | jq and jaq both emit 3, 2. The first decoded key retains its place and its last value wins. Iterating `{"a":2,"b":3}` yields 2, 3. Sorting keys to identify input would conflate two different answers. |
+| Sort two items with the same key | Both external tools preserve the original 20, 10 order. |
+| Iterate `[1,1.0,1e0,-0]` | jq emits `1, 1.0, 1, -0`. jaq emits `1, 1.0, 1e0, 0`. Lodestone preserves all four source tokens. |
+
+The external object and sort observations are candidates for future
+compatibility. The library explicitly rejects object iteration. These
+cases establish neither broad jq compatibility nor a cross-platform
+[cache or replay protocol](../queries/pipeline.md#determinism-and-identity).

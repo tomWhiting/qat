@@ -987,18 +987,31 @@ pub fn by_name(name: &[u8]) -> Option<&'static Lang> {
 
 /// The language for a file, from its name, then its extension, then its first line.
 pub fn detect(path: Option<&Path>, head: &[u8]) -> &'static Lang {
-    let by_path = path.and_then(|p| {
+    by_path(path).or_else(|| shebang(head)).unwrap_or(&PLAIN)
+}
+
+pub fn by_path(path: Option<&Path>) -> Option<&'static Lang> {
+    path.and_then(|p| {
         let name = p.file_name()?.as_encoded_bytes();
         ALL.iter()
             .copied()
             .find(|l| l.files.iter().any(|f| f.as_bytes() == name))
             .or_else(|| by_name(p.extension()?.as_encoded_bytes()))
-    });
-    by_path.or_else(|| shebang(head)).unwrap_or(&PLAIN)
+    })
 }
+
+/// Shared by live detection, file paging and sequential rendering.
+pub const SHEBANG_LIMIT: usize = 1024;
 
 /// The language a `#!` line asks for, looking through `env` and its flags.
 fn shebang(head: &[u8]) -> Option<&'static Lang> {
+    // A partial final word could still change which interpreter was named.
+    let head = if head.len() >= SHEBANG_LIMIT {
+        let probe = &head[..SHEBANG_LIMIT];
+        &probe[..=probe.iter().rposition(u8::is_ascii_whitespace)?]
+    } else {
+        head
+    };
     let line = head.strip_prefix(b"#!")?;
     let line = &line[..line.iter().position(|&b| b == b'\n').unwrap_or(line.len())];
     let mut words = line
@@ -1110,6 +1123,17 @@ mod tests {
         for (head, want) in cases {
             assert_eq!(detect(None, head).name, want, "{}", head.escape_ascii());
         }
+    }
+
+    #[test]
+    fn unfinished_alias_at_the_probe_boundary_is_not_an_interpreter() {
+        let spaces = " ".repeat(SHEBANG_LIMIT - 4);
+        let data = format!("#!{spaces}pyxtra\nprint(1)");
+        for head in [&data.as_bytes()[..SHEBANG_LIMIT], data.as_bytes()] {
+            assert_eq!(detect(None, head).name, "plain");
+        }
+        let data = format!("#!/usr/bin/env -S python3 {spaces} -u\n");
+        assert_eq!(detect(None, data.as_bytes()).name, "python");
     }
 
     #[test]

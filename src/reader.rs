@@ -1,6 +1,8 @@
 //! Dispatch one source. Numbering follows physical input, before any
 //! Markdown markers disappear or code spans acquire colour.
 
+mod probe;
+
 use std::io::{self, Read, Write};
 
 use qat_source::lines::{End, Fragment, Lines};
@@ -53,10 +55,23 @@ impl Show {
             return out.copy(input);
         }
 
-        let mut chunk = [0; CHUNK];
-        let len = read(input, &mut chunk)?;
-        let head = &chunk[..len];
+        let mut bytes = probe::Probe::new(input, self.tty && out.depth() != Depth::None);
+        self.render(path, &mut bytes, out)?;
+        if bytes.finish(out, self.numbering == Numbering::Unterminated)? && numbered {
+            self.numbering = Numbering::Ready;
+        }
+        Ok(())
+    }
 
+    fn render<W: Write>(
+        &mut self,
+        path: Option<&std::path::Path>,
+        input: &mut impl Read,
+        out: &mut Out<W>,
+    ) -> io::Result<()> {
+        let numbered = self.numbering != Numbering::Off;
+        let mut chunk = [0; CHUNK];
+        let mut len = read(input, &mut chunk)?;
         if self.numbering == Numbering::Unterminated && (self.headers || len > 0) {
             out.paint(Style::PLAIN, b"\n")?;
             self.numbering = Numbering::Ready;
@@ -69,11 +84,6 @@ impl Show {
         if len == 0 {
             return Ok(());
         }
-        let binary = head.contains(&0);
-        if binary && self.tty {
-            return out.paint(theme::NOTICE, b"binary data, not shown; qat -p shows it\n");
-        }
-
         let mut gutter = numbered.then(Gutter::default);
         let mut prefix = |out: &mut Out<W>| -> io::Result<usize> {
             if let Some(ref mut labels) = gutter {
@@ -84,14 +94,30 @@ impl Show {
             }
             Ok(0)
         };
-        let language = if binary || out.depth() == Depth::None {
+        let language = if out.depth() == Depth::None {
             &lang::PLAIN
+        } else if let Some(language) = self.lang.or_else(|| lang::by_path(path)) {
+            language
+        } else if chunk[0] == b'#' {
+            prefix(out)?;
+            let (language, complete) = probe::script(input, out, &mut chunk, &mut len)?;
+            if numbered {
+                self.numbering = if complete {
+                    Numbering::Ready
+                } else {
+                    Numbering::Unterminated
+                };
+            }
+            if len == 0 {
+                return Ok(());
+            }
+            language
         } else {
-            self.lang.unwrap_or_else(|| lang::detect(path, head))
+            &lang::PLAIN
         };
         let mut render = match language.kind {
             Kind::Plain if !numbered => {
-                out.paint(Style::PLAIN, head)?;
+                out.paint(Style::PLAIN, &chunk[..len])?;
                 return out.copy(input);
             }
             Kind::Plain => {
@@ -184,6 +210,56 @@ mod tests {
         show.stream(None, &mut Limited { data, max }, &mut out)
             .expect("render");
         out.into_inner()
+    }
+
+    fn detected(data: &[u8], cut: usize, numbering: Numbering) -> Vec<u8> {
+        let mut show = Show {
+            lang: None,
+            tty: true,
+            headers: false,
+            numbering,
+        };
+        let mut out = Out::terminal(Vec::new(), Depth::TrueColor);
+        let (first, rest) = data.split_at(cut);
+        show.stream(None, &mut first.chain(rest), &mut out)
+            .expect("render");
+        out.into_inner()
+    }
+
+    #[test]
+    fn script_and_binary_recognition_ignore_delivery_cuts() {
+        for data in [
+            b"#!/usr/bin/python3\nprint(1)\n".as_slice(),
+            b"#!/usr/bin/pyxtra\nprint(1)\n",
+            b"#!/usr/bin/env -S python3 -u\r\nprint(2)",
+            b"#!/bin/sh\necho hi\0hidden",
+            b"# no interpreter\nbody",
+            b"A\0B",
+            b"A\x1b[2JB",
+        ] {
+            for numbering in [Numbering::Off, Numbering::Ready] {
+                let whole = detected(data, data.len(), numbering);
+                for cut in 1..data.len() {
+                    assert_eq!(detected(data, cut, numbering), whole, "cut {cut}");
+                }
+            }
+        }
+        let numbered = detected(b"#!/bin/sh\necho hi\n", 1, Numbering::Ready);
+        assert!(numbered.starts_with(b"     1\t#!/bin/sh\n     2\t"));
+        let next = detected(b"\0", 0, Numbering::Unterminated);
+        assert!(next.starts_with(b"\n"));
+    }
+
+    #[test]
+    fn binary_probe_has_a_fixed_source_limit() {
+        for pos in [CHUNK - 1, CHUNK] {
+            let mut data = vec![b'a'; pos];
+            data.extend_from_slice(b"\0rest");
+            let result = detected(&data, pos, Numbering::Off);
+            assert_eq!(detected(&data, 1, Numbering::Off), result);
+            assert_eq!(result.ends_with(b"^@rest"), pos == CHUNK);
+            assert_eq!(result.windows(11).any(|w| w == b"binary data"), pos < CHUNK);
+        }
     }
 
     #[test]

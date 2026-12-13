@@ -26,6 +26,12 @@ foreground terminal. Use `--paging=always` to enter for a short file or
 `--paging=never` to stream. With redirected stdout, paging stays off.
 `--plain` copies raw bytes and overrides colour, numbering and paging.
 
+In streaming mode, when neither a language override nor the filename
+identifies a language, a shebang prints literally as it arrives. The
+interpreter name selects highlighting for subsequent lines. Coloured
+terminal streaming stops at a NUL in the first 16 KiB, keeps the visible
+prefix and prints a notice. Redirected output still copies bytes by default.
+
 | In the pager | Action |
 |---|---|
 | `n` | Toggle physical line numbers, keeping the selected text in view |
@@ -252,6 +258,7 @@ the old name. Examples there are hypotheses unless adopted in the ledger.
 | Which ideas have evidence, and how can it be reproduced? | [Research and experiments](docs/research.md) |
 | Which results transfer to another project? | [Engineering lessons](docs/research.md#transferable-engineering-lessons) |
 | How do I select nested JSON values outside the pager? | [Run the Lodestone example](lodestone/README.md#try-nested-selection) |
+| Can I run a jq filter independently? | [Try the selection subset](lodestone/README.md#try-a-filter) |
 | Where can I try the standalone matcher? | [Lodestone](lodestone/README.md) · [Lodestar](lodestone/NORTH_STAR.md) · [Query design](docs/queries.md) |
 | Where do crates and modules belong? | [Workspace layout](docs/design.md#workspace-layout) |
 | When does it page, and who owns the terminal? | [Session contract and test cases](docs/session.md) |

@@ -99,3 +99,62 @@ fn select_the_field_then_decode_exactly_once() {
         assert_eq!(hits, spans, "{raw:?}");
     }
 }
+
+// Walk the same validated objects directly. Keep source positions separate
+// from decoded values, including equal occurrences in distinct messages.
+#[test]
+fn jq_and_direct_walk_agree_through_a_late_error() {
+    use lodestone_jq::{Error, Limits, Output, Query};
+
+    let query =
+        Query::compile(r#".messages[] | select(.role == "assistant") | .content"#).expect("filter");
+    let re = Regex::new(br"(?<=id=)[0-9]{4}(?=;)").expect("fixed assertions");
+    let raw = br#"{"messages":[
+        {"role":"assistant","content":"id=0001;","\u0072ole":"user"},
+        {"role":"assistant","content":"id=0002;","con\u0074ent":"id=9021;id=\u0039021;"},
+        {"role":"assistant"},
+        {"role":"\u0061ssistant","content":"id=9021;"},
+        42,
+        {"role":"assistant","content":"id=0003;"}
+    ]}"#;
+    let value = Value::parse(raw).expect("record");
+    let messages = value.children().next().expect("messages").value;
+    let mut direct = Vec::new();
+    for message in messages.children().map(|c| c.value) {
+        if message.raw()[0] != b'{' {
+            direct.push(Err(message.span().start));
+            break;
+        }
+        let mut role = None;
+        let mut text = None;
+        for child in message.children() {
+            match decoded(child.key.expect("object")).as_slice() {
+                b"role" => role = Some(decoded(child.value)),
+                b"content" => text = Some(child.value),
+                _ => (),
+            }
+        }
+        if role.as_deref() == Some(b"assistant".as_slice()) {
+            direct.push(Ok(text.map(|v| (v.span(), matches(&re, v)))));
+        }
+    }
+    assert_eq!(direct.len(), 4);
+    assert!(matches!(&direct[0], Ok(Some((_, hits))) if hits.len() == 2));
+    assert!(matches!(&direct[1], Ok(None)));
+    assert!(matches!(&direct[2], Ok(Some((_, hits))) if hits.len() == 1));
+    assert!(direct[3].is_err());
+
+    let mut cursor = query.run(value, Limits::default());
+    for expected in direct {
+        let actual = match cursor.next().expect("next result") {
+            Ok(Output::Source(v)) => Ok(Some((v.span(), matches(&re, v)))),
+            Ok(Output::Null) => Ok(None),
+            Err(Error::Type {
+                input: Some(at), ..
+            }) => Err(at),
+            Err(other) => panic!("unexpected error {other:?}"),
+        };
+        assert_eq!(actual, expected);
+    }
+    assert!(cursor.next().is_none());
+}

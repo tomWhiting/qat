@@ -10,12 +10,12 @@ tracks what still needs evidence.
 | Where are these exact bytes? | [lodestone-search](crates/lodestone-search/src/lib.rs) | Live literal search in qat |
 | Is this a JSON value and where are its members? | [lodestone-json](crates/lodestone-json/src/lib.rs) | Nested selection and decoded source mapping, top-level projection in qat |
 | Which byte span does this pattern select? | [lodestone-regex](crates/lodestone-regex/src/lib.rs) | Byte slices, contiguous streams and live regex in qat |
-| Which values does this filter emit? | [jq design](../docs/queries/jq.md) | Reference cases only |
+| Which values does this filter emit? | [lodestone-jq](crates/lodestone-jq/src/lib.rs) | [Borrowed selection interpreter](#try-a-filter) |
 | How should several stages run together? | [Execution design](../docs/queries/pipeline.md) | [Pull](../research/pipeline.rs) and [resume](../research/resume.rs) experiments |
 
-All three crates build independently using the standard library. The root
-Cargo workspace owns build profiles, lint policy and the lockfile. The
-reader depends directly on all three. The [build comparison](../docs/research/build.md)
+All four crates build without third-party production dependencies. The
+workspace owns build profiles, lint policy and the lockfile. The reader
+uses search, regex and JSON. Only tests connect it to jq. The [build comparison](../docs/research/build.md)
 describes a separate, optional experiment.
 
 ## Try the matcher
@@ -61,6 +61,25 @@ most 1 MiB of stdin plus one overflow byte and allows 4,096 matches.
 Invalid input and exhausted limits produce no results. These are example
 budgets. [Library callers](../docs/queries.md#json-and-jq) choose their own.
 
+## Try a filter
+
+Run the standalone [example](crates/lodestone-jq/examples/filter.rs) on
+one JSON argument from the workspace root.
+
+```sh
+cargo run --locked -q -p lodestone-jq --example filter -- \
+  '.messages[] | select(.role == "assistant") | .content' \
+  '{"messages":[{"role":"assistant","content":"first"},{"role":"user"},{"role":"assistant"}]}'
+```
+
+The outputs are "first" as a JSON string and then null. In Rust, compile
+once with `Query::compile`, validate each record with `Value::parse` and
+pull results from `Query::run`. Each borrowed value retains the original
+spelling and byte range. A missing key produces a synthetic null.
+The [subset and budgets](../docs/queries/jq.md) apply. The example prints
+source tokens verbatim with a newline after each. A selected object can
+itself contain newlines. Filtering in the pager remains open.
+
 ## Where a host belongs
 
 A host chooses its grammar, sources, authority, budgets and output policy.
@@ -68,7 +87,6 @@ A pipeline can sequence opaque stages compiled by the host. A direct caller
 can supply the same inputs without planning. Keep an adapter local until
 two callers need the same semantics. See the [host cases](../docs/queries/pipeline.md#host-cases).
 
-Add a crate with its first independently testable operation. Next prove
-ordered jq generation against direct traversal. A typed execution builder can advance against synthetic stages
-in parallel. A new package must pass its own tests and the workspace checks
+Add a crate with its first independently testable operation. Next compare a typed
+execution builder with the [direct query and matcher](../tests/selection.rs). A new package must pass its own tests and the workspace checks
 without the reader acquiring a dependency through a default feature.

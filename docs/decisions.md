@@ -505,3 +505,32 @@ A separate backlog would duplicate the same information at handoff.
 passing structure check cannot establish adequacy of a test. Revisit the
 granularity if a handoff loses a case within one outcome or if linked
 experiments repeatedly need their own independent scheduling.
+
+## 2026-12-13 · D34 · Streaming recognition
+
+[R41](research/terminal.md#experiment-r41) exposed a false positive, a
+false negative and a producer waiting for a partial interpreter name.
+Waiting for a complete line before displaying anything stalls that producer.
+For an unknown path, publish a leading hash line literally as it arrives.
+Use complete words in the first 1,024 bytes to recognise the body.
+Explicit language and path choices still win.
+
+In coloured terminal streaming, stop at a NUL within the first 16 KiB.
+Preserve previously visible text and append a notice at that boundary.
+Withholding the entire window would delay the first visible byte. Revisit
+if an alternative preserves prompt publication and cut-independent output
+on stalled streams. Keep raw copy and pager policy separate.
+
+## 2026-12-13 · D35 · Observable order in selection
+
+[R42](research/search.md#experiment-r42) rules out treating a sorted
+object or reprinted number as an identity for every caller. Preserve
+array order, repeated outputs, spans and original tokens. For jq field
+lookup the last decoded key wins. A missing field produces a synthetic
+null. Keep all occurrences available to the JSON reader.
+
+Adopt [ordered replay](queries/pipeline.md#determinism-and-identity) as
+a design constraint. A parallel implementation must reproduce the
+serial prefix and first error. Revisit reuse across distinct source
+spellings only for an explicit output contract with demonstrated
+equivalence. Object iteration and persistent addressing remain open.

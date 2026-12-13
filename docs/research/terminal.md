@@ -183,3 +183,19 @@ bytes before choosing how long to defer an ambiguous prefix. A late NUL
 cannot retract already published text. These trials exclude automatic
 paging, redirected stdout, filenames and native Linux. Promote the paired
 cases to the normal regression suite with the fix.
+
+**Follow-up on 2026-12-13.** The added [stalled-writer test](../../tests/pager.py)
+also failed on the original release. The producer wrote `#!/usr/bin/py`
+and waited. No visible prefix arrived before the timeout. With the
+[streaming probe](../../src/reader/probe.rs) on top of `9a0c664`, release
+SHA-256 prefix `5aec6a09cccbe37b`, all 67 cuts matched their controls.
+Run the driver above with `--require-device` after the executable path.
+The first line prints literally. Only the body of the Python case gains
+colour. In colour, the NUL case prints A and then a notice on a fresh
+line for every cut. Monochrome still escapes the control.
+
+`just release-pty` passed all six suites on macOS arm64, including
+publication before the writer continued, the false alias, the NUL case
+and an escaped filename. `cargo test --locked --release -p qat --test cli`
+passed all 21 cases. The [unit cases](../../src/reader.rs) cover numbered
+output and NUL on either side of the 16 KiB threshold. See [D34](../decisions.md#2026-12-13--d34--streaming-recognition).

@@ -2,11 +2,27 @@
 
 [Initial semantics](../queries.md#json-and-jq) · [Number and error probes](../research/search.md#experiment-r28)
 
-**Proposed scope.** Compile jq independently and run a filter on a single
-value. The caller supplies input framing, capabilities and scheduling. A
-standalone caller can use a borrowed JSON view or already materialised
-values. Keep [JSON validation](../../lodestone/crates/lodestone-json/src/lib.rs) usable by
-readers that preserve duplicates and original lexemes.
+**Available.** [Try a filter](../../lodestone/README.md#try-a-filter).
+The [compiler](../../lodestone/crates/lodestone-jq/src/compile.rs) accepts
+identity, ASCII identifier fields, array iteration, paths, pipes and
+`select(.key == "text")` with an unescaped UTF-8 constant. A query borrows
+at most 4,096 bytes and has at most 64 operations. Invalid syntax rejects
+the query before execution. Object iteration returns a distinct runtime
+error. Further rows below describe planned work.
+
+The [cursor](../../lodestone/crates/lodestone-jq/src/run.rs) traverses
+one validated value in array order with fixed storage. Last decoded key
+wins. Distinguish a source null from a missing field. Pulls preserve
+earlier outputs on error. An error ends the run. The [comparison](../research/search.md#experiment-r42)
+checks order, spellings and errors. See [replay identity](pipeline.md#determinism-and-identity).
+
+Default per-run limits are 1 MiB of input value, 16 Mi work units and
+65,536 outputs. Charge one unit per instruction plus the size in bytes of
+each container opened, including revisits. The host pays for validation,
+retaining the backing record and serialisation. Drop at an output or use
+`Run::pull` for cancellation between candidates and object members.
+A single child scan can still reach the input limit. Measure that case
+before interactive use and add checkpoints inside long scans.
 
 ## Execution model
 

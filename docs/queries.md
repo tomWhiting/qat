@@ -1,9 +1,8 @@
 # Search and query libraries
 
 **[Lodestone](../lodestone/README.md).** The matcher finds the four digits in
-`id=9021;` across any read cut. Build jq as a separate language
-library. Develop the [pipeline engine](queries/pipeline.md) as a third
-independent caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
+`id=9021;` across any read cut. The [jq subset](queries/jq.md) runs independently.
+Develop the [pipeline engine](queries/pipeline.md) as a separate caller. [D23](decisions.md#2026-12-13--d23--library-boundaries)
 and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. Names for unbuilt components remain provisional.
 
 | Independent caller | Responsibility | Status |
@@ -11,7 +10,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 | [`lodestone-search`](../lodestone/crates/lodestone-search/src/lib.rs) | Exact byte literals, directional windows, overlap | Shipped |
 | [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate and select source spans, preserve duplicates and map decoded strings | [Nested selection](../lodestone/README.md#try-nested-selection) |
 | [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
-| `lodestone-jq` | Compile a jq filter and generate ordered values from one input | Proposed |
+| `lodestone-jq` | Compile a filter and generate ordered values from one input | [Selection subset](../lodestone/README.md#try-a-filter) |
 | `lodestone-pipeline` | Validate and explain plans, schedule demand and account for work across stages | [Pull](research/search.md#experiment-r30) and [resume](research/search.md#experiment-r33) experiments |
 | `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
 | Host | Choose sources, stage catalogue, authority, budgets and presentation | First integration in the reader |
@@ -123,9 +122,10 @@ Choose the access pattern before deciding what to retain.
   generation and a caller budget. For replay, the host owns an immutable
   source or sufficient retained input.
 
-**Next experiment.** Run a compiled jq filter independently on a
-validated value. Start with identity, field and array access, iteration,
-optional access, literals, equality, `has`, `select`, comma and pipe.
+**Available independently.** The [selection interpreter](queries/jq.md)
+runs identity, field lookup, array iteration, a string equality predicate
+and pipe on a validated value. Numeric indexing, object iteration,
+optional access, general literals, equality, `has` and comma remain open.
 Keep jq's own pipe operator inside jq. Accept parsed values so another
 host need not serialise and reparse every record. Compare borrowed traversal
 against a simple owned tree. Make retention beyond the input lifetime
@@ -143,7 +143,7 @@ distinct. [R28](research/search.md#experiment-r28) and
 
 ## Composition
 
-**Fourth usable change.** Run a [planned pipeline](queries/pipeline.md)
+**Next experiment.** Run a [planned pipeline](queries/pipeline.md)
 and a direct host loop against the same inputs.
 For each output of `.messages[] | select(.role == "assistant") | .content`,
 match `(?<=id=)[0-9]{4}(?=;)` on the decoded string. The host chooses whether

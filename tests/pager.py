@@ -327,6 +327,7 @@ def exercise():
     short, long = Path("short"), Path("long.rs")
     short.write_bytes(FOUR)
     long.write_text("".join(f"fn row_{n}() {{}}\n" for n in range(1, 61)))
+    streaming_recognition()
     fit_and_eligibility(short, long)
     navigation(long)
     physical_jumps()
@@ -336,6 +337,34 @@ def exercise():
     configuration(short, long)
     recovery(long)
     streams()
+
+
+def streaming_recognition():
+    # Require publication before supplying more data. A timeout only fails.
+    for program, styled in [(b"python3", True), (b"pyxtra", False)]:
+        with run("--paging=never", pipe=True) as trial:
+            head = b"#!/usr/bin/py"
+            trial.child.stdin.write(head)
+            trial.observe(lambda: head in trial.trace)
+            tail = program[2:] + b"\nprint(1)\n"
+            trial.child.stdin.write(tail)
+            trial.observe(lambda: b"print" in trial.trace)
+            trial.child.stdin.close()
+            trial.finish(None)
+            assert CSI.sub(b"", trial.trace).replace(b"\r\n", b"\n") == head + tail
+            assert (b"38;2;" in trial.trace) == styled, trial.trace
+    with run("--paging=never", pipe=True) as trial:
+        trial.child.stdin.write(b"A")
+        trial.observe(lambda: b"A" in trial.trace)
+        trial.child.stdin.write(b"\0B")
+        trial.finish(None)
+        assert CSI.sub(b"", trial.trace).startswith(b"A\r\nbinary data"), trial.trace
+        assert b"\0" not in trial.trace
+    name = Path("untrusted\x1b[2J")
+    name.write_bytes(b"safe\n")
+    with run("--paging=never", name, name) as trial:
+        trial.finish(None)
+        assert CSI.sub(b"", trial.trace) == b"untrusted^[[2J\r\nsafe\r\n" * 2
 
 
 def fit_and_eligibility(short, long):

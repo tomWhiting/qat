@@ -17,7 +17,7 @@ A library test alone cannot close a reader interaction.
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
 | P1 · Byte copy | [Process tests](../tests/cli.rs) cover opaque bytes, operand order and configuration bypass. | Guard | On dispatch changes, redirect invalid UTF-8, NUL and an unterminated tail with invalid configuration. Compare stdout byte for byte and check exit status. |
-| P2 · Presentation | [Streaming recognition](../src/reader.rs) uses the first read. [R41](research/terminal.md#experiment-r41) fails on 17 of 67 FIFO cuts. | Open | Before changing rendering, rerun both shebangs and the NUL probe with a stalled producer. Check control escaping in monochrome and filenames. Bound work on unmatched Markdown emphasis and code delimiters. |
+| P2 · Presentation | [R41](research/terminal.md#experiment-r41) now passes all 67 cuts. [PTY tests](../tests/pager.py) include stalled prefixes and escaped filenames. | Open | Before changing rendering, bound work on unmatched Markdown emphasis and code delimiters. Keep the stalled-writer checks for shebangs and NUL. |
 | P3 · Fit and promotion | [PTY cases](../tests/pager.py) exercise auto, forced, suppressed and monochrome paging. | Guard | On fit or device changes, cross the last available row with a stalled writer. Check published rows appear once and document input stays separate from keys. |
 | P4 · Live progress | [Session](session.md#implementation-status) bounds retained history. [Search](../tests/search.py) exercises expiry and backpressure. | Open | Before increasing concurrency, stall output during continuous input. Quit must restore modes and release all producer endpoints. |
 | N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. | Open | Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
@@ -28,8 +28,8 @@ A library test alone cannot close a reader interaction.
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the record across a schema change and a scroll burst. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
-| F5 · Filtering | [Reference queries](research/search.md#experiment-r28) and [generator cases](research/search.md#experiment-r40) run externally. No reader filter yet. | Open | First compare ordered jq outputs and errors with a direct walk. Then filter and clear in the reader, preserving the selected occurrence or reporting expiry. |
-| F6 · Pipelines | [R30](research/search.md#experiment-r30) and [R33](research/search.md#experiment-r33) exercise bounded models. | Open | Before fusion, bind a matcher and jq plan before reading, pause after the first of two equal IDs and resume at the second. Compare pulls, errors, source spans, budgets and explanation with direct calls. |
+| F5 · Filtering | [R42](research/search.md#experiment-r42) compares the jq subset with two external tools and a [direct walk](../tests/selection.rs). No reader filter yet. | Open | Before integration, bound cancellation inside one giant child. Filter and clear in the reader, preserving the selected occurrence or reporting expiry. |
+| F6 · Pipelines | [R30](research/search.md#experiment-r30) and [R33](research/search.md#experiment-r33) exercise bounded models. | Open | Before fusion, bind a matcher and jq plan before reading, pause after the first of two equal IDs and resume at the second. Vary worker order and compare pulls, first error, source spans, budgets and explanation with [serial replay](queries/pipeline.md#determinism-and-identity). |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
 | Q2 · Bounded resources | [Session budgets](session.md#implementation-status) and [R38](research/search.md#experiment-r38) bound some components. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
 | Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
@@ -37,12 +37,12 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-1. **Reader.** Resolve P2 without stalling P4 on an incomplete prefix.
+1. **Reader.** Check P2 delimiter work and P4 backpressure.
    Keep N3 and Q4 failure cases in the release review.
    For F1, measure cold lexical recovery separately from raw navigation.
-2. **Lodestone.** Build the [jq selection reference](queries/jq.md#first-integration)
-   on [validated JSON](queries.md#json-and-jq). Run F5, Q1 and Q2 cases
-   before comparing compiler strategies. Preserve [R13](research/runtime.md#experiment-r13)
+2. **Lodestone.** Exercise the [jq selection reference](queries/jq.md#first-integration)
+   on giant values. Run F5, Q1 and Q2 cases before comparing compiler
+   strategies. Preserve [R13](research/runtime.md#experiment-r13)
    when evaluating the cost of any new reader dependency.
 3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
    for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
@@ -221,14 +221,15 @@ Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
 
 **Present.** The root wires together nine libraries across three paths.
+The [jq reference](../lodestone/crates/lodestone-jq/src/lib.rs) is an
+independent tenth library used by the root only in tests.
 
 - [Dispatch](../src/main.rs) skips reader configuration and the pager when
   stdout is redirected. The default [copy path](../src/out.rs) passes bytes
   through without recognition, layout or numbering.
 - [Streaming](../src/reader.rs) uses the [line classifier](../crates/qat-source/src/lines.rs)
   and [window driver](../crates/qat-source/src/stream.rs) for bounded
-  lookahead. A split CRLF is one delimiter. Only true EOF closes an
-  unterminated line. Apply the [gutter](../crates/qat-view/src/gutter.rs)
+  lookahead. A split CRLF is one delimiter. An early [binary stop](decisions.md#2026-12-13--d34--streaming-recognition) finishes the visible prefix. Apply the [gutter](../crates/qat-view/src/gutter.rs)
   at physical starts. Short unfinished styled lines can wait for more input.
 - The [pager](../src/pager.rs) combines [positioned and rolling sources](../crates/qat-source/src/pages.rs),
   [commands](../crates/qat-session/src/lib.rs), [literal scans](../lodestone/crates/lodestone-search/src/lib.rs),

@@ -1,0 +1,243 @@
+use super::{Instruction, MAX_OPS, Op, Query};
+use lodestone_json::{Children, Value};
+use std::iter::FusedIterator;
+
+/// Limits cover execution on one already validated input. The host owns
+/// validation, lifetime of the backing record and result serialization.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Maximum raw length of the supplied value.
+    pub input_bytes: usize,
+    /// One per instruction plus the full size of each object or array
+    /// opened for traversal, charged before inspecting its contents.
+    pub work: usize,
+    pub outputs: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            input_bytes: 1 << 20,
+            work: 16 << 20,
+            outputs: 65536,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Cancelled,
+    InputBytes,
+    Work,
+    Outputs,
+    /// Offsets in query and record bytes. A computed null has no source.
+    Type {
+        query: usize,
+        input: Option<u64>,
+    },
+    ObjectIteration {
+        query: usize,
+        input: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Output<'a> {
+    Source(Value<'a>),
+    /// Accessing a missing field or indexing null produces a new null.
+    Null,
+}
+
+impl<'a> Output<'a> {
+    #[must_use]
+    pub const fn raw(self) -> &'a [u8] {
+        match self {
+            Self::Source(value) => value.raw(),
+            Self::Null => b"null",
+        }
+    }
+
+    const fn offset(self) -> Option<u64> {
+        match self {
+            Self::Source(value) => Some(value.span().start),
+            Self::Null => None,
+        }
+    }
+}
+
+struct Frame<'a> {
+    resume: usize,
+    children: Children<'a>,
+}
+
+/// A depth-first cursor. Every active iterator corresponds to a distinct
+/// array instruction. No future result is evaluated until the next pull.
+pub struct Run<'q, 'a> {
+    ops: &'q [Instruction<'q>],
+    initial: Option<Value<'a>>,
+    frames: [Option<Frame<'a>>; MAX_OPS],
+    depth: usize,
+    remaining: Limits,
+}
+
+impl Query<'_> {
+    /// Start an independent run. Drop it at any output to release the cursor.
+    #[must_use]
+    pub fn run<'a>(&self, input: Value<'a>, limits: Limits) -> Run<'_, 'a> {
+        Run {
+            ops: &self.ops[..self.len],
+            initial: Some(input),
+            frames: [const { None }; MAX_OPS],
+            depth: 0,
+            remaining: limits,
+        }
+    }
+}
+
+impl<'a> Run<'_, 'a> {
+    fn charge(&mut self, units: usize) -> Result<(), Error> {
+        self.remaining.work = self.remaining.work.checked_sub(units).ok_or(Error::Work)?;
+        Ok(())
+    }
+
+    fn field(
+        &mut self,
+        item: Output<'a>,
+        key: &str,
+        query: usize,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Output<'a>, Error> {
+        let Output::Source(value) = item else {
+            return Ok(Output::Null);
+        };
+        match value.raw()[0] {
+            b'n' => Ok(Output::Null),
+            b'{' => {
+                self.charge(value.raw().len())?;
+                let mut result = Output::Null;
+                for child in value.children() {
+                    if cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    if child.key.is_some_and(|name| name.equals_str(key)) {
+                        result = Output::Source(child.value);
+                    }
+                }
+                Ok(result)
+            }
+            _ => Err(Error::Type {
+                query,
+                input: item.offset(),
+            }),
+        }
+    }
+
+    fn branch(&mut self) -> Option<(usize, Value<'a>)> {
+        if let Some(input) = self.initial.take() {
+            return Some((0, input));
+        }
+        while self.depth != 0 {
+            let slot = &mut self.frames[self.depth - 1];
+            let frame = slot.as_mut()?;
+            if let Some(child) = frame.children.next() {
+                return Some((frame.resume, child.value));
+            }
+            *slot = None;
+            self.depth -= 1;
+        }
+        None
+    }
+
+    /// Pull once with cooperative cancellation between array elements and
+    /// object members. A single child scan can span the entire input limit.
+    ///
+    /// # Errors
+    /// Any cancellation, budget or evaluation error ends this run.
+    pub fn pull(
+        &mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        let result = self.evaluate(&mut cancelled);
+        if result.is_err() {
+            self.initial = None;
+            self.depth = 0;
+        }
+        result
+    }
+
+    fn evaluate(
+        &mut self,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        'branch: while self.initial.is_some() || self.depth > 0 {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let Some((start, input)) = self.branch() else {
+                break;
+            };
+            if start == 0 && input.raw().len() > self.remaining.input_bytes {
+                return Err(Error::InputBytes);
+            }
+            let mut item = Output::Source(input);
+            for pc in start..self.ops.len() {
+                self.charge(1)?;
+                let Instruction { op, offset } = self.ops[pc];
+                match op {
+                    Op::Identity => (),
+                    Op::Field(key) => item = self.field(item, key, offset, cancelled)?,
+                    Op::Select(key, text) => {
+                        let field = self.field(item, key, offset, cancelled)?;
+                        if !matches!(field, Output::Source(v) if v.equals_str(text)) {
+                            continue 'branch;
+                        }
+                    }
+                    Op::Each => {
+                        let invalid = Error::Type {
+                            query: offset,
+                            input: item.offset(),
+                        };
+                        let Output::Source(value) = item else {
+                            return Err(invalid);
+                        };
+                        match value.raw()[0] {
+                            b'[' => {
+                                self.charge(value.raw().len())?;
+                                self.frames[self.depth] = Some(Frame {
+                                    resume: pc + 1,
+                                    children: value.children(),
+                                });
+                                self.depth += 1;
+                                continue 'branch;
+                            }
+                            b'{' => {
+                                return Err(Error::ObjectIteration {
+                                    query: offset,
+                                    input: value.span().start,
+                                });
+                            }
+                            _ => return Err(invalid),
+                        }
+                    }
+                }
+            }
+            self.remaining.outputs = self
+                .remaining
+                .outputs
+                .checked_sub(1)
+                .ok_or(Error::Outputs)?;
+            return Ok(Some(item));
+        }
+        Ok(None)
+    }
+}
+
+impl<'a> Iterator for Run<'_, 'a> {
+    type Item = Result<Output<'a>, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.pull(|| false).transpose()
+    }
+}
+
+impl FusedIterator for Run<'_, '_> {}
