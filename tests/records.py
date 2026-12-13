@@ -55,6 +55,7 @@ def exercise():
     filter_projection(path)
     filtered_search(path)
     filtered_keys(path)
+    filtered_key_rewrite(path)
     search_boundaries(path)
     search_pressure()
     filter_limits(path)
@@ -186,6 +187,31 @@ def filtered_keys(path):
         hit(trial, b"\x0bname\r", array)
         hit(trial, b"[", nested, True)
         trial.finish()
+
+
+def filtered_key_rewrite(path):
+    # A draft settles on the original bytes. One byte of the first row
+    # then changes with equal length and mtime. The next edit must read
+    # the file again, skip that row and match the key in the second.
+    line = b'{"keep":true,"id":1}'
+    assert line[8:12] == b"true" and line[14:16] == b"id"
+    # Also join the current row to the preceding one. A fresh cache
+    # alone would still admit the stale row start at byte 21.
+    for rows, at, byte, expected in [(2, 8, b"x", 35), (3, 20, b" ", 56)]:
+        path.write_bytes((line + b"\n") * rows)
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+            frame(trial)
+            frame(trial, b"f.keep\r", b"filtered byte 0 ")
+            if rows == 3:
+                frame(trial, b"j", b"filtered byte 21 ")
+            frame(trial, b"/", b"/ ")
+            frame(trial, b"\x0bi", b"not found" if rows == 2 else b"^N wrap")
+            pager.rewrite(path, at, byte)
+            marker = b"filtered skipped malformed, key match byte %d " % expected
+            body = frame(trial, b"d\r", marker)
+            assert body[2].split()[0] == b"2", body
+            trial.finish()
 
 
 def search_boundaries(path):

@@ -69,13 +69,20 @@ impl Find {
             Direction::Backward => pos.checked_add(1),
         });
         let mut find = Self::new(pages, direction, at, excluded);
+        find.realign(pages, at);
+        find
+    }
+
+    /// A filtered selection normally names a known row. After an inode
+    /// change even the LF before it may have moved. Recover the physical
+    /// row under the usual grant before testing membership again.
+    pub const fn realign(&mut self, pages: &Pages, at: Option<u64>) {
         if let Some(pos) = at
             && pos > pages.start()
             && pos < pages.end()
         {
-            find.align = Some(Reverse::new(pos + 1));
+            self.align = Some(Reverse::new(pos + 1));
         }
-        find
     }
 
     pub fn keep(&self) -> u64 {
@@ -289,7 +296,6 @@ impl Find {
             return self.stream(pages, key, file, waiting, budget);
         }
         let mut batch = if let Some(view) = view {
-            pages.verify()?;
             let Some(filter) = view.filter.as_mut() else {
                 return Ok(Progress::Stop("filter changed"));
             };

@@ -108,11 +108,18 @@ impl Grid {
     }
 
     pub fn column(&self) -> super::search::Column {
+        // Include nearby rows for previous-match without creating a search
+        // index. Only settled logical rows enter the table history.
+        let before = self.at.byte.saturating_sub(qat_source::pages::LIMIT as u64);
         super::search::Column {
             file: self.file,
             dialect: self.dialect,
             index: self.window.column,
             row: self.at.byte,
+            restart: self
+                .history
+                .restart(Target::Byte(before), 0, self.at)
+                .map_or(0, |position| position.byte),
             end: self
                 .window
                 .selection()

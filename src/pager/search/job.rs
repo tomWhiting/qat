@@ -8,6 +8,7 @@ use lodestone_regex::{Order, Progress as Status, Regex, Stream};
 use lodestone_search::{Direction, Evidence, Pattern, Scan};
 use qat_source::pages::{LIMIT, Pages};
 use std::io;
+use std::ops::Range;
 
 pub enum Progress {
     Pending,
@@ -42,12 +43,76 @@ enum Cursor {
     Literal(Scan),
     Comments(Box<Comments>),
     Scoped(Box<Scoped>),
-    Records(Box<Find>),
-    Lines(Box<Find>),
-    Fields(Box<Fields>),
-    Document(Box<KeyDomain>),
+    Records(Box<Replay<Find, RecordOrigin>>),
+    Lines(Box<Replay<Find, Option<u64>>>),
+    Fields(Box<Replay<Fields>>),
+    Document(Box<Replay<KeyDomain>>),
     Regex(Box<Window>),
     Empty,
+}
+
+/// Keep the original bounds even if a scan has already narrowed its
+/// remaining work. Table history can predate any search, so each new
+/// cursor starts with the generation of the open handle.
+struct Replay<T, Origin = Range<u64>> {
+    scan: T,
+    origin: Origin,
+    generation: u64,
+}
+
+#[derive(Clone, Copy)]
+struct RecordOrigin {
+    head: Option<u64>,
+    repeat: Option<u64>,
+}
+
+impl RecordOrigin {
+    fn restart(self, pages: &Pages, direction: Direction) -> Find {
+        let mut scan = Find::new(pages, direction, self.head, self.repeat);
+        // An empty regex hit at EOF still belongs to the final record.
+        // Use its saved row when no byte follows it.
+        let hit = self.repeat.filter(|&at| at < pages.end());
+        scan.realign(pages, hit.or(self.head));
+        scan
+    }
+}
+
+impl<T, Origin: Clone> Replay<T, Origin> {
+    const fn new(scan: T, origin: Origin) -> Self {
+        Self {
+            scan,
+            origin,
+            generation: 0,
+        }
+    }
+
+    fn verify(
+        &mut self,
+        doc: &mut Document,
+        restart: impl FnOnce(&T, &Document, Origin) -> T,
+    ) -> io::Result<()> {
+        let generation = doc.pages.verify_replay()?;
+        if generation != self.generation {
+            self.scan = restart(&self.scan, doc, self.origin.clone());
+            self.generation = generation;
+        }
+        Ok(())
+    }
+
+    /// A write during the last grant can invalidate a miss or a diagnostic
+    /// just as easily as a hit. Check before publishing any terminal answer.
+    /// Yield on change. The next grant rebuilds from the original bounds.
+    fn advance(
+        &mut self,
+        pages: &mut Pages,
+        step: impl FnOnce(&mut T, &mut Pages) -> io::Result<Progress>,
+    ) -> io::Result<Progress> {
+        let result = step(&mut self.scan, pages)?;
+        if !matches!(result, Progress::Pending) && pages.verify_replay()? != self.generation {
+            return Ok(Progress::Pending);
+        }
+        Ok(result)
+    }
 }
 
 struct Window {
@@ -142,6 +207,19 @@ impl Window {
 }
 
 impl Cursor {
+    fn verify(&mut self, doc: &mut Document, direction: Direction) -> io::Result<()> {
+        match self {
+            Self::Fields(fields) => fields.verify(doc, Fields::restart_file),
+            Self::Document(keys) => {
+                keys.verify(doc, |_, _, starts| KeyDomain::new(0, starts, direction))
+            }
+            Self::Lines(lines) => lines.verify(doc, |_, doc, origin| {
+                Find::source(&doc.pages, direction, origin)
+            }),
+            _ => doc.pages.verify(),
+        }
+    }
+
     #[expect(
         clippy::disallowed_types,
         reason = "allocate a single bounded cursor for structural or regex search"
@@ -190,7 +268,8 @@ impl Cursor {
                 }
             }
             Query::Key(_) if doc.records() => {
-                Self::Lines(Box::new(Find::source(pages, direction, origin)))
+                let scan = Find::source(pages, direction, origin);
+                Self::Lines(Box::new(Replay::new(scan, origin)))
             }
             Query::Key(_) if doc.json() => {
                 let starts = match direction {
@@ -199,7 +278,8 @@ impl Cursor {
                         0..origin.unwrap_or_else(|| pages.end()).saturating_add(1)
                     }
                 };
-                Self::Document(Box::new(KeyDomain::new(0, starts, direction)))
+                let scan = KeyDomain::new(0, starts.clone(), direction);
+                Self::Document(Box::new(Replay::new(scan, starts)))
             }
             Query::Key(_) => Self::Empty,
             Query::Regex(re, _) => {
@@ -279,7 +359,10 @@ impl Job {
                 Some(_) => Extent::Full,
             },
             skipped: false,
-            cursor: Cursor::Records(Box::new(Find::new(pages, direction, head, repeat))),
+            cursor: Cursor::Records(Box::new(Replay::new(
+                Find::new(pages, direction, head, repeat),
+                RecordOrigin { head, repeat },
+            ))),
         }
     }
 
@@ -316,19 +399,20 @@ impl Job {
         } else {
             Extent::Full
         };
+        let scan = Fields::new(doc, column, direction, starts.clone());
         Self {
             direction,
             file: column.file,
             waiting: false,
             extent,
             skipped: false,
-            cursor: Cursor::Fields(Box::new(Fields::new(doc, column, direction, starts))),
+            cursor: Cursor::Fields(Box::new(Replay::new(scan, starts))),
         }
     }
 
     pub const fn field_row(&self) -> Option<u64> {
-        if let Cursor::Fields(scan) = &self.cursor {
-            scan.hit_row
+        if let Cursor::Fields(fields) = &self.cursor {
+            fields.scan.hit_row
         } else {
             None
         }
@@ -336,7 +420,7 @@ impl Job {
 
     pub fn row(&self) -> Option<u64> {
         if let Cursor::Records(find) = &self.cursor {
-            Some(find.head)
+            Some(find.scan.head)
         } else {
             None
         }
@@ -344,10 +428,10 @@ impl Job {
 
     pub fn keep(&self, query: &Query, end: u64) -> u64 {
         match (&self.cursor, query) {
-            (Cursor::Records(find), _) => find.head,
-            (Cursor::Lines(find), _) => find.keep(),
-            (Cursor::Fields(find), _) => find.keep(),
-            (Cursor::Document(keys), _) => keys.keep(),
+            (Cursor::Records(find), _) => find.scan.head,
+            (Cursor::Lines(find), _) => find.scan.keep(),
+            (Cursor::Fields(find), _) => find.scan.keep(),
+            (Cursor::Document(keys), _) => keys.scan.keep(),
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
             (Cursor::Scoped(scan), _) => scan.keep(end),
             (Cursor::Comments(scan), Query::Literal(pattern, _)) => {
@@ -370,56 +454,47 @@ impl Job {
             let Some(view) = view.filter(|v| v.active && v.filtered()) else {
                 return Ok(Progress::Stop("filter changed"));
             };
-            let progress = find.step(
-                self.file,
-                Some(view),
-                &mut docs[self.file].pages,
-                query,
-                &mut self.waiting,
-                stop,
-            )?;
-            self.skipped |= find.skipped;
+            let doc = &mut docs[self.file];
+            find.verify(doc, |_, doc, origin| {
+                origin.restart(&doc.pages, self.direction)
+            })?;
+            let progress = find.advance(&mut doc.pages, |scan, pages| {
+                scan.step(self.file, Some(view), pages, query, &mut self.waiting, stop)
+            })?;
+            if !matches!(progress, Progress::Pending) {
+                self.skipped = find.scan.skipped;
+            }
             return Ok(progress);
         }
         for _ in 0..4 {
             let doc = &mut docs[self.file];
-            doc.pages.verify()?;
-            match (&mut self.cursor, query) {
-                (Cursor::Fields(scan), Query::Literal(pattern, Scope::Column(_, quotes))) => {
-                    return scan.step(&mut doc.pages, pattern, *quotes, &mut self.waiting);
+            self.cursor.verify(doc, self.direction)?;
+            let result = match (&mut self.cursor, query) {
+                (Cursor::Fields(fields), Query::Literal(pattern, Scope::Column(_, quotes))) => {
+                    return fields.advance(&mut doc.pages, |scan, pages| {
+                        scan.step(pages, pattern, *quotes, &mut self.waiting)
+                    });
                 }
-                (Cursor::Document(scan), Query::Key(key)) => {
-                    let result =
-                        scan.document(&mut doc.pages, key, self.file, &mut self.waiting)?;
-                    if !matches!(result, Progress::Exhausted) {
-                        return Ok(result);
-                    }
-                }
+                (Cursor::Document(keys), Query::Key(key)) => keys
+                    .advance(&mut doc.pages, |scan, pages| {
+                        scan.document(pages, key, self.file, &mut self.waiting)
+                    })?,
                 (Cursor::Lines(find), Query::Key(_)) => {
-                    let result = find.step(
-                        self.file,
-                        None,
-                        &mut doc.pages,
-                        query,
-                        &mut self.waiting,
-                        stop,
-                    )?;
-                    self.skipped |= find.skipped;
-                    if !matches!(result, Progress::Exhausted) {
-                        return Ok(result);
+                    let result = find.advance(&mut doc.pages, |scan, pages| {
+                        scan.step(self.file, None, pages, query, &mut self.waiting, stop)
+                    })?;
+                    // A pending operand can still restart. Only carry
+                    // settled diagnostics across operand boundaries.
+                    if !matches!(result, Progress::Pending) {
+                        self.skipped |= find.scan.skipped;
                     }
+                    result
                 }
                 (Cursor::Scoped(scan), Query::Regex(_, Scope::Comments)) => {
-                    let status = scan.step(doc, self.file, &mut self.waiting)?;
-                    if !matches!(status, Progress::Exhausted) {
-                        return Ok(status);
-                    }
+                    scan.step(doc, self.file, &mut self.waiting)?
                 }
                 (Cursor::Comments(scan), Query::Literal(pattern, Scope::Comments)) => {
-                    let status = scan.step(doc, pattern, self.file, &mut self.waiting)?;
-                    if !matches!(status, Progress::Exhausted) {
-                        return Ok(status);
-                    }
+                    scan.step(doc, pattern, self.file, &mut self.waiting)?
                 }
                 (Cursor::Literal(scan), Query::Literal(pattern, Scope::Source)) => {
                     match literal(
@@ -432,24 +507,21 @@ impl Job {
                         self.direction,
                     )? {
                         Progress::Pending if !self.waiting => continue,
-                        Progress::Exhausted => (),
-                        other => return Ok(other),
+                        other => other,
                     }
                 }
-                (Cursor::Regex(window), Query::Regex(re, _)) => {
-                    let status = window.step(
-                        re,
-                        &mut doc.pages,
-                        self.file,
-                        self.direction == Direction::Backward,
-                        &mut self.waiting,
-                    )?;
-                    if !matches!(status, Progress::Exhausted) {
-                        return Ok(status);
-                    }
-                }
-                (Cursor::Empty, _) => (),
+                (Cursor::Regex(window), Query::Regex(re, _)) => window.step(
+                    re,
+                    &mut doc.pages,
+                    self.file,
+                    self.direction == Direction::Backward,
+                    &mut self.waiting,
+                )?,
+                (Cursor::Empty, _) => Progress::Exhausted,
                 _ => unreachable!("edits discard the previous cursor"),
+            };
+            if !matches!(result, Progress::Exhausted) {
+                return Ok(result);
             }
             let next = match self.direction {
                 Direction::Forward => self.file + 1,
@@ -507,4 +579,53 @@ fn literal(
         }
     }
     Ok(Progress::Exhausted)
+}
+
+#[test]
+fn only_a_settling_grant_rechecks_the_file() -> io::Result<()> {
+    use std::io::Write;
+
+    let path = std::env::temp_dir().join(format!("qat-publication-{}", std::process::id()));
+    let mut file = std::fs::File::create_new(&path)?;
+    std::fs::remove_file(path)?;
+    let input = br#"{"id":1}"#;
+    file.write_all(input)?;
+    file.write_all(&vec![b' '; 4 * LIMIT + 1 - input.len()])?;
+    let mut key = lodestone_json::Key::default();
+    key.replace("id").expect("short key");
+    for pending in [true, false] {
+        // Pad past a grant, then reuse the same document without padding.
+        if !pending {
+            file.set_len(input.len() as u64)?;
+        }
+        let mut pages = Pages::file(file.try_clone()?)?;
+        let mut replay = Replay::new(KeyDomain::new(0, 0..u64::MAX, Direction::Forward), ());
+        let result = replay.advance(&mut pages, |scan, pages| {
+            let outcome = scan.document(pages, &key, 0, &mut false)?;
+            if pending {
+                assert!(matches!(outcome, Progress::Pending));
+            } else {
+                assert!(matches!(
+                    outcome,
+                    Progress::Found(Hit {
+                        start: 2,
+                        end: 4,
+                        ..
+                    })
+                ));
+            }
+            // Force a visible change even on coarse filesystem clocks.
+            file.set_len(pages.end() + 1)?;
+            Ok(outcome)
+        });
+        if pending {
+            assert!(matches!(result?, Progress::Pending));
+        } else {
+            assert_eq!(
+                result.err().expect("file grew").to_string(),
+                "file changed while reading"
+            );
+        }
+    }
+    Ok(())
 }

@@ -319,6 +319,72 @@ def json_keys():
         trial.finish()
 
 
+def json_key_rewrite():
+    path = Path("dense.json")
+    data = b'{"id":"id","rows":[' + b'{"k":10},' * 512 + br'{}],"\u0069d":2} '
+    path.write_bytes(data)
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    with pager.run("--paging=always", path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"/\x0bi", marker=b"/ key i  not found")
+        # A permission change can invalidate cache reuse but leaves the
+        # open document readable. The next edit invalidates the last byte.
+        path.chmod(path.stat().st_mode ^ 0o100)
+        hit = trial.frame(b"d", marker=b"/ key id  ^N next")
+        assert INVERSE + b"id" in hit[1], hit
+        trial.frame(b"\x7f", marker=b"/ key i  not found")
+        pager.rewrite(path, len(data) - 1, b"!")
+        invalid = trial.frame(b"d", marker=b"/ key id  invalid JSON")
+        assert INVERSE not in b"".join(invalid.values()), invalid
+        trial.finish(b"\rq")
+
+    # In JSONL the matching record is the unit of validation. Renaming a
+    # cached key in row one must select the occurrence in row two.
+    path = Path("changed.jsonl")
+    row = b'{"id":1}\n'
+    path.write_bytes(row * 2)
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    with pager.run("--paging=always", path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"/\x0bi", marker=b"/ key i  not found")
+        pager.rewrite(path, 3, b"x")
+        hit = trial.frame(b"d\r", marker=b"byte 11 ")
+        assert INVERSE + b"id" in hit[1], hit
+        trial.frame(b"[", marker=b"start  [ wrap")
+        trial.finish()
+
+
+def json_key_restore():
+    path = Path("bookmark.json")
+    for change in ("rewrite", "chmod", "unchanged"):
+        path.write_bytes(b'{"id":1}\n')
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        with pager.run("--paging=always", path, mono=True) as trial:
+            trial.frame()
+            first = trial.frame(b"/\x0bid\r", marker=b"key match  [] prev/next  byte 2 ")
+            trial.frame(b"/\x0bi", marker=b"/ key i  not found")
+            if change == "rewrite":
+                pager.rewrite(path, 3, b"x")
+                trial.frame(b"d", marker=b"/ key id  not found")
+            elif change == "chmod":
+                before = path.stat()
+                path.chmod(before.st_mode ^ 0o100)
+                if path.stat().st_ctime_ns == before.st_ctime_ns:
+                    pager.restore_mtime(path, before)
+            restored = trial.frame(b"\x1b")
+            if change == "unchanged":
+                assert restored == first and b"key match" in trial.screen.pending
+            else:
+                assert b"key match" not in trial.screen.pending
+                assert restored[1] == (b'{"ix":1}' if change == "rewrite" else b'{"id":1}'), restored
+            # Reuse the accepted key, not the abandoned draft.
+            trial.frame(b"/\r", marker=b"no match" if change == "rewrite" else b"key match")
+            if change == "chmod":
+                trial.frame(b"/", marker=b"/ ")
+                assert trial.frame(b"\x1b", marker=b"key match") == first
+            trial.finish()
+
+
 def json_keys_live():
     # One complete candidate on both pipes. Only the record stream
     # may commit at LF. The single document is invalidated by a suffix.
@@ -899,6 +965,8 @@ def run_all():
     comment_regex()
     comment_resume()
     json_keys()
+    json_key_rewrite()
+    json_key_restore()
     json_keys_live()
     json_key_pressure()
     regex()

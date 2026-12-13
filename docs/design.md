@@ -44,11 +44,11 @@ A library test alone cannot close a reader interaction.
 | P2 · Presentation | [R41](research/terminal.md#experiment-r41) passes all 67 cuts. [PTY tests](../tests/pager.py) exercise stalled prefixes and filenames. [Delimiter tests](../src/markdown/ticks.rs) and [work counters](../src/markdown.rs) cover unmatched code and emphasis. | Guard | On syntax changes, compare styled bytes, opener suffixes and failed scans on full windows. Keep the shebang and NUL stall cases. |
 | P3 · Fit and promotion | [PTY cases](../tests/pager.py) exercise auto, forced, suppressed and monochrome paging. | Guard | On fit or device changes, cross the last available row with a stalled writer. Check published rows appear once and document input stays separate from keys. |
 | P4 · Live progress | [Search](../tests/search.py) exercises expiry and backpressure. [PTY tests](../tests/pager.py) cover quit under output pressure and permanent blockage on an independent terminal. | Guard | On producer or owner changes, stall both directions. Verify modes, typeahead, group exit and writer closure separately. |
-| N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. | Open | Before reusing the [reverse walk](../src/pager/records/reverse.rs) for counts, check cache fills with and without forward reads of each row. Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
+| N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. [R59](research/navigation.md#experiment-r59) checks backward cache fills with and without row reads. | Open | Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comment literals and regex in source and [Markdown fences](decisions.md#2026-12-14--d49--contiguous-fence-closers), plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover decoded CSV and TSV column literals, reverse, cancellation and live expiry. [R57](research/interactive.md#experiment-r57) counts JSON key replay. | Open | Before indexing, [separate cache refills from validation](#next-work) on larger repeated edits. Measure reverse column repeats on large inputs. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) covers detected changes between grants and on Escape. [R58](research/interactive.md#final-grant-publication) rejects stale hits, misses and diagnostics inside the final JSON grant. | Open | Before sharing validation, [cancel a retry under metadata churn](#next-work). |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -61,15 +61,12 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** [R57](research/interactive.md#experiment-r57) measured
-four passes over 65,537 bytes and five full file-cache fills plus four
-single bytes. Before indexing, move all but one space ahead of the object,
-then repeat both placements at 131,073 bytes. Shift the hit spans by
-the leading padding. Split fills during validation from those during
-hit selection and check settled frame latency in the release pager.
-Keep the invalid suffix and abandoned draft controls. Require matching
-traces and a trustworthy source revision before reusing validation.
-Keep JSONL separate because a complete row can settle before EOF.
+**Next F1 case.** Change permissions on the open 65,537-byte file at
+two successive [publication checks](research/interactive.md#final-grant-publication).
+Send Escape before a third pass. Check that cancellation restores the
+anchor without reviving a stale hit and that idle search issues no
+more reads or metadata checks. Keep JSONL separate because a complete
+row can settle before EOF.
 
 Keep the [Markdown fixture](#hand-labelled-traces-for-the-first-reference)
 at [12,14) and reject [33,35) in appended prose. Preserve [R55](research/search.md#experiment-r55)

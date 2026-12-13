@@ -65,6 +65,9 @@ Press `/` and type a case-sensitive literal. The view moves to the first
 match as you type. Try Ctrl-N to jump to another hit, then press Enter
 to stay there. Backspace removes a character. Ctrl-U clears the prompt.
 Enter on an empty prompt reuses the last accepted query and its mode.
+Escape restores the starting view and previous query. If qat detects a
+change to the open file's metadata, even a permission change, it drops
+the saved highlight and match notice. Press `/` then Enter to search again.
 
 To find a note in code, press `/` or `?`, then Ctrl-T and type `TODO`.
 The whole match must fit inside one comment, including its delimiters.

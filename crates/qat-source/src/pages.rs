@@ -6,7 +6,7 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::time::SystemTime;
 
 /// Maximum bytes per delivered piece, including any line ending.
@@ -33,6 +33,8 @@ enum Source {
     Disk {
         file: File,
         modified: SystemTime,
+        changed: (i64, i64),
+        generation: u64,
         base: Option<u64>,
     },
     Pipe {
@@ -82,6 +84,8 @@ impl Pages {
         let source = Source::Disk {
             file,
             modified: stat.modified()?,
+            changed: (stat.ctime(), stat.ctime_nsec()),
+            generation: 0,
             base: None,
         };
         Self::new(source, stat.len(), FILE_BYTES)
@@ -171,13 +175,56 @@ impl Pages {
     /// # Errors
     /// Reports detected changes or failures reading file metadata.
     pub fn verify(&self) -> io::Result<()> {
+        self.checked_stamp().map(drop)
+    }
+
+    fn checked_stamp(&self) -> io::Result<Option<(i64, i64)>> {
         if let Source::Disk { file, modified, .. } = &self.source {
             let stat = file.metadata()?;
             if stat.len() != self.end || stat.modified()? != *modified {
                 return Err(io::Error::other("file changed while reading"));
             }
+            return Ok(Some((stat.ctime(), stat.ctime_nsec())));
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Most recently observed replay generation, without checking the file.
+    #[must_use]
+    pub const fn replay_generation(&self) -> u64 {
+        match self.source {
+            Source::Disk { generation, .. } => generation,
+            Source::Pipe { .. } => 0,
+        }
+    }
+
+    /// Check as in [`Self::verify`] and forget cached bytes on a change
+    /// of inode metadata, including an overwrite with restored mtime.
+    /// Returns the number of observed changes since opening, zero for
+    /// pipes. Rebuild dependent cursors when this value changes. Equal
+    /// timestamps can hide writes. This cannot identify a snapshot.
+    ///
+    /// # Errors
+    /// Reports length or modification time changes and metadata failures.
+    pub fn verify_replay(&mut self) -> io::Result<u64> {
+        let Some(stamp) = self.checked_stamp()? else {
+            return Ok(0);
+        };
+        let Source::Disk {
+            changed,
+            generation,
+            base,
+            ..
+        } = &mut self.source
+        else {
+            unreachable!("only files have a stamp")
+        };
+        if stamp != *changed {
+            *changed = stamp;
+            *base = None;
+            *generation += 1;
+        }
+        Ok(*generation)
     }
 
     fn prepare(&mut self, offset: u64, raw: bool) -> io::Result<()> {
@@ -207,6 +254,10 @@ impl Pages {
         if base.is_some_and(|b| b <= first && wanted - b <= FILE_BYTES as u64) {
             return Ok(());
         }
+        self.fill(lo)
+    }
+
+    fn fill(&mut self, lo: u64) -> io::Result<()> {
         self.verify()?;
         let Source::Disk { file, base, .. } = &mut self.source else {
             return Ok(());
@@ -281,6 +332,33 @@ impl Pages {
     pub fn window(&mut self, offset: u64) -> io::Result<&[u8]> {
         self.prepare(offset, true)?;
         Ok(self.span(offset..offset.saturating_add(LIMIT as u64).min(self.end)))
+    }
+
+    /// Borrow up to [`LIMIT`] retained bytes immediately before `end`.
+    /// Consume a short cached suffix before asking for earlier bytes.
+    /// Only the retained start returns an empty slice.
+    ///
+    /// # Errors
+    /// Reports expired or out-of-range positions, reads and file changes.
+    pub fn window_before(&mut self, end: u64) -> io::Result<&[u8]> {
+        let start = self.start();
+        if !(start..=self.end).contains(&end) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if end == start {
+            return Ok(&[]);
+        }
+        let mut low = start.max(end.saturating_sub(LIMIT as u64));
+        if let Source::Disk { base, .. } = self.source {
+            if let Some(at) = base.filter(|&b| b < end && end - b <= FILE_BYTES as u64) {
+                low = low.max(at);
+            } else {
+                // A caller may read the discovered row forwards. Leave
+                // one window above the cut for its first request.
+                self.fill(end.saturating_sub((FILE_BYTES - LIMIT) as u64))?;
+            }
+        }
+        Ok(self.span(low..end))
     }
 
     /// A lexer may need one earlier window to restart inside the first
@@ -642,5 +720,143 @@ mod tests {
         file.set_len(0).expect("truncate test input");
         assert!(pages.verify().is_err());
         assert!(pages.at(pages.end() - 1).is_err());
+    }
+
+    fn regular(name: &str, bytes: &[u8]) -> Pages {
+        let path = std::env::temp_dir().join(format!("qat-pages-{name}-{}", std::process::id()));
+        let mut file = File::create_new(&path).expect("private input");
+        std::fs::remove_file(&path).expect("unlink owned test input");
+        file.write_all(bytes).expect("populate input");
+        Pages::file(file).expect("cache")
+    }
+
+    fn base(pages: &Pages) -> Option<u64> {
+        let Source::Disk { base, .. } = pages.source else {
+            unreachable!()
+        };
+        base
+    }
+
+    #[test]
+    fn replay_forgets_bytes_once_per_observed_change() {
+        let mut pages = regular("replay", b"abc");
+        assert_eq!(pages.verify_replay().expect("open file"), 0);
+        for generation in 1..=2 {
+            pages.window(0).expect("warm");
+            // Model an earlier observation without waiting for the
+            // filesystem clock. The public tests do actual rewrites.
+            let Source::Disk { changed, .. } = &mut pages.source else {
+                unreachable!()
+            };
+            changed.1 = -1;
+            assert_eq!(pages.verify_replay().expect("new stamp"), generation);
+            assert_eq!(base(&pages), None);
+            pages.window(0).expect("refill");
+            assert_eq!(pages.verify_replay().expect("same stamp"), generation);
+            assert_eq!(base(&pages), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_window_before_an_end_holds_a_contiguous_suffix() {
+        // A period of 251 distinguishes every window from its neighbours.
+        let data: Vec<_> = (0..=250_u8).cycle().take(8 * LIMIT).collect();
+        let mut pages = regular("before", &data);
+        let len = data.len();
+        let ends = [
+            len,
+            len - 1,
+            FILE_BYTES + 1,
+            FILE_BYTES,
+            FILE_BYTES - 1,
+            LIMIT + 1,
+            LIMIT,
+            LIMIT - 1,
+            1,
+            0,
+            len,
+        ];
+        for end in ends {
+            let window = pages.window_before(end as u64).expect("valid end");
+            assert_eq!(window.is_empty(), end == 0);
+            assert!(
+                window.len() <= LIMIT && data[..end].ends_with(window),
+                "end {end}"
+            );
+        }
+        assert!(pages.window_before(len as u64 + 1).is_err());
+        assert!(pages.window_before(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn a_descending_walk_that_reads_each_row_end_keeps_its_cache() {
+        let data: Vec<_> = (0..=250_u8).cycle().take(8 * LIMIT).collect();
+        let mut pages = regular("descent", &data);
+        let (mut end, mut rows, mut loads, mut seen) = (data.len(), 0_usize, 0_usize, None);
+        let mut note = |pages: &Pages| {
+            let now = base(pages);
+            loads += usize::from(now != seen);
+            seen = now;
+        };
+        // Rows of 1 to 41 bytes. The walk looks below each end. A reader
+        // then starts at the row's last byte and may take a whole window.
+        while end != 0 {
+            let window = pages.window_before(end as u64).expect("below");
+            assert!((1..=LIMIT).contains(&window.len()) && data[..end].ends_with(window));
+            note(&pages);
+            let window = pages.window(end as u64 - 1).expect("last byte");
+            assert_eq!(
+                window,
+                &data[end - 1..(end - 1 + LIMIT).min(data.len())],
+                "end {end}"
+            );
+            note(&pages);
+            end = end.saturating_sub(rows * 37 % 41 + 1);
+            rows += 1;
+        }
+        // Two caches cover the file. A cache that follows only one of
+        // the two requests is replaced for almost every row.
+        assert!((2..=12).contains(&loads), "{loads} loads for {rows} rows");
+    }
+
+    #[test]
+    fn a_window_before_stops_at_the_retained_start_and_crosses_the_seam() {
+        let mut pages = Pages::live().expect("history");
+        pages
+            .ingest(&mut b"abcdef".as_slice(), 0)
+            .expect("first read");
+        assert_eq!(pages.window_before(4).expect("open pipe"), b"abcd");
+        assert_eq!(pages.window_before(0).expect("retained start"), b"");
+        assert!(pages.window_before(7).is_err());
+
+        let mut pages = Pages::live().expect("history");
+        let data: Vec<_> = (0..=250_u8).cycle().take(RING + LIMIT).collect();
+        let mut input = data.as_slice();
+        while pages.is_live() {
+            pages.ingest(&mut input, pages.end()).expect("ingest");
+        }
+        let (start, end) = (small(pages.start()), small(pages.end()));
+        assert!(start > LIMIT && end == data.len());
+        let ends = [
+            start,
+            start + 1,
+            start + LIMIT - 1,
+            start + LIMIT,
+            start + LIMIT + 1,
+            RING - 1,
+            RING,
+            RING + 1,
+            RING + LIMIT / 2,
+            end - 1,
+            end,
+        ];
+        for at in ends {
+            let window = pages.window_before(at as u64).expect("retained end");
+            let low = start.max(at.saturating_sub(LIMIT));
+            assert_eq!(window, &data[low..at], "end {at}");
+        }
+        // Expired and unwritten positions are refused.
+        assert!(pages.window_before(start as u64 - 1).is_err());
+        assert!(pages.window_before(end as u64 + 1).is_err());
     }
 }

@@ -34,11 +34,14 @@ pub(super) struct Column {
     pub dialect: qat_table::Dialect,
     pub index: u64,
     pub row: u64,
+    /// An earlier logical row from this table's history. Zero means replay from the start.
+    pub restart: u64,
     pub end: u64,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Bookmark {
+    pub generation: u64,
     pub field: Option<Column>,
     pub top: Place,
     pub end: Option<Place>,

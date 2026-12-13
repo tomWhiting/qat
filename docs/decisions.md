@@ -9,8 +9,8 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D53 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -693,6 +693,8 @@ and protect pending spans. Reopen for checkpoints if repeated edits or
 reverse hits on large documents justify their cost. Require equivalent
 late-error rejection, duplicate order and exact source offsets.
 
+[D52](#2026-12-14--d52--invalidate-structural-replay) handles observed changes during validation.
+
 ## 2026-12-14 · D46 · Search one decoded CSV or TSV column
 
 Capture the ordinal when opening search in a table. A heading can repeat.
@@ -711,6 +713,8 @@ to 8. Preserve repeat order across grants. A hit on a later physical
 line allowed the start of its live record to expire. Protect the record
 head until the selection is released. Reopen the mapping rule for other
 escape grammars and the reverse replay cost before adding checkpoints.
+
+[D50](#2026-12-14--d50--reverse-column-replay) reuses a table restart.
 
 ## 2026-12-14 · D47 · Regex within comments
 
@@ -773,3 +777,88 @@ and comment lookahead share the [same transition](../src/markdown/fence.rs).
 A space after a short run rejects immediately. After a sufficient run,
 only spaces can follow before LF, CRLF or EOF. Reopen on a deliberate
 dialect change or a cut that changes the [public trace](../tests/search.py).
+
+## 2026-12-14 · D50 · Reverse column replay
+
+On a regular file, retain one logical row start from the table's
+existing history with the selected column. Choose the nearest known
+row at least one source window before the selection. This lets
+nearby repeats share the same starting point. No additional row
+index or stored match list. [R58](research/interactive.md#reverse-csv-repeats)
+reduced the first repeat from 34 grants to one on short rows.
+
+Reparse from that row when it precedes the search bound. A local hit
+outranks all earlier rows. On a miss continue with the disjoint
+prefix after an input check. On a malformed suffix without a local
+hit replay from zero to preserve an earlier hit or report the error.
+Keep the original walk for live input and expired history. Use the
+same open file and change checks as the table itself. A timestamp
+does not prove snapshot identity.
+
+The [pager regression](../tests/table.py) crosses the restart and
+returns to the correct multiline row. Reopen if distant repeats or
+extra turns on misses dominate, or if a source revision invalidates
+an otherwise eligible restart.
+
+[D52](#2026-12-14--d52--invalidate-structural-replay) supersedes the change check above.
+
+## 2026-12-14 · D51 · Backward source windows
+
+Let the source cache serve a contiguous suffix immediately below an
+exclusive end. On a disk hit consume whatever remains, up to one
+16 KiB window. On a miss leave one window above the cut for a
+forward read of the row. Keep the 64 KiB allocation and the existing
+live floor. Only the retained start yields an empty suffix.
+
+[R59](research/navigation.md#experiment-r59) found that an extra
+positioning read helped a caller that inspected every row but made
+a count-only walk refill thousands of times on 128 KiB. Requiring
+full windows also discarded usable bytes near the edge. Reopen if
+a new consumer needs longer lookahead or mixed long rows dominate
+file traffic. Preserve exact grants and [expiry](../src/pager/records/reverse.rs).
+
+## 2026-12-14 · D52 · Invalidate structural replay
+
+A same-size overwrite with restored modification time left a cached
+JSON key visible after its document became invalid. A single earlier
+quote could also invalidate every later CSV restart. Even rereading
+the bytes left a provisional key and an already narrowed search range
+in the [R58 controls](research/interactive.md#changing-the-open-file).
+
+At each grant for JSON keys, filtered records and selected columns,
+use the inode change time from the existing descriptor check. On a
+different stamp forget cached bytes and restart the scan with its
+original bounds. Discard provisional results, recover physical JSONL
+boundaries and reassess membership. After any observed change, decline
+table row shortcuts for the rest of that open handle. Keep length and
+modification time failures. A permission or link change alone can cost
+a replay and must leave the open file readable.
+
+On Escape compare the bookmarked file's observed generation again.
+Preserve the position and accepted query. Drop a stale selection and
+notice even for a metadata-only change. Avoid asynchronous revalidation
+on cancellation. The [caller](../tests/search.py) had highlighted
+`ix` as a match for `id` immediately after correctly rejecting it.
+
+This is an invalidation signal. It cannot prove identity on a coarse
+clock or prevent writes during a grant. Require stronger evidence before
+reusing validation or claiming a coherent snapshot across commands.
+Reopen if metadata churn prevents progress on an unchanged document.
+[D53](#2026-12-14--d53--check-before-publication) adds a final observation.
+
+## 2026-12-14 · D53 · Check before publication
+
+A writer changed `id` to `ix` after validation consumed the final byte.
+The entry check had already passed. [R58](research/interactive.md#final-grant-publication)
+also exposed a stale miss and a stale diagnostic. Checking only hits
+would leave both failures.
+
+For the structural searches in D52, check the open descriptor once
+more when a grant settles an operand. Discard an invalidated answer
+and return control to the event loop. The next grant, if requested,
+restarts that operand from its original bounds. An unfinished grant
+needs no exit check because the next grant checks on entry.
+
+The observation covers one operand. Writes can follow the check and
+timestamps can repeat. Reopen on cancellation delays under churn or
+before reusing results across searches.

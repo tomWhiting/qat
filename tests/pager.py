@@ -272,6 +272,29 @@ def run(*args, pipe=False, mono=False, separate=False, typeahead=b"", settings=N
         check_restored(original, typeahead)
 
 
+def rewrite(path, at, byte):
+    """Make a one-byte overwrite with equal length/mtime and distinct ctime."""
+    before = path.stat()
+    with path.open("r+b") as out:
+        out.seek(at)
+        out.write(byte)
+    restore_mtime(path, before)
+
+
+def restore_mtime(path, before):
+    # A coarse filesystem clock may still be on the original tick. Only
+    # proceed on an observed change, independently of pager readiness.
+    deadline = time.monotonic() + 3
+    while True:
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = path.stat()
+        assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+        if after.st_ctime_ns != before.st_ctime_ns:
+            return
+        assert time.monotonic() < deadline, "inode change time did not advance"
+        time.sleep(0.01)
+
+
 def record_restarts():
     # A damaged previous record cannot colour the next JSONL record.
     # Ordinary JSON with a block comment still needs its prefix.

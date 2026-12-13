@@ -15,8 +15,10 @@ than the configured `max_sources` operands (default 16). Forced paging still res
 
 - [Source storage](../crates/qat-source/src/pages.rs) uses 64 KiB per regular
   file and a 1 MiB ring allocation for stdin, including boundary and pending
-  input space. Regular files use positioned reads. Size and modification
-  time detect some changes. Stdin is sequential even when redirected from
+  input space. [Reverse row scans](decisions.md#2026-12-14--d51--backward-source-windows)
+  consume up to 16 KiB of cached suffix before refilling. Regular files
+  use positioned reads. Size and modification time detect some changes.
+  Stdin is sequential even when redirected from
   a regular file. Old pipe bytes can expire. Pause intake before displacing
   the top anchor. No disk spool or whole-document allocation.
 - Probe regular files for fit with a 64 KiB budget, allowing the current
@@ -138,7 +140,10 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   direction stores a byte and a machine word per query byte, retaining
   capacity for edits. Keep one accepted pattern and one draft. Protect
   both the starting position and preview against pipe eviction. Escape
-  restores the previous selection. Enter keeps the current scan, including
+  restores the previous selection while the saved file's observed replay
+  generation holds. On a change, restore the position and accepted query
+  but clear the hit and its notice, even for a permission change. Escape
+  does not start another search. Enter keeps the current scan, including
   a pending partial match. A live forward scan blocks at
   the frontier. At backpressure, Space advances the protected anchor while
   keeping possible starts. Report an oversized overlap or expired history
@@ -200,12 +205,24 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   share a 64 KiB grant with at most 4,096 framed fields per turn.
   Keep one selected field descriptor until the row settles. A malformed
   suffix stops the walk and preserves earlier settled hits. Reverse
-  replays from the first available scanner state and keeps the last hit.
+  on a regular file can first scan from a [verified table row](decisions.md#2026-12-14--d50--reverse-column-replay)
+  and keep the last hit. A miss resumes on the prefix. A malformed
+  suffix without a hit restarts from zero after an input check.
   Forward can start at a verified row. A pipe skips a partially evicted
   row using the saved quote state. Keep the full matched row for `t` and
   report a pending record that fills history. Up to 64 queued repeats
   retain their order across turns. Overflow cancels the burst explicitly.
   [PTY cases](../tests/table.py) cover reversal, cancellation and pressure.
+- Before each grant for whole-document or JSONL key search, filtered
+  search and column search, check the same open file. A change of inode
+  metadata [invalidates cached bytes and pending results](decisions.md#2026-12-14--d52--invalidate-structural-replay).
+  Preserve the search bounds. Recompute membership from the physical
+  JSONL row containing the anchor. Reparse CSV and TSV from byte zero
+  after a change. [Recheck before returning a result](decisions.md#2026-12-14--d53--check-before-publication),
+  including a miss or diagnostic. If invalidated, yield to input before
+  retrying the current operand. Length and modification time changes
+  remain errors. No reopening by path, periodic checks or guarantee
+  of a stable snapshot across writes.
 - Ctrl-R in the source prompt compiles a [byte regex](queries/regex.md).
   A [search job](../src/pager/search/job.rs) offers one 16 KiB window
   and at most [65,536 steps](research/search.md#experiment-r38) between

@@ -1,6 +1,6 @@
 //! Physical rows before a position, last first. LF ends a row and stays
 //! with it. A final row may lack one. Nothing follows a final LF.
-use qat_source::pages::{LIMIT, Pages};
+use qat_source::pages::Pages;
 use std::io;
 use std::ops::Range;
 
@@ -52,12 +52,6 @@ impl Reverse {
         if self.at < start {
             return Ok(Step::Expired);
         }
-        // A file cache refilled below this row would end at the scan and
-        // then miss on a forward read of every short row found. Ask for
-        // the row's last byte first, so a refill ends a window above it.
-        if self.at + 1 == self.end && *budget > 0 {
-            pages.window(self.at)?;
-        }
         loop {
             if self.at == start {
                 // Only a rolled source can lose the head of its first row.
@@ -69,10 +63,10 @@ impl Reverse {
             if *budget == 0 {
                 return Ok(Step::Yield);
             }
-            let room = usize::try_from((self.at - start).min(LIMIT as u64)).expect("one window");
-            let n = room.min(*budget);
+            let window = pages.window_before(self.at)?;
+            let n = window.len().min(*budget);
             let low = self.at - n as u64;
-            let bytes = &pages.window(low)?[..n];
+            let bytes = &window[window.len() - n..];
             if let Some(i) = bytes.iter().rposition(|&b| b == b'\n') {
                 *budget -= n - i;
                 return Ok(self.row(low + i as u64 + 1));
@@ -94,6 +88,7 @@ impl Reverse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use qat_source::pages::LIMIT;
     use std::io::Write;
 
     fn feed(pages: &mut Pages, mut input: &[u8]) {

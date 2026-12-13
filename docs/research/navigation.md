@@ -141,3 +141,78 @@ Use the [4,088-byte paired grid](../../crates/qat-index/src/lib.rs). The
 initial 256-byte spacing doubles at capacity. Widen 1,008 packed absolute
 counts to 504 full words before 32-bit overflow. Cached line starts require
 an exact ordinal. Equal counts alone can identify an interior point.
+
+## Experiment R59
+
+**Can the same reverse walk serve a counter and a reader?** The
+[row iterator](../../src/pager/records/reverse.rs) examined each byte
+below the last once. That did not bound the cache traffic. It asked
+for a forward window at the row's last byte, then another below it.
+Alternating the requests could displace the same bytes repeatedly.
+
+```sh
+python3 -IB research/reverse_fills.py 3a32ee7
+python3 -IB research/reverse_fills.py "$after_revision"  # or --worktree
+python3 -IB research/replay_frames.py "$before" "$after" --only jsonl --rounds 6 > "$work/rows.jsonl"
+```
+
+The [driver](../../research/reverse_fills.py) compiles the actual
+source cache and row iterator with rustc 1.100.1, edition 2024,
+debug, adding a counter after successful `read_exact_at`. Compare
+all row spans to an independent forward LF split in reverse order.
+Charge exactly file length minus one regardless of read order.
+Source SHA-256 prefixes after the change were `a2d98e9f8bceafd7`
+for pages and `53ff7208f65eaf8c` for the iterator.
+
+Use 6,240 short rows (131,045 bytes, no final LF) and six mixed
+rows (123,394 bytes including final LF, five longer than a window).
+After each row, consume nothing, read forwards from its start, or
+inspect the last byte then read forwards as in filter evaluation.
+Each cell gives **cache fills** in that order. File reads are
+separate from the number of charged bytes and from physical disk I/O.
+
+| Rows | Grant | Before | After |
+|---|---:|---|---|
+| Short | 4,096 | 392 / 6 / 6 | 3 / 3 / 5 |
+| Short | 16,384 | 3,121 / 8 / 8 | 3 / 3 / 5 |
+| Mixed | 4,096 | 4 / 5 / 7 | 3 / 3 / 6 |
+| Mixed | 16,384 | 3 / 7 / 11 | 3 / 3 / 6 |
+
+At 16 KiB the short count fell from 159,698,345 to 180,225 file
+bytes. The mixed count with the same number of fills **increased**
+from 131,073 to 180,225 bytes. In the last-byte-first order mixed
+reads fell from 519,378 to 358,304 bytes. A centred refill requiring
+a complete preceding window took seven fills in the short count.
+Serving the remaining cached suffix first and leaving a full forward
+window above a new cut handled both orders. Halving that headroom
+caused 2,338 fills on short rows with forward reads and broke the
+[descent test](../../crates/qat-source/src/pages.rs) at the thirteenth
+load in a scratch variant.
+
+**Release check.** Use the [R58](interactive.md#experiment-r58)
+host, build flags, foreground PTY and completion rule. Compare
+the R58 reader (`65cdfc05868a0412`) against the same tree with
+the new reverse window (`808bebdf9a928b69`). Six alternating pairs.
+Start at `G`, open `?` and Ctrl-K, then time `@` to its highlighted
+key in the first record. The intervening 512 KiB of JSONL contains
+`@` only in values.
+
+| Record bytes | Median frame ms (range), before → after | Median CPU ms | Terminal bytes |
+|---:|---|---|---|
+| 32 | 2.63 (2.45–2.82) → 2.32 (2.19–2.49) | 2.18 → 1.94 | 92 both |
+| 32,768 | 1.37 (1.23–1.80) → 1.31 (1.19–1.79) | 1.29 → 1.25 | 349 both |
+
+End samples of summed RSS medians ranged from 3,604,480 to
+3,653,632 bytes and footprint from 2,294,264 to 2,327,032 bytes.
+No peak or allocation inference. The large fill reduction concerns
+a count-only caller. The actual reader already consumed the rows.
+The long-row timings overlap. [D51](../decisions.md#2026-12-14--d51--backward-source-windows)
+keeps the common walk.
+
+With [D52](interactive.md#changing-the-open-file) included, the same
+fill counts held (pages `54d479c3cf2898ac`). Six more alternating pairs
+against the same D50 executable gave 2.70 (2.61–3.07) → 2.47 (2.21–2.72)
+ms for short rows and 1.26 (1.19–1.38) → 1.34 (1.16–1.42) ms for long
+ones. Median CPU changed from 2.24 to 2.07 and 1.20 to 1.27 ms. Both
+frame ranges overlap. Terminal byte counts held. RSS medians were
+3,596,288–3,653,632 bytes and footprint 2,286,072–2,327,032 bytes.

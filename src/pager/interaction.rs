@@ -104,6 +104,7 @@ impl Pager {
 
     fn prompt(&mut self, direction: Direction, field: Option<Column>) -> io::Result<()> {
         let saved = Bookmark {
+            generation: self.inputs.docs[self.top.file].pages.replay_generation(),
             top: self.top,
             end: self.end_origin,
             hit: self.scratch.hit,
@@ -153,6 +154,20 @@ impl Pager {
                 self.end_origin = saved.end;
                 self.scratch.hit = saved.hit;
                 self.scratch.cell = saved.cell;
+                // A later draft can invalidate the saved result. Keep
+                // its position and pattern without rerunning it on Esc.
+                let pages = &mut self.inputs.docs[saved.top.file].pages;
+                if key == 27 {
+                    pages.verify_replay()?;
+                }
+                if pages.replay_generation() != saved.generation {
+                    self.scratch.hit = None;
+                    self.scratch.cell = None;
+                    if key == 27 {
+                        self.search.cancel();
+                        self.search.table_error = None;
+                    }
+                }
                 if let Some(column) = saved.column {
                     self.locate_record(column, None)?;
                 }
@@ -277,11 +292,17 @@ impl Pager {
         }
         // Revealing a table switches to source mode. Capture the actual
         // ordinal first, even if this row lacks the selected field.
-        let field = self
-            .grid
-            .as_ref()
-            .filter(|g| g.active)
-            .map(super::table::Grid::column);
+        let field = match action {
+            Action::SearchForward
+            | Action::SearchBackward
+            | Action::NextMatch
+            | Action::PreviousMatch => self
+                .grid
+                .as_ref()
+                .filter(|g| g.active)
+                .map(super::table::Grid::column),
+            _ => None,
+        };
         if self.table_key(action)? {
             return Ok(false);
         }

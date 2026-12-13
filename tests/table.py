@@ -377,6 +377,74 @@ def column_burst():
         trial.finish()
 
 
+def column_restart():
+    # The final viewport has nearby logical row starts. A backward miss
+    # there must still reach the only earlier match, across quoted LFs.
+    path = Path("restart.csv")
+    head = b'1,"a\nz",first\r\n'
+    gap = b'z,"b\nq""b",z\r\n' * 2048
+    tail = b'3,"a\nz",last\r\n4,y,end'
+    path.write_bytes(head + gap + tail)
+    near = b"byte %d " % (len(head) + len(gap) + tail.index(b"z"))
+    with pager.run(path) as trial:
+        table(trial, b"", b"row 1 col 1")
+        table(trial, b"G", b"row 2051 col 1")
+        table(trial, b"l", b"row 2051 col 2")
+        trial.frame(b"?\x06z\r", marker=near)
+        earlier = trial.frame(b"[", marker=b"byte 5 ")
+        assert b'\x1b[7mz\x1b[27m",first' in earlier[1], earlier
+        trial.frame(b"[", marker=b"start  [ wrap")
+        trial.frame(b"[", marker=near)
+        table(trial, b"t", b"row 2050 col 2")
+        trial.finish()
+
+
+def column_rewrite():
+    # Length and mtime cannot show a same-size write whose mtime is put
+    # back. A row boundary validated before it must not be reused after.
+    # The inode change time does move, also for a harmless replacement.
+    def row(cell):
+        return (b"a," + cell + b",z").ljust(63, b".") + b"\n"
+
+    data = row(b"@") + row(b"b") * 2046 + row(b"@")
+    last = len(data) - 64 + 2
+    assert len(data) > 1 << 16 and data[last:last+1] == data[2:3] == b"@"
+    # A whole even second survives any timestamp resolution.
+    stamp = 1_600_000_000 * 10**9
+
+    for name in ("quote", "forward", "tail", "replaced"):
+        path = Path(name + ".csv")
+        path.write_bytes(data)
+        os.utime(path, ns=(stamp, stamp))
+        with pager.run(path) as trial:
+            table(trial, b"", b"row 1 col 1")
+            table(trial, b"G", b"row 2048 col 1")
+            table(trial, b"l", b"row 2048 col 2")
+            direction = b"/" if name == "forward" else b"?"
+            prompt = direction + b" column 2 "
+            trial.frame(direction + b"\x06", marker=prompt)
+            if name in ("quote", "forward"):
+                # The first field now opens a quote that never closes.
+                # Neither the earlier restart nor the selected row is valid.
+                pager.rewrite(path, 0, b'"')
+                frame = trial.frame(b"@", marker=prompt + b"@  malformed row")
+                assert b"\x1b[7m" not in b"".join(frame.values()), frame
+                trial.frame(b"\r", marker=b"malformed row")
+            elif name == "tail":
+                # The last row no longer matches. Only the first one does.
+                pager.rewrite(path, last, b"#")
+                hit = trial.frame(b"@\r", marker=b"byte 2 ")
+                assert b"\x1b[7m@" in b"".join(hit.values()), hit
+            else:
+                # A new file under the same name. The open one is unchanged.
+                other = Path("other.csv")
+                other.write_bytes(data.replace(b"@", b"#"))
+                os.replace(other, path)
+                hit = trial.frame(b"@\r", marker=b"byte %d " % last)
+                assert b"\x1b[7m@" in b"".join(hit.values()), hit
+            trial.finish()
+
+
 def column_errors():
     path = Path("late.csv")
     path.write_bytes(b'k,"""",ok\nk,"""",e"f\n')
@@ -444,6 +512,8 @@ def column_live():
 def exercise():
     column_search()
     column_burst()
+    column_restart()
+    column_rewrite()
     column_errors()
     column_live()
     scroll_burst()
