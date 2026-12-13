@@ -1,0 +1,39 @@
+/* Keep the same physical corner throughout a change of mode. Translation
+   follows the actual animated size, leaving transform to the host. */
+.surface[data-edge] {
+  --l:max(var(--margin,12px),env(safe-area-inset-left,0px));
+  --r:max(var(--margin,12px),env(safe-area-inset-right,0px));
+  --t:max(var(--margin,12px),env(safe-area-inset-top,0px));
+  --b:max(var(--margin,12px),env(safe-area-inset-bottom,0px));
+  position:absolute;margin:var(--t) var(--r) var(--b) var(--l);
+  left:calc(100% - var(--l) - var(--r));top:calc(100% - var(--t) - var(--b));
+  bottom:auto;right:auto;translate:-100% -100%
+}
+.surface[data-edge=left] {left:0;translate:0 -100%}
+.surface[data-edge=top] {top:0;translate:-100% 0}
+.surface[data-mode=panel] {width:var(--wide);height:var(--tall)}
+@media(prefers-reduced-motion:no-preference) {
+  .surface[data-edge] {
+    transition:width var(--slide),height var(--slide),border-radius var(--slide),
+      translate var(--slide),left var(--slide),top var(--slide),transform var(--slide),opacity .2s
+  }
+  .surface-viewport {transition:inset var(--slide)}
+}
+.surface[data-resizing],.surface-viewport[data-resizing] {transition:none}
+.surface-width,.surface-height {
+  position:absolute;display:none;touch-action:none;user-select:none;z-index:4;
+  align-items:center;justify-content:center;outline:none
+}
+.surface[data-mode=panel] :is(.surface-width,.surface-height) {display:flex}
+.surface-width {left:-8px;width:14px;top:18px;bottom:18px;cursor:ew-resize}
+.surface-height {top:-8px;height:14px;left:18px;right:18px;cursor:ns-resize}
+[data-edge=left] > .surface-width {left:auto;right:-8px}
+[data-edge=top] > .surface-height {top:auto;bottom:-8px}
+.surface-width::after,.surface-height::after {
+  content:'';background:currentColor;border-radius:2px;opacity:.32
+}
+.surface-width::after {width:2px;height:32px}
+.surface-height::after {height:2px;width:32px}
+:is(.surface-width,.surface-height):is(:hover,:focus-visible,:active)::after {
+  background:var(--accent,currentColor);opacity:1;box-shadow:0 0 0 1px var(--paper)
+}

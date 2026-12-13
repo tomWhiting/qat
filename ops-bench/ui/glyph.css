@@ -1,0 +1,51 @@
+/* The host owns size, colour and accessible action names. */
+.ob-glyph {
+  width: var(--glyph-size, 19px);
+  height: var(--glyph-size, 19px);
+  flex: none;
+  pointer-events: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ob-glyph > g {
+  transform-origin: 12px 12px;
+  stroke: var(--glyph-accent, currentColor);
+}
+.ob-glyph[data-glyph=review] > g {transform-origin: 5px 18px}
+.ob-glyph[data-glyph=review] {--ob-glyph-travel: rotate(-31deg)}
+.ob-glyph[data-glyph=designs] {--ob-glyph-travel: translate(-2px, 1px) rotate(6deg)}
+.ob-glyph[data-glyph=time] {--ob-glyph-travel: rotate(-105deg)}
+.ob-glyph[data-glyph=select] {--ob-glyph-travel: translate(-4px, -4px)}
+.ob-glyph[data-glyph=similar] > g {transform-origin: 17.5px 6.5px}
+.ob-glyph[data-glyph=similar] {--ob-glyph-travel: rotate(45deg)}
+.ob-glyph[data-glyph=write] {--ob-glyph-travel: translate(-2px, 2px)}
+.ob-glyph[data-glyph=inbox] {--ob-glyph-travel: translate(1px, 1px)}
+.ob-glyph[data-glyph=send] {--ob-glyph-travel: translate(2px, -2px)}
+.ob-glyph[data-glyph=reply], .ob-glyph[data-glyph=back] {--ob-glyph-travel: translateX(-1.5px)}
+.ob-glyph[data-glyph=forward], .ob-glyph[data-glyph=split] {--ob-glyph-travel: translateX(1.5px)}
+.ob-glyph[data-glyph=hide] {--ob-glyph-travel: translateX(3px)}
+.ob-glyph[data-glyph=float] {--ob-glyph-travel: translate(-3px, -3px)}
+.ob-glyph[data-glyph=dock] {--ob-glyph-travel: translateX(3px)}
+.ob-glyph[data-glyph=stage] {--ob-glyph-travel: translateY(2px)}
+.ob-glyph[data-glyph=export] {--ob-glyph-travel: translateY(2px)}
+.ob-glyph[data-glyph=mic] {--ob-glyph-travel: translate(-1px, 2px)}
+.ob-glyph[data-glyph=listen] > g {transform-origin: 19px 12px}
+.ob-glyph[data-glyph=listen] {--ob-glyph-travel: scaleY(1.55)}
+.ob-glyph[data-glyph=keys] {--ob-glyph-travel: translateY(2px)}
+
+/* Keep real states distinct even without movement. Never imply recording
+   or submission just because the pointer passed over a control. */
+.ob-glyph > rect {display: none}
+[aria-pressed=true] > .ob-glyph[data-glyph=mic] > g {display: none}
+[aria-pressed=true] > .ob-glyph[data-glyph=mic] > rect {display: inline; fill: currentColor}
+[aria-expanded=true] > .ob-glyph[data-glyph=review] > g {transform: var(--ob-glyph-travel)}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ob-glyph > g {transition: transform 260ms cubic-bezier(.17,.82,.26,1)}
+  :where(button, [role=button]):is(:hover, :focus-visible):not(:disabled, [aria-disabled=true]) > .ob-glyph > g {
+    transform: var(--ob-glyph-travel, none);
+  }
+}

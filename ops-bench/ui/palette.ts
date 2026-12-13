@@ -1,0 +1,174 @@
+// The host owns command meanings. One handle and a stable set of buttons
+// pass between a palette, a panel and their tucked states without cloning.
+type Mode = 'closed' | 'quick' | 'panel'
+type Actions = {
+  activate: (keyboard: boolean) => void
+  close: () => void
+  changed: (mode: Mode) => void
+}
+export function quickActions(root: HTMLElement, actions: Actions) {
+  function need<T extends HTMLElement>(selector: string) {
+    const node = root.querySelector<T>(selector)
+    if (!node) throw Error('Missing palette element ' + selector)
+    return node
+  }
+  const handle = need<HTMLButtonElement>(':scope > button')
+  const tools = need<HTMLElement>('nav')
+  const buttons = Array.from(tools.querySelectorAll('button'))
+  const passage = need<HTMLElement>('.passage')
+  const active = () => root.dataset.mode
+  const tucked = () => root.hasAttribute('data-tucked')
+  let held = false, trigger: HTMLButtonElement | null = null, menu: HTMLElement | null = null
+  let timer: number | undefined
+  root.style.setProperty('--actions', String(buttons.length))
+  function clearPath() {
+    clearTimeout(timer)
+    passage.hidden = true
+  }
+  function dismiss() {
+    if (!menu) return false
+    clearPath()
+    menu.inert = true
+    trigger?.setAttribute('aria-expanded', 'false')
+    menu = trigger = null
+    return true
+  }
+  function set(mode: Mode, pin = false) {
+    dismiss()
+    held = pin
+    root.dataset.mode = mode
+    tools.inert = tucked() || mode === 'closed'
+    handle.ariaExpanded = String(!tools.inert)
+    actions.changed(mode)
+  }
+  function fly(button: HTMLButtonElement, keyboard: boolean) {
+    if (active() !== 'quick' || tucked()) return
+    if (trigger !== button) {
+      dismiss()
+      const id = button.getAttribute('aria-controls')
+      if (!id) return
+      menu = need('#' + id)
+      trigger = button
+      trigger.setAttribute('aria-expanded', 'true')
+      menu.inert = false
+    }
+    if (keyboard) menu?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+  }
+  function aim(e: PointerEvent) {
+    if (!menu || e.currentTarget !== trigger || e.pointerType !== 'mouse') return
+    clearTimeout(timer)
+    passage.hidden = false
+    const edge = passage.getBoundingClientRect()
+    const target = menu.getBoundingClientRect()
+    const x = e.clientX - edge.left, y = e.clientY - edge.top
+    // The menu is still sliding. Use its settled edge. Do not catch
+    // clicks on the button itself, or penalise a vertical move.
+    const left = root.dataset.edge === 'left'
+    const side = menu.offsetLeft - passage.offsetLeft + (left ? 1 : menu.offsetWidth - 1)
+    passage.style.clipPath = 'polygon(' + (x + (left ? 1 : -1)) + 'px ' + y + 'px,' + side + 'px ' +
+      (target.top - edge.top - 3) + 'px,' + side + 'px ' + (target.bottom - edge.top + 3) + 'px)'
+  }
+  function leave() {
+    if (!held && active() === 'quick' && !tucked()) set('closed')
+  }
+  passage.onpointerenter = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      dismiss()
+      if (!root.matches(':hover')) leave()
+    }, 400)
+  }
+  buttons.forEach((button, i) => {
+    button.style.setProperty('--index', String(i))
+    button.onpointerenter = (e) => {
+      if (e.pointerType !== 'mouse') return
+      fly(button, false)
+      aim(e)
+    }
+    const id = button.getAttribute('aria-controls')
+    if (id) {
+      need('#' + id).style.setProperty('--index', String(i))
+      button.setAttribute('aria-expanded', 'false')
+      button.onpointermove = aim
+    }
+  })
+  const forward = () => root.dataset.edge === 'left' ? 'ArrowRight' : 'ArrowLeft'
+  for (const item of root.querySelectorAll<HTMLElement>('.flyout')) {
+    item.onpointerenter = clearPath
+    item.onkeydown = (e) => {
+      if (
+        e.key === 'Escape' || (e.key === (forward() === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft') &&
+          (!item.hasAttribute('data-horizontal') ||
+            (forward() === 'ArrowLeft' ? item.lastElementChild : item.firstElementChild) === e.target))
+      ) {
+        const from = trigger
+        dismiss()
+        from?.focus()
+      } else if (!navigate(e, Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled')))) {
+        return
+      }
+      e.stopPropagation()
+      e.preventDefault()
+    }
+  }
+  function navigate(e: KeyboardEvent, items: HTMLButtonElement[]) {
+    const index = items.findIndex((item) => item === e.target)
+    if (index < 0) return false
+    const step = new Map([['ArrowDown', 1], ['ArrowRight', 1], ['ArrowUp', -1], ['ArrowLeft', -1]]).get(
+      e.key,
+    )
+    if (!step) return false
+    items[(items.length + index + step) % items.length]?.focus()
+    return true
+  }
+  tools.onkeydown = (e) => {
+    if (
+      active() === 'quick' && e.key === forward() && e.target instanceof HTMLButtonElement &&
+      e.target.hasAttribute('aria-controls')
+    ) {
+      fly(e.target, true)
+    } else if (
+      navigate(
+        e,
+        buttons.filter((b) => b.getClientRects().length > 0).sort((a, b) => {
+          const r = a.getBoundingClientRect(), s = b.getBoundingClientRect()
+          return active() === 'quick' ? r.top - s.top : r.left - s.left
+        }),
+      )
+    ) dismiss()
+    else return
+    e.preventDefault()
+  }
+  handle.onclick = (e) => {
+    if (tucked()) actions.activate(e.detail === 0)
+    else if (active() === 'panel') actions.close()
+    else if (held) set('closed')
+    else actions.activate(e.detail === 0)
+  }
+  root.onpointerenter = (e) => {
+    if (e.pointerType !== 'mouse') return
+    if (tucked()) actions.activate(false)
+    else if (active() === 'closed') set('quick')
+  }
+  handle.onpointerenter = dismiss
+  root.onpointerleave = () => {
+    if (!menu?.contains(document.activeElement) || !document.activeElement?.matches(':focus-visible')) {
+      dismiss()
+    }
+    leave()
+  }
+  root.addEventListener('focusin', (e) => {
+    if (!(e.target instanceof HTMLElement)) return
+    if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) held = true
+    if (menu && !menu.contains(e.target) && e.target !== trigger) dismiss()
+  })
+  function outside() {
+    if (active() === 'quick' && !tucked()) set('closed')
+  }
+  addEventListener('blur', outside)
+  document.addEventListener('focusin', (e) => {
+    if (e.target instanceof Node && !root.contains(e.target)) outside()
+  })
+  addEventListener('resize', dismiss)
+  return { set, dismiss }
+}

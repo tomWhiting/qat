@@ -97,6 +97,7 @@ try {
     author: 'One',
     parent: null,
     text: '\nKeep these together',
+    walk: [{ text: 'Look at this' }, { text: 'Then this', question: 'Same?' }],
     targets: [
       { key: 'A', version: a.version, id: '@1.0', label: 'Stroke', state: { view: 'plot' } },
       { key: 'B', version: b.version, label: 'Entire page' },
@@ -110,6 +111,9 @@ try {
   await post({ ...root, targets: Array(33).fill(root.targets[0]) }, 400)
   await post({ ...root, targets: [{ ...root.targets[0], version: b.version }] }, 409)
   await post({ ...root, targets: [{ ...root.targets[0], state: { draft: 'private' } }] }, 400)
+  await post({ ...root, walk: root.walk.slice(1) }, 400)
+  await post({ ...root, walk: [root.walk[0], { text: 'Step', action: 'run' }] }, 400)
+  await post({ ...root, answer: 1 }, 400)
   const written = await post(root, 201)
   const posted = await first()
   assert.deepEqual(posted, await second())
@@ -136,11 +140,30 @@ try {
     a.version,
   ])
   assert.deepEqual(await (await listen())(), restored)
-  const reply = { id: randomUUID(), parent: root.id, author: 'Two', text: 'Agreed', targets: [] }
+  const reply = {
+    id: randomUUID(),
+    parent: root.id,
+    answer: 1,
+    author: 'Two',
+    text: 'Agreed',
+    targets: [],
+  }
+  await post({ ...reply, answer: 0 }, 400)
+  await post({ ...reply, answer: 2 }, 400)
+  await post({ ...reply, walk: [] }, 400)
+  const response = { ...root, id: randomUUID(), responds: { thread: root.id, step: 1 } }
+  await post({ ...response, responds: { thread: root.id, step: 0 } }, 409)
+  await post({ ...response, responds: { thread: randomUUID(), step: 1 } }, 409)
+  await post({ ...response, walk: undefined }, 400)
+  await post({ ...reply, responds: response.responds }, 400)
+  await post(response, 201)
+  const exchange = await first()
+  assert.deepEqual(exchange.messages.at(-1).responds, response.responds)
   await post(reply, 201)
   await post({ ...reply, id: randomUUID(), parent: reply.id }, 409)
   const final = await first()
   assert.equal(final.messages.at(-1).parent, root.id)
+  assert.equal(final.messages.at(-1).answer, 1)
   assert.deepEqual(await (await get('/state')).json(), final)
   await stop()
   await start()

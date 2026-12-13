@@ -1,0 +1,28 @@
+.split-pane:not([hidden]) {
+  flex: var(--ob-split-share) 1 0px;
+  min-height: 0;
+  overflow: auto;
+}
+.split-divider {
+  flex: 0 0 18px;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+}
+.split-divider::after {
+  content: '';
+  width: 36px;
+  height: 2px;
+  background: currentColor;
+  opacity: .45;
+}
+.split-divider:is(:hover, :focus-visible, :active)::after {
+  background: var(--accent, currentColor);
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .split-divider {flex-basis: 28px}
+}

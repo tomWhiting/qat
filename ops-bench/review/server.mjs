@@ -1,5 +1,7 @@
+import { validAnswer, validWalk } from '../ui/steps.ts'
 // One local review room. The browser owns private drafts. This service keeps
 // only submitted messages and the complete page bytes they may refer to.
+import { stripTypeScriptTypes } from 'node:module'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -154,7 +156,10 @@ const object = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
 const string = (x, n) => typeof x === 'string' && x.length <= n && x.trim().length > 0
 const fields = (x, allowed) => object(x) && Object.keys(x).every((k) => allowed.includes(k))
 function submit(body) {
-  demand(fields(body, ['id', 'author', 'text', 'parent', 'targets']), 'Invalid message')
+  demand(
+    fields(body, ['id', 'author', 'text', 'parent', 'targets', 'walk', 'answer', 'responds']),
+    'Invalid message',
+  )
   const { id, author, text, parent, targets } = body
   demand(
     string(id, 36) && uuid.test(id) && string(author, 80) && string(text, 12000),
@@ -166,7 +171,22 @@ function submit(body) {
     demand(isDeepStrictEqual(JSON.parse(previous.body), body), 'Message ID already used', 409)
     return [200, { ...body, at: previous.at }]
   }
+  if ('responds' in body) {
+    const link = body.responds
+    demand(
+      parent === null && 'walk' in body && fields(link, ['thread', 'step']) && string(link.thread, 36) &&
+        uuid.test(link.thread),
+      'Expected a return walk',
+    )
+    const origin = db.prepare('SELECT body FROM messages WHERE id=?').get(link.thread)
+    demand(
+      origin && validAnswer(link.step, JSON.parse(origin.body).walk),
+      'Missing original question',
+      409,
+    )
+  }
   if (parent === null) {
+    demand(!('answer' in body), 'Answers require a parent')
     demand(targets.length >= 1 && targets.length <= 32, 'Choose 1–32 targets')
     for (const t of targets) {
       demand(
@@ -189,13 +209,17 @@ function submit(body) {
         409,
       )
     }
+    demand(!('walk' in body) || validWalk(body.walk, targets.length), 'Expected one step per mark')
   } else {
     demand(
       string(parent, 36) && uuid.test(parent) && !targets.length,
       'Replies inherit their thread targets',
     )
     const thread = db.prepare('SELECT body FROM messages WHERE id=?').get(parent)
-    demand(thread && JSON.parse(thread.body).parent === null, 'Unknown thread', 409)
+    const root = thread && JSON.parse(thread.body)
+    demand(root && root.parent === null, 'Unknown thread', 409)
+    demand(!('walk' in body), 'Attach walks to a new thread')
+    demand(!('answer' in body) || validAnswer(body.answer, root.walk), 'No question at that step')
   }
   const data = JSON.stringify(body), at = Date.now()
   capacity(Buffer.byteLength(data))
@@ -224,7 +248,28 @@ async function message(req) {
     throw Object.assign(Error('Invalid JSON'), { status: 400 })
   }
 }
-const assets = new Set(['/live.css', '/live.js', '/icons.js', '/voice.js', '/bridge.js'])
+// Keep the module graph explicit. The development room strips only erasable
+// types at the browser boundary. Type checking runs separately from serving.
+const assets = new Set([
+  '/room.css',
+  '/room.ts',
+  '/bridge.js',
+  '/ui/glyph.css',
+  '/ui/surface.css',
+  '/ui/split.css',
+  '/ui/glyph.ts',
+  '/ui/surface.ts',
+  '/ui/split.ts',
+  '/ui/palette.ts',
+  '/ui/dictation.ts',
+  '/ui/source.ts',
+  '/ui/steps.ts',
+  '/ui/walkthrough.ts',
+  '/ui/shortcuts.ts',
+  '/ui/peers.ts',
+  '/ui/listen.ts',
+  '/ui/collection.ts',
+])
 const server = createServer(async (req, res) => {
   const send = (status, bytes, type = 'application/json') => {
     res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' })
@@ -265,10 +310,11 @@ const server = createServer(async (req, res) => {
       return send(200, row.html, 'text/plain')
     }
     demand(path === '/' || assets.has(path), 'Unknown route', 404)
-    const file = join(import.meta.dirname, path === '/' ? 'live.html' : path)
+    const base = path.startsWith('/ui/') ? join(import.meta.dirname, '..') : import.meta.dirname
+    const file = join(base, path === '/' ? 'room.html' : path === '/room.ts' ? 'live.ts' : path)
     return send(
       200,
-      readFileSync(file),
+      path.endsWith('.ts') ? stripTypeScriptTypes(readFileSync(file, 'utf8')) : readFileSync(file),
       path === '/' ? 'text/html' : path.endsWith('.css') ? 'text/css' : 'text/javascript',
     )
   } catch (e) {

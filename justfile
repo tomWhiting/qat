@@ -27,6 +27,13 @@ lint:
 test:
     cargo nextest run --locked --workspace
 
+# Check the optional Ops Bench room using a disposable archive and browser.
+review chromium:
+    tsc -p ops-bench
+    for test in ops-bench/tests/*.ts; do node "$test" || exit 1; done
+    node ops-bench/tests/review-server.mjs
+    node ops-bench/tests/live.mjs "{{chromium}}"
+
 # Require ordinary controlling-terminal access for the shipping executable.
 release-pty:
     #!/usr/bin/env bash
