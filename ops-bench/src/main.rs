@@ -14,12 +14,15 @@ fn main() -> io::Result<()> {
         (Some(flag), None, None) if flag == "--atlas" => {
             return Investigation::Membership.read(atlas::render);
         }
+        (Some(flag), None, None) if flag == "--directions" => {
+            return Investigation::Membership.read(atlas::directions);
+        }
         (Some(flag), Some(dir), None) if flag == "--chronicle" => {
             return chronicle::generate(std::path::Path::new(&dir));
         }
         _ => {
             return Err(io::Error::other(
-                "usage: ops-bench [--atlas | --chronicle NEW_DIR]",
+                "usage: ops-bench [--atlas | --directions | --chronicle NEW_DIR]",
             ));
         }
     }

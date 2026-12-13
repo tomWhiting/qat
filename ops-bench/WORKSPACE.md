@@ -266,6 +266,12 @@ same interactions without importing project policy.
 
 ## Review it together
 
+Open the [three interactive directions](README.md#compare-three-workspace-directions).
+Try finding the same exception starting from a place, a paragraph and
+a table. Keep the workload fixed for the first pass. On the second,
+change it in one view and see where you expect to find it in another.
+Consider which ideas should travel across all three.
+
 Start with one person operating the workspace and another following the
 reasoning. Swap roles halfway through. Use the same result throughout.
 

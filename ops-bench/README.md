@@ -93,6 +93,36 @@ different display orders. Phrases and playback events are simulated.
 It exits silently on success. Browser speech and highlighting remain
 [designs for review](WORKSPACE.md#listen-across-a-section).
 
+## Compare three workspace directions
+
+Use a clone with the [pinned evidence](#try-the-review) available. Generate
+one self-contained file and open it locally in a browser with JavaScript
+enabled. You can send the generated HTML to another reviewer. Only the
+links to GitHub require a connection.
+
+```sh
+cargo run --locked -p ops-bench -- --directions > target/directions.html
+```
+
+| Key | Starting point | Question to try |
+|---|---|---|
+| 1 | Orbit · a map with an inspector | Can you find the decision that followed the experiment? |
+| 2 | Folio · a written account with figures in the margin | Where did the shortcut lose its lead? |
+| 3 | Signal · a table with a shared zero line | Does the largest slowdown in milliseconds also lead in percent? |
+| 0 | Compare · all three, stacked on narrow screens | Which information should stay visible when switching? |
+
+Use **[** and **]** to change the selected workload in source order.
+**C** inspects the citation, **H** hides or restores the controls, **T**
+switches themes and **?** opens the key guide. The URL fragment carries
+the direction, workload, sort order and units. For example,
+`#signal/3/sp` selects the nested input, sorted by percentage change.
+
+These are interactive mockups. The orbits are illustrative, the prose
+is authored and the comparisons come from R52. A positive change means
+Shared took longer. Percentages use Paired as the denominator.
+The [review guide](WORKSPACE.md#review-it-together) also asks about
+speech, drafts and live updates. Those interactions remain proposals.
+
 ## Explore the Atlas study
 
 Generate one self-contained page with the same checkout and pinned

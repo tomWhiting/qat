@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R52 · Ops Bench design directions</title>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><!-- symbols -->
+<div id="sheets">
+<section id="orbit" aria-label="Orbit, a spatial investigation" class="night">
+  <div class="space">
+    <canvas aria-hidden="true"></canvas>
+    <div class="mast"><small><svg><use href="#atlas"/></svg> Atlas　/　qat</small>
+      <h1>JSON Lines</h1><span>Membership filtering</span>
+    </div>
+    <div class="cosmos">
+      <button class="body star" data-open="r52"><small>R52</small>Settled page</button>
+      <button class="body moon" data-open="r51"><small>R51</small>Compiler trial</button>
+      <button class="body outer" data-open="d42"><small>D42</small>Reader decision</button>
+      <button class="body pin" data-open="row"><small>Observation</small><b data-label></b></button>
+    </div>
+    <div class="glass">
+      <small>R52　/　Selected observation</small>
+      <h2 data-label></h2>
+      <div class="result" data-delta></div>
+      <div class="reading">Median time to a settled page</div>
+      <div class="measures"></div>
+      <div class="arrows"></div>
+      <button class="primary" data-open="row"><svg><use href="#cite"/></svg>Inspect source <span>↗</span></button>
+    </div>
+  </div>
+</section>
+
+<section id="folio" aria-label="Folio, an illustrated chronicle">
+  <div class="paper">
+    <aside class="index">
+      <small><svg><use href="#chronicle"/></svg> Chronicle</small>
+      <nav aria-label="Reading list">
+        <button data-open="r51"><small>R51</small>The compiler trial</button>
+        <button aria-current="page" data-open="r52"><small>R52</small>Back to the reader</button>
+        <button data-open="d42"><small>D42</small>The decision</button>
+      </nav>
+    </aside>
+    <article>
+      <small>13 December 2026　 /　 R52</small>
+      <h1>Where the shortcut<br><em>lost its lead</em></h1>
+      <p>How much of a faster inner loop reaches the person waiting for a page?</p>
+      <div class="folio-rule"></div>
+      <p>On flat arrays the ARM64 probe saved <button data-index="1">2.53 milliseconds</button>.
+        Give it nested objects and the result reversed. The same page took <button data-index="2">1.28 milliseconds longer</button>.</p>
+      <figure>
+        <figcaption>Shared compared with Paired <span>Median change · ms</span></figcaption>
+        <div id="pair"></div>
+      </figure>
+      <p class="conclusion">The reader kept the portable walk. The next trial needs mixed inputs and the cost of backing out when the shortcut can’t help. <button data-open="d42">D42 ↗</button></p>
+    </article>
+    <aside class="note">
+      <small><svg><use href="#cite"/></svg> On the record</small>
+      <h2 data-label></h2>
+      <div class="measures"></div>
+      <div class="arrows"></div>
+      <button class="text" data-open="row">Read the source ↗</button>
+    </aside>
+  </div>
+</section>
+
+<section id="signal" aria-label="Signal, an analytical comparison" class="night">
+  <div class="instrument">
+    <small><svg><use href="#analysis"/></svg> Analysis　/　R52　/　Terminal</small>
+    <h1>Cost of the shortcut</h1>
+    <div class="controls">
+      <span>Shared − Paired <i> / </i> median elapsed time</span>
+      <div><button id="sort">Sort by change ↓</button><button id="unit">Show %</button></div>
+    </div>
+    <div id="chart"></div>
+    <div class="detail">
+      <div><small>Selected workload</small><h2 data-label></h2></div>
+      <div class="measures"></div>
+      <div><small>Change</small><strong data-delta></strong></div>
+      <button class="primary" data-open="row"><svg><use href="#cite"/></svg>Source ↗</button>
+    </div>
+    <div class="condition">Apple M5 Pro　·　macOS arm64　·　6 rounds　·　288 sessions across the full trial</div>
+  </div>
+</section>
+</div>
+<nav id="dock" aria-label="Design directions">
+  <button data-view="orbit"><svg><use href="#atlas"/></svg>Orbit</button>
+  <button data-view="folio"><svg><use href="#chronicle"/></svg>Folio</button>
+  <button data-view="signal"><svg><use href="#analysis"/></svg>Signal</button>
+  <button data-view="all" title="Compare all"><svg><use href="#split"/></svg>Compare</button>
+  <div class="tools">
+    <button id="theme" aria-label="Reverse light and dark" title="Reverse light and dark (T)">◐</button>
+    <button id="help" aria-label="Keyboard guide" title="Keyboard guide (?)">?</button>
+    <button id="hide" aria-label="Hide controls" title="Hide controls (H)">⌄</button>
+  </div>
+</nav>
+<button id="show" aria-label="Restore controls" title="Restore controls (H)" hidden>⌃</button>
+<dialog aria-labelledby="title">
+  <button id="close" aria-label="Close">×</button>
+  <small id="reference"></small><h2 id="title"></h2>
+  <div id="body"></div><a id="original">Open pinned source ↗</a>
+</dialog>
+<div class="sr" role="status"></div>
