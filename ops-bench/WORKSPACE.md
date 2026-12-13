@@ -282,6 +282,9 @@ reasoning. Swap roles halfway through. Use the same result throughout.
 |---|---|
 | Find the slower case with names hidden, then with labels visible. | Which shapes invite the wrong action? Does restoring names cost too much space? |
 | Zoom out until the project is a point. Change the question and come back. | Can the observer explain what stayed fixed and what changed? |
+| In Regions, select CODE and narrow to Compiler. Return to All and switch to linked tasks. | Is the excluded selection still identifiable? Do multiple routes to the same task inflate the count? |
+| Move a card on the Board, open Gantt alongside it and resize a bar across its successor. | Is the same task selected? Can the observer spot the overlap and fix it without a mouse? |
+| In both panes select F5.2. Start a note with a blank line, change stage in the other pane and reload after saving. | Do both copies retain the blank line? Does the next edit preserve it? |
 | Listen to the result, pause and pick up in the table. | Can the listener find the exact cells and explain the exception? |
 | Dictate a draft, split the view, hide the rail and reconnect. | Is the destination clear? Are the draft, position and focus still there? |
 | Send just the evidence link to the other reviewer. | Can they challenge the same result without inheriting any private context? |

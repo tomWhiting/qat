@@ -175,22 +175,17 @@ function atlas(p) {
   const node = (action, ref, title, info) =>
     cmd(action, '<small>' + ref + '</small><b>' + title + '</b><span>' + info + '</span>', 'station')
   let body
-  if (p.zoom === 0) {
-    body = node('file:r51', 'R51', 'Compiler trial', 'Kernel cost') +
-      node('zoom:1', 'R52', 'Membership', '8 workloads') +
-      node('file:d42', 'D42', 'Keep Paired', 'Reader decision') +
-      node('go:plan', 'F5', 'Filtering', 'Open work')
-  }
+  if (p.zoom === 0) return regions(p)
   if (p.zoom === 2) {
     body = node('go:analysis', 'Paired', price(r.paired) + ' ms', 'Shared walk') +
       node('file:r52', 'L' + r.line, sign(r.d) + ' ms', direction(r.d)) +
       node('go:analysis', 'Shared', price(r.shared) + ' ms', 'ARM64 probe')
   }
   return '<div class="atlas"><div class="maptools">' +
-    group(['Project', 'Study', 'Row'].map((s, i) => cmd('zoom:' + i, s, '', state(i === p.zoom)))) +
+    group(['Regions', 'Study', 'Row'].map((s, i) => cmd('zoom:' + i, s, '', state(i === p.zoom)))) +
     (p.zoom === 1 ? tool('order', 'Order by change', 'sort', state(p.sorted)) : '') +
-    '<span>' + (p.zoom === 0 ? 'JSONL filtering' : p.zoom === 1 ? 'Shared − Paired · ms' : rowName(r)) +
-    '</span></div>' +
+    '<span>' + (p.zoom === 1 ? 'Shared − Paired · ms' : rowName(r)) +
+    '</span>' + tool('plan', 'Open project beside', 'related:plan') + '</div>' +
     '<div class="scene">' + (body ? '<div class="chain">' + body + '</div>' : network(p)) + '</div>' +
     (p.zoom ? readout(r) : '') + '</div>'
 }
@@ -290,72 +285,7 @@ function library(p) {
     '</div><article><div class="filemeta"><span>' + path + ' · ' + el.dataset.first + '–' +
     el.dataset.last + '</span>' + citation +
     (['code', 'test'].includes(file) ? '' : cmd('raw', p.raw ? 'Read' : 'Source', 'toggle')) +
-    '</div>' + body + '</article></div>'
-}
-const tasks = [
-  [
-    'Reproduce the terminal comparison',
-    'Use six rounds and keep the full range for each workload.',
-    'r52',
-  ],
-  [
-    'Check mixed workloads',
-    'Compare the portable walk with the probe on a mixture of input shapes.',
-    'd42',
-  ],
-  [
-    'Include cancellation and refusal costs',
-    'Keep the first error, logical charges and source position observable.',
-    'code',
-  ],
-  [
-    'Preserve selection across filter replacement',
-    'Check multiline records before extending beyond JSON Lines.',
-    'f5',
-  ],
-  ['Reject stale publication', 'Change the filter after the last cancellation check.', 'test'],
-]
-const stages = ['Open', 'Active', 'Done']
-let work = { stages: [0, 0, 0, 0, 0], notes: ['', '', '', '', ''] }
-const storage = 'ops.bench.scratch.' + rev
-let durability = 'Local draft'
-try {
-  const saved = JSON.parse(localStorage.getItem(storage))
-  if (
-    saved &&
-    tasks.every((_, i) => [0, 1, 2].includes(saved.stages[i]) && typeof saved.notes[i] === 'string')
-  ) work = saved
-} catch {
-  durability = 'Session only'
-}
-function save() {
-  try {
-    localStorage.setItem(storage, JSON.stringify(work))
-    durability = 'Saved locally'
-  } catch {
-    durability = 'Session only'
-  }
-  $$('.durability').forEach((n) => n.textContent = durability)
-}
-function plan(p) {
-  const task = tasks[p.task]
-  return '<div class="page plan"><div class="foot"><strong>F5　 Filtering</strong><span>Local plan · ' +
-    work.stages.filter((x) => x === 2).length + ' / 5 done</span></div>' +
-    tasks.map(([title, , key], i) =>
-      cmd(
-        'task:' + i,
-        '<span class="state' + work.stages[i] + '"></span><span>' + title + '</span><small>' +
-          key.toUpperCase() + '</small><span>' + stages[work.stages[i]] + '</span>',
-        'task',
-        state(p.task === i),
-      )
-    ).join('') +
-    '<article><div class="foot">' +
-    group(stages.map((s, i) => cmd('stage:' + i, s, '', state(i === work.stages[p.task])))) +
-    sourceButton(task[2], sources[task[2]]) + '</div>' +
-    '<h3>' + task[0] + '</h3><p>' + task[1] + '</p><label>Notes <small class="durability">' +
-    durability + '</small><textarea maxlength="6000" data-note="' + p.task + '" rows="4">' +
-    escapeText(work.notes[p.task]) + '</textarea></label></article></div>'
+    '</div>' + connections(file) + body + '</article></div>'
 }
 const events = [
   [
@@ -405,7 +335,7 @@ function chronicle(p) {
         (p.event === i
           ? '<div class="links">' + sourceButton(key, 'Read ' + id + ' at ' + rev.slice(0, 7)) +
             '<a target="_blank" rel="noopener" href="https://github.com/tomWhiting/qat/commit/' + hash +
-            '">Revision ' + icon('out') + '</a></div>'
+            '">Revision ' + icon('out') + '</a></div>' + connections(key)
           : '') +
         '</div>'
     }).join('') + '</div>'

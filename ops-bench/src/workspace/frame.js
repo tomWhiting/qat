@@ -3,7 +3,18 @@ const panes = [$('#primary'), $('#secondary')]
 const routes = [atlas, library, plan, analysis, chronicle]
 const compact = matchMedia('(max-width: 720px)')
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
-const stateFor = (view) => ({ view, file: 'r52', zoom: 1, task: 1, event: 1, scroll: 0 })
+const stateFor = (view) => ({
+  view,
+  file: 'r52',
+  zoom: 0,
+  node: 'r52',
+  scope: 0,
+  plane: false,
+  layout: 1,
+  task: 1,
+  event: 1,
+  scroll: 0,
+})
 const saved = views.map(stateFor), side = views.map(stateFor)
 let home = saved[0],
   other = side[1],
@@ -69,10 +80,18 @@ function hydrate() {
     Object.assign(p, stateFor(p.view))
     const get = (k) => q.get(i + k)
     if (files.includes(get('file'))) p.file = get('file')
-    for (const [k, n] of [['zoom', 3], ['event', 4], ['task', tasks.length]]) {
+    if (place(get('node'))) p.node = get('node')
+    for (
+      const [k, n] of [['zoom', 3], ['event', 4], ['task', tasks.length], ['scope', scopes.length], [
+        'layout',
+        layouts.length,
+      ]]
+    ) {
       if (/^\d$/.test(get(k)) && +get(k) < n) p[k] = +get(k)
     }
-    for (const k of ['sorted', 'raw', 'cpu', 'pair', 'percent', 'reverse']) p[k] = get(k) === '1'
+    for (const k of ['sorted', 'raw', 'cpu', 'pair', 'percent', 'reverse', 'plane']) {
+      p[k] = get(k) === '1'
+    }
     return p
   }
   home = parse(0, q.get('view'), saved)
@@ -124,6 +143,10 @@ function paint(i, animate = false) {
     buttons + '</div></div>' +
     '<div class="scroll" tabindex="0" aria-label="' + role(v) + ' content">' +
     routes[views.indexOf(v)](p) + '</div>'
+  // A leading newline is meaningful in notes. HTML parsing would consume it.
+  const editor = $('textarea', el)
+  if (editor) editor.value = work.notes[p.task]
+  linkTargets(el)
   const sc = $('.scroll', el)
   sc.scrollTop = p.scroll
   sc.onscroll = () => {
@@ -261,6 +284,9 @@ function panels(name) {
         ['Shift + 1–5', 'Open beside'],
         ['[  ]', 'Previous / next row'],
         ['−  +', 'Map scale'],
+        ['← ↑ ↓ →', 'Move card'],
+        ['← →', 'Move Gantt bar'],
+        ['Shift + ← →', 'Resize bar'],
         ['C', 'Inspect row beside'],
         ['R', 'Read or stop R52 row'],
         ['S / F', 'Dock / float'],
@@ -326,6 +352,31 @@ function act(a, i = 0, beside = false) {
       p.file = arg
       p.scroll = 0
       break
+    case 'turn':
+      p.plane = !p.plane
+      break
+    case 'scope':
+      p.scope = n
+      break
+    case 'node':
+      p.node = arg
+      if (!contains(place(arg)[1], p.scope)) p.scope = 0
+      break
+    case 'layout':
+      p.layout = n
+      p.scroll = 0
+      break
+    case 'related':
+      return follow(i, 'plan', {})
+    case 'openTask':
+      return follow(i, 'plan', { task: n })
+    case 'mapto':
+      return follow(i, 'atlas', { node: arg, zoom: 0, scope: 0 })
+    case 'history':
+      return follow(i, 'chronicle', { event: eventFor(arg) })
+    case 'measure':
+      pick(n)
+      return follow(i, 'analysis', { pair: false, cpu: false, percent: false })
     case 'zoom':
       p.zoom = n
       break
@@ -365,9 +416,7 @@ function act(a, i = 0, beside = false) {
       break
     case 'stage':
       work.stages[p.task] = n
-      save()
-      for (let j = 0; j < 2; j++) if (page(j).view === 'plan') paint(j)
-      return
+      return updatePlan(i, p.task, 'stage:' + n)
     case 'labels':
       document.body.classList.toggle('wide')
       return sync()
@@ -407,13 +456,18 @@ function act(a, i = 0, beside = false) {
     default:
       return
   }
-  paint(i, ['zoom', 'doc', 'raw', 'reverse', 'task'].includes(key))
+  paint(i, ['zoom', 'scope', 'turn', 'layout', 'doc', 'raw', 'reverse'].includes(key))
   sync()
   if (key === 'raw') reveal(i)
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]')
-  if (b) act(b.dataset.do, Number(panes[1].contains(b)), e.shiftKey)
+  if (!b) return
+  if (b.tagName === 'A') {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    e.preventDefault()
+  }
+  act(b.dataset.do, Number(panes[1].contains(b)), e.shiftKey)
 })
 document.addEventListener('focusin', (e) => {
   panes.forEach((p, i) => {
@@ -429,9 +483,15 @@ document.addEventListener('input', (e) => {
     }
   }
 })
-panes[1].onchange = (e) => {
-  if (e.target.matches('select')) go(1, e.target.value)
-}
+document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-field]')) {
+    planField(Number(panes[1].contains(e.target)), e.target.dataset.field, +e.target.value)
+  } else if (e.target.matches('.actions select')) go(1, e.target.value)
+})
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('[data-move]')
+  if (e.button === 0 && el) planDrag(e, el, Number(panes[1].contains(el)))
+})
 seam.onkeydown = (e) => {
   const inc = ['ArrowLeft', 'ArrowUp'].includes(e.key)
     ? -1
@@ -454,6 +514,9 @@ document.addEventListener('keydown', (e) => {
     }
     if (k === 'enter' && e.target.matches('input')) $('#matches button')?.click()
     return
+  }
+  if (e.target.matches('[data-move]') && k.startsWith('arrow')) {
+    return planKey(e, e.target, Number(panes[1].contains(e.target)))
   }
   if (['enter', ' '].includes(k) && e.target.matches('g[role=button]')) {
     e.preventDefault()

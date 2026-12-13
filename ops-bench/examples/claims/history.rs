@@ -59,12 +59,30 @@ struct View<'a> {
     counts: (usize, usize),
 }
 
-/// Query the two permitted prefixes directly, independently of the reader.
-fn rebuild<'a>(runs: &[Attempt], notes: &[Review<'a>], cited: Cut<'a>, access: bool) -> View<'a> {
-    let mut attempts = runs.iter().copied().filter(|r| r.revision == cited.cell.0);
+/// Positions belong to the source, never to a visible link. A retained
+/// suffix can have the right length even when its first record is gone.
+fn prefix<T>(source: &[(usize, T)], end: usize) -> Result<&[(usize, T)], &'static str> {
+    let rows = source.get(..end).ok_or("missing history")?;
+    if rows.iter().enumerate().any(|(i, (at, _))| *at != i) {
+        return Err("missing history");
+    }
+    Ok(rows)
+}
+
+/// Query known complete prefixes directly, independently of the reader.
+fn rebuild<'a>(
+    runs: &[(usize, Attempt)],
+    notes: &[(usize, Review<'a>)],
+    cited: Cut<'a>,
+    access: bool,
+) -> View<'a> {
+    let mut attempts = runs
+        .iter()
+        .map(|&(_, run)| run)
+        .filter(|r| r.revision == cited.cell.0);
     let mut reviews = notes
         .iter()
-        .copied()
+        .map(|&(_, review)| review)
         .filter(|r| r.cell == cited.cell && (r.public || access));
     View {
         cited,
@@ -74,35 +92,34 @@ fn rebuild<'a>(runs: &[Attempt], notes: &[Review<'a>], cited: Cut<'a>, access: b
     }
 }
 
-/// Two immutable prefixes, two records each. Index public labels only.
-/// The viewer's access to private reviews can change at any time.
+/// Keep the two cursors and validated attempts. A review's current
+/// visibility cannot be recovered from its position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Reader {
     runs: usize,
     notes: usize,
     attempts: [Option<Attempt>; 2],
-    public: [bool; 2],
 }
 
 impl Reader {
     fn open<'a>(
         &mut self,
-        runs: &[Attempt],
-        notes: &[Review<'a>],
+        runs: &[(usize, Attempt)],
+        notes: &[(usize, Review<'a>)],
         saved: Saved<'a>,
         access: bool,
     ) -> Result<View<'a>, &'static str> {
         let cited = saved.cited;
-        let runs = runs.get(..saved.runs).ok_or("missing attempts")?;
-        if runs.len() > self.attempts.len() || saved.notes > self.public.len() {
+        if saved.runs > self.attempts.len() || saved.notes > 2 {
             return Err("history exceeds capacity");
         }
+        let runs = prefix(runs, saved.runs)?;
         let mut staged = if saved.runs < self.runs || saved.notes < self.notes {
             Self::default()
         } else {
             *self
         };
-        for &run in &runs[staged.runs..] {
+        for &(_, run) in &runs[staged.runs..] {
             if let Some(id) = run.retry_of {
                 let failed = |prior: &Attempt| {
                     prior.id == id && prior.revision == run.revision && !prior.succeeded
@@ -115,10 +132,7 @@ impl Reader {
             staged.runs += 1;
         }
         // The review source can fall short after the retry has been staged.
-        let notes = notes.get(..saved.notes).ok_or("missing reviews")?;
-        for (index, review) in notes.iter().enumerate().skip(staged.notes) {
-            staged.public[index] = review.public;
-        }
+        let notes = prefix(notes, saved.notes)?;
         staged.notes = notes.len();
         *self = staged;
 
@@ -128,8 +142,8 @@ impl Reader {
             .into_iter()
             .flatten()
             .filter(|r| r.revision == cited.cell.0);
-        let mut reviews = notes.iter().enumerate().filter_map(|(i, review)| {
-            ((access || self.public[i]) && review.cell == cited.cell).then_some(*review)
+        let mut reviews = notes.iter().filter_map(|&(_, review)| {
+            ((access || review.public) && review.cell == cited.cell).then_some(review)
         });
         let attempts = [attempts.next(), attempts.next()];
         let reviews = [reviews.next(), reviews.next()];
@@ -157,7 +171,11 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     assert!(!early.has_d43 && later.has_d43);
     assert_eq!((early.published, later.published), ("26.86", "26.86"));
     assert_ne!(early.cell.0, later.cell.0);
+    replay(early, &[cut(&cpu, &first), cut(&swapped, &first), later]);
+    Ok(())
+}
 
+fn replay(early: Cut<'_>, alternatives: &[Cut<'_>]) {
     let failed = Attempt {
         revision: early.cell.0,
         id: 1,
@@ -170,7 +188,7 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
         succeeded: true,
         ..failed
     };
-    let runs = [failed, retry];
+    let runs = [(0, failed), (1, retry)];
     let review = |public, text| Review {
         cell: early.cell,
         public,
@@ -178,7 +196,7 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     };
     let correction = review(false, "SIMULATED private correction: 26.91 ms");
     let public = review(true, "SIMULATED public review of the retry");
-    let notes = [correction, public];
+    let notes = [(0, correction), (1, public)];
     let mut reader = Reader::default();
     let saved = Saved {
         runs: 1,
@@ -192,7 +210,7 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     };
     // Missing a notice is recoverable. A source missing the cited run is incomplete.
     assert_eq!(
-        reader.open(&runs[1..], &notes, saved, true),
+        reader.open(&[(0, retry)], &notes, saved, true),
         Err("missing failed run")
     );
     assert_eq!((reader.runs, reader.notes), (0, 0));
@@ -223,7 +241,7 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     assert_eq!(interim.counts, (2, 1));
     let full = check(latest, true);
     assert_eq!(full.reviews, [Some(correction), Some(public)]);
-    for cited in [cut(&cpu, &first), cut(&swapped, &first), later] {
+    for &cited in alternatives {
         let other = check(Saved { cited, ..latest }, true);
         assert_eq!(other.reviews, [None, None]);
     }
@@ -235,21 +253,39 @@ pub fn exercise([early, cpu, swapped]: [Claim<'_>; 3], later: Claim<'_>) -> io::
     assert_eq!(revoked.counts, (1, 0));
     assert_eq!(check(saved, true), authorised);
     let current = check(latest, false);
-    assert_eq!(current.reviews, [Some(public), None]);
+    // The public review reveals nothing about the earlier private record.
+    assert_eq!(current, rebuild(&runs, &[(0, public)], early, false));
     assert_eq!(current.counts, (2, 1));
     assert_eq!(check(latest, true), full);
     assert_eq!(check(latest, false), current);
 
-    // Lose access while catching up. A partial refresh must leave both
-    // cursors untouched, but the visible view must lose the private link.
+    // Cold or cached, a suffix cannot substitute for the required prefix.
+    // Lose access while the retry is being staged. No error publishes it.
     assert_eq!(check(saved, true), authorised);
-    let before = reader;
-    assert_eq!(
-        reader.open(&runs, &notes[..1], latest, false),
-        Err("missing reviews")
-    );
-    assert_eq!(reader, before);
+    let sparse = [(0, correction), (2, public)];
+    for cached in [&mut Reader::default(), &mut reader] {
+        let before = *cached;
+        for (attempts, reviews, basis) in [
+            (&runs[1..], &notes[..], saved),
+            (&runs[..], &notes[1..], saved),
+            (&runs[..], &notes[1..], retried),
+            (&runs[..], &notes[..1], latest),
+            (&runs[..], &sparse[..], latest),
+        ] {
+            assert_eq!(
+                cached.open(attempts, reviews, basis, false),
+                Err("missing history")
+            );
+            assert_eq!(*cached, before);
+        }
+    }
     assert_eq!(reader.open(&runs, &notes[..1], saved, false), Ok(revoked));
     assert_eq!(reader.open(&runs, &notes, latest, false), Ok(current));
-    Ok(())
+
+    // Same records and cursors, but the second review is no longer public.
+    let restricted = [(0, correction), (1, review(false, public.text))];
+    assert_eq!(
+        reader.open(&runs, &restricted, latest, false),
+        Ok(rebuild(&runs, &[], early, false))
+    );
 }

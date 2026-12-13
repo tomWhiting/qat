@@ -18,8 +18,13 @@ offline file. External revision links open GitHub.
 cargo run --locked -p ops-bench -- --workspace > target/workspace.html
 ```
 
-Start with the nested workload. Follow its line to D42 or press **C** to
-open the cited row alongside the map. Drag the divider or focus it and
+In **Regions**, choose **Intersection**. Compiler research and filtering
+share the R52 study and the D42 decision. Select either to follow its
+relationships. The planes icon switches to linked tasks. A task reached
+by two paths counts once. Choose **Study** to see all eight workloads,
+then **Row** for the selected comparison.
+
+Press **C** to open the cited row alongside the map. Drag the divider or focus it and
 use the arrow keys. **F** floats the second view. Drag its title area
 back to the right edge to dock, or press **S**. On narrow screens the
 panes stack and the docking edge is at the bottom. **Escape** closes it.
@@ -33,11 +38,18 @@ panes stack and the docking edge is at the bottom. **Escape** closes it.
 | / · ? | Find evidence and tasks · open the keyboard guide |
 | R | Read the selected R52 Shared versus Paired result or stop. Requires a local English browser voice. |
 
-The five views share one workload. The project checklist is an editable
-local exercise. Its statuses and notes use browser storage when available,
-with a session-only fallback. Keep sensitive notes out of this prototype.
-The address fragment carries view choices and the selection. Sharing
-the file and fragment excludes drafts. The Chronicle links three revisions
+Press **3** for five illustrative tasks on a 14-day plan. **List**, **Board**
+and **Gantt** edit the same tasks. Drag a card or use the arrow keys to
+change stage or order. Drag a bar to move it or its right edge to resize it.
+On a focused bar, use left or right to move and hold Shift to resize.
+Escape cancels a drag. Each task can link to a workload and follow one
+predecessor. The plan flags overlaps and rejects dependency cycles.
+
+Follow an evidence link to open a second pane, or copy its address.
+Sharing the file and address fragment carries the view and selection.
+The plan and notes stay in browser storage. If saving fails or another
+tab has changed the draft, further edits stay in this session only.
+Keep sensitive notes out of this prototype. The Chronicle links three revisions
 and opens excerpts at the pinned checkpoint. Speech marks a whole workload.
 There is no live sync, dictation or word tracking in this study.
 
@@ -289,7 +301,7 @@ the work it leads to changes. A useful interface should make both visible.
 |---|---|---|---|
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
-| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) checks independent simulated histories. If a review read fails after staging a retry, the [saved selection](MODEL.md#time-belongs-in-the-navigation) keeps its failed run but loses the revoked link and count. Catch-up matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, prune a prefix required by a saved selection. Report missing history separately from a complete view with no visible reviews. |
+| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) reports missing history when simulated attempts or reviews are pruned. It publishes no counts or staged retry. With complete history, the [saved selection](MODEL.md#time-belongs-in-the-navigation) shows zero reviews after revocation. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, replace one origin with another that reuses the same positions. Reject the saved cursor before combining their records. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
 | B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 

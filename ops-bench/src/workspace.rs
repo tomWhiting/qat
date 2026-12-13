@@ -61,10 +61,15 @@ pub fn render(account: Account<'_>) -> io::Result<()> {
         concat!(
             "</div><style>",
             include_str!("workspace/style.css"),
+            include_str!("workspace/planning.css"),
             "</style>",
             include_str!("workspace/frame.html"),
             "<script>\n",
             include_str!("workspace/views.js"),
+            "\n",
+            include_str!("workspace/project.js"),
+            "\n",
+            include_str!("workspace/regions.js"),
             "\n",
             include_str!("workspace/frame.js"),
             "\n</script></body></html>"
