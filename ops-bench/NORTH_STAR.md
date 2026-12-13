@@ -45,6 +45,11 @@ A faster answer that generalises the wrong measurement fails.
 
 ## A small model with room to grow
 
+The [prior art and worked comparison](PRIOR_ART.md) explore whether a
+relationship could itself be an item that binds participants in named
+roles. The test is whether two claims about the same evidence can survive
+independent review.
+
 Try two composable concepts before designing a catalogue of record types.
 
 - **Item.** Give a piece of work or knowledge a stable identity. A project
