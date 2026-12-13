@@ -15,7 +15,7 @@ tracks what still needs evidence.
 
 All five crates build without third-party production dependencies. The
 workspace owns build profiles, lint policy and the lockfile. The reader
-uses search, regex and JSON. The workspace connects jq and the pipeline in tests and an example. The [build comparison](../docs/research/build.md)
+uses search, regex, JSON and jq. Tests and an example also connect the pipeline. The [build comparison](../docs/research/build.md)
 describes a separate, optional experiment.
 
 ## Try the matcher
@@ -78,7 +78,7 @@ pull results from `Query::run`. Each borrowed value retains the original
 spelling and byte range. A missing key produces a synthetic null.
 The [subset and budgets](../docs/queries/jq.md) apply. The example prints
 source tokens verbatim with a newline after each. A selected object can
-itself contain newlines. Filtering in the pager remains open.
+itself contain newlines. The [pager](../README.md#filter-json-lines) consumes results until the first truthy value per record.
 
 An optional third argument sets the work cap. Try `filter '.[]' '[]' 3`
 and `filter '.[]' '[ ]' 3`. Both print nothing. The first succeeds, the

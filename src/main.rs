@@ -60,13 +60,15 @@ Tables: header_row = on, header_column = on. H and C toggle these pins.
 In the pager: n toggles numbers, j/k or arrows move, Space/b page,
 g/G go to the start/end, 42g jumps to line 42 and q quits.
 In JSONL, p toggles indented records (toggle_pretty = p), t opens the table.
+Press f to filter JSONL with a jq expression. Enter applies, empty Enter clears.
 In tables, h/l or left/right move by column. Press t to switch to source.
 w wraps the selected value (preview_rows = 4), u switches decoded/raw text.
 / and ? search source bytes as you type. Ctrl-R toggles regex in the prompt.
 Ctrl-N and Ctrl-P move between hits.
 Enter accepts the preview. Esc restores the starting view.
 ] and [ find later and earlier matches. Repeat at a boundary to wrap.
-Config keys: search_forward, search_backward, next_match, previous_match,
+Search defaults to literal. Set search_mode = regex to start in regex mode.
+Config keys: filter, search_forward, search_backward, next_match, previous_match,
 max_query_bytes (default 65536), max_sources (default 16).
 
 Colour is off when NO_COLOR is set, or TERM is dumb. It is 24-bit when

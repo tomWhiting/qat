@@ -160,6 +160,35 @@ def config():
         trial.finish()
 
 
+def configured_mode():
+    # An old configuration giving f to search, with regex for fresh prompts.
+    # As a regex, a.c first matches abc at byte 4. Literally it is at byte 8.
+    settings = Path("mode")
+    settings.write_text("search_forward=f\nsearch_mode=regex\n")
+    path = Path("dots")
+    path.write_bytes(b"top\nabc\na.c\nmid\nend\nlast\n")
+    with pager.run("--config", settings, path) as trial:
+        trial.frame()
+        trial.frame(b"f", marker=b"f regex ")
+        trial.frame(b"a.c", marker=b"f regex a.c")
+        trial.observe(lambda: INVERSE + b"abc" in trial.screen.body[1])
+        trial.frame(b"\x12", marker=b"f a.c")
+        assert b"regex" not in trial.screen.pending, trial.screen.pending
+        trial.observe(lambda: INVERSE + b"a.c" in trial.screen.body[1])
+        trial.frame(b"\r", marker=b"byte 8")
+        # A fresh prompt opens in regex mode, but an empty Enter reuses the
+        # accepted query in its accepted literal mode.
+        trial.frame(b"g")
+        trial.frame(b"f", marker=b"f regex ")
+        assert INVERSE + b"a.c" in trial.frame(b"\r", marker=b"byte 8")[1]
+        trial.frame(b"g")
+        assert INVERSE + b"abc" in search(trial, b"f", b"a.c", b"byte 4")[1]
+        trial.frame(b"G")
+        trial.frame(b"?", marker=b"? regex ")
+        trial.frame(b"\x1b")
+        trial.finish()
+
+
 def live():
     with pager.run("--paging=always", pipe=True) as trial:
         trial.frame()
@@ -340,6 +369,7 @@ def run_all():
     markdown()
     boundaries()
     config()
+    configured_mode()
     live()
     cold()
     retention()

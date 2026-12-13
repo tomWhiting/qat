@@ -62,7 +62,8 @@ pub(super) struct Search {
     pub keys: Bindings,
     editing: Option<Prompt>,
     query: Vec<u8>,
-    limit: usize,
+    pub limit: usize,
+    default_regex: bool,
     rejected: bool,
     pattern: Option<Query>,
     job: Option<Job>,
@@ -75,10 +76,11 @@ impl Search {
         clippy::disallowed_types,
         reason = "empty prompt allocates only on first input"
     )]
-    pub const fn new(keys: Bindings, limit: usize) -> Self {
+    pub const fn new(keys: Bindings, limit: usize, default_regex: bool) -> Self {
         Self {
             keys,
             limit,
+            default_regex,
             editing: None,
             query: Vec::new(),
             rejected: false,
@@ -140,7 +142,7 @@ impl Search {
             saved,
             direction,
             previous: self.pattern.take(),
-            regex: false,
+            regex: self.default_regex,
             error: None,
             boundary: self.boundary.take(),
             message: if self.job.is_some() { "" } else { self.message },

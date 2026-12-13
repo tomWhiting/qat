@@ -190,3 +190,33 @@ Interleave baseline and candidate runs, preserve raw samples, report sample
 count and variability. Never label an uncontrolled cache cold. Defer performance
 claims under competing builds. Require correctness and a reproducible gain
 on the target action before accepting additional complexity.
+
+## Experiment R48
+
+**What does linking the jq interpreter cost when no filter is active?**
+Use the [R13 driver and inputs](#reproduce-r13) unchanged. Compare the
+installed release at `96b2f6c` with the same base plus the JSONL filter,
+search defaults, key bindings and help. Both built with
+`cargo build --release --locked`, native CPU and fat LTO. Run
+`python3 -IB research/runtime.py "$before" "$after"` on Apple M5 Pro,
+Darwin 25.6 arm64, rustc 1.100.1, Python 3.14.10. Shared host, initial
+one-minute load 7.65, no cache flush or affinity. Three alternating
+rounds on 2026-12-13. SHA-256 prefixes `428a154620f1` and `3f1d574085a2`.
+
+| Workload | Before CPU ms, median (range) | After CPU ms, median (range) | Median footprint MiB, before → after |
+|---|---:|---:|---:|
+| Small Rust, 30 rows/s | 9.26 (8.72–9.61) | 8.99 (8.86–9.81) | 2.14 → 2.13 |
+| 68 MiB Rust, 30 rows/s | 10.33 (10.06–10.57) | 10.72 (9.56–10.78) | 2.14 → 2.11 |
+| Small Rust, 1,000 page moves | 153.85 (131.06–160.24) | 131.88 (126.07–152.52) | 2.14 → 2.14 |
+| 68 MiB Rust, 1,000 page moves | 114.34 (112.81–126.39) | 114.52 (113.07–128.10) | 2.14 → 2.13 |
+
+The executable grew from 601,856 to 651,440 bytes. File and pipe idle
+samples recorded zero CPU, calls and switches across both processes.
+Pipe footprint moved from 3.08 to 3.06 MiB. Median RSS on the large row
+trace stayed at 3.36 MiB. Terminal traffic stayed at 8,910 and 3,823 bytes
+for the small and large row traces. Nine copies per binary took 17.06 ms
+(15.58–18.04) and 16.66 ms (15.96–18.28) wall time with 1.59 MiB peak RSS.
+
+The CPU ranges overlap. No speed claim. Repeat if another runtime enters
+the reader. Active filtering, startup latency and peak heap during a query
+require separate workloads.

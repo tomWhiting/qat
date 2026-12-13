@@ -13,6 +13,8 @@ pub enum Action {
     ToggleDecode,
     ToggleHeaderRow,
     ToggleHeaderColumn,
+    /// Narrow the current collection. Distinct from moving to a match.
+    Filter,
     SearchForward,
     SearchBackward,
     NextMatch,
@@ -43,6 +45,7 @@ pub struct Bindings {
     pub decode: u8,
     pub header_row: u8,
     pub header_column: u8,
+    pub filter: u8,
 }
 
 impl Default for Bindings {
@@ -59,6 +62,7 @@ impl Default for Bindings {
             decode: b'u',
             header_row: b'H',
             header_column: b'C',
+            filter: b'f',
         }
     }
 }
@@ -83,6 +87,7 @@ impl Bindings {
             k if k == self.table => Some(Action::ToggleTable),
             k if k == self.header_row => Some(Action::ToggleHeaderRow),
             k if k == self.header_column => Some(Action::ToggleHeaderColumn),
+            k if k == self.filter => Some(Action::Filter),
             // Existing configurations may already use either key. Arrows
             // remain available for moving between columns in that case.
             b'h' => Some(Action::Left),
@@ -208,7 +213,7 @@ mod tests {
     fn every_configurable_command_follows_its_binding() {
         let custom = Bindings {
             toggle: b'#',
-            forward: b'f',
+            forward: b'S',
             backward: b'F',
             next: b'>',
             previous: b'<',
@@ -218,12 +223,13 @@ mod tests {
             decode: b'U',
             header_row: b'R',
             header_column: b'X',
+            filter: b'I',
         };
         let mut ordinary = Keys::default();
         let mut rebound = Keys::new(custom);
         for (default, replacement, action) in [
             (b'n', b'#', Action::ToggleNumbers),
-            (b'/', b'f', Action::SearchForward),
+            (b'/', b'S', Action::SearchForward),
             (b'?', b'F', Action::SearchBackward),
             (b']', b'>', Action::NextMatch),
             (b'[', b'<', Action::PreviousMatch),
@@ -233,12 +239,30 @@ mod tests {
             (b'u', b'U', Action::ToggleDecode),
             (b'H', b'R', Action::ToggleHeaderRow),
             (b'C', b'X', Action::ToggleHeaderColumn),
+            (b'f', b'I', Action::Filter),
         ] {
             assert_eq!(ordinary.feed(default), Some(action));
             assert_eq!(rebound.feed(default), None);
             assert_eq!(ordinary.feed(replacement), None);
             assert_eq!(rebound.feed(replacement), Some(action));
         }
+    }
+
+    #[test]
+    fn filter_defaults_to_f_and_follows_a_swap() {
+        let mut ordinary = Keys::default();
+        assert_eq!(ordinary.feed(b'f'), Some(Action::Filter));
+        assert_eq!(ordinary.feed(b'4'), None);
+        assert_eq!(ordinary.feed(b'f'), Some(Action::Filter));
+        assert_eq!(ordinary.feed(b'g'), Some(Action::Start));
+        let mut swapped = Keys::new(Bindings {
+            forward: b'f',
+            filter: b'/',
+            ..Bindings::default()
+        });
+        assert_eq!(swapped.feed(b'f'), Some(Action::SearchForward));
+        assert_eq!(swapped.feed(b'/'), Some(Action::Filter));
+        assert!(Bindings::can_bind(b'f'));
     }
 
     #[test]

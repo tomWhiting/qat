@@ -17,6 +17,7 @@ pub(super) struct Span {
 
 pub(super) struct Row {
     pub at: u64,
+    pub rank: u64,
     pub next: u64,
     pub cells: [Span; COLUMNS],
     pub notice: Option<&'static str>,
@@ -120,7 +121,7 @@ pub(super) struct Pending {
         reason = "at most 128 provisional member spans per record"
     )]
     events: Vec<Event>,
-    notice: Option<&'static str>,
+    pub notice: Option<&'static str>,
 }
 
 impl Pending {
@@ -168,6 +169,7 @@ impl Pending {
     ) -> io::Result<Row> {
         let mut row = Row {
             at,
+            rank: 0,
             next,
             cells: [Span::default(); COLUMNS],
             notice: self.notice,

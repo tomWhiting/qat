@@ -593,3 +593,21 @@ string, releasing it with the stage cursor. [R47](research/pipeline.md#experimen
 found repeated allocation in the direct loop too. Reuse reduced calls
 with unchanged measured peak heap. Reconsider longer retention only
 with evidence on mixed program sizes, sparse inputs and idle memory.
+
+## 2026-12-13 · D40 · JSON Lines membership
+
+Use the [jq subset](queries/jq.md) as a predicate in the reader. Stop on
+the first truthy output and display the original row once. Returning all
+outputs would change record identity and navigation. Hiding an error
+would make a failed check look like a definite miss. Show a diagnostic
+row for a failure observed before the decision. Keep the predicate
+separate from source search and from the pipeline's ordered value stream.
+
+Apply on Enter. Keep the selected source row when possible and seek
+adjacent matches in bounded batches without building a document index.
+[Live input tests](../tests/records.py) exposed two hazards. Seeking back
+into a released page can block intake again. Rebinding a filter mid-record
+can turn an expired prefix into a syntax error. Retain the release decision
+and check continuation at the new anchor. Revisit buffering for giant
+records with a streaming evaluator that preserves duplicate-key resolution,
+error order, work accounting and cancellation.

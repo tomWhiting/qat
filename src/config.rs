@@ -23,6 +23,13 @@ pub struct Detail {
     pub limit: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchMode {
+    #[default]
+    Literal,
+    Regex,
+}
+
 #[derive(Debug)]
 pub struct Settings {
     pub paging: When,
@@ -31,6 +38,8 @@ pub struct Settings {
     pub header_column: bool,
     pub detail: Detail,
     pub keys: Bindings,
+    /// Mode of a fresh search prompt. Ctrl-R still toggles within one.
+    pub search_mode: SearchMode,
     pub max_query_bytes: usize,
     pub max_sources: usize,
 }
@@ -48,6 +57,7 @@ impl Default for Settings {
                 limit: DEFAULT_PREVIEW_ROWS,
             },
             keys: Bindings::default(),
+            search_mode: SearchMode::default(),
             max_query_bytes: DEFAULT_QUERY_BYTES,
             max_sources: DEFAULT_SOURCES,
         }
@@ -117,7 +127,7 @@ fn read(path: &Path, required: bool, stderr: &mut impl Write) -> Result<Settings
 
 type Issue<'a> = (usize, &'a [u8], &'static str);
 
-const SHORTCUTS: [&[u8]; 11] = [
+const SHORTCUTS: [&[u8]; 12] = [
     b"toggle_numbers",
     b"search_forward",
     b"search_backward",
@@ -129,6 +139,7 @@ const SHORTCUTS: [&[u8]; 11] = [
     b"toggle_decode",
     b"toggle_header_row",
     b"toggle_header_column",
+    b"filter",
 ];
 
 fn default_keys() -> [u8; SHORTCUTS.len()] {
@@ -144,6 +155,7 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         decode,
         header_row,
         header_column,
+        filter,
     } = Bindings::default();
     [
         toggle,
@@ -157,6 +169,7 @@ fn default_keys() -> [u8; SHORTCUTS.len()] {
         decode,
         header_row,
         header_column,
+        filter,
     ]
 }
 
@@ -173,6 +186,7 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         decode,
         header_row,
         header_column,
+        filter,
     ] = keys;
     Bindings {
         toggle,
@@ -186,6 +200,7 @@ const fn bindings(keys: [u8; SHORTCUTS.len()]) -> Bindings {
         decode,
         header_row,
         header_column,
+        filter,
     }
 }
 
@@ -232,6 +247,7 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
     let mut pin_column = None;
     let mut limit = None;
     let mut sources = None;
+    let mut search = None;
     let mut keys = default_keys();
     let mut assigned = [false; SHORTCUTS.len()];
     for (index, raw) in bytes.split(|&b| b == b'\n').enumerate() {
@@ -288,6 +304,16 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
                         .ok_or_else(|| error("expected a positive decimal count"))?,
                 );
             }
+            b"search_mode" => {
+                if search.is_some() {
+                    return Err(error("duplicate setting"));
+                }
+                search = Some(match value {
+                    b"literal" => SearchMode::Literal,
+                    b"regex" => SearchMode::Regex,
+                    _ => return Err(error("expected literal or regex")),
+                });
+            }
             b"paging" => return Err(error("duplicate setting")),
             _ => {
                 bind(&mut keys, &mut assigned, key, value).map_err(error)?;
@@ -305,6 +331,7 @@ fn parse(bytes: &[u8]) -> Result<Settings, Issue<'_>> {
             limit: preview.unwrap_or(DEFAULT_PREVIEW_ROWS),
         },
         keys: bindings(keys),
+        search_mode: search.unwrap_or_default(),
         max_query_bytes: limit.unwrap_or(DEFAULT_QUERY_BYTES),
         max_sources: sources.unwrap_or(DEFAULT_SOURCES),
     })
@@ -411,6 +438,7 @@ mod tests {
                 next: b'>',
                 previous: b'<',
                 table: b'n',
+                filter: b'/',
                 ..Bindings::default()
             }
         );
@@ -441,6 +469,68 @@ mod tests {
             let input = format!("paging=auto\nmax_query_bytes={value}");
             let (line, name, _) = parse(input.as_bytes()).expect_err("invalid count");
             assert_eq!((line, name), (2, b"max_query_bytes".as_slice()));
+        }
+    }
+
+    #[test]
+    fn configurations_that_already_take_f_still_load() {
+        let defaults = default_keys();
+        let filter = SHORTCUTS.len() - 1;
+        assert_eq!(SHORTCUTS[filter], b"filter");
+        assert_eq!(defaults[filter], b'f');
+        for (slot, &setting) in SHORTCUTS[..filter].iter().enumerate() {
+            let name = std::str::from_utf8(setting).expect("ASCII setting name");
+            let vacated = char::from(defaults[slot]);
+            let mut expected = defaults;
+            expected[slot] = b'f';
+            expected[filter] = defaults[slot];
+            for config in [
+                format!("{name}=f"),
+                format!("{name}=f\nfilter={vacated}"),
+                format!("filter={vacated}\n{name}=f"),
+            ] {
+                let keys = parse(config.as_bytes()).expect("valid swap").keys;
+                assert_eq!(keys, bindings(expected), "{config}");
+            }
+        }
+        assert_eq!(
+            parse(b"filter=f\nsearch_forward=f").expect_err("explicit collision"),
+            (
+                2,
+                b"search_forward".as_slice(),
+                "key already assigned to another action"
+            ),
+        );
+    }
+
+    #[test]
+    fn search_mode_sets_only_the_fresh_prompt_default() {
+        assert_eq!(Settings::default().search_mode, SearchMode::Literal);
+        assert_eq!(
+            parse(b"").expect("empty config").search_mode,
+            SearchMode::Literal
+        );
+        assert_eq!(
+            parse(b" search_mode = regex ").expect("regex").search_mode,
+            SearchMode::Regex
+        );
+        assert_eq!(
+            parse(b"search_mode=literal").expect("literal").search_mode,
+            SearchMode::Literal
+        );
+        let keys = parse(b"search_mode=regex").expect("regex").keys;
+        assert_eq!(keys, Bindings::default());
+        for bad in [
+            "search_mode=Regex",
+            "search_mode=re",
+            "search_mode=",
+            "search_mode=regex\nsearch_mode=literal",
+        ] {
+            let (line, key, _) = parse(bad.as_bytes()).expect_err("invalid mode");
+            assert_eq!(
+                (line, key),
+                (bad.lines().count(), b"search_mode".as_slice())
+            );
         }
     }
 
@@ -478,6 +568,10 @@ mod tests {
             "toggle_numbers=\x1b",
             "paging=auto\npaging=never",
             "toggle_numbers=x\ntoggle_numbers=y",
+            "filter=q",
+            "filter=7",
+            "filter=f\nfilter=f",
+            "search_mode=on",
         ] {
             let issue = parse(bad.as_bytes()).expect_err("invalid");
             assert_eq!(issue.0, bad.lines().count());

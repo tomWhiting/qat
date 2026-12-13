@@ -23,12 +23,12 @@ A library test alone cannot close a reader interaction.
 | N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. | Open | Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
-| C1 · Configuration | [Settings](../src/config.rs) cover paging, view keys, conflicts and budgets. | Open | Before adding filter keys, settle search defaults and override order. Preserve remaps, bypass and the ban on document-local configuration. |
+| C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
 | F1 · Structural search | [Field controls](../tests/selection.rs) exercise library calls. The pager searches source bytes. | Open | Before structural regex, find a literal only inside one verified comment. Reject a cross-token hit and report expired context as incomplete. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the record across a schema change and a scroll burst. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
-| F5 · Filtering | [R42](research/search.md#experiment-r42) compares the jq subset with two external tools and a [direct walk](../tests/selection.rs). [R44](research/search.md#experiment-r44) covers cancellation inside JSON scans. | Open | Filter and clear in the reader, preserving the selected occurrence or reporting expiry. Reject stale results even if the request changed after the last check. |
+| F5 · Filtering | [JSONL membership](../tests/records.py) uses [R42](research/search.md#experiment-r42) selection and [R44](research/search.md#experiment-r44) cancellation. | Open | Before extending to other collections, search within visible records and reject matches across gaps. Search currently returns to source. Before background execution, reject publication after filter replacement, including after the last check. |
 | F6 · Pipelines | [R46](research/pipeline.md#experiment-r46) checks the typed cursor against serial iterators and a [direct walk](../tests/selection.rs) through equal IDs and a late error. | Open | Before fusion or parallelism, vary worker order against the [serial trace](queries/pipeline.md#determinism-and-identity). Check pulls, errors, spans, charges and explanation. Compare expression binding with the typed builder. |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
 | Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38) and [R47](research/pipeline.md#experiment-r47) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
@@ -55,10 +55,10 @@ A library test alone cannot close a reader interaction.
 The [reader discussion](../NORTH_STAR.md) asks how little work the next
 action needs. [Lodestar](../lodestone/NORTH_STAR.md) applies the same
 question to the next output of a suspended generator. Keep both original
-discussions intact. The reader still opens without a query runtime.
+discussions intact. Opening a document requires no query compilation.
 The [first interaction](#first-interaction) now includes byte regex.
 A decoded match can return to JSON source in a library test. The pager
-still needs F1 containment, F2 navigation and F5 membership changes.
+filters JSON Lines. F1 containment and F2 navigation remain open.
 
 | Original aim | Evidence and consequence |
 |---|---|
@@ -86,7 +86,7 @@ fit threshold, live transition, ownership and acceptance traces.
 Use `j/k`, Space, `b`, `g/G`, `42g`, `n`, Escape and `q`. Use `/` and `?`
 for forward and backward search. Ctrl-R toggles byte regex in the prompt.
 Move between hits with Ctrl-N and Ctrl-P
-during preview or `]` and `[` after acceptance.
+during preview or `]` and `[` after acceptance. Use `f` for a [JSONL filter](../README.md#filter-json-lines).
 Keep bindings separate from actions. Toggling the gutter or resizing retains
 the selected source location even when wrapping changes.
 
@@ -220,11 +220,11 @@ owns command dispatch, process exit and [executable tests](../tests/cli.rs).
 Each library owns its contract tests. Share lint policy, lockfile and build
 profiles. A future monorepo move should preserve independent package checks.
 
-**Present.** The root wires together nine libraries across three paths.
+**Present.** The root wires together ten libraries across three paths.
 The [jq reference](../lodestone/crates/lodestone-jq/src/lib.rs) and
 [ordered executor](../lodestone/crates/lodestone-pipeline/src/lib.rs) connect
 through a [development example](../examples/pipeline/host.rs) and tests.
-Neither enters the reader dependency graph.
+Only jq also enters the reader, as a predicate over one JSONL record.
 
 - [Dispatch](../src/main.rs) skips reader configuration and the pager when
   stdout is redirected. The default [copy path](../src/out.rs) passes bytes
@@ -238,6 +238,7 @@ Neither enters the reader dependency graph.
   [regex streams](../lodestone/crates/lodestone-regex/src/stream.rs),
   [physical ranks](../crates/qat-index/src/lib.rs), [delimited records](../crates/qat-table/src/lib.rs),
   [JSON spans](../lodestone/crates/lodestone-json/src/lib.rs),
+  [record membership](../src/pager/records/filtered.rs),
   [row layout](../crates/qat-view/src/rows.rs)
   and the [terminal owner](../crates/qat-terminal/src/owner.rs).
   [Syntax checkpoints](../src/pager/syntax.rs) stay beside the root

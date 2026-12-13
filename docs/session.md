@@ -93,6 +93,21 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   value length applies on disk. A live row commits at LF or EOF.
   If it fills history, Space can release its prefix. Report that prefix
   as expired until the next LF. No suffix can introduce a new column.
+- [JSONL filtering](../src/pager/records/filtered.rs) binds one validated
+  [jq expression](queries/jq.md) per batch. Keep one draft and one active
+  query, each capped at the smaller of 4,096 bytes and `max_query_bytes`.
+  Seek up to 64 KiB or 256 candidates per turn in either direction. An
+  evaluation may additionally read one whole record. Borrow up to 16 KiB
+  directly. Reuse one buffer for larger records up to 1 MiB excluding LF,
+  including any padding. Apply the default jq work and output caps per
+  record. Keep errors visible. Preserve physical line distances between
+  visible rows. No history of rejected offsets accumulates.
+  During evaluation check for terminal events every 32 callbacks across
+  copying, validation, traversal and projection. A pending event interrupts
+  the candidate. Dispatch it before retry. Only the foreground loop changes
+  the query or publishes rows. A live tail waits for LF or EOF. Space may
+  release a full history even if no second match exists. Never seek back
+  automatically into the released prefix.
 - [Search](../src/pager/search.rs) feeds up to four 16 KiB windows per
   input check to a [bidirectional literal matcher](../lodestone/crates/lodestone-search/src/lib.rs).
   It carries a prefix length across reads and resets at each operand.
@@ -100,7 +115,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   A single regular file can reuse a [336-byte proof of misses](research/search.md#experiment-r16)
   across edits up to 32 bytes at one origin. Longer queries, multiple
   operands, repeat, wrapping and pipes retain full search semantics.
-  The reusable prompt holds up to `max_query_bytes`. Each complete edit
+  Fresh prompts follow `search_mode` (literal by default). Empty Enter
+  reuses the last accepted pattern and its mode. The reusable prompt holds up to `max_query_bytes`. Each complete edit
   replaces the draft scan from the saved source origin. Each literal
   direction stores a byte and a machine word per query byte, retaining
   capacity for edits. Keep one accepted pattern and one draft. Protect

@@ -128,6 +128,33 @@ selects that column when you return. Long records scan in batches.
 If an unusually wide or deeply nested record exceeds the [projection
 budget](docs/session.md#implementation-status), press `t` to inspect it in source.
 
+### Filter JSON Lines
+
+Press `f` in source, indented or table view. Type a jq expression and
+press Enter. For example, try `select(.level == "error")` on this stream.
+
+```sh
+printf '%s\n' '{"level":"info"}' '{"level":"error","id":7}' | qat --table=jsonl
+```
+
+The table keeps each record once, as soon as a result is truthy. Only
+`false` and `null` are falsy. A record with no results is hidden too. Try
+`.messages[] | select(.role == "assistant")` to find records with any
+assistant message. This [jq subset](docs/queries/jq.md) includes fields,
+array iteration, pipes and string selection. Lookup uses the last
+occurrence of a decoded key. The table keeps all occurrences.
+
+Move by visible records with `j/k`, Space and `b`. Line numbers and `42g`
+refer to physical input. The selected row stays put if it qualifies.
+Otherwise qat looks ahead, then back. Press `f` again to replace the filter.
+Escape discards a draft. Empty Enter in the prompt or Escape in the
+filtered table clears the filter at the current row. Opening source,
+pretty view or source search also leaves the filter.
+
+Malformed records, evaluation errors and [budget limits](docs/session.md#implementation-status)
+appear as labelled rows you can open. The reader allows up to 1 MiB per
+filter input excluding LF. Larger records remain readable in source.
+
 ## Inspect a cell
 
 Press `w` in a JSONL, CSV or TSV table. The preview follows the selected
@@ -199,6 +226,8 @@ toggle_wrap = w
 toggle_decode = u
 toggle_header_row = H
 toggle_header_column = C
+filter = f
+search_mode = literal
 search_forward = /
 search_backward = ?
 next_match = ]
@@ -218,8 +247,13 @@ keys are reserved. Taking another action’s default swaps the keys. Two
 explicit assignments to the same key are errors. For the old number
 shortcut use `toggle_numbers = #`.
 
+Set `search_mode = regex` to open both search directions in regex mode.
+Ctrl-R changes the current prompt. Empty Enter reuses the last accepted
+pattern and its mode. If your existing `search_forward = f` takes the new
+filter key, `/` opens the filter.
+
 The source and query budgets take positive decimal integers. An overlong query stays in
-the editor with an error. An invocation with more than `max_sources`
+the editor with an error. Filters also have a 4,096-byte compiler limit. An invocation with more than `max_sources`
 operands streams. Raising it permits paging more files at the cost of one
 descriptor, a 64 KiB cache and syntax state per open regular file.
 

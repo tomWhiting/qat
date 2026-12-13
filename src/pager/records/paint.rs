@@ -117,12 +117,19 @@ impl Pager {
         let pages = &mut self.inputs.docs[self.top.file].pages;
         let size = self.size;
         let height = view.height(size);
+        let distance = |i: usize| {
+            if view.filtered() && !view.rows.is_empty() {
+                view.rows[i].rank - view.rows[0].rank
+            } else {
+                i as u64
+            }
+        };
         let gutter = if self.numbers && size.cols >= 6 {
             let last = self
                 .top
                 .number
                 .unwrap_or(1)
-                .saturating_add(view.rows.len().saturating_sub(1) as u64);
+                .saturating_add(distance(view.rows.len().saturating_sub(1)));
             (usize::try_from(last.ilog10()).expect("decimal digits") + 2).min(size.cols - 3)
         } else {
             0
@@ -150,7 +157,7 @@ impl Pager {
                 if let Some(n) = self
                     .top
                     .number
-                    .map(|n| n + i as u64)
+                    .map(|n| n + distance(i))
                     .filter(|n| (*n).ilog10() < u32::try_from(w).expect("digits"))
                 {
                     write!(out, "{n:>w$} ")?;
@@ -170,9 +177,21 @@ impl Pager {
             detail.paint(out, pages, value, size, reserved, self.search.keys)?;
         }
         write!(out, "\x1b[{};1H", size.rows)?;
+        if let Some(prompt) = &self.filter_prompt {
+            return prompt.draw(size.cols, out);
+        }
+        self.record_status(out, reserved)
+    }
+
+    fn record_status(&self, out: &mut impl Write, reserved: usize) -> io::Result<()> {
+        let view = self.records.as_ref().expect("active projection");
+        let pages = &self.inputs.docs[self.top.file].pages;
         let mut buf = [0; 256];
         let mut label = &mut buf[..];
         write!(label, "q quit  JSONL ")?;
+        if view.filtered() {
+            write!(label, "filtered ")?;
+        }
         if let Some(row) = view.rows.first() {
             write!(label, "byte {} col {} ", row.at, view.column + 1)?;
             if let Some(note) = row.notice {
@@ -198,9 +217,16 @@ impl Pager {
             write!(label, " live {}..{}", pages.start(), pages.end())?;
         }
         write!(label, "  {} source", char::from(self.search.keys.table))?;
-        detail.hint(self.search.keys, &mut label, reserved)?;
-        write!(label, "  {} pretty", char::from(self.search.keys.pretty))?;
+        view.prefs
+            .detail
+            .hint(self.search.keys, &mut label, reserved)?;
+        write!(
+            label,
+            "  {} pretty  {} filter",
+            char::from(self.search.keys.pretty),
+            char::from(self.search.keys.filter)
+        )?;
         let len = 256 - label.len();
-        out.write_all(&buf[..len.min(size.cols)])
+        out.write_all(&buf[..len.min(self.size.cols)])
     }
 }

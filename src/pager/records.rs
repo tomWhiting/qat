@@ -1,8 +1,10 @@
 //! JSON Lines projection. LF is an unconditional restart, including after
 //! syntax errors. Only complete records are visible. All offsets are source
 //! bytes, so searching and leaving this view need no coordinate conversion.
+mod filtered;
 mod paint;
 mod project;
+mod reverse;
 
 use super::{Pager, Place, search::Hit, table::TablePrefs};
 use project::{Pending, ROWS, Row, Schema};
@@ -31,6 +33,7 @@ pub(super) struct View {
     )]
     rows: Vec<Row>,
     pending: Pending,
+    filter: Option<filtered::Filter>,
     ahead: usize,
     back: Option<Back>,
     start: u64,
@@ -57,6 +60,7 @@ impl View {
             )]
             rows: Vec::new(),
             pending,
+            filter: None,
             ahead: 0,
             back: None,
             start: 0,
@@ -83,14 +87,57 @@ impl View {
         }
     }
 
+    pub(super) const fn filtered(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    pub(super) fn seeking(&self) -> bool {
+        self.active
+            && (self.back.is_some() || self.filter.as_ref().is_some_and(filtered::Filter::seeking))
+    }
+
+    pub(super) fn leave(&mut self) {
+        self.active = false;
+        self.filter = None;
+    }
+
+    #[expect(
+        clippy::disallowed_types,
+        reason = "move the validated bounded draft into the active filter"
+    )]
+    pub(super) fn activate(&mut self, text: Vec<u8>) {
+        self.filter = (!text.is_empty()).then(|| filtered::Filter::new(text));
+    }
+
+    #[expect(
+        clippy::disallowed_types,
+        reason = "consume the bounded draft without copying it"
+    )]
+    pub(super) fn replace(
+        &mut self,
+        text: Vec<u8>,
+        byte: u64,
+        pages: &mut Pages,
+    ) -> io::Result<()> {
+        self.activate(text);
+        // Source mode may have handed us the middle of a long record.
+        if self.back.is_none() {
+            self.reset(byte, pages)?;
+        }
+        Ok(())
+    }
+
     pub fn reset(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
+        if let Some(filter) = &mut self.filter {
+            filter.reset();
+        }
         self.ahead = 0;
         self.back = None;
         self.rows.clear();
         self.start = byte;
         self.cursor = byte;
         self.pending
-            .reset(byte == pages.start() && pages.at(byte)?.is_some_and(|s| s.continued));
+            .reset(pages.at(byte)?.is_some_and(|s| s.continued));
         self.busy = true;
         Ok(())
     }
@@ -191,6 +238,17 @@ impl View {
     ) -> io::Result<()> {
         self.anchor = None;
         let height = self.height(size);
+        if self.filtered()
+            && matches!(
+                key,
+                Action::End | Action::Up | Action::PageUp | Action::Down | Action::PageDown
+            )
+        {
+            let mut filter = self.filter.take().expect("active filter");
+            let result = filter.navigate(self, key, pages, top, height);
+            self.filter = Some(filter);
+            return result;
+        }
         match key {
             Action::Left => self.column = self.column.saturating_sub(1),
             Action::Right => {
@@ -256,18 +314,29 @@ impl View {
     }
 
     /// Yield to the input owner between byte batches, even inside a string.
-    pub fn advance(&mut self, pages: &mut Pages, top: &mut Place, size: Size) -> io::Result<bool> {
+    pub fn advance(
+        &mut self,
+        pages: &mut Pages,
+        top: &mut Place,
+        size: Size,
+        interrupted: &mut impl FnMut() -> bool,
+    ) -> io::Result<bool> {
         if !self.busy {
             return Ok(false);
         }
         if self.back.is_some() && !self.rewind(pages, top)? {
             return Ok(false);
         }
-        let height = self.height(size);
+        let height = self.height(size).max(if self.filtered() { 2 } else { 1 });
         if height > self.rows.len() {
             self.rows
                 .try_reserve_exact(height - self.rows.len())
                 .map_err(io::Error::other)?;
+        }
+        if let Some(mut filter) = self.filter.take() {
+            let result = filter.advance(self, pages, top, height, interrupted);
+            self.filter = Some(filter);
+            return result;
         }
         let old = self.rows.len();
         let stop = pages
@@ -341,7 +410,7 @@ impl Pager {
 
     fn reveal_record(&mut self) -> io::Result<()> {
         let view = self.records.as_mut().expect("active projection");
-        view.active = false;
+        view.leave();
         let pages = &mut self.inputs.docs[view.file].pages;
         self.scratch.cell = view
             .rows
@@ -372,8 +441,13 @@ impl Pager {
             }
             Action::Cancel => {
                 let view = self.records.as_mut().expect("active projection");
-                if view.busy {
-                    view.active = false;
+                if view.filtered() {
+                    view.filter = None;
+                    if view.back.is_none() {
+                        view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)?;
+                    }
+                } else if view.busy {
+                    view.leave();
                 }
             }
             _ => {

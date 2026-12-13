@@ -73,6 +73,8 @@ verify report: verus-cfg
         rustc +1.100.0 --edition=2024 "lodestone/crates/lodestone-$package/src/lib.rs" --crate-type lib --crate-name "lodestone_$package" --out-dir "$work"
         deps+=(--extern "lodestone_$package=$work/liblodestone_$package.rlib")
     done
+    rustc +1.100.0 --edition=2024 lodestone/crates/lodestone-jq/src/lib.rs --crate-type lib --crate-name lodestone_jq --extern "lodestone_json=$work/liblodestone_json.rlib" --out-dir "$work"
+    deps+=(-L "dependency=$work" --extern "lodestone_jq=$work/liblodestone_jq.rlib")
     prove {{ verus_args }} "${deps[@]}" --extern qat_source="$work/libqat_source.rlib" --import qat_source="$work/qat_source.vir"
 
 # A surviving mutant is behaviour no test pins down.

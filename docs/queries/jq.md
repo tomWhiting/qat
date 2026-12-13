@@ -76,12 +76,17 @@ round trip through a single floating-point representation loses information.
 
 ## First integration
 
+The [reader](../../README.md#filter-json-lines) calls the borrowed
+interpreter directly. A truthy result settles membership for one record,
+including when a later pull would fail. The [pipeline example](../../examples/pipeline/host.rs)
+instead requests a stream. Keep both policies outside the interpreter.
+
 Compare the owned interpreter, borrowed interpreter and a direct JSON
 walk for the same nested selection. Measure one lookup then repeated
 lookups, sparse and dense keys, giant strings, escaped paths and rejected
 records. Only cache structure when repeated access pays for its memory.
-Give the [pipeline](pipeline.md) an adapter which pulls one output at a
-time. The jq compiler owns every operator inside the quoted filter.
+The [pipeline](pipeline.md) adapter pulls one output at a time. The jq
+compiler owns every operator inside the quoted filter.
 
 ## Compiler experiments
 

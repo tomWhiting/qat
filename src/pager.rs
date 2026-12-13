@@ -3,6 +3,7 @@
 
 mod detail;
 mod document;
+mod filter;
 mod interaction;
 mod rank;
 mod records;
@@ -42,6 +43,7 @@ struct Pager {
     size: Size,
     numbers: bool,
     search: search::Search,
+    filter_prompt: Option<filter::Prompt>,
     end_origin: Option<Place>,
     depth: Depth,
     scratch: Scratch,
@@ -89,7 +91,12 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
         size: terminal.size(),
         numbers: options.number,
         end_origin: None,
-        search: search::Search::new(options.settings.keys, options.settings.max_query_bytes),
+        search: search::Search::new(
+            options.settings.keys,
+            options.settings.max_query_bytes,
+            options.settings.search_mode == crate::config::SearchMode::Regex,
+        ),
+        filter_prompt: None,
         depth,
         scratch: Scratch::default(),
         column: None,
@@ -372,6 +379,9 @@ impl Pager {
             cursor = item.next;
         }
         write!(output, "\x1b[{};1H", self.size.rows)?;
+        if let Some(prompt) = &self.filter_prompt {
+            return prompt.draw(self.size.cols, output);
+        }
         if let Some(direction) = self.search.editing() {
             return self.search.draw_prompt(direction, self.size.cols, output);
         }
@@ -403,7 +413,12 @@ impl Pager {
             };
             write!(label, "{} {target}  ", char::from(keys.pretty))?;
             if self.scratch.cell.is_none() {
-                write!(label, "{} table  ", char::from(keys.table))?;
+                write!(
+                    label,
+                    "{} table  {} filter  ",
+                    char::from(keys.table),
+                    char::from(keys.filter)
+                )?;
             }
         }
         write!(label, "{} numbers  ", char::from(keys.toggle))?;

@@ -27,6 +27,7 @@ workspace = true
 
 # Nothing ships that was not written here.
 [dependencies]
+lodestone-jq = { path = "lodestone/crates/lodestone-jq" }
 lodestone-json = { path = "lodestone/crates/lodestone-json" }
 lodestone-regex = { path = "lodestone/crates/lodestone-regex" }
 lodestone-search = { path = "lodestone/crates/lodestone-search" }
@@ -38,7 +39,6 @@ qat-terminal = { path = "crates/qat-terminal" }
 qat-view = { path = "crates/qat-view" }
 
 [dev-dependencies]
-lodestone-jq = { path = "lodestone/crates/lodestone-jq" }
 lodestone-pipeline = { path = "lodestone/crates/lodestone-pipeline" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 

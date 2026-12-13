@@ -17,6 +17,7 @@ use super::{Budget, Pager, Place};
 #[derive(Default)]
 struct Work {
     escape: Option<Instant>,
+    deferred: Option<io::Result<Event>>,
     back: usize,
     rank: Option<Rank>,
     jumping: bool,
@@ -57,7 +58,7 @@ impl Pager {
 
     fn toggle_pretty(&mut self) -> io::Result<()> {
         if let Some(view) = self.records.as_mut().filter(|view| view.active) {
-            view.active = false;
+            view.leave();
             self.scratch.pretty = true;
             return Ok(());
         }
@@ -168,6 +169,55 @@ impl Pager {
                 && self.inputs.docs[self.top.file].dialect().is_none())
     }
 
+    fn command(&mut self, key: u8, keys: &mut Keys, work: &mut Work) -> io::Result<Option<Action>> {
+        if self.filter_prompt.is_some() {
+            work.dirty = true;
+            self.edit_filter(key, keys)?;
+            return Ok(None);
+        }
+        if self.search.editing().is_some() {
+            self.edit(key, keys, work)?;
+            return Ok(None);
+        }
+        let Some(action) = keys.feed(key) else {
+            return Ok(None);
+        };
+        if action == Action::Cancel
+            && (work.back != 0
+                || self.scanning_table()
+                || self
+                    .records
+                    .as_ref()
+                    .is_some_and(super::records::View::filtered))
+        {
+            // An arrow prefix must not discard a pending movement or a
+            // projection. Pause until the owner forwards the next byte.
+            work.escape = Some(Instant::now() + Duration::from_millis(50));
+            return Ok(None);
+        }
+        let action = if self.records() && matches!(key, b'\n' | b'\r') {
+            Action::ToggleTable
+        } else {
+            action
+        };
+        if action == Action::Filter {
+            if self.records()
+                || !self.table() && (self.json_table || self.inputs.docs[self.top.file].records())
+            {
+                self.filter_prompt = Some(super::filter::Prompt::default());
+                work.dirty = true;
+                work.back = 0;
+                work.rank = None;
+                work.jumping = false;
+            }
+            return Ok(None);
+        }
+        if self.ignores(action) {
+            return Ok(None);
+        }
+        Ok(Some(action))
+    }
+
     fn key(
         &mut self,
         key: u8,
@@ -175,27 +225,9 @@ impl Pager {
         work: &mut Work,
         live: Option<usize>,
     ) -> io::Result<bool> {
-        if self.search.editing().is_some() {
-            self.edit(key, keys, work)?;
-            return Ok(false);
-        }
-        let Some(action) = keys.feed(key) else {
+        let Some(action) = self.command(key, keys, work)? else {
             return Ok(false);
         };
-        if action == Action::Cancel && (work.back != 0 || self.scanning_table()) {
-            // An arrow prefix must not discard a pending movement or a
-            // projection. Pause until the owner forwards the next byte.
-            work.escape = Some(Instant::now() + Duration::from_millis(50));
-            return Ok(false);
-        }
-        let action = if self.records() && matches!(key, b'\n' | b'\r') {
-            Action::ToggleTable
-        } else {
-            action
-        };
-        if self.ignores(action) {
-            return Ok(false);
-        }
         work.rank = None;
         let pending = std::mem::take(&mut work.back);
         work.jumping = false;
@@ -276,7 +308,7 @@ impl Pager {
         Ok(false)
     }
 
-    fn advance(&mut self, work: &mut Work) -> io::Result<()> {
+    fn advance(&mut self, work: &mut Work, control: &mut Control) -> io::Result<()> {
         if let Some(grid) = self.grid.as_mut().filter(|g| g.active) {
             work.dirty |= grid.advance(
                 &mut self.inputs.docs[self.top.file],
@@ -301,10 +333,26 @@ impl Pager {
             }
             let view = self.records.as_mut().expect("active records");
             let old = self.top.byte;
+            let mut checks = 0;
             work.dirty |= view.advance(
                 &mut self.inputs.docs[self.top.file].pages,
                 &mut self.top,
                 self.size,
+                &mut || {
+                    // Only busy queries probe between batches. Preserve any
+                    // event for normal dispatch before retrying this record.
+                    checks += 1;
+                    if checks < 32 {
+                        return false;
+                    }
+                    checks = 0;
+                    let event = control.poll(None, 0);
+                    if matches!(event, Ok(Event::Timeout)) {
+                        return false;
+                    }
+                    work.deferred = Some(event);
+                    true
+                },
             )?;
             if old != self.top.byte {
                 work.rank = None;
@@ -364,6 +412,14 @@ impl Pager {
             std::cmp::Ordering::Less => pages.end(),
             std::cmp::Ordering::Greater => pages.start(),
         };
+        if self.top.file == file
+            && self
+                .records
+                .as_ref()
+                .is_some_and(super::records::View::seeking)
+        {
+            return pages.start();
+        }
         let current = protect_at(self.top);
         if let Some(grid) = self
             .grid
@@ -389,13 +445,23 @@ impl Pager {
         work: &mut Work,
         keys: &mut Keys,
     ) -> io::Result<Event> {
+        if let Some(event) = work.deferred.take() {
+            return event;
+        }
         let Some(deadline) = work.escape else {
             let busy = work.back != 0
                 || work.recovering
                 || work.rank.is_some()
                 || self.search.active()
                 || self.scanning_table();
-            return control.poll(input, if busy { 0 } else { -1 });
+            return control.poll(
+                input,
+                if busy && self.filter_prompt.is_none() {
+                    0
+                } else {
+                    -1
+                },
+            );
         };
         // No document read can settle the ambiguous prefix. A resize or
         // interrupted wait must not renew the deadline or consume a key.
@@ -430,7 +496,7 @@ impl Pager {
         };
         if self.dialect.is_some() || self.json_table {
             self.open_table()?;
-            self.advance(&mut work)?;
+            self.advance(&mut work, control)?;
         }
         loop {
             if (work.dirty || work.recovering) && work.back == 0 {
@@ -495,8 +561,8 @@ impl Pager {
                 }
                 Event::Timeout => {}
             }
-            if work.escape.is_none() {
-                self.advance(&mut work)?;
+            if work.escape.is_none() && self.filter_prompt.is_none() {
+                self.advance(&mut work, control)?;
             }
         }
     }
