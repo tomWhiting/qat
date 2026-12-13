@@ -20,7 +20,7 @@ impl Display for Text<'_> {
     }
 }
 
-struct Hundredths(u32);
+pub struct Hundredths(pub u32);
 impl Display for Hundredths {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
@@ -74,8 +74,9 @@ fn chart(
     write!(out, "</tbody></table></section>")
 }
 
-fn excerpt(out: &mut impl Write, (id, kind, title, hit): Evidence<'_>) -> io::Result<()> {
+pub fn excerpt(out: &mut impl Write, (id, kind, title, hit): Evidence<'_>) -> io::Result<()> {
     let Citation {
+        revision,
         path,
         first,
         last,
@@ -86,7 +87,7 @@ fn excerpt(out: &mut impl Write, (id, kind, title, hit): Evidence<'_>) -> io::Re
     write!(
         out,
         r#"<details><summary><b>{kind}</b>{title}<small>{path}</small></summary>
-      <div id="{id}" class="excerpt"><a href="https://github.com/tomWhiting/qat/blob/{REV}/{path}#L{first}-L{last}">GitHub ↗  L{first}–{last}</a>
+      <div id="{id}" class="excerpt"><a href="https://github.com/tomWhiting/qat/blob/{revision}/{path}#L{first}-L{last}">GitHub ↗  L{first}–{last}</a>
       · bytes [{byte}, {end})<pre tabindex="0">"#
     )?;
     for (i, line) in text.lines().enumerate() {
@@ -163,6 +164,7 @@ mod tests {
     fn repository_bytes_are_inert_and_verifiable() {
         let mut out = Vec::new();
         let hit = Citation {
+            revision: REV,
             path: "a.rs",
             first: 4,
             last: 4,

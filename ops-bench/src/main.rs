@@ -1,5 +1,6 @@
-//! A fixed review of one published decision. Validate every input before writing.
+//! Two curated investigations over pinned Git objects.
 mod chart;
+mod chronicle;
 mod page;
 mod source;
 
@@ -7,8 +8,13 @@ use source::Document;
 use std::io::{self, Write};
 
 fn main() -> io::Result<()> {
-    if std::env::args_os().nth(1).is_some() {
-        return Err(io::Error::other("usage: ops-bench > review.html"));
+    let mut args = std::env::args_os().skip(1);
+    match (args.next(), args.next(), args.next()) {
+        (None, None, None) => (),
+        (Some(flag), Some(dir), None) if flag == "--chronicle" => {
+            return chronicle::generate(std::path::Path::new(&dir));
+        }
+        _ => return Err(io::Error::other("usage: ops-bench [--chronicle NEW_DIR]")),
     }
     let spec = Document::load("SPEC.md")?;
     let compiler = Document::load("docs/research/compiler.md")?;

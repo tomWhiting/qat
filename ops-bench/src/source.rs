@@ -1,4 +1,4 @@
-//! Read only the curated paths from one immutable Git tree. Never fall back to disk.
+//! Read only the curated paths from immutable Git trees. Never fall back to disk.
 use std::io::{self, Read};
 use std::process::{Command, Stdio};
 
@@ -6,6 +6,7 @@ pub const REV: &str = "5c870c675ed8697b26386eee324e684e7cea610f";
 const MAX: usize = 64 * 1024;
 
 pub struct Document {
+    revision: &'static str,
     path: &'static str,
     #[expect(
         clippy::disallowed_types,
@@ -20,6 +21,10 @@ pub struct Document {
 )]
 impl Document {
     pub fn load(path: &'static str) -> io::Result<Self> {
+        Self::at(REV, path)
+    }
+
+    pub fn at(revision: &'static str, path: &'static str) -> io::Result<Self> {
         let mut child = Command::new("git")
             .args([
                 "--no-replace-objects",
@@ -27,16 +32,20 @@ impl Document {
                 "cat-file",
                 "blob",
             ])
-            .arg([REV, ":", path].concat())
+            .arg([revision, ":", path].concat())
             .stdout(Stdio::piped())
             .spawn()?;
-        let result = Self::read(path, child.stdout.take().expect("piped Git output"));
+        let result = Self::read(
+            revision,
+            path,
+            child.stdout.take().expect("piped Git output"),
+        );
         // Close the pipe even on overflow so the producer cannot block on a full pipe.
         let status = child.wait()?;
         let doc = result?;
         if !status.success() {
             return Err(io::Error::other(format!(
-                "cannot read {REV}:{path} from local Git"
+                "cannot read {revision}:{path} from local Git"
             )));
         }
         Ok(doc)
@@ -46,7 +55,7 @@ impl Document {
         clippy::disallowed_types,
         reason = "bounded read plus one byte to detect overflow"
     )]
-    fn read(path: &'static str, input: impl Read) -> io::Result<Self> {
+    fn read(revision: &'static str, path: &'static str, input: impl Read) -> io::Result<Self> {
         let mut body = String::new();
         if input.take(MAX as u64 + 1).read_to_string(&mut body)? > MAX {
             return Err(io::Error::new(
@@ -54,7 +63,15 @@ impl Document {
                 format!("{path} exceeds 64 KiB"),
             ));
         }
-        Ok(Self { path, body })
+        Ok(Self {
+            revision,
+            path,
+            body,
+        })
+    }
+
+    pub fn lines(&self) -> std::str::Lines<'_> {
+        self.body.lines()
     }
 
     pub fn cite(&self, first: usize, last: usize, marker: &str) -> io::Result<Citation<'_>> {
@@ -70,6 +87,7 @@ impl Document {
                     let text = &self.body[byte..at];
                     if text.contains(marker) {
                         return Ok(Citation {
+                            revision: self.revision,
                             path: self.path,
                             first,
                             last,
@@ -90,6 +108,7 @@ impl Document {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Citation<'a> {
+    pub revision: &'static str,
     pub path: &'static str,
     pub first: usize,
     pub last: usize,
@@ -104,7 +123,7 @@ mod tests {
     #[test]
     fn spans_count_bytes_and_keep_line_endings() {
         let source = "π\r\nline\r\nend";
-        let doc = Document::read("sample", source.as_bytes()).expect("read");
+        let doc = Document::read(REV, "sample", source.as_bytes()).expect("read");
         let hit = doc.cite(2, 3, "end").expect("match");
         assert_eq!((hit.byte, hit.text), (4, "line\r\nend"));
         assert_eq!(doc.cite(1, 1, "π").expect("head").text, "π\r\n");
@@ -116,8 +135,8 @@ mod tests {
     #[test]
     fn reject_truncation_and_invalid_utf8() {
         let full = io::repeat(b'a').take(MAX as u64);
-        assert!(Document::read("full", full).is_ok());
-        assert!(Document::read("long", io::repeat(b'a')).is_err());
-        assert!(Document::read("binary", &[255][..]).is_err());
+        assert!(Document::read(REV, "full", full).is_ok());
+        assert!(Document::read(REV, "long", io::repeat(b'a')).is_err());
+        assert!(Document::read(REV, "binary", &[255][..]).is_err());
     }
 }

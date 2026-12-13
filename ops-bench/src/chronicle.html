@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Ops Bench · D41 · {name} at {short}</title>
+<style>{css}
+main {{ max-width: 900px }}
+.controls {{ display:flex; flex-wrap:wrap; gap:1rem; margin:1rem 0 2rem }}
+.controls a {{ background:white; padding:.7rem 1rem; border-radius:6px; border:1px solid var(--line) }}
+article p {{ margin-bottom:.8rem }}
+.story {{ display:grid; gap:1rem }}
+.decision {{ background:#e5f0e9 }}
+article:target {{ outline:2px solid var(--green) }}
+</style></head>
+<body id="top">
+<header><nav><strong>Ops Bench</strong><span>qat / Chronicle</span>
+<a href="#evidence">Evidence ↓</a>
+<a class="rev" href="https://github.com/tomWhiting/qat/tree/{rev}">{short} ↗</a></nav></header>
+<main>
+<div class="eyebrow" style="margin-top:2rem">D41 · {name} perspective · {short}</div>
+<h1>{question}</h1>
+<div class="controls">
+<a id="time" href="{rewind}">{action} revision</a>
+<a id="view" href="{other}">Switch to {switch}</a>
+</div>
+<div class="story">
+<article id="d41">
+<div class="eyebrow">D41 · Specialisation follows demand</div>
+<h2>When does the reader benefit?</h2>
+<p>Keep the interpreter until a measured gain survives first use, rare hits, fallback and retained storage.
+<a href="#original">Read D41 ↓</a></p>
+<p><strong>R51</strong> · {summary} <a href="#kernel">Inspect the trial ↓</a></p>
