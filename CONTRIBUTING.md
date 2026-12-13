@@ -50,6 +50,30 @@ current test discards and find two implementations it cannot distinguish.
    Return the decision and the evidence to the reviewer. A delivered
    message alone establishes neither agreement nor verification.
 
+## Two strands, one integration point
+
+The [two strands](ops-bench/NORTH_STAR.md#two-strands-of-one-project)
+can share a question without sharing every task. When both need sustained
+attention, try the following division of responsibility.
+
+- The original session leads qat and Lodestone and owns overall direction,
+  cross-project decisions and integration.
+- A persistent fork of that session leads learning and discovery, including
+  Ops Bench. Start with the same model, shared discussion and pinned
+  revision. Give each lead one concrete question and a stopping point.
+- Invite other contributors to test a premise, implement a bounded piece
+  or supply an independent review. A fork shares prior assumptions.
+  Treat agreement between the two leads accordingly.
+
+The fork preserves a starting point. Subsequent discoveries need an
+explicit handoff. Exchange the evidence, what changed and the smallest
+open case at a decision boundary. Use the existing progress rows and
+keep the project owner in the discussion. If coordination costs more
+than the work it unlocks, return to one active session.
+
+Session ownership and checkout ownership are separate. Start another
+worktree only when concurrent edits warrant isolation.
+
 ## Keep checkouts accountable
 
 Use one checkout for disjoint edits with one integrator. Reserve files

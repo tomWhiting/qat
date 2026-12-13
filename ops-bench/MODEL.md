@@ -59,16 +59,18 @@ under the same immutable key require investigation.
 
 ## Domains supply meaning
 
-Give each domain a short vocabulary, required fields, valid roles and
-useful views. Allow projects to extend them. Keep identity, provenance,
-access and replay rules common. A kind describes what a record is.
-A role describes what it contributes in one relationship.
+Use domains to offer starting perspectives on the same entities. Each
+can suggest vocabulary, roles and views. Define required fields where
+an operation needs them, such as units for a comparison. Allow projects
+to introduce concepts. Keep identity, provenance, access and replay rules
+common. A kind describes what a record is. A role describes what it
+contributes in one relationship.
 
-| Domain | Kinds to try | What the UI should answer |
+| Perspective | Example vocabulary | What the UI should answer |
 |---|---|---|
 | Direction | Philosophy, value, principle, intention, outcome | What matters here? Which outcomes put competing values in tension? |
 | Inquiry | Question, hypothesis, claim, counterexample | What would disprove this, and over which inputs? |
-| Measurement | Metric definition, experiment, attempt, observation | What exactly was compared, how, and under which conditions? |
+| Observation | Field report, review finding, measurement, experiment, attempt | What was observed, under which conditions and with what uncertainty? |
 | Work | Project, plan, design, decision, task, change, verification | What was chosen, what remains open, and what shipped? |
 
 A hypothesis can be a claim proposed for testing. Evidence is a role an
@@ -84,6 +86,27 @@ per project and let other plans reference the same work. Reject loops in
 containment and allow feedback elsewhere. Bound traversal and show an
 incomplete answer on exhaustion. Moving a task changes its placement.
 It cannot prove a hypothesis, change ownership of evidence or grant access.
+
+### A frame over shared records
+
+Try a [region](NORTH_STAR.md#change-the-frame-of-reference) as a set of
+item identities resolved at a basis. Save its definition with the basis
+to replay it. Run the same definition at a later basis to compare members.
+An intersection should count R52 once even if two paths reach it.
+Inspect adjacent records through named relationships and make the traversal
+limit visible. A region boundary confers neither authority nor inheritance.
+
+Hold the basis and R52 fixed. In the filtering region, show the caller,
+workloads and outstanding work. Intersect it with compiler research and
+show the same probe's exits. If a change of scope excludes the selection,
+explain that change without silently choosing a replacement. Reapply
+visibility before computing any set, difference or count.
+
+The [Chronicle](NORTH_STAR.md#the-chronicle) can use this same frame.
+Build entries from versioned references. A generated account should
+identify its inputs and method. Preserve an authored correction separately
+so regeneration cannot erase it. Compare two accounts against the cited
+versions and unresolved questions, allowing differences in emphasis.
 
 ## Walk one decision
 

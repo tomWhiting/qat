@@ -71,8 +71,10 @@ Start with [one decision through four revisions](MODEL.md#a-historical-example-w
 Keep D42 selected while changing the revision. Its text stays fixed while
 the work it leads to changes. A useful interface should make both visible.
 
-- [Core and domains](MODEL.md#a-small-core) connect direction, inquiry,
-  measurement and work. A task can close while a hypothesis stays open.
+- [Perspectives](MODEL.md#domains-supply-meaning) connect direction, inquiry,
+  observation and work. A task can close while a hypothesis stays open.
+- [Frames and the Chronicle](MODEL.md#a-frame-over-shared-records) let
+  different observers follow the same investigation through time.
 - [Temporal navigation](MODEL.md#time-belongs-in-the-navigation) separates
   what a decision cites from what was available and what arrived later.
 - [Document sync](MODEL.md#collect-and-reconcile) uses the existing files
@@ -96,6 +98,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows, positions and link targets. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer and try a second decision without changing the renderer. |
 | B2 · Challenge a claim | [Two claims](PRIOR_ART.md#two-claims-one-comparison) share participants. | Open | Before adopting a schema, round-trip both claims, replay one, reverse the roles and revise the other under review. Closing a task must leave the claim unchanged. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
+| B4 · Follow the learning | [Chronicle example](NORTH_STAR.md#the-chronicle) follows R51 through D42. | Open | Before generating accounts, reconstruct this one from reader and compiler perspectives. Exclude R52 at R51, count it once where regions overlap and retain the losing case at D42. |
 
 The next useful slice is B1. Use the second case to discover what belongs
 in a reusable importer. Defer storage selection, executable behaviours,

@@ -2,7 +2,8 @@
 
 *13 December 2026 · Design proposal. No service, schema or integration has been adopted.*
 
-[Try the local review and inspect the proposed design](README.md)
+[Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
+[Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle)
 
 **Can someone who missed the original discussion discover why a system
 works this way, challenge the evidence and decide what to try next?**
@@ -18,6 +19,26 @@ Ops Bench would be a separate project in this repository, alongside
 A checkout must remain useful without the bench. Reading a file, building
 qat and reproducing a published experiment should require no account,
 running service or new reader dependency.
+
+## Two strands of one project
+
+**Implementation** brings [qat](../README.md) and
+[Lodestone](../lodestone/README.md) together around useful behaviour.
+The reader supplies real constraints. The libraries should still make
+sense to other callers.
+
+**Learning and discovery** connects Ops Bench, experiments and engineering
+practice. Ask a question worth answering, keep the losing cases
+and make the answer available to the next investigation. An observation
+from ordinary use, a review or a failed build can teach as much as a
+planned experiment.
+
+The strands meet at a question. Implementation exposes a constraint.
+Discovery investigates it and returns evidence, uncertainty and a way to
+challenge the result. The next change gives us a chance to test what we
+learned. A useful result can be a reason to leave the implementation alone.
+Keep [coordination](../CONTRIBUTING.md#two-strands-one-integration-point)
+light enough that one investigation can serve both strands.
 
 ## First investigation
 
@@ -53,6 +74,9 @@ A faster answer that generalises the wrong measurement fails.
   alternative interpretations intact across replay, moves and revisions.
 - **B3 · Rebuild a view.** Recover the same permitted evidence from a
   fixed source snapshot and attempt history after missed or repeated events.
+- **B4 · Follow the learning.** Reconstruct how a question changed from
+  the evidence available at each step. Let a reader challenge the account
+  and explore it from another perspective.
 
 ## A small model with room to grow
 
@@ -61,7 +85,9 @@ relationship could itself be an item that binds participants in named
 roles. The test is whether two claims about the same evidence can survive
 independent review.
 
-Try two composable concepts before designing a catalogue of record types.
+Start with [identity, version and basis](MODEL.md#a-small-core). An item
+has a history. A saved view records which versions were available to it.
+Two uses of that model matter immediately.
 
 - **Item.** Give a piece of work or knowledge a stable identity. A project
   can contain a plan, a task, a smaller task and a single failing example.
@@ -80,16 +106,70 @@ A move or rename should preserve the links. Reject cycles in containment.
 Allow a cycle of investigation, observation and further investigation.
 Traverse deep structures incrementally with explicit resource limits.
 
-For example, the R52 flat-array result supports D42 for a particular
-reader workload. A review can challenge that relationship by asking
-whether the result transfers to nested records. The original timing stays
-intact. The review can contain subtasks, each with its own evidence.
+For example, R52 supports a narrower claim about the benefit of a probe
+on flat arrays. Its nested case challenges a broader claim. D42 weighs
+both. A review can challenge that interpretation while leaving the
+original timings intact.
 
 Keep vocabulary, templates, views and depth flexible. Be strict about
 identity, provenance, authority, visibility and what counts as evidence.
 An item can change over time. A citation must still identify the version
 that was assessed. Whether runs need a distinct immutable record, whether
 containment has one owner, and which relations compose are open questions.
+
+## Change the frame of reference
+
+Keep R52 selected. A reader engineer asks how quickly the first useful
+page appears. A compiler engineer asks when a specialised probe must
+give up. A planner asks what would reopen D42. Each should be able to
+follow the others' reasoning without importing a second copy of R52.
+
+- A **region** groups related work. JSONL filtering, compiler research
+  and portability overlap. Explore what they share, what lies outside
+  one region and which connections cross its boundary. Explore whether
+  topology helps here. Start with neighbourhoods, intersections and
+  connectedness. Leave distance and coordinates optional.
+- A **perspective** picks the question in focus. Begin with direction,
+  inquiry, observation and work. Keep these open to new vocabulary.
+  The same field report can record an observation, challenge a premise
+  and prompt a task.
+- A **frame of reference** captures the focus, region, perspective,
+  assumptions and [historical basis](MODEL.md#time-belongs-in-the-navigation).
+  Share it so another observer can revisit the question. Respect their
+  current access. Distinguish what was available, what was examined
+  and what someone concluded.
+
+Try saving a region or a frame as an item when it deserves a name,
+history or review. Switching perspectives should preserve the selected
+evidence. Changing the time or assumptions should expose what changed.
+The [model](MODEL.md#a-frame-over-shared-records) gives a small test
+using explicit membership and reproducible queries.
+
+## The Chronicle
+
+History records what changed. The ledger records what was decided and
+why. **The Chronicle follows how understanding developed.** Keep the
+false starts, surprises, open disagreements and questions that became
+more useful than the ones we started with.
+
+For example, [R51](../docs/research/compiler.md#experiment-r51) asked
+whether generating native code repaid its cost. Static assembly captured
+most of the benefit in the kernel. [R52](../docs/research/membership.md#experiment-r52)
+asked how much work the reader needed at all. A shared walk avoided
+repeated work. A probe helped some flat inputs and lost on others.
+[D42](../docs/decisions.md#2026-12-13--d42--paired-selection-for-membership)
+kept the portable walk and specified what would warrant another look.
+
+Assemble a first account from cited records. Allow deliberate entries
+for an insight or a change of mind that the records alone cannot show.
+Label generated summaries, authored recollections and reviewed findings.
+Keep supporting passages and contrary evidence within reach. Sequence
+alone cannot establish cause. Preserve gaps and later corrections.
+
+Test the same account from the reader and compiler perspectives. Step
+back to R51. R52 cannot yet explain the result. Move forward to D42.
+Both accounts should recover the losing case and the reopening condition.
+If maintaining the Chronicle means entering every event twice, redesign it.
 
 ## Let documents participate directly
 
