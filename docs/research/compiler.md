@@ -241,10 +241,15 @@ tests the switch and its cost. It makes no prediction about future demand.
 
 ### Measurements
 
-Use the [R49 commands](#reproduce-r49-and-r50) on this driver. Base
-`06f8f20` plus R51, same M5 Pro, toolchain, flags and 27 rotating samples
+Use the [R49 commands](#reproduce-r49-and-r50) on this driver. The timed revision
+`d25c744` used the same M5 Pro, toolchain, flags and 27 rotating samples
 as R49. No concurrent project build. SHA-256 prefixes `44be62a1baac`
-for time and `13bc3cb14104` for heap. All 305 query and batch allocation
+for time and `13bc3cb14104` for heap. Linux Arm64 could not resolve the
+stack guard symbol with native objects appended after the runtime
+libraries. The driver now supplies a static archive before those libraries.
+Stack protection remains enabled. The timings precede this link change.
+
+All 305 query and batch allocation
 probes recorded zero Rust heap requests. The per-run cursor remains
 80 bytes. A live JIT copy additionally occupies one 16 KiB mapping here.
 Direct assembly needs no new executable mapping. These measurements

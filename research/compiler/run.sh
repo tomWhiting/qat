@@ -28,18 +28,15 @@ case "$(uname -sm)/$MODE" in
         cc -c -O2 -Wall -Wextra -Werror "$here/native.c" -o "$out/native.o"
         cc -c "$here/stencil.S" -o "$out/stencil.o"
         cc -c "$here/element.S" -o "$out/element.o"
-        set -- "$@" --cfg native -C "link-arg=$out/element.o" -C "link-arg=$out/native.o" -C "link-arg=$out/stencil.o" ;;
+        # Feed native objects to rustc before its runtime libraries. Appending
+        # objects via link-arg loses stack guard resolution on Linux arm64.
+        cc -c -O2 -Wall -Wextra -Werror "$here/bounds.c" -o "$out/bounds.o"
+        ar rcs "$out/libprobes.a" "$out/native.o" "$out/stencil.o" "$out/element.o" "$out/bounds.o"
+        set -- "$@" --cfg native -l static=probes ;;
     */portable) ;;
     *) echo 'Use MODE=portable or MODE=native (AArch64 macOS or Linux)' >&2; exit 2 ;;
 esac
-tests() {
-    if [ "$MODE" = native ]; then
-        cc -c -O2 -Wall -Wextra -Werror "$here/bounds.c" -o "$out/bounds.o"
-        set -- "$@" -C "link-arg=$out/bounds.o"
-    fi
-    build --test "$here/main.rs" "$@" -o "$out/check"
-}
-tests "$@"
+build --test "$here/main.rs" "$@" -o "$out/check"
 "$out/check" --test-threads=1
 if [ "$TEST_ONLY" = 1 ]; then exit 0; fi
 build "$here/main.rs" "$@" -o "$out/time"
