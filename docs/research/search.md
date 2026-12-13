@@ -557,3 +557,41 @@ include a bad suffix after a full block, trailing whitespace, split
 scalars and split surrogate pairs. Traversal bounds cursor advance,
 excluding a peek at the delimiter under the cursor. No wall-time bound
 follows. A reader still has to reject a stale generation at publication.
+
+## Experiment R55
+
+**Can a scoped regex repeat by source start alone?** On 2026-12-14
+at `d215f30` plus the [probe](../../research/comment_scope.rs), all
+three tests passed on macOS arm64 with rustc 1.100.1. Run from the root
+with a fresh unoptimised library, independent of Cargo's build layout.
+
+```sh
+work=$(mktemp -d)
+rustc --edition=2024 --crate-type rlib --crate-name lodestone_regex lodestone/crates/lodestone-regex/src/lib.rs -o "$work/liblodestone_regex.rlib"
+rustc --edition=2024 --test --extern lodestone_regex="$work/liblodestone_regex.rlib" research/comment_scope.rs -o "$work/comment_scope"
+"$work/comment_scope"
+```
+
+The input `/*abc*//*def*/` has two hand-labelled comment intervals,
+[0,7) and [7,14). Compare matching inside each closed interval with
+matching the whole file and rejecting spans no one comment contains.
+The probe checks 13 labelled pattern pairs in both directions, seven
+ownership cases and a competing pair at the shared boundary.
+
+- `c.*` gives [4,7) locally. The file matcher prefers [4,14), so a
+  containment filter loses the local hit. File lookahead in
+  `\*/(?=/\*)` sees the next opener and accepts [5,7). Local lookahead
+  cannot see it.
+- At 7, `$` sees the left end, `^` the right start, and `^|$` sees
+  both. With `q*`, 16 owner hits reduce to 15 distinct empty spans.
+- For `$|/\*d`, local forward order is [7,7), [7,10), [14,14).
+  Keeping only the first hit per start loses [7,10) going forward
+  and [7,7) going backward. Comparing both endpoints preserves the
+  reverse order and still merges coincident empty hits.
+
+**Caller proposal, open.** Give each comment its own assertion context.
+Within a fixed source revision and query, advance strictly by the ordered
+pair (start, end). Keep ownership for replay. The [next pager trace](../design.md#next-work)
+must distinguish a true comment end from an input cut. These tests use
+complete slices with unrestricted grants. They exercise neither lexical
+recovery nor reader interaction, cancellation, resource cost or throughput.

@@ -48,7 +48,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comment literals and decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover decoded CSV and TSV column literals, reverse, cancellation and live expiry. | Open | Before comment regex, pin assertions and empty hits at adjacent delimiters. Before indexing, measure JSON key replay per edit and reverse column repeats on large inputs. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comment literals and decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover decoded CSV and TSV column literals, reverse, cancellation and live expiry. | Open | Before comment regex, test [R55](research/search.md#experiment-r55) direction changes and empty hits through the pager. Before indexing, measure JSON key replay per edit and reverse column repeats on large inputs. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -61,10 +61,12 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** In `/*abc*//*def*/`, decide whether lookahead may
-cross from one comment into the next. Pin which comment owns an empty
-match at byte 7 before implementing comment regex. Keep the literal
-containment controls in the [pager suite](../tests/search.py).
+**Next F1 case.** Test the [R55 proposal](research/search.md#experiment-r55)
+in the pager on `/*abc*//*def*/`. For `$|/\*d`, preview [7,7), step to
+[7,10), reverse to [7,7) and advance again through [7,10) to [14,14).
+With `^|$`, show [7,7) once in each direction. Split live input before
+the first closing slash and verify that a read boundary cannot supply
+`$`. Keep the [literal controls](../tests/search.py).
 The [materialised CSV reference](../tests/column_search.rs) covers forward
 search only. [Caller tests](../tests/table.py) now select [7,9) for the
 [multiline quote](#hand-labelled-traces-for-the-first-reference) in CSV and TSV.
