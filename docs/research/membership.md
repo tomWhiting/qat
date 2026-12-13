@@ -131,3 +131,46 @@ order. Disable native entry once. An equivalence check that still passes
 without the entry witness cannot establish coverage of the tier.
 Measure preparation through teardown separately from warm execution.
 No VM performance follows from these JSON measurements.
+
+## Experiment R54
+
+**What should reset at a record boundary?** At `2bf1231` every admitted
+regex miss returned to the event loop. Resetting anchors and assertion
+history is necessary. Discarding unused scheduling time cost a poll,
+source verification and another binding of the filter per short row.
+Return the remaining machine steps to the caller and carry them across
+records. Keep the same 65,536 steps, 256 candidates and 64 KiB of row
+discovery per turn. Preserve the separate jq cancellation checks.
+
+On 2026-12-13, Apple M5 Pro, macOS 26.6.2, rustc 1.100.1, native release
+with fat LTO and one codegen unit. Save the baseline outside the tree
+before building the change. SHA-256 prefixes in order were
+`a7ec4ca4fa36` and `f2473227ac85`.
+
+```sh
+cargo build --release --locked --offline -j1
+cp target/release/qat "$d/shared"
+python3 -IB research/membership.py --search "$d/per-row" "$d/shared" > "$d/search.jsonl"
+```
+
+Six alternating pairs per case, 48 fresh 80×7 PTYs. Warm generated
+file, no competing project build, other load uncontrolled. Apply `.v`
+and enable regex before timing. Send Z and wait for the exact preview
+byte and selected value. Check Escape against the original frame. Eight
+targets follow zero or up to 2 MiB of whole records. The sparse case
+places Z in each of 31 hidden records per kept miss.
+
+| Input | Per-row wall ms median (range) | Shared wall ms median (range) | Combined CPU ms medians, before → after | Terminal bytes each |
+|---|---:|---:|---:|---:|
+| First row | 0.103 (0.085–0.186) | 0.112 (0.081–0.192) | 0.086 → 0.095 | 54 |
+| Dense 10-byte rows | 2581 (2405–3791) | 524 (480–849) | 655 → 150 | 407 |
+| Sparse | 291 (276–435) | 297 (253–348) | 72.8 → 72.5 | 619 |
+| 8192-byte strings | 31.2 (30.3–31.6) | 29.4 (29.3–29.9) | 28.4 → 27.9 | 407 |
+
+First hit and the driver's settled status are the same preview frame.
+Median combined owner and renderer footprint sampled there ranged from
+2.15 to 2.22 MiB, RSS from 3.31 to 3.38 MiB. Neither measures peak or
+allocation traffic. Keep the shared grant for the dense case. No clear
+gain for sparse or immediate hits. Revisit if event latency regresses on
+expensive assertions. This trial excludes Linux timing, cold storage,
+private inputs and time from a cancellation request to rollback.

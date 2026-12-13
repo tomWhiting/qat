@@ -272,9 +272,9 @@ impl<'a> Cursor<'a> {
     /// Run at most this many machine steps, including assertion steps,
     /// duplicate-state checks and transitions to the next byte boundary.
     /// Terminal answers are sticky. Only a yield can be resumed.
-    pub fn resume(&mut self, grant: usize) -> Progress {
+    pub fn resume(&mut self, mut grant: usize) -> Progress {
         self.state
-            .run(self.re, &mut Input::closed(self.input), grant)
+            .run(self.re, &mut Input::closed(self.input), &mut grant)
     }
 
     pub(super) fn finish(mut self) -> Option<Range<usize>> {
@@ -355,11 +355,11 @@ impl State {
             .fold(m.pos, usize::min)
     }
 
-    pub(super) fn run(&mut self, re: &Regex, data: &mut Input, grant: usize) -> Progress {
+    pub(super) fn run(&mut self, re: &Regex, data: &mut Input, grant: &mut usize) -> Progress {
         if let Some(done) = &self.done {
             return done.clone();
         }
-        for _ in 0..grant {
+        while *grant != 0 {
             if self.remaining == Some(0) {
                 break;
             }
@@ -371,6 +371,7 @@ impl State {
             if matches!(step, Step::Need) {
                 return Progress::NeedInput;
             }
+            *grant -= 1;
             if let Some(n) = &mut self.remaining {
                 *n -= 1;
             }

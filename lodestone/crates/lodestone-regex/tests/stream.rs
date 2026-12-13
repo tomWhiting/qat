@@ -14,7 +14,12 @@ fn partition(re: &Regex, data: &[u8], order: Order, cuts: usize, budget: usize) 
             Progress::NeedInput => {
                 assert!(!eof);
                 assert_eq!(stream.next_offset(), end);
-                assert_eq!(stream.feed(end, b"", false, 1), Ok(Progress::NeedInput));
+                let mut left = 1;
+                assert_eq!(
+                    stream.feed_with_grant(end, b"", false, &mut left),
+                    Ok(Progress::NeedInput)
+                );
+                assert_eq!(left, 1);
                 if end == data.len() {
                     eof = true;
                 } else {
@@ -161,6 +166,15 @@ fn restart_discards_history_pending_assertions_end_and_budget() {
         let mut fresh = re.stream(order, range.clone()).with_budget(budget);
         cursor.restart(order, range, budget);
         assert_eq!(cursor.retained(), 0);
+        // Count one-step calls on an independent cursor and compare
+        // with the charge for running the same domain in one grant.
+        let mut left = 1_000;
+        let pos = cursor.next_offset();
+        let actual = cursor
+            .feed_with_grant(pos, &data[pos..], true, &mut left)
+            .expect("closed");
+        let mut spent = 0;
+        cursor.restart(order, lo..=data.len(), budget);
         for _ in 0..=budget {
             let pos = fresh.next_offset();
             assert_eq!(cursor.next_offset(), pos);
@@ -170,7 +184,10 @@ fn restart_discards_history_pending_assertions_end_and_budget() {
                 cursor.feed(pos, &data[pos..], true, 1),
                 Ok(expected.clone())
             );
+            spent += usize::from(budget > 0);
             if expected != Progress::Yield {
+                assert_eq!(actual, expected);
+                assert_eq!(left, 1_000 - spent);
                 break;
             }
         }

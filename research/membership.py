@@ -1,6 +1,7 @@
-"""Measure Enter to first selected page in a fresh macOS PTY per sample.
+"""Measure filtering or filtered search to first selected page in a fresh macOS PTY per sample.
 
 python3 -IB research/membership.py BEFORE AFTER > /tmp/membership.jsonl
+python3 -IB research/membership.py --search BEFORE AFTER > /tmp/search.jsonl
 """
 import ctypes
 import json
@@ -43,18 +44,32 @@ def cases():
     yield "field", b".keep", b'{"keep":false}\n', b'{"keep":true}\n'
 
 
+def search_cases():
+    target = b'{"v":"Z"}\n'
+    yield "early", b".v", b"", target
+    yield "dense", b".v", b'{"v":"x"}\n', target
+    yield "sparse", b".v", b'{"v":"x"}\n' + b'{"v":false,"x":"Z"}\n' * 31, target
+    yield "long", b".v", b'{"v":"' + b"x" * 8192 + b'"}\n', target
+
+
 def measure(binary, path, query, offset, lib, unit):
     pager.binary = str(binary)
     with pager.run("--no-config", "--paging=always", "--table=jsonl",
                    path, height=HEIGHT) as trial:
         trial.frame(height=HEIGHT, marker=b"JSONL byte 0 ")
         trial.frame(b"f" + query, height=HEIGHT, marker=query)
+        key = b"\r"
+        marker = b"filtered byte %d " % offset
+        if search:
+            origin = trial.frame(key, height=HEIGHT, marker=b"filtered byte 0 ")
+            trial.frame(b"/\x12", height=HEIGHT, marker=b"/ regex ")
+            key = b"Z"
+            marker = b"filtered byte %d  / regex Z  ^N next" % (offset + 6)
         pair = processes(lib, trial)
         before = usage(lib, pair)[0]
-        marker = b"filtered byte %d " % offset
         sent = len(trial.trace)
         start = time.monotonic_ns()
-        trial.frame(b"\r", height=HEIGHT, marker=marker)
+        rows = trial.frame(key, height=HEIGHT, marker=marker)
         first = time.monotonic_ns() - start
         trial.observe(lambda: trial.screen.cursor == HEIGHT - 1 and
                       marker in pager.CSI.sub(b"", trial.screen.pending) and
@@ -62,6 +77,9 @@ def measure(binary, path, query, offset, lib, unit):
         elapsed = time.monotonic_ns() - start
         ticks, rss, footprint = usage(lib, pair)
         sent = len(trial.trace) - sent
+        if search:
+            assert b'"Z"' in pager.CSI.sub(b"", rows[3])
+            assert trial.frame(b"\x1b", height=HEIGHT, marker=b"filtered byte 0 ") == origin
         trial.finish()
         return dict(terminal_bytes=sent, first_ms=first / 1e6,
                     wall_ms=elapsed / 1e6, cpu_ms=(ticks-before)*unit,
@@ -74,8 +92,8 @@ def exercise():
     assert lib.mach_timebase_info(base) == 0
     unit = base[0] / base[1] / 1e6
     path = Path("filter.jsonl")
-    for case, query, row, target in cases():
-        prefix = row * ((2 << 20) // len(row))
+    for case, query, row, target in (search_cases() if search else cases()):
+        prefix = row * ((2 << 20) // len(row)) if row else b""
         path.write_bytes(prefix + target * 8)
         for i in range(int(os.environ.get("QAT_ROUNDS", "6"))):
             split = i % len(binaries)
@@ -88,6 +106,9 @@ def exercise():
 if __name__ == "__main__":
     if not __debug__ or sys.platform != "darwin" or len(sys.argv) < 3:
         raise SystemExit(__doc__)
+    search = sys.argv[1] == "--search"
+    if search:
+        sys.argv.pop(1)
     binaries = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
     sys.argv[2:] = ["--require-device"]
     with os.fdopen(os.dup(1), "w") as report:

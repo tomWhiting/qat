@@ -49,6 +49,11 @@ and spends no steps while stalled. Inconsistent offsets, overflow and
 conflicting end signals leave state unchanged. A source must stay immutable
 and provide stable bytes on replay.
 
+`feed_with_grant(offset, bytes, eof, &mut grant)` deducts only the steps
+executed. A caller can carry the remainder across a `restart` for a new
+record. The per-domain hard cap stays separate. [R54](../research/membership.md#experiment-r54)
+uses this interface to keep one scheduler interval across short records.
+
 `earliest_start()` bounds where a pending match could start. The caller
 decides how to retain its display bytes. The stream keeps at most the
 left and right assertion widths plus one byte of input between grants.

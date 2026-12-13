@@ -119,7 +119,9 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   at most one extra schema (128 names and 16 KiB of spelling) while
   previewing. Check each physical row before handing its original
   bytes to the matcher. Reset assertion history between rows. Both
-  directions include the selected record. Repeat excludes the previous
+  directions include the selected record. Within one turn share
+  [65,536 regex steps](research/membership.md#experiment-r54) across
+  candidates. Repeat excludes the previous
   start and admits overlaps. On live input Space releases completed
   misses and keeps the unfinished record. Report a record that alone
   fills history. Skip an expired fragment until the next LF.

@@ -134,7 +134,23 @@ impl Stream {
         offset: usize,
         bytes: &[u8],
         eof: bool,
-        grant: usize,
+        mut grant: usize,
+    ) -> Result<Progress, InputError> {
+        self.feed_with_grant(offset, bytes, eof, &mut grant)
+    }
+
+    /// Like [`Self::feed`], returning unused steps in `grant` so that
+    /// independent inputs can share a single scheduling interval.
+    /// Only executed steps consume grant. Waiting for a byte is free.
+    ///
+    /// # Errors
+    /// Rejects the same inputs as [`Self::feed`] without spending grant.
+    pub fn feed_with_grant(
+        &mut self,
+        offset: usize,
+        bytes: &[u8],
+        eof: bool,
+        grant: &mut usize,
     ) -> Result<Progress, InputError> {
         if offset != self.offset {
             return Err(InputError::Offset {
@@ -159,11 +175,12 @@ impl Stream {
             eof: self.final_end == Some(end),
             observed: offset,
         };
+        let empty = *grant == 0;
         let result = self.state.run(&self.re, &mut input, grant);
         let pos = self.state.position();
         let through = match result {
             Progress::NeedInput => end,
-            Progress::Yield if grant == 0 => offset,
+            Progress::Yield if empty => offset,
             _ => input.observed.max(pos.min(end)),
         };
         // Retain through the furthest assertion probe, including a possible

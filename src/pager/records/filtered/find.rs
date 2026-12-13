@@ -129,6 +129,7 @@ impl Find {
         pattern: &Pattern,
         file: usize,
         end: u64,
+        grant: &mut usize,
     ) -> io::Result<Progress> {
         if self.head < pages.start() {
             return Ok(Progress::Stop("history expired"));
@@ -157,7 +158,7 @@ impl Find {
                     .len()
                     .min(usize::try_from(end - from).expect("source position"));
                 let status = stream
-                    .feed(at, &bytes[..n], from + n as u64 == end, 65536)
+                    .feed_with_grant(at, &bytes[..n], from + n as u64 == end, grant)
                     .map_err(|_| io::Error::other("inconsistent record input"))?;
                 Ok(match status {
                     Status::Hit(span) => {
@@ -191,18 +192,15 @@ impl Find {
             stop,
         };
         let mut budget = 4 * LIMIT;
+        let mut grant = 65_536;
         for _ in 0..256 {
             if let Some(end) = self.active {
-                match self.scan(pages, pattern, view.file, end)? {
+                match self.scan(pages, pattern, view.file, end, &mut grant)? {
                     Progress::Exhausted => self.advance(self.cursor),
                     other => return Ok(other),
                 }
-                // A regex call can spend its entire grant even on a short row.
-                if matches!(pattern, Pattern::Regex(_)) {
-                    return Ok(Progress::Pending);
-                }
             }
-            if budget == 0 {
+            if budget == 0 || grant == 0 {
                 break;
             }
             let row = match self.row(pages, &mut budget)? {
