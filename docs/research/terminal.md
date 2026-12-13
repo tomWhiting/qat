@@ -225,3 +225,12 @@ attributes, unread shell input, process group and broken producer pipe.
 `just release-pty` also withholds reads permanently on an independent
 device and requires a reported failure and restoration. A full output
 queue cannot guarantee delivery of the screen restoration sequence.
+
+At `b1e655a` both [Linux architectures](https://github.com/tomWhiting/qat/actions/runs/49070265242)
+reported EAGAIN on the temporary stall, despite successful macOS runs.
+A quit acknowledgement can close the renderer while the output queue
+is full. The [owner](../../crates/qat-terminal/src/owner.rs) retried
+frame writes but used a single `write_all` for screen transitions.
+Resume at the first unwritten byte on writability, sharing the frame
+deadline until progress. An already exhausted deadline cannot start a
+second wait on exit. The permanent case now requires a timeout diagnostic.

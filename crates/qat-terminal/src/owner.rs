@@ -20,6 +20,7 @@ pub struct Terminal {
     size: Size,
     original: Option<Attributes>,
     screen: bool,
+    stalled: Option<Instant>,
 }
 
 /// Try opening the controlling terminal for a foreground stdout.
@@ -76,6 +77,7 @@ pub fn probe() -> io::Result<Option<Terminal>> {
         size,
         original: None,
         screen: false,
+        stalled: None,
     }))
 }
 
@@ -154,6 +156,47 @@ impl Terminal {
         sys::foreground(self.tty.as_raw_fd()) && sys::foreground(1)
     }
 
+    fn timeout(&mut self) -> io::Result<i32> {
+        let elapsed = self.stalled.get_or_insert_with(Instant::now).elapsed();
+        if elapsed >= Duration::from_secs(2) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(2000 - i32::try_from(elapsed.as_millis()).expect("under two seconds"))
+    }
+
+    // Quit can arrive with a full terminal queue. Finish even a partial
+    // escape sequence, sharing the frame deadline until a write progresses.
+    fn transition(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        let fd = self.tty.as_raw_fd();
+        while !bytes.is_empty() {
+            match self.tty.write(bytes) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.stalled = None;
+                    bytes = &bytes[n..];
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let mut watch = [Watch::new(fd, OUT)];
+                    match sys::poll(&mut watch, self.timeout()?) {
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+                        result => result?,
+                    }
+                    if watch[0].has(BAD) {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    self.timeout()?;
+                }
+                Err(e) => return Err(e),
+            }
+            if !bytes.is_empty() && !sys::foreground(fd) {
+                return Err(io::Error::other("lost terminal foreground"));
+            }
+        }
+        Ok(())
+    }
+
     fn enter(&mut self) -> io::Result<bool> {
         let fd = self.tty.as_raw_fd();
         if !self.is_foreground() {
@@ -170,7 +213,7 @@ impl Terminal {
             return Ok(false);
         }
         self.screen = true;
-        self.tty.write_all(ENTER)?;
+        self.transition(ENTER)?;
         Ok(true)
     }
 
@@ -184,7 +227,7 @@ impl Terminal {
             ));
         }
         let screen = if std::mem::take(&mut self.screen) {
-            self.tty.write_all(LEAVE)
+            self.transition(LEAVE)
         } else {
             Ok(())
         };
@@ -295,7 +338,6 @@ impl Terminal {
         let mut bytes = &[][..];
         let mut redraw = false;
         let mut pending = false;
-        let mut stalled = None;
         loop {
             if sys::END.load(Ordering::Relaxed) {
                 return Err(io::ErrorKind::Interrupted.into());
@@ -304,7 +346,7 @@ impl Terminal {
                 self.pause(child)?;
                 bytes = &[];
                 redraw = true;
-                stalled = None;
+                self.stalled = None;
             }
             if !self.is_foreground() {
                 return Err(io::Error::other("lost terminal foreground"));
@@ -327,11 +369,7 @@ impl Terminal {
             let timeout = if bytes.is_empty() {
                 -1
             } else {
-                let elapsed = stalled.get_or_insert_with(Instant::now).elapsed();
-                if elapsed >= Duration::from_secs(2) {
-                    return Err(io::ErrorKind::TimedOut.into());
-                }
-                2000 - i32::try_from(elapsed.as_millis()).unwrap_or(2000)
+                self.timeout()?
             };
             let input = if pending { 0 } else { IN };
             let frames = if bytes.is_empty() { IN } else { 0 };
@@ -373,7 +411,7 @@ impl Terminal {
                     Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                     Ok(n) => {
                         bytes = &bytes[n..];
-                        stalled = None;
+                        self.stalled = None;
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
                     Err(e) => return Err(e),

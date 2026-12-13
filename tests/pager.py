@@ -806,7 +806,8 @@ def stalled_output(permanent=False):
             # restored. Only the independent device is nonblocking.
             assert trial.child.wait(timeout=5) == 1
             trial.errors.seek(0)
-            assert b"qat:" in trial.errors.read()
+            diagnostic = trial.errors.read()
+            assert b"timed out" in diagnostic, diagnostic
         else:
             trial.finish(b"qafter\n")
         try:
