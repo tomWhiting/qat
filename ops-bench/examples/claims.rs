@@ -1,6 +1,7 @@
 //! Two example assertions share one participant set. The R52 header,
 //! row, units, environment and D42 come from pinned Git. Identities,
-//! versions, placements, the review question and the task are simulated in memory.
+//! versions, placements, the review question, the task and the named-role
+//! export are simulated in memory.
 use ops_bench::{Investigation, source::Document};
 use std::io;
 
@@ -65,14 +66,75 @@ impl Claim<'_> {
     }
 }
 
+/// Named roles exported for one claim version. Order carries no meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role<'a> {
+    Baseline((&'a str, &'a str)),
+    Candidate((&'a str, &'a str)),
+    Workload(&'a str),
+    Environment(&'a str),
+    Decision(&'a str),
+    Evidence((&'static str, &'static str, usize)),
+    Measure(Metric),
+    Interpretation(Option<&'a str>),
+}
+
+type Bindings<'a> = [Role<'a>; 8];
+
+impl<'a> Claim<'a> {
+    const fn export(&self) -> Bindings<'a> {
+        [
+            Role::Baseline(self.baseline),
+            Role::Candidate(self.candidate),
+            Role::Workload(self.workload),
+            Role::Environment(self.environment),
+            Role::Decision(self.decision),
+            Role::Evidence(self.evidence),
+            Role::Measure(self.metric),
+            Role::Interpretation(self.interpretation),
+        ]
+    }
+
+    /// Every required role exactly once, even an explicitly absent interpretation.
+    fn import(bindings: &[Role<'a>]) -> Result<Self, &'static str> {
+        let (mut baseline, mut candidate, mut workload, mut environment) = (None, None, None, None);
+        let (mut decision, mut evidence, mut metric, mut interpretation) = (None, None, None, None);
+        for &role in bindings {
+            let duplicate = match role {
+                Role::Baseline(pair) => baseline.replace(pair).is_some(),
+                Role::Candidate(pair) => candidate.replace(pair).is_some(),
+                Role::Workload(name) => workload.replace(name).is_some(),
+                Role::Environment(name) => environment.replace(name).is_some(),
+                Role::Decision(id) => decision.replace(id).is_some(),
+                Role::Evidence(citation) => evidence.replace(citation).is_some(),
+                Role::Measure(unit) => metric.replace(unit).is_some(),
+                Role::Interpretation(note) => interpretation.replace(note).is_some(),
+            };
+            if duplicate {
+                return Err("duplicate role");
+            }
+        }
+        Ok(Self {
+            baseline: baseline.ok_or("missing role")?,
+            candidate: candidate.ok_or("missing role")?,
+            workload: workload.ok_or("missing role")?,
+            environment: environment.ok_or("missing role")?,
+            decision: decision.ok_or("missing role")?,
+            evidence: evidence.ok_or("missing role")?,
+            metric: metric.ok_or("missing role")?,
+            interpretation: interpretation.ok_or("missing role")?,
+        })
+    }
+}
+
 fn cells(line: &str) -> [&str; 3] {
     let mut cells = line.split('|').map(str::trim).skip(1);
     [(); 3].map(|()| cells.next().expect("three cells"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Body<'a> {
-    Claim(Claim<'a>),
+enum Body<'a, C = Claim<'a>> {
+    Claim(C),
     Task {
         target: &'a str,
         done: bool,
@@ -86,14 +148,44 @@ enum Body<'a> {
     },
 }
 
+// Tasks, placements and exact review citations have the same shape on export.
+impl<'a, C> Body<'a, C> {
+    fn map_claim<D>(self, convert: impl FnOnce(C) -> D) -> Body<'a, D> {
+        match self {
+            Self::Claim(c) => Body::Claim(convert(c)),
+            Self::Task { target, done } => Body::Task { target, done },
+            Self::Place(id, name) => Body::Place(id, name),
+            Self::Review { target, question } => Body::Review { target, question },
+        }
+    }
+}
+
+type Entries<'a, C> = [Option<(&'a str, u32, Body<'a, C>)>; 11];
+
 /// Append-only immutable versions. An ID and version name one event.
 #[derive(Default)]
 struct Log<'a> {
-    entries: [Option<(&'a str, u32, Body<'a>)>; 11],
+    entries: Entries<'a, Claim<'a>>,
     len: usize,
 }
 
 impl<'a> Log<'a> {
+    fn export(&self) -> Entries<'a, Bindings<'a>> {
+        self.entries.map(|entry| {
+            entry.map(|(id, version, body)| (id, version, body.map_claim(|claim| claim.export())))
+        })
+    }
+
+    /// Only exported records are available here. Keep event order intact.
+    fn rebuild(records: &Entries<'a, Bindings<'a>>) -> Self {
+        let mut log = Self::default();
+        for &(id, version, record) in records.iter().flatten() {
+            let body = record.map_claim(|roles| Claim::import(&roles).expect("complete roles"));
+            log.append(id, version, body).expect("valid history");
+        }
+        log
+    }
+
     /// A replay changes nothing. A different body under a used version fails.
     fn append(&mut self, id: &'a str, version: u32, body: Body<'a>) -> Result<bool, &'static str> {
         match self.get(id, version) {
@@ -174,6 +266,25 @@ fn main() -> io::Result<()> {
         let mut moved = a;
         moved.evidence.0 = earlier.revision();
 
+        // Changing roles is different from changing the order of the bindings.
+        let roles = a.export();
+        assert!(roles.contains(&Role::Baseline(("Baseline", "113.39"))));
+        assert!(roles.contains(&Role::Candidate(("Paired", "26.86"))));
+        assert_eq!(Claim::import(&roles), Ok(a));
+        let exchanged = roles.map(|role| match role {
+            Role::Baseline(pair) => Role::Candidate(pair),
+            Role::Candidate(pair) => Role::Baseline(pair),
+            other => other,
+        });
+        assert_eq!(Claim::import(&exchanged), Ok(reversed));
+        for (i, role) in roles.into_iter().enumerate() {
+            let mut extra = [role; 9];
+            extra[..8].copy_from_slice(&roles);
+            assert_eq!(Claim::import(&extra), Err("duplicate role"));
+            extra.swap(i, 7);
+            assert_eq!(Claim::import(&extra[..7]), Err("missing role"));
+        }
+
         replay(a, b, reversed, moved);
         Ok(())
     })
@@ -222,6 +333,8 @@ fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
     assert_eq!(log.append("B", 3, claim(revised)), Ok(true));
     assert_eq!(log.append("R", 1, review), Ok(false));
     assert_eq!(log.append("P", 3, place("R51 kernel")), Err("capacity"));
+    // All remaining checks read only the reconstructed log.
+    let log = round_trip(&log);
     // Completing the task leaves both claims and the open review alone.
     assert_eq!(log.latest("T"), Some((2, task(true))));
     assert_eq!(log.latest("A"), Some((1, claim(a))));
@@ -257,4 +370,16 @@ fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
         log.latest(item).map(|(_, body)| body)
     );
     assert_eq!(log.len, log.entries.len());
+}
+
+fn round_trip<'a>(log: &Log<'a>) -> Log<'a> {
+    let mut exported = log.export();
+    for (_, _, record) in exported.iter_mut().flatten() {
+        if let Body::Claim(bindings) = record {
+            bindings.reverse();
+        }
+    }
+    let fresh = Log::rebuild(&exported);
+    assert_eq!(fresh.entries, log.entries);
+    fresh
 }
