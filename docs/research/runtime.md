@@ -195,7 +195,7 @@ on the target action before accepting additional complexity.
 
 **What does linking the jq interpreter cost when no filter is active?**
 Use the [R13 driver and inputs](#reproduce-r13) unchanged. Compare the
-installed release at `96b2f6c` with the same base plus the JSONL filter,
+installed release at `96b2f6c` with `73897f0` including the JSONL filter,
 search defaults, key bindings and help. Both built with
 `cargo build --release --locked`, native CPU and fat LTO. Run
 `python3 -IB research/runtime.py "$before" "$after"` on Apple M5 Pro,
@@ -220,3 +220,12 @@ for the small and large row traces. Nine copies per binary took 17.06 ms
 The CPU ranges overlap. No speed claim. Repeat if another runtime enters
 the reader. Active filtering, startup latency and peak heap during a query
 require separate workloads.
+
+**Position regression.** At `73897f0` the filter hint clipped the line
+number on an 80-column terminal with a ten-digit length. The
+[resize case](../../tests/pretty.py) reproduced the cut at 75 columns on
+200,035 bytes. Display the hint only when the entire position still fits.
+On the same host, `QAT_ROUNDS=1 python3 -IB research/jsonl.py "$before" target/release/qat`
+passed the [R25](jsonl.md#experiment-r25) opening and tail checks with
+`428a154620f1` and the corrected `f6f28f5cbc23` on both 256 MiB prefixes.
+One pair checks output only. R48 timings above precede the hint fix.

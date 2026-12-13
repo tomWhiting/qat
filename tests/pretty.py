@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import termios
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pager
@@ -63,6 +64,9 @@ def large(path):
         assert rows(trial, b"G", b"find  file")[-4:] == [
             b'      "target": 12', b"    }", b"  ]", b"}"]
         rows(trial, b"g", b"line 1")
+        # The original position still fits after dropping optional hints.
+        termios.tcsetwinsize(1, (12, 75))
+        rows(trial, b"", b"line 1")
         rows(trial, b"/", b"/ ")
         match = rows(trial, b"target\r", b"match  []")
         assert match[:4] == [b'      "target": 12', b"    }", b"  ]", b"}"], match

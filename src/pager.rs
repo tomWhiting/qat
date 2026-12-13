@@ -413,12 +413,7 @@ impl Pager {
             };
             write!(label, "{} {target}  ", char::from(keys.pretty))?;
             if self.scratch.cell.is_none() {
-                write!(
-                    label,
-                    "{} table  {} filter  ",
-                    char::from(keys.table),
-                    char::from(keys.filter)
-                )?;
+                write!(label, "{} table  ", char::from(keys.table))?;
             }
         }
         write!(label, "{} numbers  ", char::from(keys.toggle))?;
@@ -456,6 +451,14 @@ impl Pager {
         write!(label, "{state}  {}..{}", doc.pages.start(), doc.pages.end())?;
         if let Some(number) = self.top.number {
             write!(label, "  line {number}")?;
+            // Keep the position legible even with a ten-digit file size.
+            if doc.records() && self.scratch.cell.is_none() && self.search.message.is_empty() {
+                let mut hint = *b"  f filter";
+                hint[2] = keys.filter;
+                if 256 - label.len() + hint.len() <= self.size.cols {
+                    label.write_all(&hint)?;
+                }
+            }
         }
         let len = 256 - label.len();
         output.write_all(&buffer[..len.min(self.size.cols)])
