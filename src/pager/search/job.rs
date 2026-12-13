@@ -1,5 +1,6 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
+use super::scoped::Scoped;
 use super::{Column, Document, Hit, KeyDomain, Query, Scope, fields::Fields};
 use crate::pager::records::{Find, View};
 use crate::pager::syntax::Comments;
@@ -40,6 +41,7 @@ pub struct Job {
 enum Cursor {
     Literal(Scan),
     Comments(Box<Comments>),
+    Scoped(Box<Scoped>),
     Records(Box<Find>),
     Lines(Box<Find>),
     Fields(Box<Fields>),
@@ -149,11 +151,21 @@ impl Cursor {
         query: &Query,
         direction: Direction,
         origin: Option<u64>,
-        exclusive: bool,
+        repeat: Option<Hit>,
     ) -> Self {
         let pages = &doc.pages;
         let first = pages.start();
-        let origin = if exclusive {
+        if let Query::Regex(re, Scope::Comments) = query {
+            return Self::Scoped(Box::new(Scoped::new(
+                re,
+                direction,
+                first,
+                pages.end(),
+                origin,
+                repeat,
+            )));
+        }
+        let origin = if repeat.is_some() && direction == Direction::Backward {
             let Some(at) = origin.and_then(|n| n.checked_sub(1)) else {
                 return Self::Empty;
             };
@@ -190,7 +202,7 @@ impl Cursor {
                 Self::Document(Box::new(KeyDomain::new(0, starts, direction)))
             }
             Query::Key(_) => Self::Empty,
-            Query::Regex(re) => {
+            Query::Regex(re, _) => {
                 let at = match direction {
                     Direction::Forward => origin,
                     Direction::Backward => {
@@ -219,7 +231,7 @@ impl Job {
         direction: Direction,
         file: usize,
         origin: Option<u64>,
-        repeat: bool,
+        repeat: Option<Hit>,
         preview: Option<&mut Evidence>,
     ) -> Self {
         let pages = &doc.pages;
@@ -228,13 +240,7 @@ impl Job {
         {
             Cursor::Literal(memory.scan(0, direction, at, pages.end(), pattern))
         } else {
-            Cursor::new(
-                doc,
-                query,
-                direction,
-                origin,
-                repeat && direction == Direction::Backward,
-            )
+            Cursor::new(doc, query, direction, origin, repeat)
         };
         Self {
             direction,
@@ -343,6 +349,7 @@ impl Job {
             (Cursor::Fields(find), _) => find.keep(),
             (Cursor::Document(keys), _) => keys.keep(),
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
+            (Cursor::Scoped(scan), _) => scan.keep(end),
             (Cursor::Comments(scan), Query::Literal(pattern, _)) => {
                 scan.keep(end, pattern.bytes().len())
             }
@@ -402,6 +409,12 @@ impl Job {
                         return Ok(result);
                     }
                 }
+                (Cursor::Scoped(scan), Query::Regex(_, Scope::Comments)) => {
+                    let status = scan.step(doc, self.file, &mut self.waiting)?;
+                    if !matches!(status, Progress::Exhausted) {
+                        return Ok(status);
+                    }
+                }
                 (Cursor::Comments(scan), Query::Literal(pattern, Scope::Comments)) => {
                     let status = scan.step(doc, pattern, self.file, &mut self.waiting)?;
                     if !matches!(status, Progress::Exhausted) {
@@ -423,7 +436,7 @@ impl Job {
                         other => return Ok(other),
                     }
                 }
-                (Cursor::Regex(window), Query::Regex(re)) => {
+                (Cursor::Regex(window), Query::Regex(re, _)) => {
                     let status = window.step(
                         re,
                         &mut doc.pages,
@@ -446,7 +459,7 @@ impl Job {
                 return Ok(Progress::Exhausted);
             };
             self.file = next;
-            self.cursor = Cursor::new(doc, query, self.direction, None, false);
+            self.cursor = Cursor::new(doc, query, self.direction, None, None);
             if !matches!(query, Query::Literal(_, Scope::Source)) {
                 return Ok(Progress::Pending);
             }

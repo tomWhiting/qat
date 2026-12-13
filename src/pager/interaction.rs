@@ -123,7 +123,7 @@ impl Pager {
     }
 
     fn repeat(&mut self, direction: Direction, field: Option<Column>) -> io::Result<()> {
-        if self.search.defer_column_repeat(direction) {
+        if self.search.defer_repeat(direction) {
             return Ok(());
         }
         let hit = self.scratch.hit;

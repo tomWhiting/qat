@@ -41,7 +41,7 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | `42g` | Jump to source line 42 in the current document |
 | `/` / `?` | Search source bytes forward / backward, within kept records when filtered |
 | Ctrl-R in search | Toggle between literal and regular expression search |
-| Ctrl-T in search | Toggle between a literal in comments and a literal anywhere |
+| Ctrl-T in search | Restrict a literal or regular expression to comments, or return to source |
 | Ctrl-K in search | Toggle exact decoded JSON key search |
 | Ctrl-F in search opened from CSV or TSV | Toggle literal search in the selected column |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
@@ -70,9 +70,16 @@ To find a note in code, press `/` or `?`, then Ctrl-T and type `TODO`.
 The whole match must fit inside one comment, including its delimiters.
 The pager uses the same lexer with colour on or off. It skips files
 without a comment grammar, including Markdown and JSONL. On a pipe,
-a short unfinished line can wait for a newline or EOF. Ctrl-T again
-searches all source bytes. Ctrl-R switches to source regex. Both keys
-keep the text you typed.
+a short unfinished line can wait for a newline or EOF.
+
+Press Ctrl-T and Ctrl-R in either order for a regular expression in
+comments. Ctrl-R now keeps the comment restriction. Press Ctrl-T again
+to search all source bytes with the same expression. Both keys keep
+the text you typed. Each comment has its own anchors and lookaround.
+For example, `TODO$` finds a line comment ending in TODO before LF or
+CRLF. Block comments include internal line breaks and nested comments.
+At a shared boundary an empty match appears once, before any nonempty
+match starting there in forward order. Reverse visits them in reverse order.
 
 In JSON or JSON Lines, press `/` or `?`, then Ctrl-K and type a whole
 key name. In `{"id":"id","\u0069d":2}`, `id` finds both names in their
@@ -92,10 +99,10 @@ Ctrl-R also works in `?` and keeps the current text. Each fresh prompt
 defaults to literal mode unless configured otherwise. Invalid expressions show the pattern byte range
 and stay open for correction.
 
-Regex operates on bytes. Dot skips LF, `^` and `$` refer to the whole
-file, and lookahead and lookbehind require fixed byte widths. Groups
+Regex operates on bytes. Dot skips LF. In ordinary source search
+`^` and `$` refer to the whole file. Lookahead and lookbehind require fixed byte widths. Groups
 do not capture. An empty match shows its source offset without highlighting
-a character. Repeat moves by start position even for empty hits. On a
+a character. Repeat moves by start position, breaking ties by end. On a
 pipe, a greedy match or assertion can wait for more bytes or EOF.
 See the [supported syntax and limits](docs/queries/regex.md#available-independently).
 

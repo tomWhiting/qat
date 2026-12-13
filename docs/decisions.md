@@ -9,7 +9,7 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46 |
 
 ## 2026-12-12 · D1 · Name
@@ -674,6 +674,8 @@ with the settled cursor while protecting a possible match suffix. Reopen
 for regex once assertions and zero-width boundaries have explicit domains,
 or for a measured reverse replay cost that justifies an index.
 
+[D47](#2026-12-14--d47--regex-within-comments) settles the regex case.
+
 ## 2026-12-14 · D45 · Exact decoded JSON keys
 
 Ctrl-K selects whole decoded names at every object depth. A raw search
@@ -709,3 +711,22 @@ to 8. Preserve repeat order across grants. A hit on a later physical
 line allowed the start of its live record to expire. Protect the record
 head until the selection is released. Reopen the mapping rule for other
 escape grammars and the reverse replay cost before adding checkpoints.
+
+## 2026-12-14 · D47 · Regex within comments
+
+Ctrl-T selects comment scope independently of Ctrl-R. Previously Ctrl-R
+in a comment prompt returned to source regex. Keep the restriction and
+use Ctrl-T to leave it. JSON key and table column search stay exclusive.
+
+Give each outer comment its own assertion context. Filtering whole-file
+hits loses the greedy `c.*` in [R55](research/search.md#experiment-r55).
+On `/*abc*//*def*/`, `$|/\*d` visits [7,7), [7,10), [14,14).
+Order by start then end, merging only identical spans. The
+[pager regression](../tests/search.py) reverses at byte 7 and checks
+that an input cut cannot supply `$`. Waiting for every close also
+delayed a settled reverse `^` on a live block. Return a settled answer
+as soon as no later eligible start can change it.
+
+Reopen for a new grammar if its boundaries cannot be recovered from
+the highlighting lexer, or for a measured repeat cost that warrants
+an index. Require the same isolated assertions, order and live results.

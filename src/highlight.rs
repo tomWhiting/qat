@@ -228,6 +228,11 @@ impl Highlighter {
         }
     }
 
+    /// Does the next lexer fragment continue the same comment?
+    pub(crate) const fn continues_comment(&self) -> bool {
+        matches!(self.state, State::LineComment | State::Comment { .. })
+    }
+
     const fn start_line(&mut self) {
         if self.lang.has(crate::lang::RECORD_LINES) {
             self.state = State::Code;

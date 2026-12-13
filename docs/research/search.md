@@ -589,9 +589,9 @@ ownership cases and a competing pair at the shared boundary.
   and [7,7) going backward. Comparing both endpoints preserves the
   reverse order and still merges coincident empty hits.
 
-**Caller proposal, open.** Give each comment its own assertion context.
-Within a fixed source revision and query, advance strictly by the ordered
-pair (start, end). Keep ownership for replay. The [next pager trace](../design.md#next-work)
-must distinguish a true comment end from an input cut. These tests use
-complete slices with unrestricted grants. They exercise neither lexical
-recovery nor reader interaction, cancellation, resource cost or throughput.
+**Follow-up.** [D47](../decisions.md#2026-12-14--d47--regex-within-comments)
+adopts isolated assertion context and strict (start, end) order.
+The [pager trace](../../tests/search.py) distinguishes a true comment
+end from an input cut. R55 itself uses complete slices with unrestricted
+grants. It exercises neither lexical recovery nor reader interaction,
+cancellation, resource cost or throughput.

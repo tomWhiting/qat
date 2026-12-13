@@ -143,8 +143,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   the frontier. At backpressure, Space advances the protected anchor while
   keeping possible starts. Report an oversized overlap or expired history
   explicitly. A negative answer after eviction refers only to retained bytes.
-- Ctrl-T selects a [comment literal](../src/pager/syntax/comments.rs).
-  Feed the matcher settled source bytes from the highlighting lexer,
+- Ctrl-T limits search to comments. For a [literal](../src/pager/syntax/comments.rs),
+  feed the matcher settled source bytes from the highlighting lexer,
   resetting at a new comment or a gap. Keep the deferred lexer suffix
   and up to one pattern length minus one byte before it on a live pipe.
   Each turn advances at most 64 KiB or 256 lexer fragments. Reverse
@@ -152,6 +152,18 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   eligible start and visits the preceding interval on a miss. A cold
   reverse search can require replay from the start. No token index is
   built. Missing lexical history stops the scan explicitly.
+- With Ctrl-T and Ctrl-R together, [comment boundaries](../src/pager/syntax/domains.rs)
+  use two bits per position in one 16 KiB window, including its end.
+  The [scan](../src/pager/search/scoped.rs) shares the same lexer limits
+  and separately grants 64 KiB of input and 65,536 VM steps per turn
+  across comments. Reuse one regex stream. Only a lexical close or real
+  EOF ends its input. Restart before possible lookbehind and include
+  both sides of a shared boundary. Reverse expands the interval of
+  candidate starts on a miss. Keep possible hits and replay context
+  on a pipe. Report history pressure if these alone prevent progress.
+  Queue up to 64 repeat directions during a scan, as for column search.
+  The [pager cases](../tests/search.py) cover cancellation, early
+  reversal, expiry and waiting for a close across writes.
 - Ctrl-K searches [decoded JSON keys](../src/pager/search/keys.rs).
   Each query keeps at most one UTF-16 unit per UTF-8 query byte. The
   active scan holds one grammar stack (1,024 containers), a partial
@@ -177,7 +189,7 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   report a pending record that fills history. Up to 64 queued repeats
   retain their order across turns. Overflow cancels the burst explicitly.
   [PTY cases](../tests/table.py) cover reversal, cancellation and pressure.
-- Ctrl-R in the prompt compiles a [byte regex](queries/regex.md).
+- Ctrl-R in the source prompt compiles a [byte regex](queries/regex.md).
   A [search job](../src/pager/search/job.rs) offers one 16 KiB window
   and at most [65,536 steps](research/search.md#experiment-r38) between
   event checks. Drop a replaced draft immediately. The stream retains

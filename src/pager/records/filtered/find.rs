@@ -165,7 +165,7 @@ impl Find {
                     self.keys = Some(Box::new(state));
                 }
             }
-            Pattern::Regex(re) => {
+            Pattern::Regex(re, _) => {
                 let order = match self.direction {
                     Direction::Forward => Order::Forward,
                     Direction::Backward => Order::Backward,
@@ -216,7 +216,7 @@ impl Find {
                 Some(end),
                 grant,
             ),
-            Pattern::Regex(_) => {
+            Pattern::Regex(..) => {
                 let stream = self.regex.as_mut().expect("active regex");
                 let at = stream.next_offset();
                 let from = self.head + at as u64;

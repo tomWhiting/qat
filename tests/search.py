@@ -123,6 +123,13 @@ def comments():
         trial.frame(b"g")
         search(trial, b"/", b"\x14*//*", b"no match")
         search(trial, b"/", b"\x14/*abc*/", f"byte {data.index(b'/*abc')}".encode())
+        # Nested delimiters do not restart the outer domain. The first
+        # hit straddles a lexer cut and the closing delimiter is much later.
+        trial.frame(b"g")
+        search(trial, b"/", b"\x14\x12needle", b"byte 16122 ")
+        trial.frame(b"][", marker=b"comment match  [] prev/next  byte 16122 ")
+        trial.frame(b"]", marker=f"byte {second} ".encode())
+        trial.frame(b"]", marker=b"] wrap")
         trial.finish()
 
     with pager.run("--paging=always", "-lrs", pipe=True) as trial:
@@ -134,6 +141,119 @@ def comments():
         trial.frame(marker=b"byte 21")
         trial.child.stdin.close()
         trial.frame(marker=b"EOF")
+        trial.finish()
+
+
+def comment_hit(trial, key, at, text=None):
+    """Distinguish an empty hit by its status and the absence of inverse."""
+    # The prior span may have the same start while the new scan runs.
+    label = b"comment match" if text else b"empty match"
+    frame = trial.frame(key, marker=label + b"  [] prev/next  byte %d " % at)
+    assert re.findall(rb"\x1b\[7m([^\x1b]*)", frame[1]) == ([text] if text else []), frame
+    return frame
+
+
+def comment_regex():
+    # Each comment is its own haystack. The first ends at 7, where the
+    # second begins, so $ and a match at the next start share byte 7.
+    path = Path("blocks")
+    path.write_bytes(b"/*abc*//*def*/")
+    scoped = rb"$|/\*d" + b"\r"
+    with pager.run("--paging=always", "-lrs", path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x14\x12", marker=b"/ comments regex ")
+        trial.frame(scoped[:-1], marker=b"/ comments regex " + scoped[:-1] + b"  empty")
+        assert INVERSE + b"/*d" in trial.frame(b"\x0e", marker=b"^N next")[1]
+        trial.frame(b"\x10", marker=b"  empty")
+        comment_hit(trial, b"\r", 7)
+        comment_hit(trial, b"]", 7, b"/*d")
+        comment_hit(trial, b"[", 7)
+        comment_hit(trial, b"]", 7, b"/*d")
+        comment_hit(trial, b"]", 14)
+        trial.frame(b"G")
+        trial.frame(b"?", marker=b"? ")
+        trial.frame(b"\x14\x12", marker=b"? comments regex ")
+        comment_hit(trial, scoped, 14)
+        comment_hit(trial, b"[", 7, b"/*d")
+        comment_hit(trial, b"[", 7)
+        comment_hit(trial, b"]", 7, b"/*d")
+        # Two empty positions at 7 are one visit.
+        trial.frame(b"g")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x14\x12", marker=b"/ comments regex ")
+        comment_hit(trial, b"^|$\r", 0)
+        comment_hit(trial, b"]", 7)
+        comment_hit(trial, b"]", 14)
+        # A match cannot extend into the next comment, in either toggle order.
+        trial.frame(b"g")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x12\x14", marker=b"/ comments regex ")
+        found = comment_hit(trial, b"c.*\r", 4, b"c*/")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x14\x12", marker=b"/ comments regex ")
+        assert trial.frame(b"\x1b", marker=b"byte 4 ") == found
+        trial.frame(b"/", marker=b"/ ")
+        assert b"comments regex" not in pager.CSI.sub(b"", trial.screen.pending)
+        trial.frame(b"\x14\x12c.*", marker=b"/ comments regex c.*  ^N")
+        trial.frame(b"\x12", marker=b"/ comments c.*  not found")
+        trial.frame(b"\x12\x14", marker=b"/ regex c.*  ^N")
+        trial.frame(b"\x15\x14" + rb"\*/(?=/\*)" + b"\r", marker=b"no match")
+        trial.finish()
+
+    # $ is the end of each comment, not an internal CRLF. A block can
+    # match its CRLF. A line comment excludes its terminator.
+    path = Path("crlf.rs")
+    path.write_bytes(b"/*a\r\nb*/\r\n//cd\r\n" + b"tail\r\n" * 6)
+    with pager.run(path, mono=True) as trial:
+        trial.frame()
+        for query, marker in [(b"a$", b"no match"), (rb"a\r\nb", b"byte 2 "),
+                              (b"d$", b"byte 13 "), (rb"d\r", b"no match")]:
+            trial.frame(b"g")
+            search(trial, b"/", b"\x14\x12" + query, marker)
+        trial.finish()
+
+    # A comment closed by a later write is searched before the pipe ends.
+    with pager.run("--paging=always", "-lrs", pipe=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x14\x12" + rb"\*/$", b"waiting")
+        trial.child.stdin.write(b"/*abc*")
+        waiting = trial.frame(marker=b"0..6")
+        assert b"waiting" in trial.screen.pending and INVERSE not in waiting[1], waiting
+        trial.child.stdin.write(b"/\n")
+        comment_hit(trial, b"", 5, b"*/")
+        trial.child.stdin.close()
+        trial.frame(marker=b"EOF")
+        trial.finish()
+
+
+def comment_resume():
+    # A live open block may resolve a reverse anchor immediately, but its
+    # internal LF is not a domain end. Only real EOF can settle the final $.
+    with pager.run("--paging=always", "-lrs", pipe=True) as trial:
+        trial.frame()
+        trial.child.stdin.write(b"/*head\n")
+        trial.frame(marker=b"0..7")
+        search(trial, b"?", b"\x14\x12^", b"empty match")
+        search(trial, b"/", b"\x14\x12$", b"waiting")
+        trial.child.stdin.write(b"tail")
+        trial.frame(marker=b"0..11")
+        assert b"waiting" in trial.screen.pending
+        trial.child.stdin.close()
+        trial.frame(marker=b"byte 11 ")
+        trial.finish()
+
+    # A repeated query can restart inside a block. Never synthesise ^
+    # at a cached lexer cut. Do preserve the bytes for lookbehind.
+    path = Path("continued.rs")
+    data = b"/*" + b"a" * 32000 + b"here!\nlast!*/\n" + b"x" * 90000
+    path.write_bytes(data)
+    with pager.run(path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        search(trial, b"?", b"\x14\x12" + rb"^|(?<=here)!", b"byte 32006 ")
+        trial.frame(b"[", marker=b"empty match  [] prev/next  byte 0 ")
+        trial.frame(b"]", marker=b"byte 32006 ")
         trial.finish()
 
 
@@ -414,15 +534,21 @@ def retention(query):
     # Force expiry and backpressure. The next match begins in the
     # protected suffix and finishes after the user releases the old view.
     history = (1 << 20) - 2 * (1 << 14) - 9
+    scoped_regex = query == b"\x14\x12needle"
     with pager.run("--paging=always", "-lrs", pipe=True) as trial:
         trial.frame()
-        search(trial, b"/", query, b"waiting")
+        # A greedy hit from the opener would need every byte retained.
+        initial = b"\x14\x12" + rb"^[\s\S]*" if scoped_regex else query
+        search(trial, b"/", initial, b"waiting")
         remaining = memoryview(b"/*old\n" + b"x" * (history - 9) + b"nee")
         while remaining:
             n = os.write(trial.child.stdin.fileno(), remaining[:16384])
             remaining = remaining[n:]
             trial.frame(marker=f"0..{history - len(remaining)}".encode())
         assert b"paused" in trial.screen.pending
+        if scoped_regex:
+            trial.observe(lambda: b"query exceeds live history" in trial.screen.pending)
+            search(trial, b"/", query, b"waiting")
         trial.frame(b" ", marker=b"waiting")
         trial.child.stdin.write(b"dle\n*/\nfn tail() {}\n")
         hit = trial.frame(marker=b"match")
@@ -437,6 +563,10 @@ def retention(query):
         search(trial, b"/", b"\x14needle", f"byte {history-3}".encode())
         trial.frame(b"g")
         search(trial, b"/", b"\x12(?<!a)x", b"history expired")
+        if scoped_regex:
+            # A restart inside a retained comment isn't its opener.
+            search(trial, b"/", b"\x14\x12^x", b"no match in retained")
+            search(trial, b"/", b"\x14\x12(?<!a)x", b"history expired")
         trial.finish()
 
 
@@ -469,6 +599,7 @@ def cold():
     # A sparse file makes a complete miss expensive enough to distinguish
     # cancellation from completing the search before reading the next key.
     with path.open("wb") as f:
+        f.write(b"/*")
         f.truncate(1 << 30)
     with pager.run(path) as trial:
         original = trial.frame()
@@ -477,6 +608,9 @@ def cold():
         assert trial.frame(b"\x1b", marker=b"/ find") == original
         trial.frame(b"/", marker=b"/ ")
         trial.frame(b"\x12a+b", marker=b"/ regex a+b  scanning")
+        assert trial.frame(b"\x1b", marker=b"/ find") == original
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x14\x12a+b", marker=b"/ comments regex a+b  scanning")
         assert trial.frame(b"\x1b", marker=b"/ find") == original
         search(trial, b"/", b"absent", b"searching")
         assert trial.frame(b"\x1b", marker=b"/ find") == original
@@ -571,6 +705,8 @@ def regex():
 
 def run_all():
     comments()
+    comment_regex()
+    comment_resume()
     json_keys()
     json_keys_live()
     json_key_pressure()
@@ -585,6 +721,7 @@ def run_all():
     cold()
     retention(b"needle")
     retention(b"\x14needle")
+    retention(b"\x14\x12needle")
     operands()
 
 

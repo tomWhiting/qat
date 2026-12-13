@@ -4,9 +4,11 @@
 use std::io::{self, Write};
 
 mod column;
+mod comment_match;
 mod fields;
 mod job;
 mod keys;
+mod scoped;
 pub(super) use job::Progress;
 use job::{Extent, Job};
 pub(super) use keys::Keys as KeyDomain;
@@ -72,6 +74,7 @@ pub(super) enum Edit {
 enum Mode {
     Source,
     Regex,
+    CommentRegex,
     Comments,
     Key,
     Column,
@@ -79,7 +82,13 @@ enum Mode {
 
 impl Mode {
     fn toggle(self, mode: Self) -> Self {
-        if self == mode { Self::Source } else { mode }
+        match (self, mode) {
+            (Self::Regex, Self::Comments) | (Self::Comments, Self::Regex) => Self::CommentRegex,
+            (Self::CommentRegex, Self::Regex) => Self::Comments,
+            (Self::CommentRegex, Self::Comments) => Self::Regex,
+            _ if self == mode => Self::Source,
+            _ => mode,
+        }
     }
 }
 
@@ -92,7 +101,7 @@ pub(super) enum Scope {
 
 pub(super) enum Query {
     Literal(Pattern, Scope),
-    Regex(Regex),
+    Regex(Regex, Scope),
     Key(Key),
 }
 
@@ -165,13 +174,17 @@ impl Search {
 
     // Structural search can need bytes before the viewport for validation or
     // reverse replay. While scanning hold the floor, while waiting retain
-    // the unfinished record or earliest possible JSON key.
+    // the unfinished record, pending match or required assertion context.
     pub fn structural_floor(&self, file: usize, docs: &[Document]) -> Option<u64> {
         let job = self.job.as_ref().filter(|j| j.file == file)?;
-        let query = self
-            .pattern
-            .as_ref()
-            .filter(|q| matches!(q, Query::Key(_) | Query::Literal(_, Scope::Column(..))))?;
+        let query = self.pattern.as_ref().filter(|q| {
+            matches!(
+                q,
+                Query::Key(_)
+                    | Query::Literal(_, Scope::Column(..))
+                    | Query::Regex(_, Scope::Comments)
+            )
+        })?;
         let pages = &docs[file].pages;
         Some(if job.waiting {
             job.keep(query, pages.end()).max(pages.start())
@@ -186,14 +199,23 @@ impl Search {
         }
     }
 
-    pub fn defer_column_repeat(&mut self, direction: Direction) -> bool {
-        if !self.active() || !matches!(self.pattern, Some(Query::Literal(_, Scope::Column(..)))) {
+    pub fn defer_repeat(&mut self, direction: Direction) -> bool {
+        if !self.active()
+            || !matches!(
+                self.pattern,
+                Some(Query::Literal(_, Scope::Column(..)) | Query::Regex(_, Scope::Comments))
+            )
+        {
             return false;
         }
         if !self.repeats.push(direction) {
             self.repeats = fields::Repeats::default();
             self.job = None;
-            self.message = "column repeats cancelled: queue full";
+            self.message = if matches!(self.pattern, Some(Query::Literal(_, Scope::Column(..)))) {
+                "column repeats cancelled: queue full"
+            } else {
+                "comment repeats cancelled: queue full"
+            };
         }
         true
     }
@@ -291,7 +313,8 @@ impl Search {
             }
             14 | 16
                 if self.pattern.is_some()
-                    && (self.job.is_none() || prompt.mode == Mode::Column)
+                    && (self.job.is_none()
+                        || matches!(prompt.mode, Mode::Column | Mode::CommentRegex))
                     && !self.rejected =>
             {
                 return Ok(Edit::Jump(if key == 14 {
@@ -359,9 +382,14 @@ impl Search {
             name.replace(str::from_utf8(&self.query).expect("complete query"))
                 .map_err(io::Error::other)?;
             self.pattern = Some(Query::Key(name));
-        } else if mode == Mode::Regex {
+        } else if matches!(mode, Mode::Regex | Mode::CommentRegex) {
+            let scope = if mode == Mode::CommentRegex {
+                Scope::Comments
+            } else {
+                Scope::Source
+            };
             match Regex::new(&self.query) {
-                Ok(re) => self.pattern = Some(Query::Regex(re)),
+                Ok(re) => self.pattern = Some(Query::Regex(re, scope)),
                 Err(error) => {
                     self.pattern = None;
                     return Ok(Some(error));
@@ -415,9 +443,12 @@ impl Search {
             out.write_all(&buffer[..n])?;
             room -= n;
         }
-        if prompt.mode == Mode::Regex {
+        if matches!(prompt.mode, Mode::Regex | Mode::CommentRegex) {
             let mut buffer = [0; 96];
             let mut label = &mut buffer[..];
+            if prompt.mode == Mode::CommentRegex {
+                label.write_all(b"comments ")?;
+            }
             label.write_all(b"regex ")?;
             if let Some(error) = &prompt.error {
                 let kind = match error.kind {
@@ -487,9 +518,12 @@ impl Search {
             "skipped malformed, no match" => "  skipped malformed, not found",
             "skipped malformed, end" => "  skipped malformed  ^N wrap",
             "skipped malformed, start" => "  skipped malformed  ^P wrap",
-            "column repeats cancelled: queue full" => "  repeat queue full",
+            "column repeats cancelled: queue full" | "comment repeats cancelled: queue full" => {
+                "  repeat queue full"
+            }
             "column unavailable" => "  column unavailable",
             "malformed row" => "  malformed row",
+            "query exceeds live history" => "  query exceeds live history",
             "comments unavailable" => "  comments unavailable",
             _ if prompt.mode == Mode::Column && self.query.is_empty() => "  ^F source",
             _ if prompt.mode == Mode::Source
@@ -502,7 +536,10 @@ impl Search {
                 "  ^R regex  ^T comments  ^K JSON key"
             }
             _ if prompt.mode == Mode::Key && self.query.is_empty() => "  ^K source",
-            _ if prompt.mode == Mode::Comments && self.query.is_empty() => "  ^T source",
+            _ if prompt.mode == Mode::Comments && self.query.is_empty() => "  ^T source  ^R regex",
+            _ if prompt.mode == Mode::CommentRegex && self.query.is_empty() => {
+                "  ^T source  ^R literal"
+            }
             _ => "",
         }
     }
@@ -551,7 +588,12 @@ impl Search {
             self.message = "searching source";
             return;
         }
-        if filtered && matches!(pattern, Query::Literal(_, Scope::Comments)) {
+        if filtered
+            && matches!(
+                pattern,
+                Query::Literal(_, Scope::Comments) | Query::Regex(_, Scope::Comments)
+            )
+        {
             self.job = None;
             self.message = "comments unavailable";
             return;
@@ -571,10 +613,8 @@ impl Search {
         let (file, from) = if wrapped {
             (if forward { 0 } else { docs.len() - 1 }, None)
         } else if let Some(hit) = repeat {
-            (
-                hit.file,
-                Some(if forward { hit.start + 1 } else { hit.start }),
-            )
+            let advance = forward && !matches!(pattern, Query::Regex(_, Scope::Comments));
+            (hit.file, Some(hit.start + u64::from(advance)))
         } else {
             (file, Some(origin))
         };
@@ -603,7 +643,7 @@ impl Search {
             direction,
             file,
             from,
-            repeat.is_some() && !wrapped,
+            repeat.filter(|_| !wrapped),
             preview,
         );
         job.extent = if wrapped {
@@ -633,7 +673,10 @@ impl Search {
         };
         let mut result = None;
         let evidence = self.editing.as_mut().map(|prompt| &mut prompt.evidence);
-        let comments = matches!(pattern, Query::Literal(_, Scope::Comments));
+        let comments = matches!(
+            pattern,
+            Query::Literal(_, Scope::Comments) | Query::Regex(_, Scope::Comments)
+        );
         self.message = match job.step(docs, pattern, evidence, view, stop)? {
             Progress::Pending => {
                 self.message = if job.waiting {
@@ -665,12 +708,12 @@ impl Search {
                         hit.start == hit.end,
                         comments,
                     ) {
-                        (true, _, true) => "wrapped comment match",
-                        (false, _, true) => "comment match",
+                        (true, false, true) => "wrapped comment match",
+                        (false, false, true) => "comment match",
                         (true, true, _) => "wrapped empty match",
                         (false, true, _) => "empty match",
-                        (true, false, _) => "wrapped match",
-                        (false, false, _) => "match",
+                        (true, false, false) => "wrapped match",
+                        (false, false, false) => "match",
                     }
                 }
             }

@@ -57,12 +57,13 @@ error carries a pattern byte range and leaves the accepted search intact.
   forward replay retaining the last eligible hit with a reverse candidate
   scan and forward verification. Reject a reversed greedy answer.
 
-The [pager](../src/pager/syntax/comments.rs) supplies settled comment
-ranges for literal search. The whole consumed span must fit in one
-comment. Before applying regex to these ranges, decide whether assertions
-see the surrounding source or only the comment. A field
-search over decoded text instead opens a fresh input domain per value.
-Require a choice of domain for zero-width hits at shared boundaries.
+The pager supplies settled source bytes for [comment literals](../src/pager/syntax/comments.rs)
+and [comment regex](../src/pager/search/scoped.rs). Each outer comment
+is a separate input. Its delimiters, internal line breaks and nested
+comments belong to that input. A line comment ends before LF or CRLF.
+Anchors and lookaround use the same boundaries as consuming matches.
+At a shared boundary merge identical spans and order distinct spans by
+both endpoints ([D47](decisions.md#2026-12-14--d47--regex-within-comments)).
 Keep token classification, decoding and source mapping outside the matcher.
 
 ### Incomplete input

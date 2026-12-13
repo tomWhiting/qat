@@ -130,6 +130,8 @@ def filtered_search(path):
         match(trial, b"[", 3)
         match(trial, b"?hit\r", 3)
         frame(trial, b"g/hidden\r", b"filtered no match", 8)
+        # A comment restriction must never fall through to a record regex.
+        frame(trial, b"/\x14\x12hit\r", b"comments unavailable", 8)
         frame(trial, rb"/" + b"\x12" + rb"left[\s\S]*right" + b"\r", b"filtered no match", 8)
         match(trial, b"/\x12(?<=right )hit\r", 0)
         frame(trial, b"t", b"byte %d" % hits[0], 8)

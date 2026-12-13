@@ -2,7 +2,9 @@
 //! affect paint, never the state passed to the following physical line.
 
 mod comments;
+mod domains;
 pub(super) use comments::Comments;
+pub(super) use domains::{Domains, Part};
 
 use std::io::{self, Write};
 use std::ops::Range;
