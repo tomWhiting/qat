@@ -1,6 +1,10 @@
 //! Two example assertions share one participant set. The R52 header,
 //! row, units, environment and D42 come from pinned Git. Identities,
 //! versions, placements, review, task, export and refresh are simulated in memory.
+#[path = "claims/conflict.rs"]
+mod conflict;
+#[path = "claims/history.rs"]
+mod history;
 #[path = "claims/moves.rs"]
 mod moves;
 
@@ -262,11 +266,16 @@ fn main() -> io::Result<()> {
         assert_eq!(a.participants(), reversed.participants());
         assert!(a.candidate_lower() && b.candidate_lower() && !reversed.candidate_lower());
 
-        // The identical row at an earlier revision is a different citation.
+        // Same environment, units, column names and row. Different citation.
         let earlier = Document::at(EARLIER, table.path)?;
-        assert_eq!(earlier.lines().nth(ROW - 1), Some(line));
-        let mut moved = a;
-        moved.evidence.0 = earlier.revision();
+        for n in [18, 19, 20, 45, 46, table.first, ROW] {
+            assert_eq!(earlier.lines().nth(n - 1), Some(note(n)), "R52 line {n}");
+        }
+        let prior = [a, b, reversed].map(|mut claim| {
+            claim.evidence.0 = earlier.revision();
+            claim
+        });
+        history::exercise(prior, a)?;
 
         // Changing roles is different from changing the order of the bindings.
         let roles = a.export();
@@ -287,7 +296,7 @@ fn main() -> io::Result<()> {
             assert_eq!(Claim::import(&extra[..7]), Err("missing role"));
         }
 
-        replay(a, b, reversed, moved);
+        replay(a, b, reversed, prior[0]);
         Ok(())
     })
 }
@@ -340,6 +349,7 @@ fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
     // All remaining checks read only the reconstructed log.
     let log = round_trip(&log);
     moves::exercise(&log);
+    conflict::exercise(&log);
     // Completing the task leaves both claims and the open review alone.
     assert_eq!(log.latest("T"), Some((2, task(true))));
     assert_eq!(log.latest("A"), Some((1, claim(a))));
