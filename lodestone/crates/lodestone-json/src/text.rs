@@ -1,7 +1,8 @@
 //! Decoded string coordinates are relative to the string interior. Source
 //! coordinates always refer to the original input to `Value::parse`.
-use super::{Value, escape};
+use super::{Value, escape, unit};
 use std::ops::Range;
+use std::str::EncodeUtf16;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum TextError {
@@ -83,5 +84,49 @@ impl Value<'_> {
             }
         }
         Ok(result[0]?..result[1]?)
+    }
+}
+
+// Buffer at most one scalar or one escape across arbitrary read cuts.
+// Compare UTF-16 units so an isolated surrogate never aliases U+FFFD.
+pub struct TextMatch<'a> {
+    expected: EncodeUtf16<'a>,
+    buf: [u8; 6],
+    len: usize,
+}
+
+impl<'a> TextMatch<'a> {
+    pub fn new(key: &'a str) -> Self {
+        Self {
+            expected: key.encode_utf16(),
+            buf: [0; 6],
+            len: 0,
+        }
+    }
+
+    pub fn complete(mut self) -> bool {
+        self.len == 0 && self.expected.next().is_none()
+    }
+
+    pub fn push(&mut self, b: u8) -> bool {
+        if self.len == 0 && b.is_ascii() && b != b'\\' {
+            return self.expected.next() == Some(u16::from(b));
+        }
+        self.buf[self.len] = b;
+        self.len += 1;
+        let bytes = &self.buf[..self.len];
+        if bytes[0] == b'\\' {
+            if self.len < 2 || bytes[1] == b'u' && self.len < 6 {
+                return true;
+            }
+            self.len = 0;
+            unit(&mut bytes.iter().copied().map(u16::from)) == self.expected.next()
+        } else {
+            let Ok(s) = str::from_utf8(bytes) else {
+                return true;
+            };
+            self.len = 0;
+            s.encode_utf16().all(|u| Some(u) == self.expected.next())
+        }
     }
 }

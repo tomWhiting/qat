@@ -534,10 +534,26 @@ first pull. Counts alone establish neither elapsed latency nor a maximum
 interval. Calling the callback repeatedly before a scan would raise
 the count without reducing the longest interval.
 
-Before reader integration, bound bytes examined between checkpoints
-across validation, traversal and comparison. Test tiny grants, escape
-cuts, long keys, numbers and whitespace. Check actual progress against
-each grant and compare every completed child with unrestricted traversal.
-Cancel at each checkpoint and require terminal cancellation with no later
-output. Recheck before yielding. A request can still race publication,
-so the reader must reject a result from a superseded query generation.
+**Follow-up on 2026-12-13.** On the same machine, the five long
+[caller cases](../../lodestone/crates/lodestone-jq/tests/cancellation.rs)
+failed against a clean source copy of `f9a9e9f`. An identity query also
+returned a value when the caller requested cancellation just after entry.
+With [D37](../decisions.md#2026-12-13--d37--cancellation-inside-json-scans),
+rerun the driver above. For 65,536 bytes the total check counts were
+21, 21, 22, 20 and 57 in the same order as the table. These are
+observations, not prescribed totals.
+
+```sh
+cargo test --locked -p lodestone-json --test cancel_walk --test interrupt
+cargo test --locked -p lodestone-jq --test cancellation
+```
+
+[Traversal](../../lodestone/crates/lodestone-json/tests/cancel_walk.rs)
+compares every child span and each call's checks with a separate
+quote-and-depth walk. The tests move padding, punctuation and two-byte
+escape steps over the boundary, cancel at each observed check and confirm
+that later calls are silent. [Validation and comparison](../../lodestone/crates/lodestone-json/tests/interrupt.rs)
+include a bad suffix after a full block, trailing whitespace, split
+scalars and split surrogate pairs. Traversal bounds cursor advance,
+excluding a peek at the delimiter under the cursor. No wall-time bound
+follows. A reader still has to reject a stale generation at publication.

@@ -50,6 +50,19 @@ current test discards and find two implementations it cannot distinguish.
    Return the decision and the evidence to the reviewer. A delivered
    message alone establishes neither agreement nor verification.
 
+## Keep checkouts accountable
+
+Use one checkout for disjoint edits with one integrator. Reserve files
+before editing. If two changes need the same file, agree on a handoff or
+isolate the changes. Check `git status -sb`, `git branch -vv` and
+`git worktree list` at pickup and handoff.
+
+When isolation pays for its setup, give each worktree a short-lived
+branch and record the outcome, base revision, path and integration owner
+in the handoff. Verify the integrated revision before removing a clean
+worktree and its merged branch. Carry unresolved work or unexpected
+edits forward explicitly. Never discard them to tidy the inventory.
+
 ## Keep gaps visible
 
 Run `just gaps` at pickup and handoff. Review the affected outcome and

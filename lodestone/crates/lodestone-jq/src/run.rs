@@ -1,5 +1,5 @@
 use super::{Instruction, MAX_OPS, Op, Query};
-use lodestone_json::{Children, Value};
+use lodestone_json::{Cancelled, Children, Value};
 use std::iter::FusedIterator;
 
 /// Limits cover execution on one already validated input. The host owns
@@ -46,6 +46,12 @@ pub enum Output<'a> {
     Source(Value<'a>),
     /// Accessing a missing field or indexing null produces a new null.
     Null,
+}
+
+impl From<Cancelled> for Error {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
 }
 
 impl Error {
@@ -134,11 +140,11 @@ impl<'a> Run<'_, 'a> {
             b'{' => {
                 self.charge(value.raw().len())?;
                 let mut result = Output::Null;
-                for child in value.children() {
-                    if cancelled() {
-                        return Err(Error::Cancelled);
-                    }
-                    if child.key.is_some_and(|name| name.equals_str(key)) {
+                let mut children = value.children();
+                while let Some(child) = children.next_with(&mut *cancelled)? {
+                    if let Some(name) = child.key
+                        && name.equals_str_with(key, &mut *cancelled)?
+                    {
                         result = Output::Source(child.value);
                     }
                 }
@@ -151,24 +157,28 @@ impl<'a> Run<'_, 'a> {
         }
     }
 
-    fn branch(&mut self) -> Option<(usize, Value<'a>)> {
+    fn branch(
+        &mut self,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<(usize, Value<'a>)>, Error> {
         if let Some(input) = self.initial.take() {
-            return Some((0, input));
+            return Ok(Some((0, input)));
         }
         while self.depth != 0 {
             let slot = &mut self.frames[self.depth - 1];
-            let frame = slot.as_mut()?;
-            if let Some(child) = frame.children.next() {
-                return Some((frame.resume, child.value));
+            let frame = slot.as_mut().expect("one frame per active iterator");
+            if let Some(child) = frame.children.next_with(&mut *cancelled)? {
+                return Ok(Some((frame.resume, child.value)));
             }
             *slot = None;
             self.depth -= 1;
         }
-        None
+        Ok(None)
     }
 
-    /// Pull once with cooperative cancellation between array elements and
-    /// object members. A single child scan can span the entire input limit.
+    /// Pull one output. Check before each branch, within child traversal
+    /// and string equality, and immediately before committing an output.
+    /// Validation is a host responsibility. See [`Value::parse_with`].
     ///
     /// # Errors
     /// Any cancellation, budget or evaluation error ends this run.
@@ -192,7 +202,7 @@ impl<'a> Run<'_, 'a> {
             if cancelled() {
                 return Err(Error::Cancelled);
             }
-            let Some((start, input)) = self.branch() else {
+            let Some((start, input)) = self.branch(cancelled)? else {
                 break;
             };
             if start == 0 && input.raw().len() > self.remaining.input_bytes {
@@ -207,7 +217,8 @@ impl<'a> Run<'_, 'a> {
                     Op::Field(key) => item = self.field(item, key, offset, cancelled)?,
                     Op::Select(key, text) => {
                         let field = self.field(item, key, offset, cancelled)?;
-                        if !matches!(field, Output::Source(v) if v.equals_str(text)) {
+                        if !matches!(field, Output::Source(v) if v.equals_str_with(text, &mut *cancelled)?)
+                        {
                             continue 'branch;
                         }
                     }
@@ -239,6 +250,9 @@ impl<'a> Run<'_, 'a> {
                         }
                     }
                 }
+            }
+            if cancelled() {
+                return Err(Error::Cancelled);
             }
             self.remaining.outputs = self
                 .remaining

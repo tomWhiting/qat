@@ -85,6 +85,12 @@ and `filter '.[]' '[ ]' 3`. Both print nothing. The first succeeds, the
 second exits 6 because the extra byte exhausts the budget. Exit 5 signals
 an evaluation error. See [completion and reuse](../docs/queries/pipeline.md#completion-and-reuse).
 
+For interactive callers, `Value::parse_with`, `Children::next_with` and
+`Value::equals_str_with` accept a cancellation callback. Pass the same
+request state to `Run::pull` to check within a long JSON scan. Callbacks
+return true to stop. A cancelled cursor produces no more results.
+See [the interval tests](../docs/research/search.md#experiment-r44).
+
 ## Where a host belongs
 
 A host chooses its grammar, sources, authority, budgets and output policy.

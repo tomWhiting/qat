@@ -551,3 +551,18 @@ Keep exact request bytes and logical charges. Restrict reuse to
 host hashing optional. Revisit spelling-independent reuse when an
 alternative accounting model preserves the result, status, provenance
 and resource bounds at every suspension. No digest format adopted.
+
+## 2026-12-13 · D37 · Cancellation inside JSON scans
+
+[R44](research/search.md#experiment-r44) shows why a check per output or
+per child misses long padding, keys and rejected values. Check each active
+child call at entry and after at most 4,096 bytes of cursor advance. One
+interval spans all phases of a child. Check early if an escape pair would
+cross the boundary. Use the same bound for validation and string comparison.
+Track the root span while validating to avoid a second whitespace scan.
+
+Keep cancellation independent of logical work charges. Check immediately
+before yielding and end the run once a request is observed. A reader still
+owns stale-result rejection. Revisit the interval with measured caller
+latency and throughput or when a host needs to suspend and resume within
+a single value instead of stopping permanently.

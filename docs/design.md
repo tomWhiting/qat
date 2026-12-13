@@ -28,7 +28,7 @@ A library test alone cannot close a reader interaction.
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the record across a schema change and a scroll burst. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
-| F5 · Filtering | [R42](research/search.md#experiment-r42) compares the jq subset with two external tools and a [direct walk](../tests/selection.rs). No reader filter yet. | Open | Before integration, bound [cancellation intervals](research/search.md#experiment-r44) across validation, whitespace, child scans and equality. Filter and clear in the reader, preserving the selected occurrence or reporting expiry. |
+| F5 · Filtering | [R42](research/search.md#experiment-r42) compares the jq subset with two external tools and a [direct walk](../tests/selection.rs). [R44](research/search.md#experiment-r44) covers cancellation inside JSON scans. | Open | Filter and clear in the reader, preserving the selected occurrence or reporting expiry. Reject stale results even if the request changed after the last check. |
 | F6 · Pipelines | [R30](research/search.md#experiment-r30) and [R33](research/search.md#experiment-r33) exercise bounded models. | Open | Before fusion, bind a matcher and jq plan before reading, pause after the first of two equal IDs and resume at the second. Vary worker order and compare pulls, first error, source spans, budgets and explanation with [serial replay](queries/pipeline.md#determinism-and-identity). |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
 | Q2 · Bounded resources | [Session budgets](session.md#implementation-status) and [R38](research/search.md#experiment-r38) bound some components. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
@@ -40,9 +40,9 @@ A library test alone cannot close a reader interaction.
 1. **Reader.** Check P2 delimiter work and P4 backpressure.
    Keep N3 and Q4 failure cases in the release review.
    For F1, measure cold lexical recovery separately from raw navigation.
-2. **Lodestone.** Exercise the [jq selection reference](queries/jq.md#first-integration)
-   on giant values. Run F5, Q1 and Q2 cases before comparing compiler
-   strategies. Preserve [R13](research/runtime.md#experiment-r13)
+2. **Lodestone.** Compare the [jq selection reference](queries/jq.md#first-integration)
+   with a direct host loop under F5, Q1 and Q2 budgets. Include cancellation
+   before any output and long scans after the first result. Preserve [R13](research/runtime.md#experiment-r13)
    when evaluating the cost of any new reader dependency.
 3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
    for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)

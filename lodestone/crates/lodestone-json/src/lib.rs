@@ -13,7 +13,14 @@ use grammar::{Grammar, Observer};
 pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
 pub use text::TextError;
-pub use value::{Child, Children, Value};
+pub use value::{Child, Children, ParseError, Value};
+
+/// Maximum source bytes in a single uninterrupted scan interval.
+pub const CHECKPOINT_BYTES: usize = 4096;
+
+/// The caller stopped traversal before the next answer was ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {

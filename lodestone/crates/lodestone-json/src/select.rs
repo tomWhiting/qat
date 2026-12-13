@@ -1,7 +1,7 @@
 //! Match a single path during validation. Children of an unmatched value
 //! still run through the same lexer and grammar, including depth checks.
-use super::{DEPTH, Error, Grammar, Observer, unit};
-use std::{ops::Range, str::EncodeUtf16};
+use super::{DEPTH, Error, Grammar, Observer, text::TextMatch};
+use std::ops::Range;
 
 /// A path step consumes exactly one container level. An empty path selects
 /// the root. Keys compare to decoded text and preserve every occurrence.
@@ -94,7 +94,7 @@ struct Path<'a> {
     steps: &'a [Step<'a>],
     // Includes the root. A value at this level is a candidate child.
     matched: usize,
-    name: Option<Name<'a>>,
+    name: Option<TextMatch<'a>>,
     index: Option<u64>,
     start: u64,
     limit: usize,
@@ -112,13 +112,7 @@ impl Path<'_> {
         }
         match self.steps.get(level - 1) {
             Some(Step::Each) => true,
-            Some(Step::Key(_)) => {
-                member
-                    && self
-                        .name
-                        .take()
-                        .is_some_and(|mut name| name.expected.next().is_none())
-            }
+            Some(Step::Key(_)) => member && self.name.take().is_some_and(TextMatch::complete),
             Some(Step::Index(at)) if !member => {
                 let Some(index) = &mut self.index else {
                     return false;
@@ -155,7 +149,7 @@ impl Path<'_> {
 impl Observer for Path<'_> {
     fn key_start(&mut self, level: usize, _pos: u64) {
         self.name = match self.steps.get(level - 1) {
-            Some(Step::Key(key)) if self.matched == level => Some(Name::new(key)),
+            Some(Step::Key(key)) if self.matched == level => Some(TextMatch::new(key)),
             _ => None,
         };
     }
@@ -189,46 +183,6 @@ impl Observer for Path<'_> {
             // An index can enter only one child. Once it returns there
             // is no parent counter to restore. Each and Key need none.
             self.index = None;
-        }
-    }
-}
-
-// Buffer at most one scalar or one escape across arbitrary read cuts.
-// Compare UTF-16 units so an isolated surrogate never aliases U+FFFD.
-struct Name<'a> {
-    expected: EncodeUtf16<'a>,
-    buf: [u8; 6],
-    len: usize,
-}
-
-impl<'a> Name<'a> {
-    fn new(key: &'a str) -> Self {
-        Self {
-            expected: key.encode_utf16(),
-            buf: [0; 6],
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, b: u8) -> bool {
-        if self.len == 0 && b.is_ascii() && b != b'\\' {
-            return self.expected.next() == Some(u16::from(b));
-        }
-        self.buf[self.len] = b;
-        self.len += 1;
-        let bytes = &self.buf[..self.len];
-        if bytes[0] == b'\\' {
-            if self.len < 2 || bytes[1] == b'u' && self.len < 6 {
-                return true;
-            }
-            self.len = 0;
-            unit(&mut bytes.iter().copied().map(u16::from)) == self.expected.next()
-        } else {
-            let Ok(s) = str::from_utf8(bytes) else {
-                return true;
-            };
-            self.len = 0;
-            s.encode_utf16().all(|u| Some(u) == self.expected.next())
         }
     }
 }

@@ -20,14 +20,20 @@ Default per-run limits are 1 MiB of input value, 16 Mi work units and
 65,536 outputs. Charge one unit per instruction plus the size in bytes of
 each container opened, including revisits. The host pays for validation,
 retaining the backing record and serialisation. Drop at an output or use
-`Run::pull` for cancellation between candidates and object members.
+`Run::pull` for cooperative cancellation. Check before each branch, during
+child traversal and equality, and immediately before publishing a value.
+A cancelled run is terminal. Use `Value::parse_with` to interrupt host
+validation too. The uncancellable entry points remain available.
 `Run::remaining_work` reports unspent units at each suspension. A rejected
 charge spends nothing. `Error::is_incomplete` distinguishes interruption
 by a safety cap or cancellation from an evaluation error. Apply the
 [completion rules](pipeline.md#completion-and-reuse) before reusing results.
-[R44](../research/search.md#experiment-r44) finds a gap even for a one-byte
-value followed by whitespace. Bound validation, scanning and equality
-separately before interactive use.
+
+[R44](../research/search.md#experiment-r44) covers the 4,096-byte scan
+interval, including long padding around a one-byte value. The bound is
+on source progress during a scan. Callback duration, blocking I/O and
+time to display are separate. Recheck query generation at publication
+because a newer request can race the last cancellation check.
 
 ## Execution model
 
