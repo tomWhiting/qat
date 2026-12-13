@@ -4,6 +4,7 @@ use lodestone_jq::Plan;
 use lodestone_json::{Cancelled, Value};
 
 pub trait Keys {
+    const OFFER: Option<usize> = None;
     // R49 only classifies keys. R51 can recognise a complete element.
     fn element(&self, _bytes: &[u8], _plan: &Plan<'_>) -> u64 {
         0
@@ -58,5 +59,22 @@ impl<T: Compare> Keys for T {
             Some(w) => Ok(self.compare(w)),
             None => Decoded.lookup(key, plan, stop),
         }
+    }
+}
+
+// A failed probe leaves the same element for the general paired walk.
+// WIDTH includes the delimiter needed to prove a complete object.
+#[cfg(any(test, all(native, not(heap_peak))))]
+pub struct Hybrid<'a, K, const WIDTH: usize, const SHARE: bool = false>(pub &'a K);
+#[cfg(any(test, all(native, not(heap_peak))))]
+impl<K: Keys, const WIDTH: usize, const SHARE: bool> Keys for Hybrid<'_, K, WIDTH, SHARE> {
+    const OFFER: Option<usize> = Some(if SHARE {
+        WIDTH
+    } else {
+        lodestone_json::CHECKPOINT_BYTES
+    });
+
+    fn element(&self, bytes: &[u8], plan: &Plan<'_>) -> u64 {
+        self.0.element(&bytes[..bytes.len().min(WIDTH)], plan)
     }
 }

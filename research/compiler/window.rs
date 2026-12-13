@@ -27,3 +27,31 @@ impl<'a> Children<'a> {
         Some(self.parent.part(base + start..base + end))
     }
 }
+
+// Private experimental handoff. The caller just checked cancellation,
+// then offered at most 'spent' bytes to a read-only probe. Reserve the
+// whole offer, even on an early refusal. Never reset a partial interval.
+impl<'a> Children<'a> {
+    pub fn after_probe(
+        &mut self,
+        names: [&str; 2],
+        spent: usize,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Pair<'a>>, Cancelled> {
+        let last = self.parent.raw.len() - 1;
+        if self.parent.raw[0] != b'[' || self.cursor == last {
+            return Ok(None);
+        }
+        let result = self.pair(
+            names,
+            &mut Polled {
+                left: CHECKPOINT_BYTES - spent,
+                cancelled,
+            },
+        );
+        if result.is_err() {
+            self.cursor = last;
+        }
+        result
+    }
+}

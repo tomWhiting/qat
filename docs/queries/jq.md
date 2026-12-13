@@ -35,6 +35,17 @@ on source progress during a scan. Callback duration, blocking I/O and
 time to display are separate. Recheck query generation at publication
 because a newer request can race the last cancellation check.
 
+For JSONL membership, `Query::any_truthy` stops at the first output
+other than false or null. Later errors are unobserved. Count iterators
+at compile time. Zero or one uses one frame, more uses the full cursor.
+For a sole iteration ending in a string selection and a field projection,
+the [paired walk](../research/membership.md#experiment-r52) collects
+both last decoded keys while locating the end of the element. It can
+compare the first value within the unused scan interval. An oversized
+comparison gets its own checks. A successful predicate still incurs the
+projection instruction and object charge before publication. Other
+branches retain instruction dispatch. No object index survives the call.
+
 ## Execution model
 
 - Parse with spans, including nested interpolations and patterns. Resolve
@@ -149,8 +160,8 @@ bytes, copies and reference count operations.
 [R49](../research/compiler.md#experiment-r49) tested key comparison.
 [R51](../research/compiler.md#experiment-r51) switches a whole element
 between Rust and native scanning. A static entry with data operands
-matched the installed body closely. Try the portable single-pass walk
-in the reader first, including nested input and early termination.
+matched the installed body closely. [R52](../research/membership.md#experiment-r52)
+measures the portable walk and static probes through the reader.
 Revisit [copy-and-patch compilation](https://arxiv.org/abs/2011.13127)
 for a region where specialising control flow can remove more work.
 Keep the VM available everywhere.

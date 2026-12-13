@@ -13,7 +13,7 @@ use grammar::{Grammar, Observer};
 pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
 pub use text::{Decoder, TextError};
-pub use value::{Child, Children, ParseError, Value};
+pub use value::{Child, Children, Pair, ParseError, Value};
 
 /// Maximum source bytes in a single uninterrupted scan interval.
 pub const CHECKPOINT_BYTES: usize = 4096;

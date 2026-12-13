@@ -8,6 +8,8 @@ mod fused;
 #[path = "../matcher/heap.rs"]
 mod heap;
 mod keys;
+#[cfg(all(native, not(test), not(heap_peak)))]
+mod member;
 #[cfg(native)]
 mod native;
 mod reuse;
@@ -26,6 +28,10 @@ use native::Native;
 const FILTER: &str = r#".messages[] | select(.role == "assistant") | .content"#;
 #[cfg(not(test))]
 fn main() {
+    #[cfg(all(native, not(heap_peak)))]
+    if std::env::args().nth(1).as_deref() == Some("--membership") {
+        return member::run();
+    }
     bench::run()
 }
 

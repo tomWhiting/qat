@@ -90,10 +90,10 @@ struct Frame<'a> {
 
 /// A depth-first cursor. Every active iterator corresponds to a distinct
 /// array instruction. No future result is evaluated until the next pull.
-pub struct Run<'q, 'a> {
+pub struct Run<'q, 'a, const N: usize = MAX_OPS> {
     ops: &'q [Instruction<'q>],
     initial: Option<Value<'a>>,
-    frames: [Option<Frame<'a>>; MAX_OPS],
+    frames: [Option<Frame<'a>>; N],
     depth: usize,
     remaining: Limits,
 }
@@ -102,17 +102,49 @@ impl Query<'_> {
     /// Start an independent run. Drop it at any output to release the cursor.
     #[must_use]
     pub fn run<'a>(&self, input: Value<'a>, limits: Limits) -> Run<'_, 'a> {
+        self.start(input, limits)
+    }
+
+    fn start<'a, const N: usize>(&self, input: Value<'a>, limits: Limits) -> Run<'_, 'a, N> {
         Run {
             ops: &self.ops[..self.len],
             initial: Some(input),
-            frames: [const { None }; MAX_OPS],
+            frames: [const { None }; N],
             depth: 0,
             remaining: limits,
         }
     }
+
+    /// Stop at the first result other than null or false. Never request
+    /// an error or result after that point. Use a single iterator frame
+    /// when the complete program contains at most one array iteration.
+    ///
+    /// # Errors
+    /// Return the first evaluation error or interruption before a decision.
+    pub fn any_truthy(
+        &self,
+        input: Value<'_>,
+        limits: Limits,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, Error> {
+        if self.iterators > 1 {
+            self.run(input, limits).truthy(cancelled)
+        } else {
+            self.start::<1>(input, limits).truthy(cancelled)
+        }
+    }
 }
 
-impl<'a> Run<'_, 'a> {
+impl<'a, const N: usize> Run<'_, 'a, N> {
+    fn truthy(&mut self, mut cancelled: impl FnMut() -> bool) -> Result<bool, Error> {
+        while let Some(o) = self.pull(&mut cancelled)? {
+            if !matches!(o.raw(), b"null" | b"false") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Logical work left after the last successful charge. A rejected
     /// charge does not spend any part of the requested amount.
     #[must_use]
@@ -199,6 +231,39 @@ impl<'a> Run<'_, 'a> {
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<Option<Output<'a>>, Error> {
         'branch: while self.initial.is_some() || self.depth > 0 {
+            // A terminal select and projection can share one object walk.
+            // try_pair_with supplies the branch entry cancellation check.
+            if N == 1
+                && self.depth != 0
+                && let Some(frame) = self.frames[0].as_mut()
+                && let [
+                    Instruction {
+                        op: Op::Select(key, text),
+                        ..
+                    },
+                    Instruction {
+                        op: Op::Field(project),
+                        ..
+                    },
+                ] = &self.ops[frame.resume..]
+                && let Some(pair) = frame
+                    .children
+                    .try_pair_with([key, project], &mut *cancelled)?
+            {
+                let len = pair.object.raw().len();
+                self.charge(1)?;
+                self.charge(len)?;
+                if !pair.first_equals_with(text, &mut *cancelled)? {
+                    continue;
+                }
+                // The second lookup still costs its original logical work.
+                self.charge(1)?;
+                self.charge(len)?;
+                return self.publish(
+                    pair.fields[1].map_or(Output::Null, Output::Source),
+                    cancelled,
+                );
+            }
             if cancelled() {
                 return Err(Error::Cancelled);
             }
@@ -251,17 +316,25 @@ impl<'a> Run<'_, 'a> {
                     }
                 }
             }
-            if cancelled() {
-                return Err(Error::Cancelled);
-            }
-            self.remaining.outputs = self
-                .remaining
-                .outputs
-                .checked_sub(1)
-                .ok_or(Error::Outputs)?;
-            return Ok(Some(item));
+            return self.publish(item, cancelled);
         }
         Ok(None)
+    }
+
+    fn publish(
+        &mut self,
+        item: Output<'a>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Output<'a>>, Error> {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        self.remaining.outputs = self
+            .remaining
+            .outputs
+            .checked_sub(1)
+            .ok_or(Error::Outputs)?;
+        Ok(Some(item))
     }
 }
 
@@ -274,3 +347,7 @@ impl<'a> Iterator for Run<'_, 'a> {
 }
 
 impl FusedIterator for Run<'_, '_> {}
+
+#[cfg(test)]
+#[path = "membership.rs"]
+mod membership;

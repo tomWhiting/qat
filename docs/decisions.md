@@ -622,3 +622,19 @@ batch median against packed Rust. Keep executable memory in the isolated
 experiment. Preserve logical work at each suspension even when removing
 a physical scan. Reopen for a measured caller win against the best portable
 path, including first execution, rare hits, fallback and retained storage.
+
+[Follow-up D42](#2026-12-13--d42--paired-selection-for-membership)
+reopens the reader path with caller measurements.
+
+## 2026-12-13 · D42 · Paired selection for membership
+
+[R52](research/membership.md#experiment-r52) compared independent walks,
+a shared JSON walk and bounded flat probes in Rust and ARM64. Use the
+shared walk for membership with a single array iteration followed by a
+terminal string selection and field projection. Carry the unused scan
+interval into the comparison. Keep the instruction cursor for generation
+and multiple iterators. Preserve source origins, duplicate resolution,
+error order and logical charges. Static probes helped flat rejects,
+lost on some irregular inputs and gave no consistent advantage over the
+portable probe through the terminal. Keep them in research. Reopen with
+a mixed caller win, including cancellation and the cost of refusal.

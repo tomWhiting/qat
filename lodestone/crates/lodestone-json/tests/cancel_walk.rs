@@ -217,3 +217,85 @@ fn the_boundary_can_fall_on_any_byte_of_a_member() {
     }
     assert_eq!(first, [[true; 2]; 5]);
 }
+
+#[test]
+fn paired_lookup_crosses_checkpoints_without_restarting_or_losing_a_child() {
+    let keys = ["k", "k"];
+    for n in [
+        CHECKPOINT_BYTES - 1,
+        CHECKPOINT_BYTES,
+        CHECKPOINT_BYTES + 1,
+        CHECKPOINT_BYTES * 4,
+    ] {
+        let prefix = r#" [ {"k":0,"\u006b":[{"x":"}]"}]}"#;
+        let padding = " ".repeat(n - (prefix.len() - 2) - 1);
+        let data = format!("{prefix}{padding}, null,{{}}]");
+        let value = Value::parse(data.as_bytes()).expect("valid JSON");
+        let mut walk = value.children();
+        let mut calls = 0;
+        let pair = walk
+            .try_pair_with(keys, || {
+                calls += 1;
+                false
+            })
+            .expect("uninterrupted")
+            .expect("object");
+        assert_eq!(calls, n.div_ceil(CHECKPOINT_BYTES));
+        assert_eq!(
+            pair.object.span(),
+            value.children().next().expect("first child").value.span()
+        );
+        for field in pair.fields {
+            assert_eq!(field.expect("last k").raw(), br#"[{"x":"}]"}]"#);
+        }
+        assert!(
+            walk.try_pair_with(keys, || false)
+                .expect("uninterrupted")
+                .is_none()
+        );
+        assert_eq!(walk.next().expect("scalar").value.raw(), b"null");
+        assert!(
+            walk.try_pair_with(keys, || false)
+                .expect("uninterrupted")
+                .expect("empty object")
+                .fields
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(
+            walk.try_pair_with(keys, || panic!("end"))
+                .expect("end")
+                .is_none()
+        );
+        for stop in 1..=calls {
+            let mut walk = value.children();
+            let mut seen = 0;
+            assert!(matches!(
+                walk.try_pair_with(keys, || {
+                    seen += 1;
+                    seen >= stop
+                }),
+                Err(Cancelled)
+            ));
+            assert_eq!(seen, stop);
+            assert!(walk.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn comparison_spends_only_the_unused_part_of_the_interval() {
+    let object = r#"{"k":"x"}"#;
+    for left in [2, 3] {
+        let padding = " ".repeat(CHECKPOINT_BYTES - object.len() - left);
+        let data = format!("[{object}{padding}]");
+        let pair = Value::parse(data.as_bytes())
+            .expect("valid JSON")
+            .children()
+            .try_pair_with(["k", "v"], || false)
+            .expect("uninterrupted")
+            .expect("object");
+        let got = pair.first_equals_with("x", || true);
+        assert_eq!(got, if left == 3 { Ok(true) } else { Err(Cancelled) });
+    }
+}

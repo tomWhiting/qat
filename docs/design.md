@@ -28,10 +28,10 @@ A library test alone cannot close a reader interaction.
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
-| F5 · Filtering | [JSONL membership](../tests/records.py) uses [R42](research/search.md#experiment-r42) selection and [R44](research/search.md#experiment-r44) cancellation. | Open | Before extending to other collections, search within visible records and reject matches across gaps. Search currently returns to source. Before background execution, reject publication after filter replacement, including after the last check. |
+| F5 · Filtering | [JSONL membership](../tests/records.py) uses [R52](research/membership.md#experiment-r52) paired selection and [R44](research/search.md#experiment-r44) cancellation. | Open | Before extending to other collections, search within visible records and reject matches across gaps. Search currently returns to source. Before background execution, reject publication after filter replacement, including after the last check. |
 | F6 · Pipelines | [R46](research/pipeline.md#experiment-r46) checks the typed cursor against serial iterators and a [direct walk](../tests/selection.rs) through equal IDs and a late error. | Open | Before fusion or parallelism, vary worker order against the [serial trace](queries/pipeline.md#determinism-and-identity). Check pulls, errors, spans, charges and explanation. Compare expression binding with the typed builder. |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
-| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47) and [R49–51](research/compiler.md) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
+| Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47), [R49–51](research/compiler.md) and [R52](research/membership.md#experiment-r52) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
 | Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
 | Q4 · Honest failure | [Process cases](../tests/cli.rs) and [terminal cases](../tests/pager.py) cover specific errors. [R24](research/tables.md#experiment-r24) records native Linux at one revision. | Open | Before release, check both native Linux jobs at the candidate revision, plus ordinary macOS terminal access. Inject stale source and closed output and verify cleanup independently. |
 
@@ -40,11 +40,10 @@ A library test alone cannot close a reader interaction.
 1. **Reader.** Check P2 delimiter work and P4 backpressure.
    Keep N3 and Q4 failure cases in the release review.
    For F1, measure cold lexical recovery separately from raw navigation.
-2. **Lodestone.** [R51](research/compiler.md#experiment-r51) measures
-   single-pass selection and promotion. Compare portable selection and early
-   refusal on nested input in the actual F5 caller. Preserve all 64 operations,
-   interruptibility, Q1 and Q2 budgets and [R13](research/runtime.md#experiment-r13).
-   Check sparse rejects and a late error after the first result.
+2. **Lodestone.** [R52](research/membership.md#experiment-r52) brings
+   paired selection to F5. Next compare search within selected records
+   against a materialised reference with omitted records between matches.
+   Preserve physical source positions, cancellation and [R13](research/runtime.md#experiment-r13).
 3. **Composition.** Follow the [delivery order](queries/pipeline.md#delivery)
    for F6. Keep [library boundaries](decisions.md#2026-12-13--d23--library-boundaries)
    and [host responsibilities](decisions.md#2026-12-13--d25--pipeline-execution)

@@ -52,6 +52,7 @@ def exercise():
         trial.finish()
     filtering(path)
     filter_errors(path)
+    filter_projection(path)
     filter_limits(path)
     filter_pages(path)
     filter_live()
@@ -119,6 +120,29 @@ def filter_errors(path):
         frame(trial, b"jj", b"filtered byte %d " % start[3], 8)
         frame(trial, b"j", b"filtered byte %d " % start[4], 8)
         frame(trial, b"G", b"filtered byte %d " % start[5], 8)
+        trial.finish()
+
+
+def filter_projection(path):
+    # Alias keys overwrite earlier values. A later type error only matters
+    # when no truthy result has decided the membership of this record.
+    records = [
+        rb'{"id":1,"a":[{"k":"yes","v":0,"\u006b":"no"}]}',
+        rb'{"id":2,"a":[{"k":"yes","v":false},{"k":"yes","v":0},9]}',
+        rb'{"id":3,"a":[{"k":"yes"},{"k":"yes","v":null}]}',
+        rb'{"id":4,"a":[{"v":false,"\u0076":{"x":[1]},"k":"y\u0065s"}]}',
+        rb'{"id":5,"a":[9,{"k":"yes","v":1}]}',
+    ]
+    path.write_bytes(b"\n".join(records))
+    first = len(records[0]) + 1
+    last = sum(len(r)+1 for r in records[:4])
+    with pager.run("--table", "jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        rows = frame(trial, b'f.a[]|select(.k=="yes")|.v\r', b"filtered byte %d " % first)
+        assert [row.split()[:2] for row in rows[2:4]] == [[b"2", b"2"], [b"4", b"4"]], rows
+        assert not any(rows[5:]) and rows[4].startswith(b"5 ") and b"filter type" in rows[4], rows
+        frame(trial, b"jj", b"filtered byte %d " % last)
+        frame(trial, b"kk", b"filtered byte %d " % first)
         trial.finish()
 
 

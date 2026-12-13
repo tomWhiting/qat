@@ -182,8 +182,16 @@ impl<'a> Children<'a> {
     /// Neither entry point produces a later child.
     pub fn next_with(
         &mut self,
-        mut cancelled: impl FnMut() -> bool,
+        cancelled: impl FnMut() -> bool,
     ) -> Result<Option<Child<'a>>, Cancelled> {
+        self.checked(cancelled, Self::step)
+    }
+
+    fn checked<F: FnMut() -> bool, T>(
+        &mut self,
+        mut cancelled: F,
+        scan: impl FnOnce(&mut Self, &mut Polled<F>) -> Result<Option<T>, Cancelled>,
+    ) -> Result<Option<T>, Cancelled> {
         let bytes = self.parent.raw;
         let last = bytes.len() - 1;
         if !matches!(bytes[0], b'[' | b'{') || self.cursor == last {
@@ -192,10 +200,13 @@ impl<'a> Children<'a> {
         let result = if cancelled() {
             Err(Cancelled)
         } else {
-            self.step(&mut Polled {
-                left: CHECKPOINT_BYTES,
-                cancelled,
-            })
+            scan(
+                self,
+                &mut Polled {
+                    left: CHECKPOINT_BYTES,
+                    cancelled,
+                },
+            )
         };
         if result.is_err() {
             self.cursor = last;
@@ -210,34 +221,135 @@ impl<'a> Children<'a> {
         if !matches!(bytes[0], b'[' | b'{') {
             return Ok(None);
         }
-        let mut start = skip(bytes, self.cursor, pace)?;
+        let start = skip(bytes, self.cursor, pace)?;
         if start == bytes.len() - 1 {
             // Remember padding before the end instead of rescanning it.
             self.cursor = start;
             return Ok(None);
         }
-        let key = if bytes[0] == b'{' {
-            let end = string_end(bytes, start, pace)?;
-            let name = self.parent.part(start..end);
-            let colon = skip(bytes, end, pace)?;
-            pace.spend(1)?;
-            start = skip(bytes, colon + 1, pace)?;
-            Some(name)
+        let (key, start) = if bytes[0] == b'{' {
+            let (name, value) = member(self.parent, start, pace)?;
+            (Some(name), value)
         } else {
-            None
+            (None, start)
         };
         let end = value_end(bytes, start, pace)?;
-        let mut cursor = skip(bytes, end, pace)?;
-        if bytes[cursor] == b',' {
-            pace.spend(1)?;
-            cursor += 1;
-        }
-        self.cursor = cursor;
+        self.cursor = after(bytes, end, pace)?;
         Ok(Some(Child {
             key,
             value: self.parent.part(start..end),
         }))
     }
+}
+
+/// Two independent field lookups on the same object. Missing fields
+/// remain distinct from explicit nulls. Spans refer to the original input.
+#[derive(Clone, Copy, Debug)]
+pub struct Pair<'a> {
+    pub object: Value<'a>,
+    pub fields: [Option<Value<'a>>; 2],
+    left: usize,
+}
+
+impl Pair<'_> {
+    /// Compare the first field while still in the same scan interval.
+    /// Missing fields and non-strings never match. If the comparison
+    /// cannot fit, start a new checked interval before looking at it.
+    ///
+    /// # Errors
+    /// Return [Cancelled] if a required check interrupts comparison.
+    pub fn first_equals_with(
+        self,
+        expected: &str,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, Cancelled> {
+        let Some(value) = self.fields[0] else {
+            return Ok(false);
+        };
+        if value.raw.len() <= self.left {
+            Ok(value.equals_str(expected))
+        } else {
+            value.equals_str_with(expected, cancelled)
+        }
+    }
+}
+
+impl<'a> Children<'a> {
+    /// Take the next array element if it is an object. Resolve both
+    /// decoded names in one pass, keeping the last occurrence of each.
+    /// On a non-object or end, return Ok(None) without moving the cursor.
+    ///
+    /// # Errors
+    /// As with [`Self::next_with`], cancellation finishes the walk.
+    pub fn try_pair_with(
+        &mut self,
+        names: [&str; 2],
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Pair<'a>>, Cancelled> {
+        if self.parent.raw[0] != b'[' {
+            return Ok(None);
+        }
+        self.checked(cancelled, |walk, pace| walk.pair(names, pace))
+    }
+
+    fn pair(
+        &mut self,
+        names: [&str; 2],
+        pace: &mut Polled<impl FnMut() -> bool>,
+    ) -> Result<Option<Pair<'a>>, Cancelled> {
+        let bytes = self.parent.raw;
+        let start = skip(bytes, self.cursor, pace)?;
+        if bytes[start] != b'{' {
+            return Ok(None);
+        }
+        pace.spend(1)?;
+        let mut pos = skip(bytes, start + 1, pace)?;
+        let mut fields = [None, None];
+        while bytes[pos] != b'}' {
+            let (name, at) = member(self.parent, pos, pace)?;
+            let end = value_end(bytes, at, pace)?;
+            for (slot, key) in fields.iter_mut().zip(names) {
+                let matches = if name.raw.len() <= CHECKPOINT_BYTES {
+                    name.equals_str(key)
+                } else {
+                    name.equals_str_with(key, &mut pace.cancelled)?
+                };
+                if matches {
+                    *slot = Some(self.parent.part(at..end));
+                }
+            }
+            pos = after(bytes, end, pace)?;
+            pos = skip(bytes, pos, pace)?;
+        }
+        pace.spend(1)?;
+        self.cursor = after(bytes, pos + 1, pace)?;
+        Ok(Some(Pair {
+            object: self.parent.part(start..pos + 1),
+            fields,
+            left: pace.left,
+        }))
+    }
+}
+
+// Both callers start at a validated member's opening quote.
+fn member<'a, P: Pace>(
+    parent: Value<'a>,
+    start: usize,
+    pace: &mut P,
+) -> Result<(Value<'a>, usize), P::Stop> {
+    let end = string_end(parent.raw, start, pace)?;
+    let colon = skip(parent.raw, end, pace)?;
+    pace.spend(1)?;
+    Ok((parent.part(start..end), skip(parent.raw, colon + 1, pace)?))
+}
+
+fn after<P: Pace>(bytes: &[u8], end: usize, pace: &mut P) -> Result<usize, P::Stop> {
+    let mut pos = skip(bytes, end, pace)?;
+    if bytes[pos] == b',' {
+        pace.spend(1)?;
+        pos += 1;
+    }
+    Ok(pos)
 }
 
 /// Called before the cursor moves past `bytes` more source bytes.

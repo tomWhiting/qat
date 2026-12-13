@@ -93,6 +93,21 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
                         }
                         return self.publish(len, projection, cancelled);
                     }
+                    if let Some(spent) = K::OFFER
+                        && let Some(pair) = children.after_probe(
+                            [self.plan.test, self.plan.project],
+                            spent,
+                            &mut *cancelled,
+                        )?
+                    {
+                        let len = pair.object.raw().len();
+                        self.charge(1)?;
+                        self.charge(len)?;
+                        if pair.first_equals_with(self.plan.expected, &mut *cancelled)? {
+                            return self.publish(len, pair.fields[1], cancelled);
+                        }
+                        continue;
+                    }
                     let Some(child) = children.next_with(&mut *cancelled)? else {
                         self.state = State::Done;
                         return Ok(None);

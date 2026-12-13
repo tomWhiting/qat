@@ -78,6 +78,32 @@ fn exercise(filter: &str, record: &str) {
     let tier = tier::Tier::new(&plan, 0);
     let check = |limits, interrupt| {
         compare(&q, v, &flat::Flat, limits, false);
+        compare(
+            &q,
+            v,
+            &keys::Hybrid::<_, 128>(&flat::Flat),
+            limits,
+            interrupt,
+        );
+        compare(
+            &q,
+            v,
+            &keys::Hybrid::<_, 128, true>(&flat::Flat),
+            limits,
+            interrupt,
+        );
+        #[cfg(native)]
+        if let Some(direct) = native::Direct::new(&plan) {
+            compare(&q, v, &keys::Hybrid::<_, 128>(&direct), limits, interrupt);
+            compare(
+                &q,
+                v,
+                &keys::Hybrid::<_, 128, true>(&direct),
+                limits,
+                interrupt,
+            );
+            compare(&q, v, &keys::Hybrid::<_, 4096>(&direct), limits, false);
+        }
         #[cfg(native)]
         compare(&q, v, &tier, limits, false);
         compare(&q, v, &pair, limits, interrupt);

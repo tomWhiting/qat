@@ -18,6 +18,7 @@ pub const MAX_OPS: usize = 64;
 pub struct Query<'q> {
     ops: [Instruction<'q>; MAX_OPS],
     len: usize,
+    iterators: usize,
 }
 
 #[derive(Clone, Copy)]

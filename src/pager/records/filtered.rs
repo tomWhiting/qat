@@ -26,19 +26,15 @@ fn decide(query: &Query<'_>, bytes: &[u8], stop: &mut impl FnMut() -> bool) -> D
             return Decision::Notice("depth → source");
         }
     };
-    let mut run = query.run(input, Limits::default());
-    loop {
-        match run.pull(&mut *stop) {
-            Ok(Some(item)) if matches!(item.raw(), b"null" | b"false") => (),
-            Ok(Some(_)) => return Decision::Keep,
-            Ok(None) => return Decision::Omit,
-            Err(Error::Cancelled) => return Decision::Retry,
-            Err(Error::InputBytes) => return Decision::Notice("filter byte limit"),
-            Err(Error::Work) => return Decision::Notice("filter work limit"),
-            Err(Error::Outputs) => return Decision::Notice("filter output limit"),
-            Err(Error::Type { .. }) => return Decision::Notice("filter type"),
-            Err(Error::ObjectIteration { .. }) => return Decision::Notice("filter object order"),
-        }
+    match query.any_truthy(input, Limits::default(), stop) {
+        Ok(true) => Decision::Keep,
+        Ok(false) => Decision::Omit,
+        Err(Error::Cancelled) => Decision::Retry,
+        Err(Error::InputBytes) => Decision::Notice("filter byte limit"),
+        Err(Error::Work) => Decision::Notice("filter work limit"),
+        Err(Error::Outputs) => Decision::Notice("filter output limit"),
+        Err(Error::Type { .. }) => Decision::Notice("filter type"),
+        Err(Error::ObjectIteration { .. }) => Decision::Notice("filter object order"),
     }
 }
 

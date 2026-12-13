@@ -113,6 +113,7 @@ impl<'q> Query<'q> {
                 op: Op::Identity,
             }; MAX_OPS],
             len: 0,
+            iterators: 0,
         };
         loop {
             parser.space();
@@ -136,6 +137,7 @@ impl<'q> Query<'q> {
             .get_mut(self.len)
             .ok_or(CompileError::Operations(offset))?;
         *slot = Instruction { offset, op };
+        self.iterators += usize::from(matches!(op, Op::Each));
         self.len += 1;
         Ok(())
     }

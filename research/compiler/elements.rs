@@ -214,3 +214,24 @@ fn promotion_is_lazy_and_crosses_records() {
     compare(&wide, v, &refused, Limits::default(), true);
     assert_eq!(refused.counts.get(), [1, 0, 0]);
 }
+
+#[test]
+fn refusal_carries_the_unused_interval_into_the_walk() {
+    const OFFER: usize = 128;
+    let left = lodestone_json::CHECKPOINT_BYTES - OFFER;
+    for n in [left - 1, left, left + 1] {
+        let input = format!(r#"[{{"x":"{}"}}]"#, "a".repeat(n - 8));
+        let mut items = Value::parse(input.as_bytes()).unwrap().children();
+        let mut calls = 0;
+        let result = items.after_probe(["x", "y"], OFFER, || {
+            calls += 1;
+            true
+        });
+        assert_eq!(calls, usize::from(n > left));
+        assert_eq!(result.is_err(), n > left);
+        if let Ok(pair) = result {
+            assert_eq!(pair.unwrap().object.raw().len(), n);
+        }
+        assert!(items.next().is_none());
+    }
+}
