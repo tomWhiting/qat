@@ -266,11 +266,14 @@ same interactions without importing project policy.
 
 ## Review it together
 
-Open the [three interactive directions](README.md#compare-three-workspace-directions).
+Open the [five-view workspace](README.md#open-the-workspace).
 Try finding the same exception starting from a place, a paragraph and
 a table. Keep the workload fixed for the first pass. On the second,
-change it in one view and see where you expect to find it in another.
-Consider which ideas should travel across all three.
+change it in one pane and see where you expect to find it in another.
+Use the [earlier directions](README.md#compare-three-workspace-directions)
+as a control. At 1280 × 800 the dock covered the end of the article.
+Changing workloads left the map drawing identical. Check what can still
+be read and which relationships change when opening a citation beside it.
 
 Start with one person operating the workspace and another following the
 reasoning. Swap roles halfway through. Use the same result throughout.

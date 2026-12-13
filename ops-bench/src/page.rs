@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 type Evidence<'a> = (&'static str, &'static str, &'static str, Citation<'a>);
 
-struct Text<'a>(&'a str);
+pub struct Text<'a>(pub &'a str);
 impl Display for Text<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for c in self.0.chars() {

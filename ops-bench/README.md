@@ -8,6 +8,39 @@ Try answering from the page. Find a workload where adding the probe
 hurts, inspect its original row and follow the decision to the caller.
 What evidence would change the answer?
 
+## Open the workspace
+
+Run this from the root with [the R52 revision](https://github.com/tomWhiting/qat/tree/5c870c6)
+in local Git. Open `target/workspace.html` in a browser. It is a single
+offline file. External revision links open GitHub.
+
+```sh
+cargo run --locked -p ops-bench -- --workspace > target/workspace.html
+```
+
+Start with the nested workload. Follow its line to D42 or press **C** to
+open the cited row alongside the map. Drag the divider or focus it and
+use the arrow keys. **F** floats the second view. Drag its title area
+back to the right edge to dock, or press **S**. On narrow screens the
+panes stack and the docking edge is at the bottom. **Escape** closes it.
+
+| Keys | Action |
+|---|---|
+| 1 · 2 · 3 · 4 · 5 | Map · Content · Project · Analytics · Chronicle |
+| Shift + number or Shift + click | Open a view beside the current one |
+| [ or ] · − or + | Change workload in source order · change map scale |
+| L · H · T | Toggle rail labels · hide or restore tools · change theme |
+| / · ? | Find evidence and tasks · open the keyboard guide |
+| R | Read the selected R52 Shared versus Paired result or stop. Requires a local English browser voice. |
+
+The five views share one workload. The project checklist is an editable
+local exercise. Its statuses and notes use browser storage when available,
+with a session-only fallback. Keep sensitive notes out of this prototype.
+The address fragment carries view choices and the selection. Sharing
+the file and fragment excludes drafts. The Chronicle links three revisions
+and opens excerpts at the pinned checkpoint. Speech marks a whole workload.
+There is no live sync, dictation or word tracking in this study.
+
 ## Try the review
 
 From the repository root, with Rust and Git supporting `--no-lazy-fetch`,
@@ -94,6 +127,10 @@ It exits silently on success. Browser speech and highlighting remain
 [designs for review](WORKSPACE.md#listen-across-a-section).
 
 ## Compare three workspace directions
+
+Earlier design study. The floating controls obscured text and the planets
+did not encode the selected result. Use the [workspace](#open-the-workspace)
+for the five connected views.
 
 Use a clone with the [pinned evidence](#try-the-review) available. Generate
 one self-contained file and open it locally in a browser with JavaScript
@@ -254,7 +291,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) checks independent simulated histories. If a review read fails after staging a retry, the [saved selection](MODEL.md#time-belongs-in-the-navigation) keeps its failed run but loses the revoked link and count. Catch-up matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, prune a prefix required by a saved selection. Report missing history separately from a complete view with no visible reviews. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | [Narration example](#follow-a-spoken-comparison) checks reordered marks, reversed comparisons and stale playback events. | Open | Before choosing a layout, follow the nested loss by keyboard, open its citation beside it, narrow the window and return. Check the deep link, real speech and highlighting, draft and focus. |
+| B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
 The next useful slice is the B1 reviewer trial. Defer storage selection,
 executable behaviours, background workers and transport until their results
