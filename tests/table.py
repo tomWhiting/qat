@@ -115,6 +115,10 @@ def retention():
         trial.frame(b"g", marker=b"n numbers")
         rows = table(trial, b"t", b"row 2 col 1")
         assert rows[0].startswith(b"safe"), rows
+        # The physical line beginning with newline is still in the ring,
+        # but its logical row lost its opening quote.
+        trial.frame(b"?\x06newline\r", marker=b"start")
+        trial.frame(b"[", marker=b"no match in retained bytes")
         trial.finish()
 
 
@@ -318,7 +322,130 @@ def live_header():
         trial.finish()
 
 
+def column_search():
+    # A source search would stop at the opening quote at byte 2. Column 2
+    # decodes each "" to one quote, at [7,9) and later at [29,31). Row 3
+    # column 1 decodes to a lone quote at [23,25) between them.
+    fixture = b'a,"b\r\nc""d",e\r\nx,y,z\r\n"""","s""t",v'
+    for name, separator in [("scope.csv", b","), ("scope.tsv", b"\t")]:
+        path = Path(name)
+        path.write_bytes(fixture.replace(b",", separator))
+        with pager.run(path) as trial:
+            table(trial, b"", b"row 1 col 1")
+            original = table(trial, b"l", b"row 1 col 2")
+            trial.frame(b"/\x06", marker=b"/ column 2 ")
+            first = trial.frame(b'"\r', marker=b"byte 7 ")
+            assert b'\x1b[7m""' in first[1], first
+            later = trial.frame(b"]", marker=b"byte 29 ")
+            assert b'\x1b[7m""' in later[1], later
+            back = trial.frame(b"[", marker=b"byte 7 ")
+            assert b'\x1b[7m""' in back[1], back
+            assert table(trial, b"t", b"row 1 col 2") == original
+            trial.frame(b'/\x06s"t', marker=b'/ column 2 s"t')
+            assert table(trial, b"\x1b", b"row 1 col 2") == original
+            trial.frame(b'/\x06s"t\r', marker=b"byte 28 ")
+            trial.frame(b"/\x06", marker=b"column unavailable")
+            trial.frame(b"\x1b")
+            table(trial, b"t", b"row 3 col 2")
+            # Reverse includes the current cell, then the prior one.
+            trial.frame(b'?\x06"', marker=b'? column 2 "  ^N next')
+            earlier = trial.frame(b"\x10", marker=b"^N next")
+            assert earlier == first
+            trial.frame(b"\x0e\r", marker=b"byte 29 ")
+            trial.finish()
+
+
+def column_burst():
+    # The third hit takes more than one grant. A reversal must start
+    # from that hit, not from the visible second one.
+    path = Path("burst.csv")
+    raw = b"x,hit\nx,hit\nx," + b"z" * (256 << 10) + b"\nx,hit\n"
+    path.write_bytes(raw)
+    with pager.run(path) as trial:
+        table(trial, b"", b"row 1 col 1")
+        table(trial, b"jl", b"row 2 col 2")
+        trial.frame(b"/\x06hit\r", marker=b"byte 8 ")
+        trial.frame(b"][", marker=b"column match  []")
+        assert b"byte 8 " in trial.screen.pending, trial.screen.pending
+        trial.frame(b"]", marker=b"byte %d " % raw.rindex(b"hit"))
+        table(trial, b"t", b"row 4 col 2")
+        # Queue Escape in the same write. Assert on the trace so the
+        # scanning frame need not be the last paint in a terminal read.
+        before = len(trial.trace)
+        table(trial, b"?\x06h\x1b", b"row 4 col 2")
+        assert b"scanning" in trial.trace[before:]
+        trial.finish()
+
+
+def column_errors():
+    path = Path("late.csv")
+    path.write_bytes(b'k,"""",ok\nk,"""",e"f\n')
+    with pager.run(path) as trial:
+        table(trial, b"", b"error byte 18")
+        table(trial, b"l", b"row 1 col 2")
+        trial.frame(b'/\x06"\r', marker=b"byte 3 ")
+        trial.frame(b"]", marker=b"malformed row at byte 18")
+        # Reverse wrap reads the bad tail but retains the previous row's hit.
+        trial.frame(b"[", marker=b"[ wrap")
+        trial.frame(b"[", marker=b"byte 3 ")
+        trial.finish()
+
+
+def column_live():
+    with pager.run("--table=tsv", pipe=True) as trial:
+        table(trial, b"", b"waiting  live")
+        trial.child.stdin.write(b"id\tid\n")
+        table(trial, b"", b"row 1 col 1")
+        table(trial, b"l", b"row 1 col 2")
+        trial.frame(b'/\x06"\r', marker=b"waiting for input")
+        trial.child.stdin.write(b'k\t"c"')
+        trial.frame(marker=b"0..11")
+        trial.child.stdin.write(b'"d"\tx\r')
+        trial.frame(marker=b"0..17")
+        assert b"waiting for input" in trial.screen.pending
+        assert b"\x1b[7m" not in trial.screen.body[2]
+        trial.child.stdin.write(b"\n")
+        trial.frame(marker=b"byte 10 ")
+        trial.frame(b"]", marker=b"waiting for input")
+        trial.child.stdin.write(b'k\t""""')
+        trial.frame(marker=b"0..24")
+        assert b"waiting for input" in trial.screen.pending
+        trial.child.stdin.close()
+        trial.frame(marker=b"byte 21 ")
+        trial.finish()
+
+    # Preserve the whole first record for t, even though the selected
+    # source line starts at 3. A later row has a provisional hit but
+    # cannot finish within history.
+    history = (1 << 20) - 2 * (1 << 14) - 9
+    with pager.run("--table=csv", pipe=True) as trial:
+        termios.tcsetwinsize(1, (5, 128))
+        table(trial, b"", b"waiting  live")
+        trial.frame(b"/\x06hit\r", marker=b"waiting for input")
+        first = b'"a\nhit",qq\n'
+        trial.child.stdin.write(first)
+        trial.frame(marker=b"byte 3 ")
+        remaining = memoryview(b'hit,"'.ljust(history - len(first), b"x"))
+        while remaining:
+            n = os.write(trial.child.stdin.fileno(), remaining[:16384])
+            remaining = remaining[n:]
+            trial.frame(marker=b"0..%d" % (history - len(remaining)))
+        assert b"paused: Space" in trial.screen.pending, trial.screen.pending
+        table(trial, b"t", b"row 1 col 1")
+        trial.frame(b"/\x06hit\r", marker=b"byte 3 ")
+        trial.frame(b"]", marker=b"waiting for input")
+        trial.frame(b" ", marker=b"waiting for input")
+        trial.child.stdin.write(b"x" * len(first))
+        trial.frame(marker=b"record exceeds live history")
+        assert b"\x1b[7m" not in trial.screen.body[1]
+        trial.finish()
+
+
 def exercise():
+    column_search()
+    column_burst()
+    column_errors()
+    column_live()
     scroll_burst()
     automatic()
     wide_header()

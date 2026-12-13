@@ -43,6 +43,7 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | Ctrl-R in search | Toggle between literal and regular expression search |
 | Ctrl-T in search | Toggle between a literal in comments and a literal anywhere |
 | Ctrl-K in search | Toggle exact decoded JSON key search |
+| Ctrl-F in search opened from CSV or TSV | Toggle literal search in the selected column |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
@@ -227,6 +228,18 @@ operand. Press `t` for source navigation, or `/` to search source bytes.
 Press `t` again to locate the selected cell or search hit in the table.
 Use `toggle_table` to change the shortcut. If another binding takes `h` or
 `l`, the arrows still move between columns.
+
+To search one column, select it in the table, press `/` or `?`, then
+Ctrl-F. The prompt shows the column number. Both directions include
+the current cell. Type a case-sensitive literal such as `"` to find a
+decoded quote and highlight both source bytes of `""`. Missing fields
+are skipped. Duplicate headings stay distinct by position. Ctrl-F again
+returns to source search with the same text.
+
+Ctrl-N and Ctrl-P preview other hits. Escape returns to the starting
+cell. Enter keeps the source selection, `]` and `[` repeat in that
+column of the same file, and `t` opens the matched cell. A pipe must
+finish the entire record before a hit can appear.
 
 Comma and tab dialects both accept LF or CRLF. A quoted field starts with
 `"`, can span lines and uses `""` for a literal quote. Every row is data,

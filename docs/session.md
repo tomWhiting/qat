@@ -166,6 +166,17 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   unretainable candidate. Report malformed JSONL rows skipped on a hit
   or miss. [Source tests](../tests/search.py) cover split input and
   pressure. [Filter tests](../tests/records.py) pin membership.
+- Ctrl-F from a CSV or TSV table captures one operand and column ordinal.
+  [Row admission](../src/pager/search/fields.rs) and [field decoding](../src/pager/search/column.rs)
+  share a 64 KiB grant with at most 4,096 framed fields per turn.
+  Keep one selected field descriptor until the row settles. A malformed
+  suffix stops the walk and preserves earlier settled hits. Reverse
+  replays from the first available scanner state and keeps the last hit.
+  Forward can start at a verified row. A pipe skips a partially evicted
+  row using the saved quote state. Keep the full matched row for `t` and
+  report a pending record that fills history. Up to 64 queued repeats
+  retain their order across turns. Overflow cancels the burst explicitly.
+  [PTY cases](../tests/table.py) cover reversal, cancellation and pressure.
 - Ctrl-R in the prompt compiles a [byte regex](queries/regex.md).
   A [search job](../src/pager/search/job.rs) offers one 16 KiB window
   and at most [65,536 steps](research/search.md#experiment-r38) between

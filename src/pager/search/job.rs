@@ -1,6 +1,6 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
-use super::{Document, Hit, KeyDomain, Query, Scope};
+use super::{Column, Document, Hit, KeyDomain, Query, Scope, fields::Fields};
 use crate::pager::records::{Find, View};
 use crate::pager::syntax::Comments;
 use lodestone_regex::{Order, Progress as Status, Regex, Stream};
@@ -13,6 +13,7 @@ pub enum Progress {
     Found(Hit),
     Exhausted,
     Malformed,
+    TableError(u64),
     Stop(&'static str),
 }
 
@@ -41,6 +42,7 @@ enum Cursor {
     Comments(Box<Comments>),
     Records(Box<Find>),
     Lines(Box<Find>),
+    Fields(Box<Fields>),
     Document(Box<KeyDomain>),
     Regex(Box<Window>),
     Empty,
@@ -170,6 +172,7 @@ impl Cursor {
                     }
                 };
                 match scope {
+                    Scope::Column(..) => unreachable!("column queries use a single table"),
                     Scope::Source => Self::Literal(Scan::new(direction, starts, len)),
                     Scope::Comments => Self::Comments(Box::new(Comments::new(direction, starts))),
                 }
@@ -274,6 +277,57 @@ impl Job {
         }
     }
 
+    #[expect(
+        clippy::disallowed_types,
+        reason = "one resumable cursor per column search"
+    )]
+    pub fn column(
+        doc: &Document,
+        column: Column,
+        direction: Direction,
+        origin: Option<u64>,
+        repeat: Option<Hit>,
+    ) -> Self {
+        let pages = &doc.pages;
+        let starts = match direction {
+            Direction::Forward => {
+                repeat.map_or_else(
+                    || origin.unwrap_or_else(|| pages.start()),
+                    |hit| hit.start + 1,
+                )..u64::MAX
+            }
+            Direction::Backward => {
+                0..repeat.map_or_else(
+                    || origin.unwrap_or_else(|| pages.end()).saturating_add(1),
+                    |hit| hit.start,
+                )
+            }
+        };
+        let extent = if origin.is_none() {
+            Extent::Wrapped
+        } else if repeat.is_some() || starts.start > pages.start() || starts.end < pages.end() {
+            Extent::Partial
+        } else {
+            Extent::Full
+        };
+        Self {
+            direction,
+            file: column.file,
+            waiting: false,
+            extent,
+            skipped: false,
+            cursor: Cursor::Fields(Box::new(Fields::new(doc, column, direction, starts))),
+        }
+    }
+
+    pub const fn field_row(&self) -> Option<u64> {
+        if let Cursor::Fields(scan) = &self.cursor {
+            scan.hit_row
+        } else {
+            None
+        }
+    }
+
     pub fn row(&self) -> Option<u64> {
         if let Cursor::Records(find) = &self.cursor {
             Some(find.head)
@@ -286,6 +340,7 @@ impl Job {
         match (&self.cursor, query) {
             (Cursor::Records(find), _) => find.head,
             (Cursor::Lines(find), _) => find.keep(),
+            (Cursor::Fields(find), _) => find.keep(),
             (Cursor::Document(keys), _) => keys.keep(),
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
             (Cursor::Comments(scan), Query::Literal(pattern, _)) => {
@@ -323,6 +378,9 @@ impl Job {
             let doc = &mut docs[self.file];
             doc.pages.verify()?;
             match (&mut self.cursor, query) {
+                (Cursor::Fields(scan), Query::Literal(pattern, Scope::Column(_, quotes))) => {
+                    return scan.step(&mut doc.pages, pattern, *quotes, &mut self.waiting);
+                }
                 (Cursor::Document(scan), Query::Key(key)) => {
                     let result =
                         scan.document(&mut doc.pages, key, self.file, &mut self.waiting)?;

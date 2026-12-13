@@ -391,7 +391,7 @@ impl Pager {
     fn status(&self, output: &mut impl Write, revealed: bool, recovering: bool) -> io::Result<()> {
         let doc = &self.inputs.docs[self.top.file];
         let state = if self.search.paused(&self.inputs.docs, self.top).is_some()
-            || doc.pages.paused(self.top.byte)
+            || doc.pages.paused(self.search.protect(self.top.byte))
         {
             "paused: Space to advance"
         } else if doc.pages.is_live() {
@@ -429,7 +429,11 @@ impl Pager {
             write!(label, "{} find  ", char::from(keys.forward))?;
         } else {
             write!(label, "{}", self.search.message)?;
-            if let Some(key) = self.search.wrap_key() {
+            if self.search.message == "malformed row"
+                && let Some(at) = self.search.table_error
+            {
+                write!(label, " at byte {at}")?;
+            } else if let Some(key) = self.search.wrap_key() {
                 write!(label, "  {} wrap", char::from(key))?;
             } else if let Some(hit) = self.scratch.hit {
                 write!(

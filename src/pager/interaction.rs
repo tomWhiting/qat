@@ -11,7 +11,7 @@ use qat_terminal::{Control, Event};
 use qat_view::screen::Screen;
 
 use super::rank::{Goal, Rank};
-use super::search::{Bookmark, Edit};
+use super::search::{Bookmark, Column, Edit};
 use super::{Budget, Pager, Place};
 
 #[derive(Default)]
@@ -102,7 +102,7 @@ impl Pager {
         Ok((self.top.file, self.origin()?))
     }
 
-    fn prompt(&mut self, direction: Direction) -> io::Result<()> {
+    fn prompt(&mut self, direction: Direction, field: Option<Column>) -> io::Result<()> {
         let saved = Bookmark {
             top: self.top,
             end: self.end_origin,
@@ -110,6 +110,7 @@ impl Pager {
             cell: self.scratch.cell,
             origin: self.search_origin(direction)?,
             column: self.filtered_column(),
+            field,
         };
         if saved.column.is_some() {
             self.records
@@ -121,7 +122,10 @@ impl Pager {
         Ok(())
     }
 
-    fn repeat(&mut self, direction: Direction) -> io::Result<()> {
+    fn repeat(&mut self, direction: Direction, field: Option<Column>) -> io::Result<()> {
+        if self.search.defer_column_repeat(direction) {
+            return Ok(());
+        }
         let hit = self.scratch.hit;
         let filtered = self.filtered_column().is_some();
         let (file, origin) = if let Some(position) = hit.filter(|_| !filtered) {
@@ -129,6 +133,7 @@ impl Pager {
         } else {
             self.search_origin(direction)?
         };
+        let origin = self.search.field_origin(direction, field, origin);
         self.search
             .start(&self.inputs.docs, direction, (file, origin), hit, filtered);
         Ok(())
@@ -151,10 +156,18 @@ impl Pager {
                 if let Some(column) = saved.column {
                     self.locate_record(column, None)?;
                 }
+                if key == 27 && saved.field.is_some() {
+                    self.scratch.cell = None;
+                    self.grid
+                        .as_mut()
+                        .expect("saved table")
+                        .resize(self.size, &self.inputs.docs[saved.top.file])?;
+                }
                 if let Edit::Preview(_, direction) = edit {
                     self.scratch.hit = None;
                     self.scratch.cell = None;
                     let (file, origin) = saved.origin;
+                    let origin = self.search.field_origin(direction, saved.field, origin);
                     self.search.start(
                         &self.inputs.docs,
                         direction,
@@ -164,7 +177,7 @@ impl Pager {
                     );
                 }
             }
-            Edit::Jump(direction) => self.repeat(direction)?,
+            Edit::Jump(direction) => self.repeat(direction, None)?,
             Edit::Stay => {}
         }
         if self.search.editing().is_none()
@@ -262,6 +275,13 @@ impl Pager {
             self.toggle_pretty()?;
             return Ok(false);
         }
+        // Revealing a table switches to source mode. Capture the actual
+        // ordinal first, even if this row lacks the selected field.
+        let field = self
+            .grid
+            .as_ref()
+            .filter(|g| g.active)
+            .map(super::table::Grid::column);
         if self.table_key(action)? {
             return Ok(false);
         }
@@ -276,10 +296,10 @@ impl Pager {
                 self.scratch.hit = None;
             }
             Action::ToggleNumbers => self.numbers = !self.numbers,
-            Action::SearchForward => self.prompt(Forward)?,
-            Action::SearchBackward => self.prompt(Backward)?,
-            Action::NextMatch => self.repeat(Forward)?,
-            Action::PreviousMatch => self.repeat(Backward)?,
+            Action::SearchForward => self.prompt(Forward, field)?,
+            Action::SearchBackward => self.prompt(Backward, field)?,
+            Action::NextMatch => self.repeat(Forward, field)?,
+            Action::PreviousMatch => self.repeat(Backward, field)?,
             Action::PageDown
                 if let Some((file, keep)) = self.search.paused(&self.inputs.docs, self.top) =>
             {
@@ -287,6 +307,7 @@ impl Pager {
                 // every byte that could still begin the pending match.
                 let pages = &mut self.inputs.docs[file].pages;
                 let byte = pages.containing(keep)?;
+                self.search.field_row = None;
                 if byte <= pages.start() {
                     self.search.cancel();
                     self.search.message = "query exceeds live history";
@@ -421,6 +442,9 @@ impl Pager {
                 work.rank = None;
                 work.dirty = true;
             }
+            if let Some(direction) = self.search.next_repeat() {
+                self.repeat(direction, None)?;
+            }
             work.dirty |= last != self.search.message;
         }
         if self.records() {
@@ -463,9 +487,14 @@ impl Pager {
         {
             return pages.start();
         }
-        let current = protect_at(self.top).min(
+        let current = if file == self.top.file {
+            self.search.protect(self.top.byte)
+        } else {
+            protect_at(self.top)
+        };
+        let current = current.min(
             self.search
-                .key_floor(file, &self.inputs.docs)
+                .structural_floor(file, &self.inputs.docs)
                 .unwrap_or_else(|| pages.end()),
         );
         if let Some(grid) = self

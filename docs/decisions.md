@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -690,3 +690,22 @@ the forward JSONL search held its entire row. Stream unfiltered records
 and protect pending spans. Reopen for checkpoints if repeated edits or
 reverse hits on large documents justify their cost. Require equivalent
 late-error rejection, duplicate order and exact source offsets.
+
+## 2026-12-14 · D46 · Search one decoded CSV or TSV column
+
+Capture the ordinal when opening search in a table. A heading can repeat.
+Searching source bytes alone finds the opening quote at 2 in the
+[CSV trace](design.md#hand-labelled-traces-for-the-first-reference).
+The decoded quote occupies [7,9). The [forward CSV reference](../tests/column_search.rs)
+materialises a source range for each decoded byte. In both dialects each
+matched quote always contributes exactly one extra source byte. Count
+quotes in the needle once and subtract the resulting width from each
+match end. Keep no per-byte map. Wait for the entire row before matching
+so a malformed later field cannot publish a provisional hit.
+
+The [pager regressions](../tests/table.py) exposed two ordering errors.
+A fast reversal over a 256 KiB gap selected byte 2 instead of returning
+to 8. Preserve repeat order across grants. A hit on a later physical
+line allowed the start of its live record to expire. Protect the record
+head until the selection is released. Reopen the mapping rule for other
+escape grammars and the reverse replay cost before adding checkpoints.

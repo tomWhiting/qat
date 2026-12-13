@@ -107,6 +107,19 @@ impl Grid {
         self.busy = self.job.is_some() || self.prefs.row && self.header.pending();
     }
 
+    pub fn column(&self) -> super::search::Column {
+        super::search::Column {
+            file: self.file,
+            dialect: self.dialect,
+            index: self.window.column,
+            row: self.at.byte,
+            end: self
+                .window
+                .selection()
+                .map_or(self.at.byte, |field| field.span.end),
+        }
+    }
+
     pub fn protect(&self, byte: u64) -> u64 {
         self.job.as_ref().map_or(byte, |job| {
             if self.window.rows.is_empty() && job.protect() != job.at.byte {

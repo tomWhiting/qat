@@ -3,6 +3,8 @@
 
 use std::io::{self, Write};
 
+mod column;
+mod fields;
 mod job;
 mod keys;
 pub(super) use job::Progress;
@@ -25,7 +27,17 @@ pub(super) struct Hit {
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct Column {
+    pub file: usize,
+    pub dialect: qat_table::Dialect,
+    pub index: u64,
+    pub row: u64,
+    pub end: u64,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Bookmark {
+    pub field: Option<Column>,
     pub top: Place,
     pub end: Option<Place>,
     pub hit: Option<Hit>,
@@ -41,6 +53,8 @@ struct Prompt {
     direction: Direction,
     saved: Bookmark,
     previous: Option<Query>,
+    field_row: Option<u64>,
+    table_error: Option<u64>,
     mode: Mode,
     error: Option<Error>,
     boundary: Option<Direction>,
@@ -60,6 +74,7 @@ enum Mode {
     Regex,
     Comments,
     Key,
+    Column,
 }
 
 impl Mode {
@@ -72,6 +87,7 @@ impl Mode {
 pub(super) enum Scope {
     Source,
     Comments,
+    Column(Column, usize),
 }
 
 pub(super) enum Query {
@@ -93,7 +109,10 @@ pub(super) struct Search {
     rejected: bool,
     pattern: Option<Query>,
     job: Option<Job>,
+    repeats: fields::Repeats,
     boundary: Option<Direction>,
+    pub table_error: Option<u64>,
+    pub field_row: Option<u64>,
     pub message: &'static str,
 }
 
@@ -102,7 +121,7 @@ impl Search {
         clippy::disallowed_types,
         reason = "empty prompt allocates only on first input"
     )]
-    pub const fn new(keys: Bindings, limit: usize, default_regex: bool) -> Self {
+    pub fn new(keys: Bindings, limit: usize, default_regex: bool) -> Self {
         Self {
             keys,
             limit,
@@ -112,7 +131,10 @@ impl Search {
             rejected: false,
             pattern: None,
             job: None,
+            repeats: fields::Repeats::default(),
             boundary: None,
+            table_error: None,
+            field_row: None,
             message: "",
         }
     }
@@ -121,11 +143,17 @@ impl Search {
         matches!(&self.job, Some(job) if !job.waiting)
     }
 
+    /// Space releases a source selection. Until then, keep the full
+    /// logical row available to reopen a multiline hit as a table.
+    pub fn protect(&self, top: u64) -> u64 {
+        self.field_row.map_or(top, |row| top.min(row))
+    }
+
     pub fn paused(&self, docs: &[Document], top: super::Place) -> Option<(usize, u64)> {
         let job = self.job.as_ref().filter(|job| job.waiting)?;
         let pages = &docs[job.file].pages;
         let protect = if job.file == top.file {
-            top.byte
+            self.protect(top.byte)
         } else {
             pages.start()
         };
@@ -135,15 +163,15 @@ impl Search {
             .then(|| (job.file, job.keep(pattern, pages.end()).max(pages.start())))
     }
 
-    // Key search can need bytes before the viewport for validation or
+    // Structural search can need bytes before the viewport for validation or
     // reverse replay. While scanning hold the floor, while waiting retain
     // the unfinished record or earliest possible JSON key.
-    pub fn key_floor(&self, file: usize, docs: &[Document]) -> Option<u64> {
+    pub fn structural_floor(&self, file: usize, docs: &[Document]) -> Option<u64> {
         let job = self.job.as_ref().filter(|j| j.file == file)?;
         let query = self
             .pattern
             .as_ref()
-            .filter(|q| matches!(q, Query::Key(_)))?;
+            .filter(|q| matches!(q, Query::Key(_) | Query::Literal(_, Scope::Column(..))))?;
         let pages = &docs[file].pages;
         Some(if job.waiting {
             job.keep(query, pages.end()).max(pages.start())
@@ -158,7 +186,29 @@ impl Search {
         }
     }
 
+    pub fn defer_column_repeat(&mut self, direction: Direction) -> bool {
+        if !self.active() || !matches!(self.pattern, Some(Query::Literal(_, Scope::Column(..)))) {
+            return false;
+        }
+        if !self.repeats.push(direction) {
+            self.repeats = fields::Repeats::default();
+            self.job = None;
+            self.message = "column repeats cancelled: queue full";
+        }
+        true
+    }
+
+    pub const fn next_repeat(&mut self) -> Option<Direction> {
+        if self.active() {
+            None
+        } else {
+            self.repeats.pop()
+        }
+    }
+
     pub fn cancel(&mut self) {
+        self.field_row = None;
+        self.repeats = fields::Repeats::default();
         self.job = None;
         self.editing = None;
         self.boundary = None;
@@ -172,19 +222,25 @@ impl Search {
         }
     }
 
-    pub const fn saved_top(&self) -> Option<Place> {
-        match &self.editing {
-            Some(prompt) => Some(prompt.saved.top),
-            None => None,
-        }
+    pub fn saved_top(&self) -> Option<Place> {
+        self.editing.as_ref().map(|prompt| {
+            let mut top = prompt.saved.top;
+            if let Some(row) = prompt.saved.field.map(|f| f.row).or(prompt.field_row) {
+                top.byte = top.byte.min(row);
+            }
+            top
+        })
     }
 
     pub fn prompt(&mut self, direction: Direction, saved: Bookmark) {
+        self.repeats = fields::Repeats::default();
         self.editing = Some(Prompt {
             evidence: Evidence::new(),
             saved,
             direction,
             previous: self.pattern.take(),
+            table_error: self.table_error.take(),
+            field_row: self.field_row.take(),
             mode: if self.default_regex {
                 Mode::Regex
             } else {
@@ -210,7 +266,10 @@ impl Search {
             27 => {
                 let old = self.editing.take().expect("open prompt");
                 self.job = None;
+                self.repeats = fields::Repeats::default();
                 self.pattern = old.previous;
+                self.table_error = old.table_error;
+                self.field_row = old.field_row;
                 self.boundary = old.boundary;
                 self.message = old.message;
                 return Ok(Edit::Restore(saved));
@@ -230,13 +289,18 @@ impl Search {
                 }
                 return Ok(Edit::Stay);
             }
-            14 | 16 if self.pattern.is_some() && self.job.is_none() && !self.rejected => {
+            14 | 16
+                if self.pattern.is_some()
+                    && (self.job.is_none() || prompt.mode == Mode::Column)
+                    && !self.rejected =>
+            {
                 return Ok(Edit::Jump(if key == 14 {
                     Direction::Forward
                 } else {
                     Direction::Backward
                 }));
             }
+            6 => prompt.mode = prompt.mode.toggle(Mode::Column),
             11 => prompt.mode = prompt.mode.toggle(Mode::Key),
             18 => prompt.mode = prompt.mode.toggle(Mode::Regex),
             20 => prompt.mode = prompt.mode.toggle(Mode::Comments),
@@ -264,9 +328,16 @@ impl Search {
             _ => return Ok(Edit::Stay),
         }
         self.job = None;
+        self.repeats = fields::Repeats::default();
         self.boundary = None;
         self.message = "";
         prompt.error = None;
+        self.field_row = None;
+        if prompt.mode == Mode::Column && saved.field.is_none() {
+            self.pattern = None;
+            self.message = "column unavailable";
+            return Ok(Edit::Restore(saved));
+        }
         if self.rejected || self.query.is_empty() || str::from_utf8(&self.query).is_err() {
             self.pattern = None;
             return Ok(Edit::Restore(saved));
@@ -297,7 +368,14 @@ impl Search {
                 }
             }
         } else {
-            let scope = if mode == Mode::Comments {
+            let scope = if mode == Mode::Column {
+                let column = self
+                    .editing
+                    .as_ref()
+                    .and_then(|p| p.saved.field)
+                    .expect("selected column");
+                Scope::Column(column, column::quotes(&self.query))
+            } else if mode == Mode::Comments {
                 Scope::Comments
             } else {
                 Scope::Source
@@ -327,6 +405,16 @@ impl Search {
         out.write_all(&prefix[..cols.min(2)])?;
         let prompt = self.editing.as_ref().expect("open prompt");
         let mut room = cols.saturating_sub(2);
+        if prompt.mode == Mode::Column
+            && let Some(column) = prompt.saved.field
+        {
+            let mut buffer = [0; 32];
+            let mut label = &mut buffer[..];
+            write!(label, "column {} ", column.index + 1)?;
+            let n = room.min(32 - label.len());
+            out.write_all(&buffer[..n])?;
+            room -= n;
+        }
         if prompt.mode == Mode::Regex {
             let mut buffer = [0; 96];
             let mut label = &mut buffer[..];
@@ -361,8 +449,17 @@ impl Search {
                 str::from_utf8(&self.query[..error.valid_up_to()]).expect("valid prefix")
             })
         };
-        let hint = match self.message {
-            "key match"
+        let hint = self.hint(prompt);
+        let hint = if room >= hint.len() + 8 { hint } else { "" };
+        out.write_all(suffix(text, room - hint.len()).as_bytes())?;
+        out.write_all(hint.as_bytes())
+    }
+
+    fn hint(&self, prompt: &Prompt) -> &'static str {
+        match self.message {
+            "column match"
+            | "wrapped column match"
+            | "key match"
             | "wrapped key match"
             | "match"
             | "wrapped match"
@@ -390,17 +487,35 @@ impl Search {
             "skipped malformed, no match" => "  skipped malformed, not found",
             "skipped malformed, end" => "  skipped malformed  ^N wrap",
             "skipped malformed, start" => "  skipped malformed  ^P wrap",
+            "column repeats cancelled: queue full" => "  repeat queue full",
+            "column unavailable" => "  column unavailable",
+            "malformed row" => "  malformed row",
             "comments unavailable" => "  comments unavailable",
+            _ if prompt.mode == Mode::Column && self.query.is_empty() => "  ^F source",
+            _ if prompt.mode == Mode::Source
+                && self.query.is_empty()
+                && prompt.saved.field.is_some() =>
+            {
+                "  ^F column  ^R regex"
+            }
             _ if prompt.mode == Mode::Source && self.query.is_empty() => {
                 "  ^R regex  ^T comments  ^K JSON key"
             }
             _ if prompt.mode == Mode::Key && self.query.is_empty() => "  ^K source",
             _ if prompt.mode == Mode::Comments && self.query.is_empty() => "  ^T source",
             _ => "",
-        };
-        let hint = if room >= hint.len() + 8 { hint } else { "" };
-        out.write_all(suffix(text, room - hint.len()).as_bytes())?;
-        out.write_all(hint.as_bytes())
+        }
+    }
+
+    pub fn field_origin(&self, direction: Direction, field: Option<Column>, origin: u64) -> u64 {
+        if let (Some(Query::Literal(_, Scope::Column(..))), Some(field)) = (&self.pattern, field) {
+            return if direction == Direction::Forward {
+                field.row
+            } else {
+                field.end
+            };
+        }
+        origin
     }
 
     pub fn start(
@@ -416,6 +531,26 @@ impl Search {
             return;
         };
         let wrapped = self.boundary.take() == Some(direction);
+        if let Query::Literal(_, Scope::Column(column, _)) = pattern {
+            if file != column.file || filtered {
+                self.job = None;
+                self.message = "column unavailable";
+                return;
+            }
+            let mut column = *column;
+            if let Some(row) = self.field_row {
+                column.row = row;
+            }
+            self.job = Some(Job::column(
+                &docs[file],
+                column,
+                direction,
+                (!wrapped).then_some(origin),
+                repeat.filter(|_| !wrapped),
+            ));
+            self.message = "searching source";
+            return;
+        }
         if filtered && matches!(pattern, Query::Literal(_, Scope::Comments)) {
             self.job = None;
             self.message = "comments unavailable";
@@ -510,7 +645,14 @@ impl Search {
             }
             Progress::Found(hit) => {
                 result = Some((hit, job.row()));
-                if matches!(pattern, Query::Key(_)) {
+                self.field_row = job.field_row();
+                if matches!(pattern, Query::Literal(_, Scope::Column(..))) {
+                    if job.extent == Extent::Wrapped {
+                        "wrapped column match"
+                    } else {
+                        "column match"
+                    }
+                } else if matches!(pattern, Query::Key(_)) {
                     match (job.skipped, job.extent == Extent::Wrapped) {
                         (true, true) => "skipped malformed, wrapped key match",
                         (true, false) => "skipped malformed, key match",
@@ -531,6 +673,10 @@ impl Search {
                         (false, false, _) => "match",
                     }
                 }
+            }
+            Progress::TableError(offset) => {
+                self.table_error = Some(offset);
+                "malformed row"
             }
             Progress::Malformed => "invalid JSON",
             Progress::Exhausted
@@ -558,7 +704,9 @@ impl Search {
             }
             Progress::Exhausted
                 if docs.iter().enumerate().any(|(i, d)| {
-                    (i == job.file || job.row().is_none())
+                    (i == job.file
+                        || job.row().is_none()
+                            && !matches!(pattern, Query::Literal(_, Scope::Column(..))))
                         && (d.pages.start() != 0 || d.pages.is_live())
                 }) =>
             {

@@ -9,20 +9,22 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 
 ### Checkpoint
 
-**2026-12-13 · Reader revision [`3e89f5b`](https://github.com/tomWhiting/qat/commit/3e89f5b0ce77aefe709b67785e595c4e0eb8e462).**
-The macOS arm64 release at that checkpoint matched the [R54](research/membership.md#experiment-r54)
-shared-grant build. [Filtered JSONL search](../README.md#filter-json-lines)
-is available through the pager. The [typed pipeline](research/pipeline.md#experiment-r46)
+**2026-12-14 · Reader revision [`1490c4d`](https://github.com/tomWhiting/qat/commit/1490c4d8a121930af5970c4e68d77c0e5fbbe4ad).**
+The pager searches [literals in comments](decisions.md#2026-12-13--d44--literal-search-in-comments)
+and [decoded JSON keys](decisions.md#2026-12-14--d45--exact-decoded-json-keys),
+including keys in [filtered JSONL](../README.md#filter-json-lines).
+The [typed pipeline](research/pipeline.md#experiment-r46)
 runs serially in the library. [ARM64 and JIT probes](research/compiler.md#experiment-r51)
 remain experiments. The reader uses [portable paired selection](research/membership.md#experiment-r52).
 
-At this revision, `just check` passed 354 tests with no skips and
-`just release-pty` passed six suites on macOS. [Linux x86-64 and ARM64](https://github.com/tomWhiting/qat/actions/runs/49072774588)
-passed both checks after the [terminal pressure fixes](research/terminal.md#experiment-r53).
+At this revision, `just check` passed 364 tests with no skips and
+`just release-pty` passed six suites on macOS. [Linux x86-64 and ARM64](https://github.com/tomWhiting/qat/actions/runs/49115952329)
+passed both checks. The [R54](research/membership.md#experiment-r54)
+shared-grant build matched the macOS arm64 release at `3e89f5b`.
 Kani, Verus and mutations were not rerun for this revision.
 [R48](research/runtime.md#experiment-r48) predates filtered search.
 
-Since that checkpoint the reader has gained [literal search in comments](decisions.md#2026-12-13--d44--literal-search-in-comments).
+Since that checkpoint the reader has gained [decoded column search](decisions.md#2026-12-14--d46--search-one-decoded-csv-or-tsv-column).
 The [Chronicle](../ops-bench/README.md#replay-the-chronicle) replays
 D41 across two revisions from the reader and compiler perspectives.
 The [Ops Bench review](../ops-bench/README.md) uses F5 to test how much
@@ -46,7 +48,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comment containment and decoded JSON keys through reverse search, cancellation and live expiry. [Filtered records](../tests/records.py) pin membership. | Open | Before column search, map a decoded quote to its exact spelling in the [CSV trace](#hand-labelled-traces-for-the-first-reference). Before comment regex, pin assertions and empty hits at adjacent delimiters. Measure JSON key replay per edit and repeat on a large document. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comment literals and decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover decoded CSV and TSV column literals, reverse, cancellation and live expiry. | Open | Before comment regex, pin assertions and empty hits at adjacent delimiters. Before indexing, measure JSON key replay per edit and reverse column repeats on large inputs. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -59,9 +61,13 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** In the [CSV trace](#hand-labelled-traces-for-the-first-reference),
-search the second column for a literal quote. Select both source bytes
-at [7,9) and ignore the embedded line break as a record boundary.
+**Next F1 case.** In `/*abc*//*def*/`, decide whether lookahead may
+cross from one comment into the next. Pin which comment owns an empty
+match at byte 7 before implementing comment regex. Keep the literal
+containment controls in the [pager suite](../tests/search.py).
+The [materialised CSV reference](../tests/column_search.rs) covers forward
+search only. [Caller tests](../tests/table.py) now select [7,9) for the
+[multiline quote](#hand-labelled-traces-for-the-first-reference) in CSV and TSV.
 Keep Markdown fences open. The [pager suite](../tests/search.py) now
 covers the comment trace and exact decoded JSON keys. For
 `{"id":"id","\u0069d":2}`, select [2,4) and [12,19) in order,
@@ -88,9 +94,9 @@ independent of its storage, interface and services.
 
 Opening a document requires no query compilation.
 The [first interaction](#first-interaction) now includes byte regex.
-A decoded match can return to JSON source in a library test. The pager
-searches original bytes within each kept JSONL record. F1 now covers literal
-containment in code comments. Other token domains and F2 navigation remain open.
+The pager searches original bytes or decoded keys within each kept JSONL
+record. F1 also covers literals in code comments and selected CSV or TSV
+columns. Other token domains and F2 navigation remain open.
 
 | Original aim | Evidence and consequence |
 |---|---|

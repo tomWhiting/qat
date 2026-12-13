@@ -214,6 +214,11 @@ impl Floor {
         Ok(())
     }
 
+    /// The scanner includes any partial quoted field or prior error.
+    pub(in crate::pager) fn checkpoint(&self) -> (Scanner, u64) {
+        (self.scanner.clone(), self.boundary)
+    }
+
     pub(super) fn resume(&self, target: Target, pages: &Pages) -> Result<Job, Error> {
         if let Some(error) = self.error {
             return Err(error);
