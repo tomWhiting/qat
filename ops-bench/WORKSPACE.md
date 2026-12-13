@@ -1,27 +1,85 @@
-# Ops Bench · Keep your place
+# Keep your place
 
-*Design for review · 14 December 2026* · [North Star](NORTH_STAR.md) ·
-[Model](MODEL.md) · [What runs today](README.md#what-runs-today)
+*The design philosophy behind Ops Bench · 14 December 2026*
+
+[Principles](#design-principles) · [Walkthrough](#first-interaction) ·
+[Atlas](#atlas) · [Design review](#review-it-together) · [What runs today](README.md#what-runs-today)
 
 **Can I follow a surprising result as far as I want and come back to
-exactly where I was?** Try this before choosing a visual theme, framework
-or renderer.
+exactly where I was?**
+
+Ops Bench is a proposed workspace for understanding how a project came
+to be. A line of code leads to a decision. A decision leads to an
+experiment. One awkward row in a table changes how you read the result.
+By the time you find it, you may have a question half written and someone
+else waiting for a link.
+
+The interface should make that detour inviting. It should also remember
+enough that you can afford to take it.
+
+## Design principles
+
+**Give the work the screen.** Vertical space disappears especially quickly
+in a browser. Begin with the document, map or investigation taking the
+whole window. Powerful controls can live in a narrow rail, expand when
+needed and disappear on request. A new reader should be able to discover
+an action. Someone using it every day should be able to reach it in a
+keystroke. Both should be able to get back with the controls hidden.
+
+**Beauty helps people think.** A distinctive shape is easier to find
+again. Two strokes pointing in opposite directions can expose an
+exception at a glance. A panel sliding back to its rail teaches where
+to retrieve it. Care in drawing, spacing, typography and movement also
+makes a complicated tool feel worth exploring. Try explaining what each
+visual choice helps someone notice, remember or do.
+
+**Design for attention that changes.** The same person may skim a map,
+listen to an account, inspect a table and dictate a reply. Dense prose,
+unfamiliar symbols, fine motor control and remembering a sequence of
+steps can each get in the way. Offer several ways in. Keep the full
+detail close. Let someone stop, switch modes and resume without
+reconstructing the thought they were following.
+
+**Give every audience a first-class way to act.** A first-time visitor,
+a specialist using a keyboard, someone using a screen reader and an
+agent following references need different presentations. Ask the same
+question through each. Can they find the exception, establish its source,
+tell what is missing and challenge the conclusion? Give each surface the
+same care, with access appropriate to the caller.
+
+**Make complexity navigable.** A good strategy game lets someone oversee
+a civilisation and intervene in one town. A metro map makes a transfer
+obvious. A solar system can show a server, its queues, their workers and
+work moving between them. Borrow the stable landmarks, selective layers
+and actions available where the work happens. Choose a metaphor for the
+relationships it explains. Give it a limit wherever the analogy breaks.
+
+**Keep the evidence honest.** A summary must carry the exception that
+could change a decision. A missing measurement stays missing. A suggested
+connection looks different from an observed one. A beautiful animation
+of a possible route must never imply that a journey actually happened.
+
+These are principles for the design. The interactions below are proposals
+to test against them. The [North Star](NORTH_STAR.md) sets the purpose and
+the [model](MODEL.md) explains what a view can claim.
 
 ## First interaction
 
-Start at [D42](../docs/decisions.md#2026-12-13--d42--paired-selection-for-membership).
-Why keep the portable walk? Leave the decision in sight. Select the
-[R52 comparison](../docs/research/membership.md#experiment-r52) and
-trace the same change across two inputs.
+An experimental shortcut made a reader faster on one input. Should it
+ship? Leave the [decision](../docs/decisions.md#2026-12-13--d42--paired-selection-for-membership)
+in sight. Compare the existing implementation, **Paired**, with the
+experimental **Shared** probe in [two measured cases](../docs/research/membership.md#experiment-r52).
+The clock runs from pressing Enter until the page settles.
+
+![Shared settled 2.53 milliseconds faster on flat objects and 1.28 milliseconds slower on nested objects.](comparison.svg)
 
 | Time to a settled page | Paired | Shared | Change |
 |---|---:|---:|---:|
 | 128 flat objects per line | 26.86 ms | 24.33 ms | 2.53 ms faster |
 | Nested, false projection | 26.73 ms | 28.01 ms | 1.28 ms slower |
 
-Try a shared zero line with two fine strokes extending in opposite
-directions. Label the ends with the differences. Each stroke is a link.
-The reversal should be visible before anyone has to read the decimals.
+Imagine each stroke opening the evidence behind it. The direction of
+the change is visible before anyone has to read the decimals.
 
 1. Focus the slower case. Preview its source, then dock the exact row
    beside the comparison. Keep the workload selected in both.
@@ -53,28 +111,42 @@ reverse both accounts. Keep the losing case in a short summary.
 
 Each view can occupy the whole workspace. The [perspectives](MODEL.md#domains-supply-meaning)
 cut across them. Looking at a graph through the lens of work should still
-let someone inspect the observation behind a task.
+let someone inspect the observation behind a task. Keep the map in the
+centre, dock a small overview alongside a long document, or dismiss it.
+Two views may follow the same selection while answering different questions.
 
 ## Atlas
 
-**Zoom changes the detail. Turn changes the question. Follow changes
-the subject.** Try these as three independent actions. Each should work
+**Zoom to change detail. Turn to change the question. Follow a link
+to change the subject.** Try these as three independent actions. Each should work
 from a keyboard and a list as well as on the map.
 
-Treat a place as a holon, a whole with its own interior that can belong
-to several larger wholes. Zoom from the whole estate through a project
-and an experiment into a single observation, or through a collaboration
-to one person's contribution. The R52 row can belong to a performance
-study and a decision review. Keep both routes back. A region can group
+Treat a place as a *holon*, a whole with its own interior that can belong
+to several larger wholes. A globe is one stop along the way. Pull back
+until a project becomes one world among related projects, then a point
+in a constellation of shared questions. At the widest scale the universe
+is everything this observer can explore. Zoom all the way in to a single
+measurement, source passage or person's contribution.
+
+The valuable moment is crossing between worlds. Follow the same observation
+from a reader's performance problem into a compiler experiment. Change
+which relationships are visible while keeping a recognisable landmark.
+Avoid assigning a fixed astronomical rank to a project or a person.
+The R52 row can belong to a performance study and a decision review.
+Keep both routes back. A region can group
 it differently in each frame. Count the observation once across regions
 and keep supporting and contrary paths distinct when bundling lines.
 
-Try two planes meeting at the selected row. In one, move across workloads
-to see where the improvement reverses. Turn through the same row into
+An observer's [frame of reference](NORTH_STAR.md#change-the-frame-of-reference)
+includes the subject, region, question, assumptions and the evidence
+available at the chosen time. Try two orthogonal planes meeting at the
+selected row. In one, move across workloads to see where the improvement
+reverses. Turn through the same row into
 history to see when that evidence became available. Lay the planes flat
 beside each other to compare. Link the selection while allowing independent
 scales, filters and dates. If a pinned revision predates the row, show
 its absence there. Never project later evidence into the earlier scene.
+Keep a link to a place distinct from the camera position used to find it.
 
 Give the user two independent ways to see more. A region can open into
 parts when there's room. A mark can open into readable text or a table
@@ -103,16 +175,24 @@ including after returning to the same selection.
 
 ## Glyphs
 
-The [first study](glyphs.svg) tries a shared vocabulary. Atlas uses
-contours around a focus. Cite brackets a passage. Ask puts that selection
-inside a speech bubble. A symbol should identify the action even if the
-service answering changes. Show the actual recipient before sending.
+Build a small original vocabulary. Draw the action someone intends.
+Ask puts a selection inside a speech bubble. Show the actual recipient
+before sending. Let the host choose the accent, including monochrome.
+Check the silhouette at rail size, with labels available on demand.
 
-Use motion to preview a consequence. Split opens its brackets. Listen
-moves a cursor. Keep each state legible in one colour and still. Test
-recognition at rail size with labels hidden, then restore the labels
-and ask which symbols people confused. The sheet tests geometry and
-response. Recognition remains an open question.
+Use motion to show a consequence. Planes turns two surfaces in opposite
+directions. Library draws a volume from a shelf. Cite draws a line and
+raises a reference mark. A hover on Plan must never imply the task was
+completed. Each state needs to work still, with keyboard focus and
+without colour.
+
+**What changed in the [second study](README.md#try-the-glyphs).**
+The first contours read as a region and the branching Chronicle as a fork.
+Two independent agents then saw one unlabelled image each, at rest or
+active. Both recognised history, metrics and the library. Both read the
+globe as the web and Listen as a mixer. Neither identified Cite. That
+prompted an orbit, an ear and quotation marks. The revised marks still
+need a fresh human reading. Ask for a first guess before revealing names.
 
 ## Interaction conventions
 
@@ -125,11 +205,15 @@ response. Recognition remains an open question.
   A help overlay anchors names and shortcuts to the controls in place.
   Dismiss it back to the invoking control. Reserve inline text for content,
   consequences, errors and state that would otherwise be ambiguous.
+  Put explanations in the dismissible overlay. Keep important warnings
+  and the effect of the last action visible with help closed.
 - **Give links a choice of destination.** Follow here, preview temporarily
   or open beside. Promote a preview in place. Split, rearrange, resize,
   maximise and restore with keys as well as a pointer. Stack panes on a
   narrow screen. Preserve each pane's navigation and scroll. Link selections
   deliberately so a pinned comparison can stay still.
+  Deep-link to a section, graph mark, query or versioned comparison.
+  Opening a link beside the current work should be as easy as replacing it.
 - **Keep state legible.** Distinguish a link to a moving item from a citation
   to a fixed version. A saved workspace may include layout by explicit
   choice. Keep drafts private, recoverable and visibly saved, pending,
@@ -153,7 +237,7 @@ audience visible. Preserve links to the originating service and distinguish
 queued, sent, failed and acknowledged. A private exchange cannot silently
 become a public project record.
 
-Subscribe to changes. Reconcile a missed sequence against a snapshot and
+Subscribe to changes by push. Reconcile a missed sequence against a snapshot and
 ignore duplicate delivery. Combine paints during bursts. Leave the idle
 workspace asleep. Show incoming changes without taking focus, reordering
 the item under the pointer, interrupting speech or advancing a pinned view.
@@ -176,3 +260,21 @@ and pointer latency during bursts, memory after repeated splits, idle
 wakeups and recovery after device loss. Keep a usable path without GPU
 acceleration. Extract a reusable library when a second host can use the
 same interactions without importing project policy.
+
+## Review it together
+
+Start with one person operating the workspace and another following the
+reasoning. Swap roles halfway through. Use the same result throughout.
+
+| Try | Watch for |
+|---|---|
+| Find the slower case with names hidden, then with labels visible. | Which shapes invite the wrong action? Does restoring names cost too much space? |
+| Zoom out until the project is a point. Change the question and come back. | Can the observer explain what stayed fixed and what changed? |
+| Listen to the result, pause and pick up in the table. | Can the listener find the exact cells and explain the exception? |
+| Dictate a draft, split the view, hide the rail and reconnect. | Is the destination clear? Are the draft, position and focus still there? |
+| Send just the evidence link to the other reviewer. | Can they challenge the same result without inheriting any private context? |
+
+Record the first wrong turn, what the person expected and the smallest
+change worth trying. A second pass should reveal whether the change
+helped. The [UI review skill](../.agents/skills/ops-bench-ui/SKILL.md)
+gives agents a repeatable version of this practice.

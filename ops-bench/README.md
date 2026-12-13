@@ -1,7 +1,7 @@
 # Ops Bench
 
 *Design for review · 13 December 2026* · [North Star](NORTH_STAR.md) ·
-[Data model](MODEL.md) · [Workspace design](WORKSPACE.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
+[Design philosophy](WORKSPACE.md) · [Data model](MODEL.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
 
 **Why did the reader keep portable Rust when the ARM64 kernel was faster?**
 Try answering from the page. Find a workload where adding the probe
@@ -93,12 +93,21 @@ different display orders. Phrases and playback events are simulated.
 It exits silently on success. Browser speech and highlighting remain
 [designs for review](WORKSPACE.md#listen-across-a-section).
 
-Open [glyphs.svg](glyphs.svg) directly in a browser and tab through the
-samples. To try one in a same-origin page, use
+## Try the glyphs
+
+Open a local copy of [glyphs.svg](glyphs.svg) directly in a browser.
+GitHub's preview is static. Tab through the samples, switch themes, pick
+an accent or try monochrome. **Active** holds the second poses for
+comparison. **Hide names** switches to numbered samples. Open the file
+with `#blind` appended to its URL for a first look without names.
+
+To try one in a same-origin page, use
 `<svg width="20" height="20" aria-hidden="true"><use href="glyphs.svg#listen"/></svg>`
-inside a named control. The host supplies colour and state. Split and
-Listen accept `--glyph-gap` and `--glyph-cursor` lengths respectively.
-Set `--glyph-motion` to a duration only when motion is welcome.
+inside a named control. The host supplies `color`, optional `--accent`
+and `--glyph-active` (0 or 1). Split and Listen take independent
+`--glyph-gap` and `--glyph-cursor` lengths. The sheet uses 2px and 8px
+respectively on a 24-unit grid. Set `--glyph-motion` to a duration only
+when motion is welcome. See the [design rationale](WORKSPACE.md#glyphs).
 
 ## Replay the Chronicle
 

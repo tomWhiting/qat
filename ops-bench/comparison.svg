@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="202" viewBox="0 0 820 202" role="img" aria-labelledby="title description">
+  <title id="title">R52 · Change in median time until the page settled</title>
+  <desc id="description">Compared with Paired, Shared gained 2.53 milliseconds for flat objects and lost 1.28 milliseconds for nested objects.</desc>
+  <style>
+    text {font: 17px system-ui,sans-serif;fill:#202639}
+    .axis {font-size:14px;fill:#535f77}
+    .number {font-weight:600;font-variant-numeric:tabular-nums}
+  </style>
+  <rect width="820" height="202" rx="12" fill="#f5f7fb"/>
+  <path d="M470 44v130" stroke="#777f96"/>
+  <g text-anchor="middle">
+    <text class="axis" x="288" y="31">Faster</text>
+    <text class="axis" x="470" y="31">No change</text>
+    <text class="axis" x="652" y="31">Slower</text>
+  </g>
+  <text x="26" y="82">Flat objects</text>
+  <text x="26" y="150">Nested objects</text>
+  <!-- 76 units per millisecond from a shared zero at 470. -->
+  <g stroke-width="3">
+    <path d="M470 76H277.72" stroke="#3854d5"/>
+    <path d="M470 144H567.28" stroke="#a32962"/>
+  </g>
+  <circle cx="277.72" cy="76" r="6" fill="#3854d5"/>
+  <path d="m567.28 136 8 8-8 8-8-8Z" fill="#a32962"/>
+  <text class="number" x="260" y="82" text-anchor="end">−2.53 ms</text>
+  <text class="number" x="586" y="150">+1.28 ms</text>
+</svg>

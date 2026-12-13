@@ -4,7 +4,7 @@
 
 [Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
 [Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle) ·
-[Workspace](WORKSPACE.md)
+[Design philosophy](WORKSPACE.md)
 
 **Can someone who missed the original discussion discover why a system
 works this way, challenge the evidence and decide what to try next?**
