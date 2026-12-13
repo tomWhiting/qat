@@ -38,7 +38,7 @@ struct Prompt {
     direction: Direction,
     saved: Bookmark,
     previous: Option<Query>,
-    regex: bool,
+    mode: Mode,
     error: Option<Error>,
     boundary: Option<Direction>,
     message: &'static str,
@@ -51,8 +51,27 @@ pub(super) enum Edit {
     Stay,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Source,
+    Regex,
+    Comments,
+}
+
+impl Mode {
+    fn toggle(self, mode: Self) -> Self {
+        if self == mode { Self::Source } else { mode }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Source,
+    Comments,
+}
+
 pub(super) enum Query {
-    Literal(Pattern),
+    Literal(Pattern, Scope),
     Regex(Regex),
 }
 
@@ -144,7 +163,11 @@ impl Search {
             saved,
             direction,
             previous: self.pattern.take(),
-            regex: self.default_regex,
+            mode: if self.default_regex {
+                Mode::Regex
+            } else {
+                Mode::Source
+            },
             error: None,
             boundary: self.boundary.take(),
             message: if self.job.is_some() { "" } else { self.message },
@@ -192,7 +215,8 @@ impl Search {
                     Direction::Backward
                 }));
             }
-            18 => prompt.regex = !prompt.regex,
+            18 => prompt.mode = prompt.mode.toggle(Mode::Regex),
+            20 => prompt.mode = prompt.mode.toggle(Mode::Comments),
             21 => {
                 self.rejected = false;
                 self.query.clear();
@@ -224,7 +248,7 @@ impl Search {
             self.pattern = None;
             return Ok(Edit::Restore(saved));
         }
-        if prompt.regex {
+        if prompt.mode == Mode::Regex {
             match Regex::new(&self.query) {
                 Ok(re) => self.pattern = Some(Query::Regex(re)),
                 Err(error) => {
@@ -233,10 +257,18 @@ impl Search {
                     return Ok(Edit::Restore(saved));
                 }
             }
-        } else if let Some(Query::Literal(pattern)) = &mut self.pattern {
-            pattern.replace(&self.query)?;
         } else {
-            self.pattern = Some(Query::Literal(Pattern::new(&self.query)?));
+            let scope = if prompt.mode == Mode::Comments {
+                Scope::Comments
+            } else {
+                Scope::Source
+            };
+            if let Some(Query::Literal(pattern, current)) = &mut self.pattern {
+                pattern.replace(&self.query)?;
+                *current = scope;
+            } else {
+                self.pattern = Some(Query::Literal(Pattern::new(&self.query)?, scope));
+            }
         }
         Ok(Edit::Preview(saved, direction))
     }
@@ -256,7 +288,7 @@ impl Search {
         out.write_all(&prefix[..cols.min(2)])?;
         let prompt = self.editing.as_ref().expect("open prompt");
         let mut room = cols.saturating_sub(2);
-        if prompt.regex {
+        if prompt.mode == Mode::Regex {
             let mut buffer = [0; 96];
             let mut label = &mut buffer[..];
             label.write_all(b"regex ")?;
@@ -273,6 +305,12 @@ impl Search {
             out.write_all(&buffer[..n])?;
             room -= n;
         }
+        if prompt.mode == Mode::Comments {
+            let label = b"comments ";
+            let n = room.min(label.len());
+            out.write_all(&label[..n])?;
+            room -= n;
+        }
         let text = if self.rejected {
             "query too long or invalid UTF-8 (Ctrl-U clears)"
         } else {
@@ -281,7 +319,9 @@ impl Search {
             })
         };
         let hint = match self.message {
-            "match" | "wrapped match" => "  ^N next  ^P prev",
+            "match" | "wrapped match" | "comment match" | "wrapped comment match" => {
+                "  ^N next  ^P prev"
+            }
             "empty match" | "wrapped empty match" => "  empty  ^N next  ^P prev",
             "history expired" => "  history expired",
             "searching source" => "  scanning",
@@ -290,7 +330,9 @@ impl Search {
             "no match in retained bytes" => "  absent in retained bytes",
             "start" => "  ^P wrap",
             "end" => "  ^N wrap",
-            _ if !prompt.regex && self.query.is_empty() => "  ^R regex",
+            "comments unavailable" => "  comments unavailable",
+            _ if prompt.mode == Mode::Source && self.query.is_empty() => "  ^R regex  ^T comments",
+            _ if prompt.mode == Mode::Comments && self.query.is_empty() => "  ^T source",
             _ => "",
         };
         let hint = if room >= hint.len() + 8 { hint } else { "" };
@@ -311,6 +353,11 @@ impl Search {
             return;
         };
         let wrapped = self.boundary.take() == Some(direction);
+        if filtered && matches!(pattern, Query::Literal(_, Scope::Comments)) {
+            self.job = None;
+            self.message = "comments unavailable";
+            return;
+        }
         if filtered {
             self.job = Some(Job::filtered(
                 &docs[file].pages,
@@ -343,7 +390,7 @@ impl Search {
                         || origin
                             < pages
                                 .end()
-                                .saturating_sub(u64::from(matches!(pattern, Query::Literal(_))))
+                                .saturating_sub(u64::from(matches!(pattern, Query::Literal(..))))
                 });
         let preview = self
             .editing
@@ -383,6 +430,7 @@ impl Search {
         };
         let mut result = None;
         let evidence = self.editing.as_mut().map(|prompt| &mut prompt.evidence);
+        let comments = matches!(pattern, Query::Literal(_, Scope::Comments));
         self.message = match job.step(docs, pattern, evidence, view, stop)? {
             Progress::Pending => {
                 self.message = if job.waiting {
@@ -394,14 +442,23 @@ impl Search {
             }
             Progress::Found(hit) => {
                 result = Some((hit, job.row()));
-                match (job.wrapped, hit.start == hit.end) {
-                    (true, true) => "wrapped empty match",
-                    (false, true) => "empty match",
-                    (true, false) => "wrapped match",
-                    (false, false) => "match",
+                match (job.wrapped, hit.start == hit.end, comments) {
+                    (true, _, true) => "wrapped comment match",
+                    (false, _, true) => "comment match",
+                    (true, true, _) => "wrapped empty match",
+                    (false, true, _) => "empty match",
+                    (true, false, _) => "wrapped match",
+                    (false, false, _) => "match",
                 }
             }
             Progress::Stop(reason) => reason,
+            Progress::Exhausted
+                if comments
+                    && (!job.partial || docs.len() == 1)
+                    && !docs.iter().any(Document::has_comments) =>
+            {
+                "comments unavailable"
+            }
             Progress::Exhausted if job.partial => {
                 self.boundary = Some(job.direction);
                 if job.direction == Direction::Forward {

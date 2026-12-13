@@ -1,6 +1,9 @@
 //! Exact lexer restarts at settled byte positions. Layout and colour depth
 //! affect paint, never the state passed to the following physical line.
 
+mod comments;
+pub(super) use comments::Comments;
+
 use std::io::{self, Write};
 use std::ops::Range;
 
@@ -73,6 +76,17 @@ impl Restart {
         width: usize,
         out: &mut Out<impl Write>,
     ) -> io::Result<bool> {
+        self.walk(pages, |syntax, part| match syntax {
+            Syntax::Code(code) => code.fragment(part, out),
+            Syntax::Prose(md) => md.fragment(part, width, out),
+        })
+    }
+
+    fn walk(
+        &mut self,
+        pages: &mut Pages,
+        consume: impl FnOnce(&mut Syntax, &Fragment<'_>) -> io::Result<usize>,
+    ) -> io::Result<bool> {
         let live = pages.is_live();
         let end = pages.end();
         let bytes = pages.context_window(self.at)?;
@@ -82,26 +96,18 @@ impl Restart {
             return Ok(false);
         }
         let raw = newline.map_or(bytes, |n| &bytes[..=n]);
-        let used = if self.starts_line && !open {
-            self.syntax.line(raw, width, out)?;
-            raw.len()
-        } else {
-            // The pager inserts row separators. Settle the last fragment
-            // without sending CR or LF to the terminal encoder.
-            let part = Fragment {
-                bytes: content(raw),
-                starts_line: self.starts_line,
-                end: if open { End::Open } else { End::Eof },
-            };
-            let n = match &mut self.syntax {
-                Syntax::Code(code) => code.fragment(&part, out)?,
-                Syntax::Prose(md) => md.fragment(&part, width, out)?,
-            };
-            if n > part.bytes.len() || (!open && n != part.bytes.len()) || (open && n == 0) {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            if open { n } else { raw.len() }
+        // Row separators are outside the token stream. Both search and
+        // paint must defer exactly the same suffix of an open fragment.
+        let part = Fragment {
+            bytes: content(raw),
+            starts_line: self.starts_line,
+            end: if open { End::Open } else { End::Eof },
         };
+        let n = consume(&mut self.syntax, &part)?;
+        if n > part.bytes.len() || (!open && n != part.bytes.len()) || (open && n == 0) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let used = if open { n } else { raw.len() };
         if let Some(layout) = &mut self.layout {
             if open {
                 layout.advance(&raw[..used]);

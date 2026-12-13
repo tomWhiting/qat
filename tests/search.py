@@ -59,6 +59,83 @@ def incremental():
         trial.finish()
 
 
+def comments():
+    path = Path("comments.rs")
+    path.write_bytes(b'let s = "hit"; /* hit */ hit(); // hit\n' + b"tail\n" * 6)
+    with pager.run(path) as trial:
+        trial.frame()
+        search(trial, b"/", b"hit", b"byte 9")
+        for at in (18, 25, 35):
+            trial.frame(b"]", marker=f"byte {at}".encode())
+        trial.frame(b"G")
+        search(trial, b"?", b"hit", b"byte 35")
+        for at in (25, 18, 9):
+            trial.frame(b"[", marker=f"byte {at}".encode())
+        trial.frame(b"g")
+        search(trial, b"/", b"\x14hit", b"byte 18")
+        last = trial.frame(b"]", marker=b"byte 35")
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"hit", marker=b"/ hit  ^N next")
+        trial.frame(b"\x14", marker=b"/ comments hit  ^N next")
+        assert trial.frame(b"\x1b", marker=b"byte 35") == last
+        # Escape followed by [ starts an arrow sequence. Wrap forward instead.
+        trial.frame(b"]", marker=b"end")
+        trial.frame(b"]", marker=b"byte 18")
+        trial.frame(b"G")
+        search(trial, b"?", b"", b"byte 35")
+        trial.frame(b"[", marker=b"byte 18")
+        trial.frame(b"[", marker=b"start")
+        trial.frame(b"[", marker=b"byte 35")
+        trial.frame(b"g")
+        search(trial, b"/", b"\x14*/ hit", b"no match")
+        trial.finish()
+
+    plain = Path("notes.txt")
+    plain.write_bytes(b"// hit\n" * 6)
+    with pager.run(plain) as trial:
+        trial.frame()
+        trial.frame(b"/", marker=b"/ ")
+        trial.frame(b"\x14hit", marker=b"comments unavailable")
+        trial.frame(b"\x14", marker=b"/ hit  ^N next")
+        trial.frame(b"\r", marker=b"byte 3")
+        trial.finish()
+    with pager.run(plain, path, plain) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x14hit", b"byte 18")
+        trial.frame(b"G")
+        search(trial, b"?", b"\x14hit", b"byte 35")
+        trial.finish()
+
+    # The first hit straddles the lexer's unconsumed tail. The second is
+    # inside the outer Rust comment after a nested close.
+    data = (b"/*" + b"x" * 16120 + b"needle" + b"x" * 60000
+            + b"\n/*inner*/ needle */ needle\n"
+            + b'r###"// needle"### /*abc*//*def*/\n' + b"tail\n" * 14000)
+    path.write_bytes(data)
+    second = data.index(b"needle", 16123)
+    with pager.run(path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        search(trial, b"?", b"\x14needle", f"byte {second}".encode())
+        trial.frame(b"[", marker=b"byte 16122")
+        trial.frame(b"]", marker=f"byte {second}".encode())
+        trial.frame(b"g")
+        search(trial, b"/", b"\x14*//*", b"no match")
+        search(trial, b"/", b"\x14/*abc*/", f"byte {data.index(b'/*abc')}".encode())
+        trial.finish()
+
+    with pager.run("--paging=always", "-lrs", pipe=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x14needle", b"waiting")
+        trial.child.stdin.write(b'let s = "needle"; /')
+        trial.frame(marker=b"0..19")
+        trial.child.stdin.write(b"* needle */\n")
+        trial.frame(marker=b"byte 21")
+        trial.child.stdin.close()
+        trial.frame(marker=b"EOF")
+        trial.finish()
+
+
 def exercise():
     path = Path("code.rs")
     path.write_bytes(b"fn first() {}\n" * 6 + b"fn banana() {}\n" + b"fn last() {}\n" * 6)
@@ -206,13 +283,13 @@ def live():
         trial.finish()
 
 
-def retention():
+def retention(query):
     # Force expiry and backpressure. The next match begins in the
     # protected suffix and finishes after the user releases the old view.
     history = (1 << 20) - 2 * (1 << 14) - 9
     with pager.run("--paging=always", "-lrs", pipe=True) as trial:
         trial.frame()
-        search(trial, b"/", b"needle", b"waiting")
+        search(trial, b"/", query, b"waiting")
         remaining = memoryview(b"/*old\n" + b"x" * (history - 9) + b"nee")
         while remaining:
             n = os.write(trial.child.stdin.fileno(), remaining[:16384])
@@ -229,6 +306,9 @@ def retention():
         expired = trial.frame(b"g")
         assert b"38;2;" in expired[1], expired
         search(trial, b"/", b"old", b"no match in retained")
+        search(trial, b"/", b"\x14old", b"no match in retained")
+        search(trial, b"/", b"\x14needle", f"byte {history-3}".encode())
+        trial.frame(b"g")
         search(trial, b"/", b"\x12(?<!a)x", b"history expired")
         trial.finish()
 
@@ -363,6 +443,7 @@ def regex():
 
 
 def run_all():
+    comments()
     regex()
     incremental()
     exercise()
@@ -372,7 +453,8 @@ def run_all():
     configured_mode()
     live()
     cold()
-    retention()
+    retention(b"needle")
+    retention(b"\x14needle")
     operands()
 
 

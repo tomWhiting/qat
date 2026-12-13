@@ -200,6 +200,22 @@ fn variable_len(rest: &[u8]) -> usize {
     }
 }
 
+/// The lexer delivers source bytes in order. A new comment is distinct
+/// even when it immediately follows another with the same paint.
+pub trait Tokens {
+    fn paint(&mut self, style: Style, bytes: &[u8]) -> io::Result<()>;
+
+    fn comment(&mut self, bytes: &[u8], _begins: bool) -> io::Result<()> {
+        self.paint(theme::COMMENT, bytes)
+    }
+}
+
+impl<W: Write> Tokens for Out<W> {
+    fn paint(&mut self, style: Style, bytes: &[u8]) -> io::Result<()> {
+        Self::paint(self, style, bytes)
+    }
+}
+
 impl Highlighter {
     pub const fn new(lang: &'static Lang) -> Self {
         Self {
@@ -224,7 +240,7 @@ impl Highlighter {
     ///
     /// # Errors
     /// Reports output errors and unrepresentable nesting depths.
-    pub fn line<W: Write>(&mut self, line: &[u8], out: &mut Out<W>) -> io::Result<()> {
+    pub fn line(&mut self, line: &[u8], out: &mut impl Tokens) -> io::Result<()> {
         self.start_line();
         self.open = false;
         self.limit = line.len();
@@ -236,11 +252,7 @@ impl Highlighter {
     ///
     /// # Errors
     /// Reports an undersized open window, output errors and depth overflow.
-    pub fn fragment<W: Write>(
-        &mut self,
-        part: &Fragment<'_>,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    pub fn fragment(&mut self, part: &Fragment<'_>, out: &mut impl Tokens) -> io::Result<usize> {
         let bytes = part.bytes;
         if part.starts_line {
             self.start_line();
@@ -259,10 +271,10 @@ impl Highlighter {
         Ok(used)
     }
 
-    fn scan<W: Write>(&mut self, line: &[u8], out: &mut Out<W>) -> io::Result<usize> {
+    fn scan(&mut self, line: &[u8], out: &mut impl Tokens) -> io::Result<usize> {
         let mut i = match std::mem::replace(&mut self.state, State::Code) {
             State::Code => 0,
-            State::LineComment => self.line_comment(line, out)?,
+            State::LineComment => self.line_comment(line, false, out)?,
             State::Word { style, dotted } => {
                 let n = run(line, |c| is_ident(c) || (dotted && c == b'.'));
                 self.word(line, n, style, dotted, out)?
@@ -285,21 +297,26 @@ impl Highlighter {
         Ok(i)
     }
 
-    fn line_comment<W: Write>(&mut self, line: &[u8], out: &mut Out<W>) -> io::Result<usize> {
+    fn line_comment(
+        &mut self,
+        line: &[u8],
+        begins: bool,
+        out: &mut impl Tokens,
+    ) -> io::Result<usize> {
         if self.open {
             self.state = State::LineComment;
         }
-        out.paint(theme::COMMENT, line)?;
+        out.comment(line, begins)?;
         Ok(line.len())
     }
 
-    fn word<W: Write>(
+    fn word(
         &mut self,
         line: &[u8],
         end: usize,
         style: Style,
         dotted: bool,
-        out: &mut Out<W>,
+        out: &mut impl Tokens,
     ) -> io::Result<usize> {
         if end == line.len() && self.open {
             self.state = State::Word { style, dotted };
@@ -308,12 +325,7 @@ impl Highlighter {
         Ok(end)
     }
 
-    fn directive<W: Write>(
-        &mut self,
-        line: &[u8],
-        start: usize,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    fn directive(&mut self, line: &[u8], start: usize, out: &mut impl Tokens) -> io::Result<usize> {
         let n = start + run(&line[start..], |c| c == b' ' || c == b'\t');
         if n == line.len() && self.open {
             self.state = State::Directive;
@@ -324,14 +336,14 @@ impl Highlighter {
         self.word(line, n, theme::KEYWORD, false, out)
     }
 
-    fn number<W: Write>(
+    fn number(
         &mut self,
         line: &[u8],
         i: usize,
         start: usize,
         hex: bool,
         exponent: bool,
-        out: &mut Out<W>,
+        out: &mut impl Tokens,
     ) -> io::Result<usize> {
         let limit = self.limit - i;
         let n = number_len(&line[i..], start, hex, exponent, limit);
@@ -346,12 +358,7 @@ impl Highlighter {
         Ok(end)
     }
 
-    fn attribute<W: Write>(
-        &mut self,
-        line: &[u8],
-        depth: usize,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    fn attribute(&mut self, line: &[u8], depth: usize, out: &mut impl Tokens) -> io::Result<usize> {
         if depth.checked_add(line.len()).is_none() {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -363,12 +370,7 @@ impl Highlighter {
         Ok(n)
     }
 
-    fn variable<W: Write>(
-        &mut self,
-        line: &[u8],
-        close: u8,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    fn variable(&mut self, line: &[u8], close: u8, out: &mut impl Tokens) -> io::Result<usize> {
         let n = line.iter().position(|&b| b == close).map_or_else(
             || {
                 if self.open {
@@ -383,7 +385,7 @@ impl Highlighter {
     }
 
     /// Highlights the token at `line[i..]`, returning where the next one starts.
-    fn token<W: Write>(&mut self, line: &[u8], i: usize, out: &mut Out<W>) -> io::Result<usize> {
+    fn token(&mut self, line: &[u8], i: usize, out: &mut impl Tokens) -> io::Result<usize> {
         let lang = self.lang;
         let rest = &line[i..];
         let b = rest[0];
@@ -405,7 +407,7 @@ impl Highlighter {
                     line[i - 1].is_ascii_whitespace()
                 };
             if rest.starts_with(token) && bounded {
-                return self.line_comment(rest, out).map(|n| i + n);
+                return self.line_comment(rest, true, out).map(|n| i + n);
             }
         }
 
@@ -413,7 +415,7 @@ impl Highlighter {
             .block_comment
             .filter(|(open, _)| rest.starts_with(open))
         {
-            out.paint(theme::COMMENT, open)?;
+            out.comment(open, true)?;
             return self.block_comment(line, i + open.len(), 1, out);
         }
 
@@ -484,12 +486,7 @@ impl Highlighter {
         Ok(i + 1)
     }
 
-    fn identifier<W: Write>(
-        &mut self,
-        line: &[u8],
-        i: usize,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    fn identifier(&mut self, line: &[u8], i: usize, out: &mut impl Tokens) -> io::Result<usize> {
         let lang = self.lang;
         let rest = &line[i..];
         let n = run(rest, is_ident);
@@ -561,12 +558,7 @@ impl Highlighter {
     }
 
     /// Opens the string, character or lifetime whose quote is at `line[i]`.
-    fn open_string<W: Write>(
-        &mut self,
-        line: &[u8],
-        i: usize,
-        out: &mut Out<W>,
-    ) -> io::Result<usize> {
+    fn open_string(&mut self, line: &[u8], i: usize, out: &mut impl Tokens) -> io::Result<usize> {
         let rest = &line[i..];
         let quote = rest[0];
 
@@ -596,7 +588,7 @@ impl Highlighter {
         clippy::too_many_arguments,
         reason = "the string's whole lexical state, passed by value to stay in registers"
     )]
-    fn string<W: Write>(
+    fn string(
         &mut self,
         line: &[u8],
         body: usize,
@@ -605,7 +597,7 @@ impl Highlighter {
         triple: bool,
         raw: bool,
         hashes: u8,
-        out: &mut Out<W>,
+        out: &mut impl Tokens,
     ) -> io::Result<usize> {
         let closer_len = if triple { 3 } else { 1 } + usize::from(hashes);
         let closes = |at: usize| {
@@ -684,12 +676,12 @@ impl Highlighter {
 
     /// Highlights a block comment from `line[i..]`, `depth` deep, up to and
     /// including its close. Returns where it ended.
-    fn block_comment<W: Write>(
+    fn block_comment(
         &mut self,
         line: &[u8],
         i: usize,
         depth: usize,
-        out: &mut Out<W>,
+        out: &mut impl Tokens,
     ) -> io::Result<usize> {
         let Some((open, close)) = self.lang.block_comment else {
             self.state = State::Code;
@@ -712,7 +704,7 @@ impl Highlighter {
                 j += 1;
             }
         }
-        out.paint(theme::COMMENT, &line[i..j])?;
+        out.comment(&line[i..j], false)?;
         self.state = if depth == 0 {
             State::Code
         } else {
@@ -740,7 +732,8 @@ mod tests {
         let mut h = Highlighter::new(lang);
         for line in src.split_inclusive('\n') {
             if line.len() <= window {
-                h.line(line.as_bytes(), &mut out).expect("write to memory");
+                h.line(line.as_bytes(), out.as_mut())
+                    .expect("write to memory");
                 continue;
             }
             let mut rest = line.as_bytes();
@@ -750,7 +743,9 @@ mod tests {
                     starts_line: rest.len() == line.len(),
                     end: End::Open,
                 };
-                let used = h.fragment(&part, &mut out).expect("write open fragment");
+                let used = h
+                    .fragment(&part, out.as_mut())
+                    .expect("write open fragment");
                 assert!((window - LOOKAHEAD..=window).contains(&used));
                 if part.bytes.ends_with(b"\r") {
                     assert!(used < window);
@@ -770,7 +765,7 @@ mod tests {
                 end,
             };
             assert_eq!(
-                h.fragment(&part, &mut out).expect("finish line"),
+                h.fragment(&part, out.as_mut()).expect("finish line"),
                 rest.len()
             );
         }
@@ -891,7 +886,7 @@ mod tests {
         let mut h = Highlighter::new(&lang::RUST);
         h.state = State::Comment { depth: usize::MAX };
         let err = h
-            .line(b"/*", &mut out)
+            .line(b"/*", out.as_mut())
             .expect_err("unrepresentable nesting");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
@@ -1073,7 +1068,8 @@ mod tests {
     fn plain_has_no_escapes() {
         let mut out = Box::new(Out::new(Vec::new(), Depth::None));
         let mut h = Highlighter::new(&lang::RUST);
-        h.line(b"fn x() {}\n", &mut out).expect("write to memory");
+        h.line(b"fn x() {}\n", out.as_mut())
+            .expect("write to memory");
         assert_eq!(out.into_inner(), b"fn x() {}\n");
     }
 
@@ -1117,7 +1113,7 @@ mod tests {
             let mut out = Box::new(Out::new(Vec::new(), Depth::TrueColor));
             let mut h = Highlighter::new(lang);
             for line in src.split_inclusive('\n') {
-                h.line(line.as_bytes(), &mut out).expect("write to memory");
+                h.line(line.as_bytes(), out.as_mut()).expect("write to memory");
             }
             out.reset().expect("write to memory");
             let raw = String::from_utf8(out.into_inner()).expect("UTF-8");

@@ -9,7 +9,7 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43 |
 
 ## 2026-12-12 · D1 · Name
@@ -656,3 +656,20 @@ headings, so save one bounded schema for rollback. A live search also lost
 its cursor when Space released history. Keep the unfinished candidate
 until LF or EOF. Reopen for decoded search with a source-span oracle or
 a cross-record operator with explicit separator semantics.
+
+## 2026-12-13 · D44 · Literal search in comments
+
+Use Ctrl-T in either prompt to restrict a literal to one comment.
+A painted run can join adjacent comments and colour can be disabled.
+Checking only the start would accept `*/ hit` in the
+[reference trace](design.md#hand-labelled-traces-for-the-first-reference).
+Share the reader's lexer and restarts. Mark each opener and feed the
+existing literal matcher only contiguous bytes within that comment.
+Keep the default search independent of lexical recovery.
+
+The [pager regression](../tests/search.py) first selected byte 9 inside a
+string. It now selects 18 and 35 in order and reverses them from EOF.
+Releasing pipe history also exposed an obsolete lower bound. Advance it
+with the settled cursor while protecting a possible match suffix. Reopen
+for regex once assertions and zero-width boundaries have explicit domains,
+or for a measured reverse replay cost that justifies an index.

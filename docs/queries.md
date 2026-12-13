@@ -57,8 +57,10 @@ error carries a pattern byte range and leaves the accepted search intact.
   forward replay retaining the last eligible hit with a reverse candidate
   scan and forward verification. Reject a reversed greedy answer.
 
-A syntax-aware caller supplies settled token ranges. Define a comment-only
-search by containment of the whole consumed span in one comment. A field
+The [pager](../src/pager/syntax/comments.rs) supplies settled comment
+ranges for literal search. The whole consumed span must fit in one
+comment. Before applying regex to these ranges, decide whether assertions
+see the surrounding source or only the comment. A field
 search over decoded text instead opens a fresh input domain per value.
 Require a choice of domain for zero-width hits at shared boundaries.
 Keep token classification, decoding and source mapping outside the matcher.

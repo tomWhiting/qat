@@ -143,6 +143,15 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   the frontier. At backpressure, Space advances the protected anchor while
   keeping possible starts. Report an oversized overlap or expired history
   explicitly. A negative answer after eviction refers only to retained bytes.
+- Ctrl-T selects a [comment literal](../src/pager/syntax/comments.rs).
+  Feed the matcher settled source bytes from the highlighting lexer,
+  resetting at a new comment or a gap. Keep the deferred lexer suffix
+  and up to one pattern length minus one byte before it on a live pipe.
+  Each turn advances at most 64 KiB or 256 lexer fragments. Reverse
+  search replays forward from a saved predecessor, retains the last
+  eligible start and visits the preceding interval on a miss. A cold
+  reverse search can require replay from the start. No token index is
+  built. Missing lexical history stops the scan explicitly.
 - Ctrl-R in the prompt compiles a [byte regex](queries/regex.md).
   A [search job](../src/pager/search/job.rs) offers one 16 KiB window
   and at most [65,536 steps](research/search.md#experiment-r38) between

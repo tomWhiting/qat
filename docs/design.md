@@ -10,7 +10,7 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 ### Checkpoint
 
 **2026-12-13 · Reader revision [`3e89f5b`](https://github.com/tomWhiting/qat/commit/3e89f5b0ce77aefe709b67785e595c4e0eb8e462).**
-The installed macOS arm64 release matches the [R54](research/membership.md#experiment-r54)
+The macOS arm64 release at that checkpoint matched the [R54](research/membership.md#experiment-r54)
 shared-grant build. [Filtered JSONL search](../README.md#filter-json-lines)
 is available through the pager. The [typed pipeline](research/pipeline.md#experiment-r46)
 runs serially in the library. [ARM64 and JIT probes](research/compiler.md#experiment-r51)
@@ -22,6 +22,9 @@ passed both checks after the [terminal pressure fixes](research/terminal.md#expe
 Kani, Verus and mutations were not rerun for this revision.
 [R48](research/runtime.md#experiment-r48) predates filtered search.
 
+Since that checkpoint the reader has gained [literal search in comments](decisions.md#2026-12-13--d44--literal-search-in-comments).
+The [Chronicle](../ops-bench/README.md#replay-the-chronicle) replays
+D41 across two revisions from the reader and compiler perspectives.
 The [Ops Bench review](../ops-bench/README.md) uses F5 to test how much
 of a decision a new contributor can recover. Its B outcomes appear
 alongside the reader in `just gaps`.
@@ -43,7 +46,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Field controls](../tests/selection.rs) exercise library calls. The pager searches source bytes. | Open | Before structural regex, run the [comment trace](#hand-labelled-traces-for-the-first-reference) through the pager. Reject a cross-token hit and report expired context as incomplete. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover whole-comment literals, reverse replay, cancellation, mixed files and pipe expiry. [Field controls](../tests/selection.rs) exercise library calls. | Open | Before JSON key search, distinguish a decoded key from an equal value and preserve escaped source spans. Before comment regex, pin assertions and empty hits at adjacent delimiters. |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -56,15 +59,14 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Resume with F1 when implementation restarts.** The reader integrator
-should first add a failing [pager case](../tests/search.py). Use the Rust
-[comment trace](#hand-labelled-traces-for-the-first-reference) below.
-Compare both directions with ordinary literal search, then cancel a
-preview and check that the prior selection and query return. Keep token
-classification in the reader and use [settled source spans](queries.md#regex)
-for containment. Leave the binding and syntax open until the interaction
-is designed. [D43](decisions.md#2026-12-13--d43--search-within-a-filter)
-provides a working example of independent search domains.
+**Next F1 case.** In `{"id":"id","\u0069d":2}`, searching decoded
+keys for `id` should select the two key interiors in source order,
+including the full escape. Skip the equal value. Preserve both source
+occurrences even though field lookup uses the last one. Use
+[the library controls](../tests/selection.rs) before wiring the pager.
+Keep selected columns and Markdown fences open. The
+[comment trace](#hand-labelled-traces-for-the-first-reference) now
+runs in the [pager suite](../tests/search.py).
 
 Measure cold lexical recovery separately from matching and frame delivery.
 Repeat the unchanged [R13](research/runtime.md#experiment-r13) workload
@@ -87,8 +89,8 @@ independent of its storage, interface and services.
 Opening a document requires no query compilation.
 The [first interaction](#first-interaction) now includes byte regex.
 A decoded match can return to JSON source in a library test. The pager
-searches original bytes within each kept JSONL record. F1 token
-containment and F2 navigation remain open.
+searches original bytes within each kept JSONL record. F1 now covers literal
+containment in code comments. Other token domains and F2 navigation remain open.
 
 | Original aim | Evidence and consequence |
 |---|---|

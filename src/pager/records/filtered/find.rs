@@ -97,7 +97,7 @@ impl Find {
             return false;
         }
         match pattern {
-            Pattern::Literal(p) => {
+            Pattern::Literal(p, _) => {
                 let n = p.bytes().len();
                 starts.end = starts.end.min(end.saturating_sub((n - 1) as u64));
                 if starts.is_empty() {
@@ -136,7 +136,7 @@ impl Find {
         }
         let hit = |start, end| Progress::Found(Hit { file, start, end });
         match pattern {
-            Pattern::Literal(p) => {
+            Pattern::Literal(p, _) => {
                 let scan = self.literal.as_mut().expect("active literal");
                 if let Some(range) = scan.next_window(LIMIT) {
                     let n = usize::try_from(range.end - range.start).expect("one window");

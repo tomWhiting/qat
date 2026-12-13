@@ -41,6 +41,7 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | `42g` | Jump to source line 42 in the current document |
 | `/` / `?` | Search source bytes forward / backward, within kept records when filtered |
 | Ctrl-R in search | Toggle between literal and regular expression search |
+| Ctrl-T in search | Toggle between a literal in comments and a literal anywhere |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
@@ -63,10 +64,18 @@ match as you type. Try Ctrl-N to jump to another hit, then press Enter
 to stay there. Backspace removes a character. Ctrl-U clears the prompt.
 Enter on an empty prompt reuses the last accepted query and its mode.
 
+To find a note in code, press `/` or `?`, then Ctrl-T and type `TODO`.
+The whole match must fit inside one comment, including its delimiters.
+The pager uses the same lexer with colour on or off. It skips files
+without a comment grammar, including Markdown and JSONL. On a pipe,
+a short unfinished line can wait for a newline or EOF. Ctrl-T again
+searches all source bytes. Ctrl-R switches to source regex. Both keys
+keep the text you typed.
+
 For a regular expression, press `/`, then Ctrl-R, and type
 `(?<=id=)[0-9]{4}(?=;)` to select only the digits in `id=9021;`.
 Ctrl-R also works in `?` and keeps the current text. Each fresh prompt
-starts in literal mode. Invalid expressions show the pattern byte range
+defaults to literal mode unless configured otherwise. Invalid expressions show the pattern byte range
 and stay open for correction.
 
 Regex operates on bytes. Dot skips LF, `^` and `$` refer to the whole

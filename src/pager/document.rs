@@ -30,7 +30,7 @@ pub(super) struct Document {
     pub floor: Option<super::table::Floor>,
     name: PathBuf,
     language: Option<&'static Lang>,
-    history: History,
+    pub(super) history: History,
 }
 
 #[expect(
@@ -241,6 +241,18 @@ impl Document {
         } else {
             None
         }
+    }
+
+    pub fn language(&mut self) -> io::Result<Option<&'static Lang>> {
+        self.detect()?;
+        Ok(self.language)
+    }
+
+    pub fn has_comments(&self) -> bool {
+        let lang = self
+            .language
+            .unwrap_or_else(|| lang::detect(Some(&self.name), b""));
+        !lang.line_comments.is_empty() || lang.block_comment.is_some()
     }
 
     fn detect(&mut self) -> io::Result<()> {

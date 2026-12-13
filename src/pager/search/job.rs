@@ -1,7 +1,8 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
-use super::{Document, Hit, Query};
+use super::{Document, Hit, Query, Scope};
 use crate::pager::records::{Find, View};
+use crate::pager::syntax::Comments;
 use lodestone_regex::{Order, Progress as Status, Regex, Stream};
 use lodestone_search::{Direction, Evidence, Pattern, Scan};
 use qat_source::pages::{LIMIT, Pages};
@@ -25,10 +26,11 @@ pub struct Job {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "box only the larger regex and filtered cursors, leaving plain literals inline"
+    reason = "box only the larger comment, regex and filtered cursors, leaving plain literals inline"
 )]
 enum Cursor {
     Literal(Scan),
+    Comments(Box<Comments>),
     Records(Box<Find>),
     Regex(Box<Window>),
     Empty,
@@ -128,7 +130,7 @@ impl Window {
 impl Cursor {
     #[expect(
         clippy::disallowed_types,
-        reason = "allocate one bounded stream only for regex"
+        reason = "allocate a single bounded cursor for comments or regex"
     )]
     fn new(
         pages: &Pages,
@@ -147,7 +149,7 @@ impl Cursor {
             origin
         };
         match query {
-            Query::Literal(pattern) => {
+            Query::Literal(pattern, scope) => {
                 let len = pattern.bytes().len();
                 let end = pages.end().saturating_sub((len - 1) as u64);
                 let starts = match direction {
@@ -156,7 +158,10 @@ impl Cursor {
                         first..origin.map_or(end, |at| end.min(at.saturating_add(1)))
                     }
                 };
-                Self::Literal(Scan::new(direction, starts, len))
+                match scope {
+                    Scope::Source => Self::Literal(Scan::new(direction, starts, len)),
+                    Scope::Comments => Self::Comments(Box::new(Comments::new(direction, starts))),
+                }
             }
             Query::Regex(re) => {
                 let at = match direction {
@@ -190,18 +195,19 @@ impl Job {
         repeat: bool,
         preview: Option<&mut Evidence>,
     ) -> Self {
-        let cursor =
-            if let (Some(memory), Query::Literal(pattern), Some(at)) = (preview, query, origin) {
-                Cursor::Literal(memory.scan(0, direction, at, pages.end(), pattern))
-            } else {
-                Cursor::new(
-                    pages,
-                    query,
-                    direction,
-                    origin,
-                    repeat && direction == Direction::Backward,
-                )
-            };
+        let cursor = if let (Some(memory), Query::Literal(pattern, Scope::Source), Some(at)) =
+            (preview, query, origin)
+        {
+            Cursor::Literal(memory.scan(0, direction, at, pages.end(), pattern))
+        } else {
+            Cursor::new(
+                pages,
+                query,
+                direction,
+                origin,
+                repeat && direction == Direction::Backward,
+            )
+        };
         Self {
             direction,
             file,
@@ -249,7 +255,10 @@ impl Job {
         match (&self.cursor, query) {
             (Cursor::Records(find), _) => find.head,
             (Cursor::Regex(window), _) => (window.stream.earliest_start() as u64).min(end),
-            (_, Query::Literal(pattern)) => end.saturating_sub(pattern.bytes().len() as u64 - 1),
+            (Cursor::Comments(scan), Query::Literal(pattern, _)) => {
+                scan.keep(end, pattern.bytes().len())
+            }
+            (_, Query::Literal(pattern, _)) => end.saturating_sub(pattern.bytes().len() as u64 - 1),
             _ => end,
         }
     }
@@ -275,14 +284,20 @@ impl Job {
             );
         }
         for _ in 0..4 {
-            let pages = &mut docs[self.file].pages;
-            pages.verify()?;
+            let doc = &mut docs[self.file];
+            doc.pages.verify()?;
             match (&mut self.cursor, query) {
-                (Cursor::Literal(scan), Query::Literal(pattern)) => {
+                (Cursor::Comments(scan), Query::Literal(pattern, Scope::Comments)) => {
+                    let status = scan.step(doc, pattern, self.file, &mut self.waiting)?;
+                    if !matches!(status, Progress::Exhausted) {
+                        return Ok(status);
+                    }
+                }
+                (Cursor::Literal(scan), Query::Literal(pattern, Scope::Source)) => {
                     match literal(
                         scan,
                         pattern,
-                        pages,
+                        &mut doc.pages,
                         self.file,
                         evidence.as_deref_mut(),
                         &mut self.waiting,
@@ -296,7 +311,7 @@ impl Job {
                 (Cursor::Regex(window), Query::Regex(re)) => {
                     let status = window.step(
                         re,
-                        pages,
+                        &mut doc.pages,
                         self.file,
                         self.direction == Direction::Backward,
                         &mut self.waiting,
@@ -317,7 +332,7 @@ impl Job {
             };
             self.file = next;
             self.cursor = Cursor::new(&doc.pages, query, self.direction, None, false);
-            if matches!(query, Query::Regex(_)) {
+            if !matches!(query, Query::Literal(_, Scope::Source)) {
                 return Ok(Progress::Pending);
             }
         }
