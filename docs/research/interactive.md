@@ -240,3 +240,58 @@ process group and terminal restoration independently. An intentionally
 wrong expected exit for `--version` failed. R41 still samples FIFO
 occupancy because consuming a prefix can produce no output or state signal.
 Revisit on a missed event or if setup dominates again.
+
+## Experiment R57
+
+**How much does a JSON key edit replay?** From byte zero in a regular
+`.json` file, press `/`, Ctrl-K, then settle `i`, `d`, Ctrl-N and Ctrl-P
+in order. Pad `{"id":"id","\u0069d":2}` with trailing spaces. The
+independent labels are a miss, [2,4), [12,19), [2,4). Both spellings
+count. The value at [7,9) never does.
+
+```sh
+python3 -IB research/key_replay.py 54856d0
+```
+
+The [driver](../../research/key_replay.py) instruments a temporary Git
+archive, excluding working-tree changes. It dispatches keys through
+`Pager::key`, steps `Search::tick` and applies returned hits with
+`select_hit`. It counts [document grants and slices offered to
+validation](../../src/pager/search/keys.rs) separately from successful
+[`read_exact_at` cache fills](../../crates/qat-source/src/pages.rs),
+including fills to locate a selection. Each trial opens a fresh file
+cache. File reads here measure bytes requested from the OS. Physical
+disk traffic is unknown.
+
+| File bytes | Four settled actions | Grants | Slices | Validation bytes | Cache fill bytes |
+|---:|---|---:|---:|---:|---:|
+| 65,535 | All labels matched | 4 | 16 | 262,140 | 65,535 |
+| 65,536 | All labels matched | 4 | 16 | 262,144 | 65,536 |
+| 65,537 | All labels matched | 8 | 20 | 262,148 | 327,684 |
+
+Every action began again at zero. At 65,537 bytes each first grant
+offered four 16 KiB slices and returned pending. The second offered
+one byte and settled. Across all four actions the file reads alternated
+65,536 and 1 bytes four times, then read 65,536 once more. The source
+explains how this can happen. The last byte displaces the entire
+64 KiB window and locating an early hit can bring the beginning back
+immediately. The trial counted fills across both operations together.
+
+- **Invalid suffix.** Replace only the final space with `!`. Both
+  `i` and `id` returned pending then invalid JSON, with no hit or miss
+  published. Total 131,074 validation bytes in four grants. Stopping
+  one byte early would satisfy every valid answer and fail both here.
+  Equal file length cannot establish that validation is reusable.
+- **Abandonment.** Settle `i`, press `d`, then send Backspace after
+  exactly one grant. The two settled misses cost 131,074 bytes in
+  four grants. The abandoned `id` added 65,536 bytes in one grant
+  without publishing a hit. Combined validation was 196,610 bytes
+  while cache fills totalled 131,074 bytes.
+
+One serial run on 2026-12-14, shared macOS arm64 host, Darwin 25.6,
+Python 3.14.10, rustc 1.100.1. One offline locked debug build with
+`-j1` and the repository's native CPU flags, executable SHA-256 prefix
+`2b527f0f42648394`. No cache flush. The driver schedules edits directly,
+outside terminal input and painting. No latency, throughput, live
+source or JSONL claim. Before choosing a cache or an index, [vary hit
+placement](../design.md#next-work) and measure the release caller.

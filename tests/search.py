@@ -529,6 +529,57 @@ def markdown_replay():
         trial.finish()
 
 
+def markdown_closers():
+    # A closer is optional spaces, one unbroken run of the opener's marker
+    # at least as long, optional spaces and the line end. Any other line
+    # stays in the body, for paint and for comment search alike.
+    page = 1 << 14
+    data = (b"~~~~rust\n/*\nkey 1\n~~ ~~\nkey 2\n~~~~ ~\nkey 3\n"
+            b"  ~~~~~  \nkey 4\n~~~rust\n/*\n")
+    # Lexer fragments start relative to each line. Both kinds of
+    # invalid split and the true CRLF closer span multiple fragments.
+    data += b"~~" + b" " * page + b"~\nkey 5\n"
+    data += b"~~~" + b" " * page + b"~\nkey 6\n"
+    data += b"~" * (page + 1) + b"  \r\nkey 7\n"
+    path = Path("closers.md")
+    path.write_bytes(data)
+    hits = [data.index(b"key %d" % n) for n in (1, 2, 3, 5, 6)]
+
+    def prose(row, text):
+        return pager.CSI.sub(b"", row) == text and b"38;2;" not in row
+
+    with pager.run("--paging=always", path) as trial:
+        trial.frame()
+
+        def at(key, n):
+            return trial.frame(key, marker=b"comment match  [] prev/next  byte %d " % n)
+
+        for mode in (b"\x14", b"\x14\x12"):
+            trial.frame(b"g")
+            trial.frame(b"/", marker=b"/ ")
+            at(mode + b"key\r", hits[0])
+            trial.observe(lambda: b"38;2;" in trial.screen.body[1])
+            paint = trial.screen.body[1].split(INVERSE)[0]
+            assert b"38;2;" in paint, trial.screen.body
+            for n in hits[1:]:
+                # The row after each false closer is still comment text.
+                # Paint may settle after the status, so wait for it.
+                at(b"]", n)
+                trial.observe(lambda: trial.screen.body[1].startswith(paint))
+                if n == hits[2]:
+                    assert prose(trial.screen.body[3], b"key 4"), trial.screen.body
+            trial.frame(b"]", marker=b"end  ] wrap")
+            trial.frame(b"G")
+            trial.observe(lambda: b"38;2;" in trial.screen.body[3])
+            assert prose(trial.screen.body[4], b"key 7"), trial.screen.body
+            trial.frame(b"?", marker=b"? ")
+            at(mode + b"key\r", hits[-1])
+            for n in hits[-2::-1]:
+                at(b"[", n)
+            trial.frame(b"[", marker=b"start  [ wrap")
+        trial.finish()
+
+
 def boundaries():
     first, second = Path("one"), Path("two")
     first.write_bytes(b"alpha\nsplit")
@@ -857,6 +908,7 @@ def run_all():
     markdown_comments()
     markdown_live_closer(b"\n", None)
     markdown_live_closer(b"!\n", b"~")
+    markdown_closers()
     markdown_languages()
     markdown_replay()
     markdown_pressure()

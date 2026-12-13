@@ -75,7 +75,9 @@ unfinished line can wait for a newline or EOF.
 In Markdown, Ctrl-T searches comments in labelled code fences.
 For example, `~~~rust` and `~~~RS,ignore` both select Rust. Prose,
 fence markers, language labels and code without a recognised language
-are excluded. Use `-l md` for Markdown on stdin. A possible closing
+are excluded. A closing line needs one uninterrupted run of the same
+marker, at least as long as the opener. Spaces can surround the run.
+Use `-l md` for Markdown on stdin. A possible closing
 line inside a block comment can delay a hit. If the unresolved text
 fills live history, the pager reports the limit.
 

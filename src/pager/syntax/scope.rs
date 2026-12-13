@@ -51,7 +51,7 @@ impl Gate {
                 };
                 budget.bytes -= raw.len() as u64;
                 *offset += bytes.len() as u64;
-                if let Some(closing) = closer.push(bytes, complete)? {
+                if let Some(closing) = closer.probe(bytes, complete) {
                     *self = Self::Replay { closing };
                 }
                 continue;

@@ -4,9 +4,8 @@
 //! The opener, its info, the closer and all prose are excluded.
 //!
 //! The reference covers the fixtures below and nothing more. It stops
-//! on indentation before a marker, a marker run split by spaces, an
-//! unclosed fence, line comments, quotes and nested comments. It imports
-//! no product code and promises no grammar.
+//! on indentation before a marker, an unclosed fence, line comments,
+//! quotes and nested comments. It imports no product code.
 //!
 //! rustc --edition=2024 --test -o "$out/fence_scope" research/fence_scope.rs
 //! "$out/fence_scope"
@@ -47,7 +46,6 @@ fn bodies(source: &[u8]) -> Vec<Range<usize>> {
                 open = Some((text[0], run, at + line.len(), rust));
             }
             Some((fence, len, start, rust)) if marker == Some(fence) => {
-                assert!(!rest.contains(&fence), "split marker run at {at}");
                 // At least as long as the opener, then spaces only.
                 if run >= len && rest.iter().all(|&b| b == b' ') {
                     out.extend(rust.then_some(start..at));
@@ -187,7 +185,8 @@ fn adjacent_blocks_start_outside_a_comment() {
 }
 
 #[test]
-#[should_panic(expected = "split marker run at 15")]
-fn a_marker_run_split_by_spaces_is_left_undecided() {
-    bodies(b"~~~~rust\n/* fn\n~~ ~~\n~~~~\n");
+fn a_split_run_and_a_marker_after_padding_are_body_text() {
+    assert_eq!(scoped(b"~~~~rust\n/* fn\n~~ ~~\n~~~~\n"), [9..21]);
+    assert_eq!(scoped(b"~~~~rust\n/* fn\n~~~~ ~\n~~~~\n"), [9..22]);
+    assert_eq!(scoped(b"~~~~rust\n/* fn\n~~~~~  \n"), [9..15]);
 }

@@ -171,7 +171,10 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   Match code names and aliases case-insensitively within 32 bytes. Skip
   absent or unknown names, prose and languages with no comment rules.
   A Markdown document with no eligible comments gives a miss.
-  A closing line ends a pending block at its first byte, after the
+  A [closing line](decisions.md#2026-12-14--d49--contiguous-fence-closers)
+  accepts ASCII spaces on either side of a single run of the opening
+  marker, at least as long as the opener. Tabs disqualify the line.
+  A closer ends a pending block at its first byte, after the
   preceding line break. An unclosed fence extends through actual EOF.
   [Lookahead](../src/pager/syntax/scope.rs) and replay share the lexer
   grant. Hold the unsettled cut across yields, cancel by dropping the

@@ -8,7 +8,19 @@ use crate::lang;
 
 /// Probe only the unsettled suffix of a possible closer. An existing
 /// rendering checkpoint can already be partway through the marker.
-pub struct Closer(Scan);
+#[derive(Clone, Copy)]
+pub struct Closer {
+    marker: u8,
+    remaining: usize,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Leading,
+    Run,
+    Trailing,
+}
 
 impl Markdown {
     pub(crate) fn closer(&self, starts_line: bool) -> Option<Closer> {
@@ -18,25 +30,48 @@ impl Markdown {
         if !self.continues_comment() {
             return None;
         }
-        let scan = if starts_line {
-            Scan::begin(self.fence.as_ref())
+        if starts_line {
+            self.fence.as_ref().map(Closer::new)
+        } else if let Scan::Close(closer) = self.scan {
+            Some(closer)
         } else {
-            self.scan.clone()
-        };
-        matches!(scan, Scan::Close { .. }).then_some(Closer(scan))
+            None
+        }
     }
 }
 
 impl Closer {
-    pub(crate) fn push(&mut self, bytes: &[u8], complete: bool) -> io::Result<Option<bool>> {
-        self.0.push(bytes)?;
-        Ok(if complete {
-            Some(self.0.finish(&mut None))
-        } else if matches!(self.0, Scan::Literal) {
-            Some(false)
+    const fn new(fence: &Fence) -> Self {
+        Self {
+            marker: fence.marker,
+            remaining: fence.len,
+            phase: Phase::Leading,
+        }
+    }
+
+    // Rejection is final, success still needs LF or actual EOF.
+    pub(crate) fn probe(&mut self, bytes: &[u8], complete: bool) -> Option<bool> {
+        if self.push(bytes) {
+            complete.then_some(self.remaining == 0)
         } else {
-            None
-        })
+            Some(false)
+        }
+    }
+
+    // Once padding follows the run, even another marker rejects it.
+    fn push(&mut self, bytes: &[u8]) -> bool {
+        for &byte in bytes {
+            match (self.phase, byte) {
+                (Phase::Leading | Phase::Trailing, b' ') => {}
+                (Phase::Run, b' ') if self.remaining == 0 => self.phase = Phase::Trailing,
+                (Phase::Leading | Phase::Run, b) if b == self.marker => {
+                    self.phase = Phase::Run;
+                    self.remaining = self.remaining.saturating_sub(1);
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
@@ -90,19 +125,13 @@ pub(super) enum Scan {
         len: usize,
         info: Option<Name>,
     },
-    Close {
-        marker: u8,
-        remaining: usize,
-    },
+    Close(Closer),
     Literal,
 }
 
 impl Scan {
     pub(super) fn begin(fence: Option<&Fence>) -> Self {
-        fence.map_or(Self::Indent, |f| Self::Close {
-            marker: f.marker,
-            remaining: f.len,
-        })
+        fence.map_or(Self::Indent, |f| Self::Close(Closer::new(f)))
     }
 
     pub(super) fn push(&mut self, mut text: &[u8]) -> io::Result<()> {
@@ -138,14 +167,9 @@ impl Scan {
                     }
                 }
             }
-            Self::Close { marker, remaining } => {
-                for &b in text {
-                    if b == *marker {
-                        *remaining = remaining.saturating_sub(1);
-                    } else if b != b' ' {
-                        *self = Self::Literal;
-                        break;
-                    }
+            Self::Close(closer) => {
+                if !closer.push(text) {
+                    *self = Self::Literal;
                 }
             }
             Self::Indent | Self::Literal => {}
@@ -163,7 +187,7 @@ impl Scan {
                     code: info.as_ref().and_then(Name::code),
                 });
             }
-            Self::Close { remaining: 0, .. } => *fence = None,
+            Self::Close(closer) if closer.remaining == 0 => *fence = None,
             _ => return false,
         }
         true
@@ -173,6 +197,40 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_run_survives_every_pair_of_cuts() {
+        for (text, closes) in [
+            ("~~ ~~", false),
+            ("~~~~ ~", false),
+            ("   ~~~~   ", true),
+            (" ~~~~~~", true),
+            (" ~~~ ", false),
+            ("~~~~\t", false),
+            ("\t~~~~", false),
+            ("~~~~!", false),
+            ("````", false),
+            ("    ", false),
+        ] {
+            let fence = Fence {
+                marker: b'~',
+                len: 4,
+                code: None,
+            };
+            let start = Scan::begin(Some(&fence));
+            for i in 0..=text.len() {
+                for j in i..=text.len() {
+                    let mut scan = start.clone();
+                    for part in [&text[..i], &text[i..j], &text[j..]] {
+                        scan.push(part.as_bytes()).expect("bounded fragment");
+                    }
+                    let mut active = Some(fence);
+                    assert_eq!(scan.finish(&mut active), closes, "{text:?} at {i}, {j}");
+                    assert_eq!(active.is_none(), closes);
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_code_name_and_alias_fits() {

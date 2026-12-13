@@ -9,7 +9,7 @@ Find a decision by subject. The numbers are stable search terms.
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
-| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D48 |
+| Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46 |
 
 ## 2026-12-12 · D1 · Name
@@ -752,3 +752,24 @@ Check that premise [against the language list](../src/markdown/fence.rs).
 Reopen if a language breaks this premise, or when deciding whether
 spaces may separate markers in a closer. Keep both consumers aligned
 and rerun the [split closer and pressure trials](../tests/search.py).
+
+[D49](#2026-12-14--d49--contiguous-fence-closers) settles separated markers.
+
+## 2026-12-14 · D49 · Contiguous fence closers
+
+Counting marker bytes across spaces closed a four-tilde fence on both
+`~~ ~~` and `~~~~ ~`. In the [R56 fixture](research/search.md#experiment-r56)
+the first error ended the comment at 15 instead of 21. Require a single
+run of the opening marker at least as long as the opener. Keep unlimited
+leading and trailing ASCII spaces and the existing rejection of tabs.
+
+The [pager regression](../tests/search.py) originally painted the row at
+byte 24 as prose and reported the end of matches after byte 12. It now
+keeps 24 and 37 as comment hits in both directions. The longer cases put
+the split inside a physical line longer than a lexer window.
+
+Carry the run phase and remaining length across fragments. Display
+and comment lookahead share the [same transition](../src/markdown/fence.rs).
+A space after a short run rejects immediately. After a sufficient run,
+only spaces can follow before LF, CRLF or EOF. Reopen on a deliberate
+dialect change or a cut that changes the [public trace](../tests/search.py).

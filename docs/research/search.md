@@ -615,9 +615,13 @@ and makes it the first reverse result. Another fixture rejects a short
 run, the wrong marker and a late word as closers. Adjacent fences reset
 an unterminated block. The reference covers literal occurrences in simple
 Rust block comments inside closed, unindented fences on complete LF lines.
-It declines `~~ ~~` as a closer for `~~~~`. The [current scanner](../../src/markdown/fence.rs)
-counts the markers on either side of spaces. That [grammar question](../design.md#next-work)
-remains open.
+The original probe declined to classify `~~ ~~` inside a four-tilde fence.
+The scanner at `54856d0` counted markers on both sides of spaces.
+After [D49](../decisions.md#2026-12-14--d49--contiguous-fence-closers),
+the same command passes five tests with an explicit fifth comparison.
+After `~~~~rust\n/* fn\n`, a line of `~~ ~~` or `~~~~ ~` stays inside
+the block until a genuine closing line at 21 or 22 respectively.
+A longer uninterrupted run followed only by spaces closes at 15.
 
 **Caller follow-up.** The [pager](../../tests/search.py) initially reported
 `comments unavailable` on both the fixture and a live Markdown stream.
