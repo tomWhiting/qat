@@ -266,6 +266,13 @@ same interactions without importing project policy.
 
 ## Review it together
 
+In the [five independent proposals](README.md#review-five-designs),
+find the workload where the result reverses. Select the mark that
+gave it away and the words or cells that explained it. If a different
+design made the connection clearer, add that element to the same note.
+Hide the tools and retrace the path. Can the next person follow the
+connection without an explanation from the designer?
+
 Open the [five-view workspace](README.md#open-the-workspace).
 Try finding the same exception starting from a place, a paragraph and
 a table. Keep the workload fixed for the first pass. On the second,

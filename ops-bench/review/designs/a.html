@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slipstream</title>
+<style>
+:root{color-scheme:light;--bg:#f9faf6;--paper:#eff2ed;--ink:#192926;--quiet:#54645f;--hair:#d4dad3;--grid:#c1ccc3;--sea:#007669;--tide:#d7eee6;--heat:#b84422;--fire:#fae5db;--focus:#475bcd;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font:15px/1.52 var(--sans);font-variant-numeric:tabular-nums}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121d1d;--paper:#192626;--ink:#eaf2ea;--quiet:#b0c2bc;--hair:#354846;--grid:#465e58;--sea:#65dac1;--tide:#193f37;--heat:#ff9971;--fire:#452b24;--focus:#adbaff}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{cursor:pointer;background:transparent;border:0;padding:0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.55rem;min-height:36px;text-align:left;transition:background-color .18s,color .18s,opacity .18s}
+button:hover{color:var(--sea)}
+button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+svg{display:block;flex:none;overflow:visible}
+h1,h2,h3,p{margin:0;text-wrap:pretty}
+h1,h2,h3{font-weight:550;line-height:1.16;letter-spacing:-.035em}
+h1{font-size:clamp(2rem,4.5cqw,3.7rem)}
+h2{font-size:1.67rem} h3{font-size:1.12rem;letter-spacing:-.013em}
+p{max-width:64ch;line-height:1.65}
+small,.small{font-size:.84rem;color:var(--quiet)}
+.mono,.label,kbd{font: .79rem/1.5 var(--mono);letter-spacing:.01em}
+.label{letter-spacing:.095em;text-transform:uppercase;font-size:.74rem;color:var(--quiet)}
+.flex,.spread{display:flex;align-items:center;gap:.8rem}
+.spread{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.sea{--tone:var(--sea);--wash:var(--tide)}.heat{--tone:var(--heat);--wash:var(--fire)}
+.tone{color:var(--tone)}
+.fine{color:var(--quiet)}
+#app{display:flex;height:100dvh}
+#rail{display:flex;flex-direction:column;align-items:center;gap:5px;border-right:1px solid var(--hair);width:64px;padding:19px 0 14px;flex:none;overflow:auto;scrollbar-width:none}
+#rail.named{align-items:stretch;width:156px;padding-inline:9px}
+#rail.named button{justify-content:flex-start;gap:12px;width:auto;padding:0 10px}
+#rail .logo{margin-bottom:clamp(12px,5vh,74px);color:var(--ink)}
+.icon{width:36px;height:36px;color:var(--quiet);border-radius:7px;flex:none}
+.icon:hover,.soft:hover,.tab:hover{background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink)}
+#rail button{width:42px;height:42px}
+#rail .current{color:var(--sea);background:var(--tide)}
+.fill{flex:1;min-height:14px}
+#hint{position:fixed;z-index:20;pointer-events:none;color:var(--bg);background:var(--ink);border-radius:6px;padding:6px 11px;font-size:.81rem;max-width:min(275px,93vw)}
+#studio{display:flex;min-width:0;flex:1;position:relative}
+#space{flex:1;min-width:0;container-type:inline-size;overflow:auto;scrollbar-width:thin}
+#canvas{padding:clamp(16px,3.25vh,54px) clamp(18px,5.6cqw,92px) 22px;display:flex;flex-direction:column;min-height:100%}
+#canvas.solo{padding-left:max(48px,5.6cqw)}
+.peek{position:fixed;left:7px;top:23px;z-index:4}
+.crumb{color:var(--quiet);gap:.78rem;font-size:.9rem}
+.crumb button{color:var(--ink)}.crumb button:hover{color:var(--sea)}
+.crumb i{font-style:normal;color:var(--grid)}
+.cut{display:flex;gap:7px;align-items:center;color:var(--quiet)}
+.head{margin:clamp(16px,3.25vh,45px) 0 14px;align-items:flex-end;gap:14px}
+.head p{margin-top:9px;color:var(--quiet)}
+.switch{display:inline-flex;gap:3px;padding:3px;border-radius:8px;border:1px solid var(--hair)}
+.switch button{font-size:.86rem;min-height:31px;padding:0 12px;border-radius:5px;white-space:nowrap;color:var(--quiet)}
+.switch button[aria-pressed=true]{color:var(--bg);background:var(--ink)}
+.soft{padding:0 11px;border:1px solid var(--hair);border-radius:6px;font-size:.87rem}
+.text{font-size:.9rem;color:var(--sea);font-weight:550}
+.compact{gap:5px}
+.chart{position:relative;isolation:isolate;min-height:clamp(290px,34cqw,440px);flex:1 0 290px;margin:5px 0 9px;overflow:hidden;background-image:radial-gradient(circle,var(--grid) .65px,transparent .85px);background-size:16px 16px;background-position:center;border-block:1px solid var(--hair)}
+.chart:before{position:absolute;inset:0;z-index:-1;content:"";background:linear-gradient(to right,var(--bg),transparent 20%,transparent 80%,var(--bg)),linear-gradient(var(--bg),transparent 32%,transparent 68%,var(--bg))}
+.flow{position:absolute;inset:5% 0 13%;width:100%;height:82%;pointer-events:none}
+.mark{position:absolute;inset-inline:0;width:100%;min-height:0;display:block;border-radius:0;color:var(--tone);height:43%}
+.mark:hover{color:var(--tone)}.mark:focus-visible{outline-offset:-3px}
+.mark.top{top:3%}.mark.bottom{bottom:13%}
+.mark .caption{position:absolute;display:flex;flex-direction:column;align-items:flex-start;gap:4px;left:1%;top:0;padding:1px 0;transition:transform .24s}
+.mark.bottom .caption{bottom:0;top:auto}
+.mark.right .caption{left:auto;right:1%;align-items:flex-end}
+.mark:hover .caption{transform:translateY(-3px)}
+.caption b{font-size:clamp(1.85rem,5.35cqw,4.9rem);letter-spacing:-.056em;font-weight:480;line-height:1.06}
+.caption b span{font-size:.48em;letter-spacing:-.025em}
+.caption strong{font-size:clamp(.89rem,1.82cqw,1.4rem);color:var(--ink);font-weight:560}
+.caption .percent{font-weight:550;font-size:.94rem}
+.chart .axis{position:absolute;left:0;right:0;bottom:0;height:9%;border-top:1px solid var(--hair)}
+.axis span{position:absolute;transform:translateX(-50%);color:var(--quiet);top:6px;font: .78rem var(--mono);white-space:nowrap}
+.axis span:before{position:absolute;height:5px;top:-11px;left:50%;content:"";border-left:1px solid var(--quiet)}
+.mid{position:absolute;top:5%;left:50%;transform:translateX(-50%);color:var(--quiet);font-size:.79rem;background:var(--bg);padding:2px 9px;text-align:center;pointer-events:none}
+.mid strong{display:block;color:var(--ink);font-weight:550}
+.pulse{transition:opacity .22s}
+.pin{position:absolute;width:13px;height:13px;transform:translate(-50%,-50%);background:var(--tone);border:2px solid var(--bg);border-radius:50%;box-shadow:0 0 0 1px var(--tone);pointer-events:none;transition:box-shadow .23s}
+.pin.active,.mark:hover .pin,.mark:focus-visible .pin{box-shadow:0 0 0 1px var(--tone),0 0 0 7px var(--wash),0 0 0 8px var(--tone)}
+#plot:has(.top:hover) .lower,#plot:has(.bottom:hover) .upper{opacity:.38}
+.rows{margin-top:6px}
+.data{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(68px,.7fr) minmax(68px,.7fr) minmax(86px,.8fr) 22px;gap:12px;width:100%;align-items:center;text-align:right;padding:14px 10px;border-bottom:1px solid var(--hair);font-size:.96rem}
+.data>:first-child{text-align:left}
+.data .name{display:flex;align-items:center;gap:12px;font-weight:550}
+.data .name small{display:block;font-size:.79rem;font-weight:400}
+.data.sel{background:linear-gradient(90deg,var(--wash),color-mix(in srgb,var(--wash) 34%,transparent));box-shadow:inset 3px 0 var(--tone)}
+button.data:hover{background:var(--wash);color:var(--ink)}
+.data strong{font-weight:580;color:var(--tone)}
+div.data{font-size:.8rem;padding-block:9px;color:var(--quiet)}
+.foot{margin-top:10px;font-size:.8rem;color:var(--quiet)}
+.foot button{font-size:inherit}
+aside{width:var(--dock,31%);min-width:min(315px,41%);max-width:60%;overflow:auto;scrollbar-width:thin;background:var(--paper);container-type:inline-size}
+#split{width:1px;position:relative;background:var(--hair);cursor:col-resize;z-index:3;touch-action:none}
+#split:before{position:absolute;inset:0 -6px;content:""}
+#split:after{content:"";position:absolute;background:var(--grid);top:47%;left:-1px;width:3px;height:38px;border-radius:3px}
+#split:hover:after,#split:focus-visible:after{background:var(--sea)}
+.dock{display:flex;flex-direction:column;min-height:100%;padding:clamp(16px,3.25vh,54px) clamp(16px,8cqw,48px) 26px}
+.tabs{border-bottom:1px solid var(--hair);display:flex;gap:8px;align-items:center}
+.tab{min-height:36px;position:relative;padding-inline:5px;font-size:.86rem;color:var(--quiet)}
+.tab[aria-pressed=true]{color:var(--ink);font-weight:600}
+.tab[aria-pressed=true]:after{position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--ink);content:""}
+.tabs .icon{margin-left:auto}
+.dock h2{font-size:clamp(1.65rem,8cqw,2.55rem);margin:13px 0 16px;line-height:1.2}
+.dock p{font-size:.98rem}
+.intro{margin-top:clamp(21px,3.6vh,54px)}
+.dock .reference{margin-top:auto;padding-top:28px}
+.section{padding-block:18px;border-top:1px solid var(--hair);margin-top:20px}
+.section+.section{margin-top:0}
+.section p{margin-top:10px}
+.section .label{display:block;margin-bottom:12px}
+.ruler{height:84px;position:relative;margin:13px 0 4px}
+.ruler .axisLine{position:absolute;inset:50% 0 auto;border-top:1px solid var(--grid)}
+.ruler .tick{position:absolute;top:calc(50% - 3px);height:7px;width:1px;background:var(--grid)}
+.ruler .interval{position:absolute;top:calc(50% - 1px);height:3px;background:var(--tone)}
+.ruler .point{position:absolute;top:calc(50% - 5px);background:var(--ink);width:11px;height:11px;transform:translateX(-50%);border-radius:50%}
+.ruler .point.next{background:var(--tone);border-radius:0;transform:translateX(-50%) rotate(45deg)}
+.ruler .value{position:absolute;top:0;white-space:nowrap;font-size:.8rem}
+.ruler .value.next{top:auto;bottom:0;color:var(--tone)}
+.link{display:flex;width:100%;align-items:center;justify-content:space-between;padding-block:9px;color:var(--ink);font-size:.88rem;gap:8px}
+.link:hover{color:var(--sea)}
+.path{font: .79rem/1.65 var(--mono);overflow-wrap:anywhere;color:var(--quiet)}
+.prose{max-width:70ch;margin:22px auto 0;font-size:1.09rem}
+.prose p+p{margin-top:18px}
+.prose h2{margin:30px 0 12px}
+.prose .inline{display:inline;padding:0 1px;min-height:0;color:var(--tone);font-weight:560;border-bottom:1px solid currentColor}
+.inline:hover{background:var(--wash)}
+.map{position:relative;margin-block:22px;background:radial-gradient(circle,var(--grid) .65px,transparent .85px) center/16px 16px;aspect-ratio:1.65;min-height:320px}
+.map svg.lines{position:absolute;width:100%;height:100%;inset:0}
+.node{position:absolute;transform:translate(-50%,-50%);background:var(--bg);padding:4px 11px;display:grid;justify-items:center;border:1px solid var(--hair);border-radius:8px;gap:1px;text-align:center;white-space:nowrap}
+.node:hover{border-color:currentColor}
+.node.main{background:var(--ink);color:var(--bg);padding:13px 22px}
+.node .label{color:inherit}
+.region{position:absolute;top:9%;font-size:1rem;font-weight:570;transform:translateX(-50%)}
+.region:nth-last-child(2){left:28%;color:var(--sea)}.region:last-child{left:72%;color:var(--heat)}
+.ledger{margin-top:24px;border-top:1px solid var(--hair)}
+.item{border-bottom:1px solid var(--hair);padding:24px 0;display:flex;align-items:flex-start;gap:17px}
+.item h3{margin-bottom:8px}
+.item>div{flex:1}
+.item .num{display:flex;justify-content:center;align-items:center;font: .8rem var(--mono);border-radius:50%;border:1px solid var(--grid);width:32px;height:32px;flex:none}
+.item.done .num{background:var(--sea);color:var(--bg);border-color:var(--sea)}
+.item.done h3{text-decoration:line-through;text-decoration-thickness:1px}
+.history{border-left:1px solid var(--grid);padding-left:28px;margin:25px 0 0 10px}
+.history .item{position:relative}
+.history .item:before{position:absolute;top:30px;left:-34px;width:11px;height:11px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 1px var(--quiet)}
+.history .chosen:before{background:var(--sea);box-shadow:0 0 0 5px var(--tide)}
+textarea{display:block;border:1px solid var(--grid);background:var(--bg);font:1rem/1.65 var(--sans);width:100%;min-height:220px;resize:vertical;border-radius:6px;padding:14px;margin:14px 0}
+textarea::placeholder{color:var(--quiet)}
+.missing{min-height:250px;padding:32px 0;border-block:1px solid var(--hair);display:grid;align-content:center;justify-items:start;gap:15px;margin:22px 0}
+#announce{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+dialog{background:var(--bg);color:var(--ink);max-width:min(94vw,430px);width:100%;padding:25px;border:1px solid var(--hair);border-radius:13px}
+dialog::backdrop{background:#142b2d55}
+.shortcut{border-bottom:1px solid var(--hair);padding:8px 0}
+kbd{border:1px solid var(--grid);padding:2px 7px;border-radius:4px}
+@keyframes reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes slide{from{opacity:.4;transform:translateX(10px)}to{opacity:1;transform:none}}
+.enter{animation:reveal .25s ease-out}
+.arrive{animation:slide .24s ease-out}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@container (max-width:580px){
+ .head{align-items:flex-start;flex-direction:column;margin-top:15px;gap:16px}
+ .head p{font-size:.9rem}
+ .data{grid-template-columns:1fr 63px 63px 76px;gap:4px;padding:12px 5px;font-size:.85rem}
+ .data>svg,.data .name svg,.crumb .trail{display:none}
+ .data .name{gap:0}.name small{font-size:.72rem}
+ .chart{min-height:325px;flex-basis:325px}
+ .caption .percent{font-size:.82rem}
+ .axis span{font-size:.68rem}
+ .mid{font-size:.7rem;top:3%}
+ .mid span{display:none}
+ .map{min-height:385px}
+ .node{font-size:.78rem;padding:5px}
+ .node.main{padding:9px}.region{font-size:.82rem}
+}
+@container (max-width:400px){
+ .data{grid-template-columns:1fr 56px 56px 64px;font-size:.77rem}
+ div.data{font-size:.7rem}.data .name small{display:none}
+ .soft{font-size:.8rem}
+ .axis .minor{display:none}
+ .caption b{font-size:1.72rem}.map{min-height:430px}
+ .node .label{font-size:.68rem}
+}
+@media(max-width:850px){
+ #rail{width:50px}
+ #studio{flex-direction:column}
+ aside{width:100%;height:var(--height,42%);min-width:0;max-width:none;flex:none;border-top:1px solid var(--hair)}
+ .dock{padding:12px 24px 22px}
+ #split{height:1px;width:100%;cursor:row-resize}
+ #split:after{left:45%;width:10%;height:3px;top:-1px}
+ #split:before{inset:-6px 0}
+ #rail.named{position:fixed;inset:0 auto 0 0;z-index:5;background:var(--bg);box-shadow:5px 0 20px #0001}
+}
+@media(max-width:580px){
+ #app{flex-direction:column-reverse}
+ #rail:not(.named){flex-direction:row;width:100%;height:50px;padding:3px 6px;gap:2px;border-top:1px solid var(--hair)}
+ #rail:not(.named) .logo{margin:0}
+ #rail:not(.named) .fill{display:none}
+ #rail:not(.named) button{flex:1;min-width:33px;height:38px}
+ #rail.named{padding-top:10px}
+ .peek{top:17px}
+ .dock{padding-inline:17px}
+ #studio{min-height:0}
+}
+@container (max-width:480px){
+ .chart{min-height:350px}
+ .caption .percent,.caption b,.caption strong{background:color-mix(in srgb,var(--bg) 94%,transparent)}
+ .mark .caption{gap:1px}
+ .mid{top:40%;left:50%;padding:0 4px}
+ .map .node{max-width:36%}
+ .crumb{gap:.4rem}
+}
+@container (max-width:330px){
+ .data{grid-template-columns:minmax(56px,1fr) 47px 47px 53px;padding-inline:5px;font-size:.74rem}
+ .switch button{padding-inline:8px}
+ .data .name{font-size:.8rem}
+ .tab{font-size:.78rem;padding:0 2px}
+ .tabs{gap:5px}
+ .node{font-size:.71rem}
+ .ruler .value{font-size:.75rem}
+ .compact+.text{display:block}
+}
+@media(max-height:755px) and (min-width:851px){
+ #canvas,.dock{padding-top:15px;padding-bottom:14px}
+ .intro{margin-top:20px}
+ .section{padding-block:14px;margin-top:14px}
+ .head{margin-block:16px 10px}
+ .data{padding-block:10px}
+ .foot{margin-top:5px}
+}
+@media(max-width:850px){
+ #space{min-height:0}
+ #canvas.solo{padding-left:18px}
+ #canvas.solo .crumb{padding-left:33px}
+ .dock .tabs{position:sticky;top:0;background:var(--paper);z-index:2}
+ .dock .intro{margin-top:16px}
+}
+@media(pointer:coarse){#hint{display:none}}
+</style>
+<body>
+<div id="app"></div>
+<div role="status" id="announce"></div><div id="hint" hidden></div>
+<dialog id="help" aria-labelledby="help-heading"></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), app=$('app'), narrow=matchMedia('(max-width:850px)'), dark=matchMedia('(prefers-color-scheme:dark)');
+const icons={
+ logo:'M2 17Q7 3 13 8T22 5 M2 20Q7 6 13 11T22 8 M2 14Q7 0 13 5T22 2 M2 23Q7 9 13 14T22 11',
+ compare:'M12 3v18M4 7h13M4 7l3-3M4 7l3 3M20 17H7m13 0-3-3m3 3-3 3',
+ map:'M10 5a7 7 0 1 0 0 14a7 7 0 0 0 0-14M15 5a7 7 0 1 0 0 14a7 7 0 0 0 0-14M12.5 11v2',
+ read:'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5',
+ work:'M3 6l2 2 4-5M12 6h9M3 13l2 2 4-5M12 13h9M4 20h3M12 20h6',
+ time:'M5 3v18M5 6h5m4 0h6M5 12h9m4 0h2M5 18h3m4 0h8M10 4v4M14 10v4M8 16v4',
+ dock:'M3 4h18v16H3zM14 4v16M17 8h1M17 11h1',
+ close:'M6 6l12 12M6 18 18 6',
+ light:'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 3v18M15 5v14M18 7v10',
+ hide:'M4 5h16M4 12h8M4 19h16M20 9l-3 3 3 3',
+ show:'M4 5h16M4 12h8M4 19h16M17 9l3 3-3 3',
+ help:'M3 5h18v14H3zM6 9h1m3 0h1m3 0h1m3 0h.1M6 12h1m3 0h1m3 0h1m3 0h.1M9 15h6',
+ right:'M5 12h14m-5-5 5 5-5 5',
+ go:'M6 18 18 6M7 6h11v11',
+ swap:'M3 8h17l-4-4M21 16H4l4 4',
+ flat:'M3 5h18M3 10h18M3 15h18M3 20h18',
+ nested:'M3 4h18v16H3zM8 9h13v11H8zM13 14h8v6h-8z',
+ commit:'M2 12h5m10 0h5M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10',
+ down:'M5 9l7 7 7-7',
+ note:'M4 5h9M4 10h6M4 15h4M4 20h15M11 16l1-4 8-8 3 3-8 8z',
+ check:'M4 12l5 5L20 6'
+};
+const icon=(id,n=20)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[id]}"/></svg>`;
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const tag=(id,label)=>`data-review="${id}" data-label="${esc(label)}"`;
+function btn(id,label,action,inner,cls='',extra=''){
+ return `<button type="button" ${tag(id,label)} aria-label="${esc(label)}" data-action="${action}" class="${cls}" ${extra}>${inner}</button>`
+}
+const tool=(id,name,action,glyph,more='',active=false)=>btn(id,name,action,icon(glyph)+(more?esc(more):''),'icon'+(active?' current':''),`data-tip="${esc(name)}" ${active?'aria-current="page"':''}`);
+const link=(id,label,action,glyph='right')=>btn(id,label,action,esc(label)+icon(glyph,17),'link');
+const segment=(id,name,choices,value)=>`<div role="group" aria-label="${name}" class="switch" ${tag(id,name)}>${choices.map(([k,t])=>btn(id+'-'+k,t,id+':'+k,t,'',`aria-pressed="${k===value}"`)).join('')}</div>`;
+const views={compare:'Compare',map:'Regions',read:'Field notes',work:'Project work',time:'Chronicle'};
+const shortcuts=[['1–5','Compare, regions, notes, work, history'],['↑ ↓','Select flat or nested'],['S','Swap comparison direction'],['E','Inspect the source row'],['D','Toggle the dock'],['N','Write a private note'],['H','Hide or show tools'],['L','Label the tools'],['T','Switch light and dark'],['Esc','Leave a note, close help or dismiss the dock'],['?','Open keyboard help']];
+const rows=[
+ {key:'flat',short:'Flat objects',name:'128 flat objects per line',sub:'128 per line',line:55,wall:[113.39,26.86,24.33],cpu:[29.49,13.54,null],note:'Dense rejections suit the flat probe. Shared and portable Rust were only 0.02 ms apart.',rust:24.35},
+ {key:'nested',short:'Nested objects',name:'Nested, false projection',sub:'False projection',line:56,wall:[128.57,26.73,28.01],cpu:[34.81,13.60,null],note:'Nested values can force the probe to give up. The reader still pays for the work it already tried.',rust:28.79}
+];
+const defaults=()=>({view:'compare',row:1,metric:'wall',other:false,flip:false,rail:1,dock:!narrow.matches,tab:'decision',lens:'reader',early:false,theme:'auto',width:31,height:42,notes:{},tasks:[],scroll:{},focus:'',help:false});
+let s=defaults(), drag=null;
+const unit=n=>n==null?'Missing':n.toFixed(2);
+const signed=n=>n==null?'—':(n<0?'−':'+')+Math.abs(n).toFixed(2);
+const name=['Baseline','Paired','Shared'];
+const pair=()=>{const ids=s.other?[0,1]:[1,2];return s.flip?ids.reverse():ids};
+const cut=()=>s.early?'d25c744':'d961d9c';
+const noteId=()=>cut()+'-'+(s.early?'kernel':rows[s.row].key);
+function values(r){
+ const [a,b]=pair(), x=r[s.metric][a],y=r[s.metric][b],d=x==null||y==null?null:Math.round((y-x)*100)/100;
+ return {x,y,d,from:name[a],to:name[b],tone:d==null?'':d<0?'sea':'heat',description:d==null?'CPU comparison unavailable':Math.abs(d).toFixed(2)+' ms '+(d<0?'faster':'slower'),percent:d==null?'':(100*Math.abs(d)/x).toFixed(1)+'% '+(d<0?'faster':'slower')}
+}
+const status=(r)=>{const v=values(r);return r.name+'. '+v.from+' '+unit(v.x)+(v.x==null?'':' ms')+', '+v.to+' '+unit(v.y)+(v.y==null?'':' ms')+'. '+v.description+'.'};
+function rail(){
+ if(!s.rail)return tool('restore-tools','Show tools · H','toggle','show').replace('class="icon','class="icon peek');
+ let text=s.rail===2;
+ return `<nav id="rail" aria-label="Workspace" class="${text?'named':''}" ${tag('tools','Workspace tools')}>
+ ${btn('brand',text?'Hide tool names · L':'Show tool names · L','labels',icon('logo',27)+(text?'Slipstream':''),'icon logo','data-tip="Toggle tool names · L"')}
+ ${Object.keys(views).map((k,i)=>tool('view-'+k,views[k]+' · '+(i+1),'view:'+k,k,text?views[k]:'',k===s.view)).join('')}
+ <div class="fill"></div>
+ ${tool('theme','Switch theme · T','theme','light',text?'Theme':'')}${tool('keys','Shortcuts · ?','help','help',text?'Shortcuts':'')}${tool('hide-tools','Hide tools · H','toggle','hide',text?'Hide tools':'')}
+ </nav>`
+}
+function crumbs(){
+ return `<div class="spread" ${tag('context','Project and revision')}><div class="crumb flex">
+ ${btn('project','Open project work','view:work',icon('logo',18)+'qat')}
+ <i>/</i><span class="trail">Reader</span><i class="trail">/</i>
+ ${btn('origin','Locate this study in Regions','view:map',s.early?'R51':'R52','mono')}</div>
+ <div class="flex compact">${btn('revision','Open Chronicle at '+cut(),'view:time',icon('commit',17)+cut(),'mono cut')}
+ ${s.dock?'':tool('open-dock','Open dock · D','dock','dock')}</div></div>`
+}
+function title(text,subtitle='',right=''){
+ return `<div class="spread head wrap"><div ${tag('headline',text)}><h1>${text}</h1>${subtitle?'<p>'+subtitle+'</p>':''}</div>${right}</div>`
+}
+function selector(){
+ return segment('row','Follow workload',[['0','Flat'],['1','Nested']],String(s.row))
+}
+function comparison(){
+ const {from,to}=values(rows[0]);
+ return `<div class="spread wrap" ${tag('pair','Comparison direction')}><div class="flex compact">
+  <strong>${to}</strong>${tool('flip','Swap comparison · S','flip','swap')}<span class="fine">vs</span>&nbsp;<strong>${from}</strong>
+ </div>${btn('choose-pair',s.other?'Compare Shared vs Paired':'Compare Paired vs Baseline','other',(s.other?'Compare probe':'Compare baseline')+icon('right',16),'text')}</div>`
+}
+function graph(){
+ const vs=rows.map(values);
+ if(vs[0].d==null)return `<section class="missing" ${tag('absent','Missing CPU observations')}>${icon('compare',32)}<h2>Shared CPU time is missing.</h2><p>R52 reports combined owner and renderer CPU for Baseline and Paired only. The two workloads and your comparison are still selected.</p>${btn('with-cpu','Compare Paired vs Baseline','other','Use Paired vs Baseline'+icon('right',17),'soft')}</section>`;
+ const extent=s.other?s.metric==='wall'?120:18:3, x=d=>500+420*d/extent;
+ const ticks=Array.from({length:7},(_,i)=>(i-3)*extent/3);
+ const defs=[],paths=[],marks=[];
+ vs.forEach(({d,description,percent,tone},i)=>{
+  const end=x(d), sign=i===0?-1:1, py=200+sign*41, c=tone==='sea'?'var(--sea)':'var(--heat)';
+  const id=rows[i].key, active=s.row===i;
+  // Horizontal displacement is time. Each contour joins the same endpoints.
+  const contour=k=>{
+   const dx=end-500;
+   const rise=sign*(45+173*k), dip=sign*(2+95*k);
+   return `M500,200 C${500+dx*.26},${200+rise} ${500+dx*.58},${py-dip*.15+rise*.68} ${end},${py}`
+  }
+  defs.push(`<linearGradient id="flow-${i}" x1="${d<0?'100%':'0%'}" x2="${d<0?'0%':'100%'}"><stop stop-color="${c}" stop-opacity=".39"/><stop offset=".55" stop-color="${c}" stop-opacity=".82"/><stop offset="1" stop-color="${c}"/></linearGradient>`);
+  paths.push(`<g class="pulse ${i?'lower':'upper'}" opacity="${active?1:.83}">
+    <path d="M${end} ${py}V419" stroke="${c}" opacity=".58" vector-effect="non-scaling-stroke" stroke-dasharray="2 4"/>
+    <g fill="none" stroke="url(#flow-${i})">${Array.from({length:26},(_,n)=>`<path d="${contour(n/25)}" stroke-width="${n===0||n===25?1.55:active?1.03:.88}" vector-effect="non-scaling-stroke"/>`).join('')}</g></g>`);
+  let text=`<span class="caption"><strong>${rows[i].short}</strong><b>${signed(d)}<span> ms</span></b><span class="percent">${percent}</span></span>
+    <span aria-hidden="true" class="pin ${active?'active':''}" style="left:${end/10}%;top:${(5+.82*py/4-(i?44:3))/43*100}%"></span>`;
+  marks.push(btn('mark-'+id,status(rows[i])+' Inspect the source row.','inspect:'+i,text,`mark ${tone} ${i?'bottom':'top'} ${d>0?'right':''}`,`aria-pressed="${active}"`))
+ });
+ return `<section class="chart" id="plot" ${tag('delta-plot','Time difference in milliseconds')} aria-label="Time difference in milliseconds. Left is faster. Stroke width has no quantitative meaning.">
+ <svg class="flow" aria-hidden="true" viewBox="0 0 1000 400" preserveAspectRatio="none"><defs>${defs.join('')}</defs>
+ <path d="M500 0V419" stroke="var(--quiet)" opacity=".53" stroke-dasharray="4 5" vector-effect="non-scaling-stroke"/>${paths.join('')}</svg>
+ <div class="mid" ${tag('zero-name','Reference path')}><strong>${vs[0].from}</strong><span>Reference</span></div>
+ <span class="pin" style="left:50%;top:46%;--tone:var(--ink)"></span>${marks.join('')}
+ <div class="axis" ${tag('axis','Signed time scale')} aria-hidden="true">${ticks.map((v,i)=>`<span class="${i===1||i===5?'minor':''}" style="left:${x(v)/10}%">${v<0?'−':v>0?'+':''}${Math.abs(v)}${i===3?' ms':''}</span>`).join('')}</div>
+ </section>`
+}
+function table(id){
+ const {from,to}=values(rows[0]);
+ return `<section class="rows" ${tag(id,'Measured medians by workload')}><div class="data"><span>Workload</span><span>${from}</span><span>${to}</span><span>Δ ms</span></div>
+ ${rows.map((r,i)=>{const v=values(r);
+ return btn(id+'-'+r.key,status(r)+' View evidence.','inspect:'+i,
+ `<span class="name">${icon(r.key,21)}<span>${r.short}<small>${r.sub}</small></span></span><span>${unit(v.x)}</span><span>${unit(v.y)}</span><strong>${signed(v.d)}</strong>${icon('go',16)}`,'data '+v.tone+(s.row===i?' sel':''),`aria-pressed="${s.row===i}"`)
+ }).join('')}</section>`
+}
+function compare(){
+ return title('JSONL filtering', '', segment('metric','Measurement',[['wall','Settled page'],['cpu','CPU time']],s.metric))+comparison()+graph()+table('measurements')+
+ `<div class="spread wrap foot" ${tag('conditions','Measurement conditions')}><span>Median ms · ${s.metric==='wall'?'Enter to settled page':'Owner + renderer'} · 6 rounds</span>${btn('open-study','Read R52 methodology','view:read','Method &amp; limits '+icon('go',15))}</div>`
+}
+function legacy(){
+ return title('Specialisation', 'Compiler study · R51')+
+ `<article class="prose"><section ${tag('prior','Earlier compiler evidence')}><div class="label">d25c744 · In memory</div><h2>Does the gain reach the reader?</h2>
+ <p>On 128 hits, the warm flat Rust kernel took <b>6.73 µs</b>. Static assembly took <b>5.71 µs</b>. With validation and first-truthy membership, the interpreter took 15.06 µs against 14.81 µs for static assembly.</p>
+ <p>Terminal delivery is outside this measurement. Test early refusal in the filtering caller before rollout.</p>
+ <div class="section path">docs/research/compiler.md · 277–297<br>docs/decisions.md · 615–624</div></section>
+ <section ${tag('outside','Selection outside this revision')}><h3>Saved reader comparison unavailable</h3><p>The selected row is outside this revision. Return to the later cut to recover your place.</p>
+ ${link('to-current','Return to d961d9c','cut:new')}</section></article>`
+}
+function mapView(){
+ const r=rows[s.row], reader=s.lens==='reader';
+ const node=(key,left,top,small,text,act)=>btn('place-'+key,small+' '+text,act,`<span class="label">${small}</span><b>${text}</b>`,'node'+(key==='r52'?' main':''),`style="left:${left}%;top:${top}%"`);
+ return title('Overlapping regions','One observation, two routes.',selector())+
+ `<div class="spread wrap">${segment('lens','Perspective',[['reader','Reader'],['compiler','Compiler']],s.lens)}<span class="small">Select a place to follow it</span></div>
+ <div class="map" ${tag('region-drawing','Reader and compiler overlap')}>
+ <svg class="lines" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+ <ellipse cx="321" cy="300" rx="301" ry="278" fill="var(--tide)" fill-opacity="${reader?.8:.34}" stroke="var(--sea)" vector-effect="non-scaling-stroke"/>
+ <ellipse cx="679" cy="300" rx="301" ry="278" fill="var(--fire)" fill-opacity="${reader?.34:.8}" stroke="var(--heat)" vector-effect="non-scaling-stroke"/>
+ ${[0,1].map(i=>`<path d="${i?'M800 202Q638 190 500 300Q666 438 800 422':'M200 202Q362 190 500 300Q334 438 200 422'}" stroke="${i?'var(--heat)':'var(--sea)'}" stroke-width="${reader===!i?2.4:1}" fill="none" vector-effect="non-scaling-stroke"/>`).join('')}
+ </svg>
+ ${node('r52',50,50,'R52',s.row?'Nested':'Flat','view:compare')}
+ ${node('wall',20,33,'Shared vs Paired',signed(r.wall[2]-r.wall[1])+' ms','metric:wall:compare')}
+ ${node('d42',20,70,'D42','Paired','tab:decision')}
+ ${node('kernel',80,33,'R51','Kernel','view:time')}
+ ${node('refusal',80,70,'Probe','Refusal','view:work')}
+ <span class="region">Reader</span><span class="region">Compiler</span>
+ </div><section ${tag('interpret','Perspective on selected row')}><h2>${reader?'What does the reader wait for?':'Where does the probe give up?'}</h2>
+ <p style="margin:12px 0">${reader?r.short+' settled in '+unit(r.wall[1])+' ms with Paired and '+unit(r.wall[2])+' ms with Shared. '+(s.row?'Paired holds the advantage here.':'The advantage reverses on nested input.'):'The static probe has 128 bytes to accept a complete element and its delimiter. '+r.note}</p>${link('read-row','Inspect '+r.name,'tab:evidence')}</section>`
+}
+function read(){
+ const focus=(i,t)=>btn('sentence-'+i,t,'inspect:'+i,t,'inline '+(i?'heat':'sea'));
+ return title('Selection through the reader','R52 · Experiment digest',selector())+
+ `<article class="prose"><section ${tag('research-question','Research question')}><div class="label">13 December 2026</div>
+ <h2>Can the filter skip a second walk?</h2><p>The reader only needs the first truthy result. Paired shares a traversal. Shared adds a static probe to that walk. The probe gets 128 bytes to accept an element including its delimiter. On refusal, the walk gets the remaining 3,968 bytes.</p></section>
+ <section ${tag('case-text','Two observed outcomes')}><h2>One shortcut, opposite effects</h2>
+ <p>With 128 flat objects per line, Shared settled ${focus(0,'2.53 ms faster')}. On nested objects with a false projection, Shared settled ${focus(1,'1.28 ms slower')}. Both comparisons use Paired as the reference.</p></section>
+ <section ${tag('method','Setup and limits')}><h2>What the clock includes</h2>
+ <p>Start at Enter. Reject up to 2 MiB of complete lines and admit eight targets. Check the first target byte and wait for the scan indicator to clear. The query was typed before timing.</p>
+ <p>Six rounds rotated six binaries across eight workloads. These two rows come from 288 sessions in all, on a seven-row terminal with a warm file. Other machine load was uncontrolled.</p>
+ <p>One Paired nested run reached 150.96 ms. A median cannot promise a fast tail.</p>
+ <div class="section path">Apple M5 Pro · macOS 26.6.2 arm64<br>rustc 1.100.1 · release · fat LTO<br>docs/research/membership.md · 17–68</div></section>
+ ${link('read-compare','Return to your comparison','view:compare')}</article>`
+}
+const tests=[
+ ['Mix the workloads','Compare the probe with Paired on a mixed stream. Keep flat and nested results visible separately.'],
+ ['Charge refusal','Include the bytes spent trying a probe before falling back. Check for repeated work on irregular input.'],
+ ['Interrupt the scan','Measure cancellation in the reader. Verify that no abandoned result reaches the screen.']
+];
+function work(){
+ return title('Reopen D42','Proposed checks · Local planning only',selector())+
+ `<div class="section" ${tag('work-evidence','Reason to revisit')}><h3>${rows[s.row].name}</h3><p>${rows[s.row].note}</p>${link('work-origin','View source row '+rows[s.row].line,'tab:evidence')}</div>
+ <div class="spread"><h2>Investigation plan</h2><span class="small">${s.tasks.length} of 3 reviewed</span></div>
+ <div class="ledger" ${tag('checklist','Personal review checklist')}>${tests.map(([t,detail],i)=>{
+ const done=s.tasks.includes(i);
+ return `<div class="item ${done?'done':''}" ${tag('work-'+i,t)}>
+ ${btn('check-'+i,'Mark '+t+(done?' unread':' reviewed'),'task:'+i,done?icon('check',17):'0'+(i+1),'num',`aria-pressed="${done}"`)}
+ <div><h3>${t}</h3><p class="fine">${detail}</p></div>
+ ${tool('question-'+i,'Add a note about '+t,'question:'+i,'note')}</div>`
+ }).join('')}</div><p class="foot">Review marks are personal. They supply no run evidence and cannot change D42.</p>`
+}
+function timeline(){
+ return title('Chronicle','Inspect the records available at each revision.')+
+ `<div class="history" ${tag('chronicle','Two repository cuts')}>
+ <section class="item ${s.early?'chosen':''}" ${tag('before-cut','Earlier evidence')}><div><div class="label">d25c744 · Earlier</div><h2 style="margin:12px 0">Test the reader next</h2><p>The kernel runs faster on flat hits. The in-memory first-truthy test leaves the terminal question open.</p>
+ ${btn('older',s.early?'Read earlier evidence':'Inspect earlier revision',s.early?'view:read':'cut:old',s.early?'Read R51':'Open earlier cut '+icon('right',16),'text')}</div></section>
+ <section class="item ${s.early?'':'chosen'}" ${tag('after-cut','Later revision')}><div><div class="label">d961d9c · Later</div>
+ ${s.early?'<h2 style="margin:12px 0">Outside the current cut</h2><p>Open the later revision to inspect its evidence.</p>':`<h2 style="margin:12px 0">A mixed result at the terminal</h2><p>R52 and D42 first appear together in this revision. Shared gains 2.53 ms on flat objects and loses 1.28 ms on nested ones. Git cannot tell us which result was read first.</p>`}
+ ${link('newer',s.early?'Open later cut':'Compare '+rows[s.row].short.toLowerCase(),s.early?'cut:new':'view:compare')}</div></section>
+ </div><p class="small">Changing the cut changes both panes. Your later selection stays reserved.</p>`
+}
+function ruler(r){
+ const v=values(r);
+ if(v.d==null)return `<p>Shared CPU time was omitted. No difference can be calculated.</p>`;
+ const a=Math.min(v.x,v.y),b=Math.max(v.x,v.y);
+ const lo=Math.floor(a-(b-a)*.35),hi=Math.ceil(b+(b-a)*.35),pos=t=>8+84*(t-lo)/(hi-lo);
+ const point=(n,t,cl)=>`<i class="point ${cl}" style="left:${pos(n)}%"></i><span class="value ${cl}" style="left:${pos(n)}%;transform:translateX(-${pos(n)}%)">${t} <b>${unit(n)}</b></span>`;
+ return `<div class="ruler ${v.tone}" role="img" aria-label="${status(r)}" ${tag('interval','Selected pair in milliseconds')}>
+ <i class="axisLine"></i>${Array.from({length:19},(_,i)=>`<i class="tick" style="left:${i*100/18}%"></i>`).join('')}
+ <i class="interval" style="left:${pos(a)}%;width:${pos(b)-pos(a)}%"></i>
+ ${point(v.x,v.from,'')}${point(v.y,v.to,'next')}</div>`
+}
+function dock(){
+ const r=rows[s.row],v=values(r),e=s.tab==='evidence';
+ const switchTab=(id,text)=>btn('tab-'+id,text,'tab:'+id,text,'tab',`aria-pressed="${id===s.tab}"`);
+ let html=`<div class="tabs">${switchTab('decision','Decision')}${switchTab('evidence','Evidence')}${switchTab('note','Note')}${tool('close-dock','Dismiss dock · D','dock','close')}</div>`;
+ let stamp=s.early?'D41 · Kernel study':'R52 · '+r.short;
+ if(s.tab==='note'){
+ html+=`<section class="intro" ${tag('note-editor','Private draft')}><div class="label">${stamp}</div><h2>Working note</h2>
+ <p>Private to this view. Closing this page clears your notes.</p>
+ <textarea id="draft" ${tag('draft','Note for this record')} aria-label="Write a private note" placeholder="What would change your mind?"></textarea>
+ <div class="spread small"><span>Unsent · ${cut()}</span><span id="count">${(s.notes[noteId()]||'').length} characters</span></div></section>
+ ${s.early?'':'<div class="section">'+selectorForDock()+'</div>'}`
+ }else if(s.early){
+ html+=`<section class="intro" ${tag('early-note','Earlier basis')}><div class="label">${e?'R51 · Observation':'D41 · Decision'}</div><h2>${e?'Static kernel':'Keep the interpreter'}</h2><p>${e?'For 128 hits the static kernel took 5.71 µs, with a 5.52–6.12 µs range. The 6.73 µs Rust median covers the same in-memory task.':'Require a measured gain in the reader against the best portable path. Include first execution, rare hits and fallback.'}</p>
+ <p class="section">The saved reader row is unavailable here.</p>${link('return-new','Restore later evidence','cut:new')}</section>`
+ }else{
+ if(!e)html+=`<section class="intro" ${tag('ruling','D42 decision')}><div class="label flex">${icon('commit',17)} D42 · Decision</div>
+ <h2>Keep Paired</h2><p>Paired uses one traversal. Shared adds a static probe. Its gain on flat objects reverses on nested ones.</p></section>`;
+ html+=`<section class="${e?'intro':'section'} ${v.tone}" ${tag('selected-source','Linked workload')}>
+ <div class="spread"><span class="label">${e?'R52 · Line '+r.line:'Selected workload'}</span>
+ ${selectorForDock()}</div>
+ <h2 style="font-size:1.36rem;margin-bottom:10px">${r.name}</h2>
+ <div class="tone" style="font-size:1.05rem;font-weight:550">${v.description}${v.d==null?'':' · '+(s.metric==='cpu'?'CPU':'Settled page')}</div>
+ ${ruler(r)}
+ ${e?`<p>${r.note}</p>`:`${link('inspect-source','Inspect row '+r.line,'tab:evidence','go')}`}</section>`;
+ if(e)html+=`<section class="section" ${tag('verbatim','Recorded row cells')}><div class="label">Published medians · ms</div>
+ <div class="data" style="display:grid;grid-template-columns:1fr 1fr 1fr;padding-inline:0"><span>Method</span><span>Page</span><span>CPU</span></div>
+ ${name.map((n,i)=>`<div class="spread" style="display:grid;grid-template-columns:1fr 1fr 1fr;padding:6px 0;text-align:right" ${tag('cell-'+i,n+' medians')}><span style="text-align:left">${n}</span><b>${unit(r.wall[i])}</b><span>${unit(r.cpu[i])}</span></div>`).join('')}
+ <p class="small">Three of six paths shown. CPU combines owner and renderer time.</p>
+ ${link('to-method','Read method and limits','view:read')}</section>`;
+ else html+=`<section class="section" ${tag('condition','D42 reopening condition')}><h3>What would change this?</h3><p>Show a win on mixed inputs, including cancellation and the cost of refusing a probe.</p>${link('plan','Open the investigation plan','view:work')}</section>`;
+ }
+ let path=s.early?(e?'research/compiler.md · 277–297':'decisions.md · 615–624'):(e?'research/membership.md · '+r.line:'decisions.md · 629–640');
+ html+=`<div class="reference" ${tag('citation','Pinned repository citation')}><div class="path">docs/${s.tab==='note'&&!s.early?'research/membership.md · '+r.line:path}</div>
+ ${btn('citation-time','Locate revision '+cut(),'view:time',icon('commit',16)+cut(),'mono fine')}</div>`;
+ return html
+}
+function selectorForDock(){
+ return `<div class="flex compact">${rows.map((o,i)=>btn('dock-'+o.key,o.short,'row:'+i,icon(o.key,18),'icon',`aria-pressed="${i===s.row}" data-tip="${o.short}" style="${i===s.row?'background:var(--ink);color:var(--bg)':''}"`)).join('')}</div>`
+}
+const byId=id=>[...document.querySelectorAll('[data-review]')].find(el=>el.dataset.review===id);
+const active=()=>document.activeElement?.dataset.review||'';
+const place=()=>s.view+'-'+cut();
+const beside=()=>s.tab+'-'+noteId();
+const remember=()=>{
+ const a=$('space'),b=$('companion');
+ if(a)s.scroll[place()]=Math.round(a.scrollTop);
+ if(b)s.scroll[beside()]=Math.round(b.scrollTop);
+ if($('draft'))s.caret=[$('draft').selectionStart,$('draft').selectionEnd];
+};
+function size(){
+ document.documentElement.style.setProperty('--dock',s.width+'%');
+ document.documentElement.style.setProperty('--height',s.height+'%');
+ if($('split')){
+  $('split').setAttribute('aria-valuenow',narrow.matches?s.height:s.width);
+  $('split').setAttribute('aria-orientation',narrow.matches?'horizontal':'vertical')
+ }
+}
+function openHelp(){
+ const d=$('help');
+ d.innerHTML=`<div class="spread"><h2 id="help-heading" ${tag('help-title','Keyboard shortcuts')}>Keyboard shortcuts</h2>${tool('close-help','Close shortcuts','help','close')}</div>
+ <div style="margin-top:20px">${shortcuts.map(([key,t],i)=>`<div class="spread shortcut" ${tag('shortcut-'+i,t)}><span>${t}</span><kbd>${key}</kbd></div>`).join('')}</div>
+ <p class="small" style="margin-top:18px">Choose a line or table row to inspect it. Drag the divider or focus it and use the arrow keys to resize.</p>`;
+ if(!d.open)d.showModal()
+}
+function paint({focus='',mode='',reset=false}={}){
+ $('hint').hidden=true;
+ document.documentElement.dataset.theme=s.theme==='auto'?(dark.matches?'dark':'light'):s.theme;
+ const panel=s.early&&s.view!=='time'?legacy():({compare,map:mapView,read,work,time:timeline})[s.view]();
+ app.innerHTML=`${rail()}<div id="studio"><main id="space" tabindex="-1" aria-label="${views[s.view]}" ${tag('workspace','Workspace content')}>
+ <div id="canvas" class="${s.rail?'':'solo'} ${mode==='view'?'enter':''}">${crumbs()}${panel}</div></main>
+ ${s.dock?`<div id="split" role="separator" aria-label="Resize dock" aria-controls="companion" aria-valuemin="24" aria-valuemax="60" tabindex="0" ${tag('divider','Pane divider')}></div>
+ <aside id="companion" aria-label="Linked detail" tabindex="-1" ${tag('companion','Companion pane')}><div class="dock ${mode==='dock'?'arrive':''}">${dock()}</div></aside>`:''}</div>`;
+ size();
+ $('space').scrollTop=reset?0:s.scroll[place()]||0;
+ if($('companion'))$('companion').scrollTop=s.scroll[beside()]||0;
+ if($('draft')){
+  $('draft').value=s.notes[noteId()]||'';
+  if(s.caret)$('draft').setSelectionRange(...s.caret);
+ }
+ if(s.help)openHelp();else if($('help').open)$('help').close();
+ if(focus){
+  const target=byId(focus)||byId('view-'+s.view)||$('space');
+  target.focus({preventScroll:true})
+ }
+}
+function change(action,focus=active()){
+ if(drag)return;
+ remember();
+ const [op,k,view]=action.split(':');
+ let animation='',reset=false;
+ if(op==='view'){
+  reset=s.view===k;
+  s.view=k;animation='view';
+  if(narrow.matches&&s.rail===2)s.rail=1;
+  if(!focus.startsWith('view-'))focus='workspace'
+ }else if(op==='cut'){
+  s.early=k==='old';animation='view';focus='workspace'
+ }else if(op==='toggle'){
+  s.rail=s.rail?0:1;focus=s.rail?'hide-tools':'restore-tools'
+ }else if(op==='labels'){
+  s.rail=s.rail===2?1:2;focus='brand'
+ }else if(op==='theme'){
+  s.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'
+ }else if(op==='help'){
+  s.help=!s.help;
+  if(!s.help)focus=s.back||'keys';
+  else {s.back=focus;focus='close-help'}
+ }else if(op==='dock'){
+  s.dock=!s.dock;animation='dock';focus=s.dock?'close-dock':'open-dock'
+ }else if(op==='inspect'||op==='row'){
+  s.row=Number(k);
+  if(op==='inspect'){
+   if(!s.dock||s.tab!=='evidence')animation='dock';
+   s.dock=true;s.tab='evidence';s.scroll[beside()]=0;
+   if(narrow.matches&&!s.early)focus='companion';
+  }
+ }else if(op==='tab'||op==='question'){
+  s.tab=op==='question'?'note':k;s.dock=true;animation='dock';
+  if(op==='question'){
+   const item=tests[Number(k)][0]+' — ';
+   if(!(s.notes[noteId()]||'').includes(item))s.notes[noteId()]=(s.notes[noteId()]?s.notes[noteId()]+'\n\n':'')+item;
+  }
+  if(s.tab==='note'){focus='draft';s.caret=[(s.notes[noteId()]||'').length,(s.notes[noteId()]||'').length]}
+  else if(!focus.startsWith('tab-'))focus='tab-'+s.tab;
+ }else if(op==='metric'){
+  s.metric=k;if(view){s.view=view;s.other=false;s.flip=false;animation='view';focus='workspace'}
+ }else if(op==='other'){
+  s.other=!s.other;s.flip=false;focus='choose-pair'
+ }else if(op==='flip'){s.flip=!s.flip}
+ else if(op==='lens'){s.lens=k}
+ else if(op==='task'){
+  const n=Number(k);
+  s.tasks=s.tasks.includes(n)?s.tasks.filter(x=>x!==n):[...s.tasks,n]
+ }
+ paint({focus,mode:animation,reset});
+ if(['inspect','row','metric','other','flip'].includes(op)&&!s.early){
+  $('announce').textContent=status(rows[s.row])+' '+status(rows[1-s.row])
+ }else $('announce').textContent=(s.early?'Earlier revision. ':'')+views[s.view]+(s.dock?', '+s.tab+' open':'')
+}
+document.addEventListener('click',e=>{
+ let t=e.target.closest('[data-action]');
+ if(t)change(t.dataset.action,t.dataset.review);
+ else if(e.target===$('help'))change('help')
+});
+$('help').addEventListener('cancel',e=>{e.preventDefault();change('help')});
+app.addEventListener('input',e=>{
+ if(e.target.id==='draft'){
+  s.notes[noteId()]=e.target.value;
+  $('count').textContent=e.target.value.length+' characters'
+ }
+});
+function resize(amount){
+ const prop=narrow.matches?'height':'width';
+ s[prop]=Math.round(Math.max(24,Math.min(60,amount)));size()
+}
+app.addEventListener('pointerdown',e=>{
+ if(e.target.id!=='split')return;
+ e.preventDefault();e.target.focus();
+ drag=$('studio').getBoundingClientRect();e.target.setPointerCapture(e.pointerId)
+});
+app.addEventListener('pointermove',e=>{
+ if(!drag)return;
+ resize(100*(narrow.matches?(drag.bottom-e.clientY)/drag.height:(drag.right-e.clientX)/drag.width))
+});
+app.addEventListener('lostpointercapture',()=>{drag=null});
+narrow.addEventListener('change',size);
+dark.addEventListener('change',()=>{if(s.theme==='auto')document.documentElement.dataset.theme=dark.matches?'dark':'light'});
+document.addEventListener('keydown',e=>{
+ if(e.metaKey||e.altKey||e.ctrlKey||e.isComposing)return;
+ const k=e.key;
+ if(s.help){if(k==='?')change('help');return}
+ if(e.target.id==='draft'){if(k==='Escape'){e.preventDefault();byId('tab-note').focus()}return}
+ if(e.target.id==='split'&&k.startsWith('Arrow')){
+  e.preventDefault();resize((narrow.matches?s.height:s.width)+(['ArrowLeft','ArrowUp'].includes(k)?3:-3));return
+ }
+ const map={h:'toggle',l:'labels',t:'theme','?':'help',n:'tab:note',d:'dock',e:'tab:evidence'};
+ if(!s.early){
+  map.s='flip';
+  if(s.view!=='time'){map.arrowup='row:0';map.arrowdown='row:1'}
+ }
+ if(k==='Escape')map.escape=s.dock?'dock':s.rail===2?'labels':'toggle';
+ const a=map[k.toLowerCase()]||('12345'.includes(k)&&k.length===1?'view:'+Object.keys(views)[Number(k)-1]:'');
+ if(a){e.preventDefault();if(!e.repeat)change(a)}
+});
+function hint(e){
+ const el=e.target.closest('[data-tip]'), box=$('hint');
+ if(!el||drag||s.help)return;
+ box.textContent=el.dataset.tip;box.hidden=false;
+ const b=el.getBoundingClientRect(),w=box.offsetWidth,h=box.offsetHeight;
+ box.style.left=Math.max(6,Math.min(innerWidth-w-6,b.left<120?b.right+8:b.left+b.width/2-w/2))+'px';
+ box.style.top=Math.max(5,Math.min(innerHeight-h-6,b.left<120?b.top+4:b.bottom+6))+'px'
+}
+document.addEventListener('pointerover',hint);
+document.addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))hint(e)});
+for(const event of ['focusout','pointerout','pointerdown'])document.addEventListener(event,()=>{$('hint').hidden=true});
+window.reviewState=()=>{
+ remember();return JSON.parse(JSON.stringify({...s,focus:active()}))
+};
+window.reviewRestore=state=>{
+ s={...defaults(),...JSON.parse(JSON.stringify(state||{}))};
+ paint({focus:s.focus})
+};
+paint()
+</script>
+</body>
+</html>

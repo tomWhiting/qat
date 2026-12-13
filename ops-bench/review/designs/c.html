@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hinge</title>
+<style>
+:root{--bg:#f6f4ee;--ink:#22262b;--muted:#5a6169;--line:#22262b26;--tint:#22262b0d;--win:#0b6e69;--loss:#a8480a;--acc:#3b3fb6;
+  --scale:1;--ls:.012em;--ws:.04em;--lh:1.6;--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15171b;--ink:#e7e3da;--muted:#a3a9b0;--line:#e7e3da2b;--tint:#e7e3da12;--win:#63d3c6;--loss:#f2a65a;--acc:#a9acff;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#15171b;--ink:#e7e3da;--muted:#a3a9b0;--line:#e7e3da2b;--tint:#e7e3da12;--win:#63d3c6;--loss:#f2a65a;--acc:#a9acff;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);overflow:hidden;background:var(--bg);color:var(--ink);
+  font:calc(16px*var(--scale))/var(--lh) var(--font);letter-spacing:var(--ls);word-spacing:var(--ws);font-variant-numeric:tabular-nums;transition:background .25s,color .25s}
+body.spaced{--ls:.05em;--ws:.16em;--lh:1.9}
+button{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:3px}
+svg.i{width:1.375rem;height:1.375rem;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Rail: symbols first, names on demand. */
+#rail{grid-column:1;grid-row:1/-1;display:flex;flex-direction:column;gap:.125rem;padding:.5rem .25rem;border-right:1px solid var(--line);width:3.25rem;transition:width .22s;overflow:visible;z-index:3}
+#rail hr{border:0;border-top:1px solid var(--line);margin:.375rem .5rem;width:auto}
+#rail .grow{flex:1}
+#rail button{position:relative;display:flex;align-items:center;gap:.75rem;min-height:2.75rem;padding:0 .6875rem;border-radius:.5rem;color:var(--muted);white-space:nowrap}
+#rail button:hover,#rail button[aria-pressed=true]{color:var(--ink)}
+#rail button[aria-pressed=true]{background:var(--tint)}
+#rail button[aria-pressed=true]::before{content:"";position:absolute;left:-.25rem;top:.625rem;bottom:.625rem;border-left:2px solid var(--acc)}
+#rail .lab{position:absolute;left:calc(100% + .5rem);padding:.125rem .625rem;border:1px solid var(--line);border-radius:.375rem;background:var(--bg);color:var(--ink);font-size:.875rem;opacity:0;pointer-events:none;transform:translateX(-.25rem);transition:opacity .15s,transform .15s}
+#rail button:hover .lab,#rail button:focus-visible .lab{opacity:1;transform:none}
+#rail kbd,#keys kbd{font:inherit;font-size:.8125rem;color:var(--muted);border:1px solid var(--line);border-radius:.25rem;padding:0 .375rem;margin-left:.5rem}
+body.help #rail{width:14.5rem}
+body.help #rail .lab{position:static;opacity:1;transform:none;border:0;padding:0;background:none;flex:1;display:flex;justify-content:space-between}
+body.norail #rail{display:none}
+#railtab{display:none;position:fixed;left:0;bottom:1rem;z-index:3;width:1.5rem;height:3.5rem;border:1px solid var(--line);border-left:0;border-radius:0 .5rem .5rem 0;background:var(--bg);color:var(--muted);align-items:center;justify-content:center}
+body.norail #railtab{display:flex}
+#railtab svg{width:1rem;height:1rem;transform:scaleX(-1)}
+
+/* Stage: one sentence and one list of strokes about the same rows. */
+#stage{grid-column:2;grid-row:1;overflow:auto;padding:clamp(1.25rem,4.5vw,4rem) clamp(1.25rem,4vw,3.5rem) 2rem;display:flex;flex-direction:column;gap:clamp(1.25rem,3vh,2.25rem)}
+.eyebrow{margin:0 0 .75rem;color:var(--muted);font-size:.875rem}
+#statement h1{margin:0;font-weight:400;font-size:clamp(1.4rem,1rem + 1.7vw,2.375rem);line-height:1.3;max-width:27ch;letter-spacing:0}
+#statement h1 b{font-weight:650;white-space:nowrap}
+#statement .wl{border-bottom:1px solid var(--line)}
+.win{color:var(--win)}.loss{color:var(--loss)}
+.figs,.exc{margin:.75rem 0 0;color:var(--muted)}
+.link{color:var(--ink);border-bottom:1px solid var(--acc);border-radius:0}
+.link:hover{color:var(--acc)}
+.mark{display:inline-block;width:1.6em;height:.7em;margin-right:.3em;vertical-align:baseline;fill:none;stroke:currentColor;stroke-width:2;overflow:visible}
+
+.grid{display:grid;grid-template-columns:minmax(8rem,17rem) minmax(7rem,1fr) 10.5rem;column-gap:1rem;align-items:center;width:100%}
+.axis{color:var(--muted);font-size:.8125rem;padding:0 .5rem .25rem}
+.axis .plot{display:flex;justify-content:space-between;gap:6px;align-items:end;height:auto}
+#axismid{position:absolute;top:0;left:50%;transform:translateX(-50%);white-space:nowrap}
+td .cpu{display:block;font-size:.83em}
+#lens td,#lens th{padding:.45rem .3rem}
+#lens table{font-size:.85rem}
+#rows{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.row{min-height:2.875rem;padding:0 .5rem;border-radius:0;position:relative;transition:background .2s,opacity .2s}
+.row:hover{background:var(--tint)}
+.row.sel{background:var(--tint)}
+.row.sel::before{content:"";position:absolute;left:0;top:0;bottom:0;border-left:2px solid var(--acc)}
+.row.sel .name{font-weight:650}
+.row .name{padding:.5rem 0;line-height:1.35}
+.row .val{color:var(--c);justify-self:end;text-align:right;white-space:nowrap}
+.row.win{--c:var(--win)}.row.loss{--c:var(--loss)}.row.none{--c:var(--muted)}
+.plot{position:relative;height:100%;min-height:2.875rem}
+.row .plot::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--line)}
+.bar{position:absolute;top:50%;margin-top:-1px;border-top:2px solid var(--c);width:calc(var(--len)*1%);transition:width .3s cubic-bezier(.2,.7,.2,1)}
+.cap{position:absolute;top:50%;width:.625rem;height:.625rem;margin-top:-.3125rem;transition:left .3s cubic-bezier(.2,.7,.2,1),right .3s cubic-bezier(.2,.7,.2,1)}
+.win .bar{right:50%}.loss .bar{left:50%}.none .bar{display:none}
+.win .cap{right:calc(50% + var(--len)*1% - .3125rem);border-radius:50%;background:var(--c)}
+.loss .cap{left:calc(50% + var(--len)*1% - .3125rem);border:1.5px solid var(--c);background:var(--bg)}
+.none .cap{left:calc(50% - .3125rem);border:1.5px dashed var(--c);border-radius:50%;background:var(--bg)}
+body.focus .row:not(.sel){opacity:.32}
+
+#tools{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center}
+body.notools #tools{display:none}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:.5rem;overflow:hidden}
+.seg button{min-height:2.25rem;padding:0 .875rem;color:var(--muted);font-size:.9375rem}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--tint);color:var(--ink);font-weight:600}
+.seglab{color:var(--muted);font-size:.875rem;margin-right:.5rem}
+.icon{display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:.5rem;color:var(--muted)}
+.icon:hover{color:var(--ink);background:var(--tint)}
+#notice{margin:0;min-height:1.6em;color:var(--muted);font-size:.875rem}
+#keys{margin:0;color:var(--muted);font-size:.875rem;display:none;flex-wrap:wrap;gap:.25rem 1.25rem}
+body.help #keys{display:flex}
+#keys kbd{margin:0 .375rem 0 0}
+
+/* Dock: any other view of the same selection, beside or below. */
+#dock{grid-column:3;grid-row:1;width:min(31rem,42vw);overflow:auto;border-left:1px solid var(--line);position:relative}
+#dock[hidden]{display:none}
+body[data-dock=below]{grid-template-rows:minmax(0,1fr) minmax(0,44vh)}
+body[data-dock=below] #dock{grid-column:2;grid-row:2;width:auto;border-left:0;border-top:1px solid var(--line)}
+@media (max-width:820px){body[data-dock=side]{grid-template-rows:minmax(0,1fr) minmax(0,46vh)}body[data-dock=side] #dock{grid-column:2;grid-row:2;width:auto;border-left:0;border-top:1px solid var(--line)}
+  .grid{grid-template-columns:minmax(0,1fr) 9.5rem}.grid .name{grid-column:1/-1;padding-bottom:0}.axis .name{display:none}}
+.dockbar{position:sticky;top:0;float:right;display:flex;padding:.5rem;z-index:1}
+#lens{padding:1.5rem clamp(1.25rem,2.5vw,2rem) 2rem;animation:arrive .22s ease-out}
+@keyframes arrive{from{opacity:0}to{opacity:1}}
+#lens h2{margin:0 0 .25rem;font-size:1.0625rem;font-weight:650}
+#lens .ask{margin:0 0 1.25rem;color:var(--muted)}
+#lens p{max-width:62ch}
+#lens small,.cap2{display:block;color:var(--muted);font-size:.875rem;margin-top:1rem;max-width:62ch}
+table{border-collapse:collapse;width:100%;font-size:.9375rem}
+th,td{padding:.5rem .5rem;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font-weight:600;color:var(--muted)}
+tr.sel td{background:var(--tint)}
+td.used{box-shadow:inset 0 0 0 1.5px var(--acc)}
+td .cpu{color:var(--muted)}
+td.nocpu{box-shadow:inset 0 0 0 1.5px var(--line)}
+.clause{border-bottom:1px dashed var(--muted);border-radius:0}
+.clause.cited{border-bottom:2px solid var(--acc);background:var(--tint)}
+.absent{border:1px dashed var(--line);border-radius:.5rem;padding:1rem;color:var(--muted)}
+.atlas{width:100%;max-width:26rem;display:block;margin:0 auto .5rem;overflow:visible}
+.atlas .reg{fill:var(--ink);fill-opacity:0;stroke:var(--ink);stroke-opacity:.45;stroke-width:1;cursor:pointer;transition:fill-opacity .2s,stroke-opacity .2s}
+.atlas .reg.on{fill-opacity:.06;stroke-opacity:1}.atlas .reg.dim{stroke-opacity:.18}
+.atlas text{fill:currentColor;font-size:10.5px;letter-spacing:0}
+.atlas .edge{stroke:var(--ink);stroke-opacity:.6;stroke-width:1}
+.atlas .pt{stroke-width:1.5;transition:opacity .2s}.atlas .dimmed{opacity:.25}
+.list{list-style:none;margin:1rem 0;padding:0}
+.list li{padding:.5rem 0;border-top:1px solid var(--line)}
+.list li.dimmed{opacity:.4}
+.stack{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin:.75rem 0}
+.suggest{border-bottom:1px dashed var(--acc)}
+.stops{list-style:none;margin:0;padding:0 0 0 .5rem;border-left:1px solid var(--line)}
+.stops button{display:block;width:100%;padding:.75rem 1rem;position:relative;color:var(--muted)}
+.stops button::before{content:"";position:absolute;left:-.875rem;top:1.25rem;width:.625rem;height:.625rem;border-radius:50%;border:1.5px solid var(--muted);background:var(--bg)}
+.stops button[aria-pressed=true]{color:var(--ink)}
+.stops button[aria-pressed=true]::before{border-color:var(--acc);background:var(--acc)}
+.stops b{display:block;font-weight:650}
+.stops .later{opacity:.45}
+
+#reading{position:fixed;left:4rem;bottom:1rem;z-index:4;width:17rem;padding:1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--bg);display:grid;gap:.75rem}
+body.norail #reading{left:2.25rem}
+#reading[hidden]{display:none}
+#reading .line{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+#thread{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
+#thread path{fill:none;stroke:var(--acc);stroke-width:1.25}
+#thread path.proposed{stroke-dasharray:4 4}
+#thread path.fresh{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .4s ease-out forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+#thread circle{fill:var(--acc)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}#thread path.fresh{stroke-dasharray:none}}
+</style>
+</head>
+<body>
+<nav id="rail" aria-label="Views and tools" data-review="rail" data-label="Rail"></nav>
+<button id="railtab" data-act="rail" aria-label="Show rail" title="Show rail" data-review="rail-restore" data-label="Show rail"></button>
+
+<main id="stage" data-review="stage" data-label="Comparison">
+  <section id="statement" aria-live="polite" data-review="statement" data-label="Statement"></section>
+  <section aria-label="Workloads">
+    <h2 class="vh">Workloads, ordered by settled time change from Paired to Shared</h2>
+    <div class="grid axis" aria-hidden="true"><span class="name"></span><span class="plot"><span>faster</span><span id="axismid"></span><span>slower</span></span><span></span></div>
+    <ol id="rows" data-review="hinge" data-label="Hinge of workloads"></ol>
+  </section>
+  <div id="tools" role="group" aria-label="Comparison tools" data-review="tools" data-label="Comparison tools"></div>
+  <p id="notice" role="status" data-review="notice" data-label="Effect of last action"></p>
+  <p id="keys" data-review="keys" data-label="Keyboard help"></p>
+</main>
+
+<aside id="dock" aria-label="Docked view" data-review="dock" data-label="Dock">
+  <div class="dockbar">
+    <button class="icon" id="dockmove" data-act="dock" data-review="dock-move" data-label="Move dock"></button>
+    <button class="icon" data-act="dock" data-v="off" aria-label="Close docked view" title="Close docked view" data-review="dock-close" data-label="Close dock"><svg class="i" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+  </div>
+  <div id="lens"></div>
+</aside>
+
+<div id="reading" role="group" aria-label="Reading" hidden data-review="reading" data-label="Reading options"></div>
+<svg id="thread" aria-hidden="true" data-review="thread" data-label="Evidence thread"></svg>
+
+<script>
+"use strict";
+// R52 terminal comparison, median ms from Enter to settled page. bc and pc are summed owner and renderer CPU ms.
+const W = [
+  {id:"one", name:"One object per line", b:137.95, bc:36.73, p:79.77, pc:23.70, s:78.95, r:79.64},
+  {id:"flat", name:"128 flat objects per line", b:113.39, bc:29.49, p:26.86, pc:13.54, s:24.33, r:24.35},
+  {id:"nested", name:"Nested, false projection", b:128.57, bc:34.81, p:26.73, pc:13.60, s:28.01, r:28.79},
+  {id:"dup", name:"Escaped duplicate key", b:81.19, bc:23.62, p:19.24, pc:11.79, s:20.09, r:20.26},
+  {id:"mixed", name:"One escaped then 127 flat", b:111.25, bc:29.25, p:26.62, pc:13.77, s:23.73, r:23.71},
+  {id:"string", name:"8 KiB string", b:7.87, bc:6.70, p:6.67, pc:5.97, s:6.69, r:6.58},
+  {id:"late", name:"Escape after 4,000 bytes", b:8.58, bc:7.11, p:6.75, pc:5.95, s:7.05, r:7.06}
+];
+const byId = Object.fromEntries(W.map(w => [w.id, w]));
+// Fixed order, largest Shared win to largest Shared loss, so rows stay put when the question changes.
+const ORDER = ["mixed", "flat", "one", "string", "late", "dup", "nested"];
+const NAMES = {b:"Baseline", p:"Paired", s:"Shared", r:"Rust"};
+const T = [
+  {id:"base", name:"b445a78", sub:"before R52", text:"Baseline revision. R52 and D42 do not exist yet."},
+  {id:"r52", name:"R52", sub:"13 December 2026", text:"Seven of eight terminal workloads shown. R52 and D42 first appear together at d961d9c."},
+  {id:"d42", name:"D42", sub:"13 December 2026", text:"Same revision as R52. Static probes stay in research."}
+];
+const LENSES = ["source", "decision", "atlas", "work", "chronicle"];
+const state = {sel:"flat", pair:"ps", measure:"time", time:2, lens:"source", dock:"side", persp:"observation", region:"",
+  rail:true, tools:true, help:false, reading:false, theme:"auto", size:1, spacing:false, focus:false};
+let note = "", lastDock = "side";
+
+const $ = (q, r) => (r || document).querySelector(q);
+const fmt = n => n.toFixed(2);
+const svg = d => '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+const ICON = {
+  hinge:'<path d="M12 4v16M12 9H6M12 15h5.5"/><circle cx="5" cy="9" r="1.6" fill="currentColor"/><rect x="17.5" y="13.2" width="3.6" height="3.6"/>',
+  source:'<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M3.5 9.7h17M3.5 14.3h17M11 5v14"/><rect x="11" y="9.7" width="9.5" height="4.6" fill="currentColor" fill-opacity=".3" stroke="none"/>',
+  decision:'<path d="M12 21v-8M12 13 6 7M12 13l6-6M14.5 6.5H18V10"/>',
+  atlas:'<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
+  work:'<rect x="4" y="5" width="4" height="4"/><path d="M11 7h9M4.4 15.2l1.5 1.6 2.7-3.2M11 15h9"/>',
+  chronicle:'<path d="M3 12h6.4M14.6 12H21M6 9.5v5M18 9.5v5"/><circle cx="12" cy="12" r="2.6"/>',
+  tools:'<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
+  reading:'<path d="M6 16 11 5l5 11M8 12.5h6"/><path d="M4 20h16" stroke-dasharray="2 3"/>',
+  theme:'<circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/>',
+  help:'<path d="M9 9.2a3 3 0 1 1 4.4 2.6c-.9.5-1.4 1.1-1.4 2.2"/><circle cx="12" cy="17.6" r=".9" fill="currentColor"/>',
+  rail:'<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M9 5v14M15.5 10 13 12l2.5 2"/>',
+  side:'<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M14 5v14"/>',
+  below:'<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M3.5 13h17"/>'
+};
+const BACKSLASH = String.fromCharCode(92);
+// act, value, slug, name, key, icon. An empty row draws a divider.
+const RAIL = [
+  ["dock", "off", "only", "Comparison only", "0", "hinge"],
+  ["lens", "source", "source", "Source rows", "1", "source"],
+  ["lens", "decision", "decision", "Decision", "2", "decision"],
+  ["lens", "atlas", "atlas", "Atlas", "3", "atlas"],
+  ["lens", "work", "work", "Work", "4", "work"],
+  ["lens", "chronicle", "chronicle", "Chronicle", "5", "chronicle"],
+  [],
+  ["tools", "", "tools", "Comparison tools", "T", "tools"],
+  ["reading", "", "reading", "Reading", "R", "reading"],
+  ["theme", "", "theme", "Light or dark", "L", "theme"],
+  ["grow"],
+  ["help", "", "help", "Names and keys", "?", "help"],
+  ["rail", "", "hide", "Hide rail", BACKSLASH, "rail"]
+];
+
+function pairKeys() { return state.pair === "ps" ? ["p", "s"] : ["b", "p"]; }
+function vals(w) {
+  const [a, b] = pairKeys();
+  if (state.time < 1) return {from:null, to:null, gone:true};
+  if (state.measure === "time") return {from:w[a], to:w[b]};
+  const f = w[a + "c"], t = w[b + "c"];
+  return {from: f == null ? null : f, to: t == null ? null : t};
+}
+function change(w) { const v = vals(w); return v.from == null || v.to == null ? null : +(v.to - v.from).toFixed(2); }
+function phrase(d) {
+  const m = fmt(Math.abs(d)) + " ms";
+  if (d === 0) return "no change";
+  return state.measure === "time" ? m + (d < 0 ? " faster" : " slower") : m + (d < 0 ? " less CPU" : " more CPU");
+}
+function strongestException(d) {
+  let best = null;
+  for (const w of W) {
+    const c = change(w);
+    if (c == null || c === 0 || (c < 0) === (d < 0)) continue;
+    if (!best || Math.abs(c) > Math.abs(best.c)) best = {w, c};
+  }
+  return best;
+}
+const mark = d => '<svg class="mark" viewBox="0 0 26 10" aria-hidden="true">' + (d < 0
+  ? '<path d="M25 5H5"/><circle cx="4" cy="5" r="3.5" fill="currentColor" stroke="none"/>'
+  : '<path d="M1 5h18"/><rect x="19" y="1.5" width="6" height="7" stroke-width="1.5"/>') + "</svg>";
+const link = (act, v, slug, label, text, cls) => '<button class="' + (cls || "link") + '" data-act="' + act + '" data-v="' + v +
+  '" data-review="' + slug + '" data-label="' + label + '">' + text + "</button>";
+
+function statement() {
+  const w = byId[state.sel], v = vals(w), d = change(w), [a, b] = pairKeys();
+  const what = state.measure === "time" ? "Enter to settled page · median ms" : "Summed owner and renderer CPU · ms";
+  let h = '<p class="eyebrow" data-review="basis" data-label="Basis of comparison">R52 · ' + what + " · " + NAMES[a] + " to " + NAMES[b] +
+    " · seen at " + T[state.time].name + "</p>";
+  if (v.gone) {
+    return h + '<h1 data-review="sentence" data-label="Summary sentence">At b445a78, before R52, <span class="wl">' + w.name + "</span> has not been measured.</h1>" +
+      '<p class="exc">The row first appears with R52 on 13 December 2026. ' + link("time", 1, "to-r52", "Move to R52", "Move to R52") + "</p>";
+  }
+  if (d == null) {
+    return h + '<h1 data-review="sentence" data-label="Summary sentence">' + NAMES[b] + ' has no CPU measurement on <span class="wl">' + w.name + "</span>. " +
+      NAMES[a] + " used <b>" + fmt(v.from) + " ms</b>.</h1>" +
+      '<p class="exc">The pair is kept and nothing is estimated. ' + link("pair", "bp", "switch-pair", "Switch to a pair with CPU", "Compare Baseline with Paired, where CPU was measured") + "</p>";
+  }
+  h += '<h1 data-review="sentence" data-label="Summary sentence">On <span class="wl">' + w.name + "</span>, " + NAMES[b] + (state.measure === "time" ? " settled " : " used ") +
+    '<b class="' + (d < 0 ? "win" : d > 0 ? "loss" : "") + '">' + (d ? mark(d) : "") + phrase(d) + "</b>" + (d ? " than " : " against ") + NAMES[a] + ".</h1>" +
+    '<p class="figs" data-review="figures" data-label="Exact figures">' + fmt(v.from) + " ms to " + fmt(v.to) + " ms</p>";
+  const x = d ? strongestException(d) : null;
+  h += '<p class="exc" data-review="exception" data-label="Strongest exception">' + (x
+    ? "Strongest exception: " + link("sel", x.w.id, "exception-row", "Select the exception", x.w.name + ", " + phrase(x.c))
+    : "No workload reverses in this pair.") + "</p>";
+  return h;
+}
+
+function buildRows() {
+  $("#rows").innerHTML = ORDER.map(id => '<li><button class="row grid" data-act="sel" data-v="' + id + '" data-review="row-' + id +
+    '" data-label="' + byId[id].name + '"><span class="name">' + byId[id].name + '</span><span class="plot"><i class="bar"></i><i class="cap"></i></span><span class="val"></span></button></li>').join("");
+}
+function updateRows() {
+  const ds = W.map(change).filter(c => c != null).map(Math.abs);
+  const max = Math.max(0.01, ...ds);
+  for (const el of document.querySelectorAll(".row")) {
+    const w = byId[el.dataset.v], d = change(w), on = w.id === state.sel;
+    const text = d == null ? (state.time < 1 ? "not yet measured" : "not measured") : phrase(d);
+    el.className = "row grid " + (d == null ? "none" : d < 0 ? "win" : d > 0 ? "loss" : "none") + (on ? " sel" : "");
+    el.style.setProperty("--len", d == null ? 0 : (Math.abs(d) / max * 44).toFixed(2));
+    el.setAttribute("aria-pressed", on);
+    el.setAttribute("aria-label", w.name + ": " + text);
+    $(".val", el).textContent = text;
+  }
+  $("#axismid").textContent = "same as " + NAMES[pairKeys()[0]];
+}
+
+const seg = (label, act, cur, opts) => '<span><span class="seglab">' + label + '</span><span class="seg">' + opts.map(o =>
+  '<button data-act="' + act + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '" data-review="' + act + "-" + o[0] + '" data-label="' + o[1] + '">' + o[1] + "</button>").join("") + "</span></span>";
+function tools() {
+  return seg("Measure", "measure", state.measure, [["time", "Settled time"], ["cpu", "CPU time"]]) +
+    seg("Pair", "pair", state.pair, [["ps", "Paired to Shared"], ["bp", "Baseline to Paired"]]) +
+    '<button class="icon" data-act="tools" aria-label="Dismiss comparison tools" title="Dismiss comparison tools" data-review="tools-dismiss" data-label="Dismiss tools">' + svg('<path d="M7 7l10 10M17 7 7 17"/>') + "</button>";
+}
+
+const head = (slug, title, ask) => '<section data-review="lens-' + slug + '" data-label="' + title + '"><h2>' + title + '</h2><p class="ask">' + ask + "</p>";
+const absent = text => '<p class="absent" data-thread="observed">' + text + "</p>";
+
+const LENS = {
+  source() {
+    let h = head("source", "Source rows", "What does the original say?");
+    if (state.time < 1) return h + absent("At b445a78 the R52 table does not exist. Nothing is carried back from later evidence.") + "</section>";
+    const [a, b] = pairKeys(), cpu = state.measure === "cpu";
+    h += "<table><thead><tr><th>Rejected prefix</th>" + ["b", "p", "s", "r"].map(k => "<th>" + NAMES[k] + "</th>").join("") + "</tr></thead><tbody>";
+    for (const w of W) {
+      const on = w.id === state.sel;
+      h += '<tr class="' + (on ? "sel" : "") + '"><td>' + link("sel", w.id, "src-" + w.id, "Source row, " + w.name, w.name) + "</td>";
+      for (const k of ["b", "p", "s", "r"]) {
+        const c = w[k + "c"], used = on && (k === a || k === b), missing = used && cpu && c == null;
+        const target = on && (missing || k === b) && !(cpu && k === b && c == null && !missing);
+        h += '<td class="' + (missing ? "nocpu" : used ? "used" : "") + '"' + (target ? ' data-thread="observed"' : "") + ' data-review="cell-' + w.id + "-" + k +
+          '" data-label="' + NAMES[k] + ", " + w.name + '">' + fmt(w[k]) + (c != null ? ' <span class="cpu">(' + fmt(c) + ")</span>" : missing ? ' <span class="cpu">(no CPU)</span>' : "") + "</td>";
+      }
+      h += "</tr>";
+    }
+    return h + "</tbody></table><small>Median ms from Enter to settled page. Parentheses give summed owner and renderer CPU ms. 13 December 2026, Apple M5 Pro, macOS 26.6.2 arm64, rustc 1.100.1. Fresh terminal per sample, six rounds rotating all six binaries, 288 sessions. Other machine load uncontrolled. This excerpt omits the unrelated field query and the Short and Rest columns.</small></section>";
+  },
+  decision() {
+    let h = head("decision", "D42 · Paired selection for membership", "What was decided, and on which rows does it rest?");
+    if (state.time < 1) return h + absent("D42 is not recorded at " + T[state.time].name + ". The decision appears on 13 December 2026, alongside R52.") + "</section>";
+    const cl = (id, slug, label, text) => '<button class="clause' + (state.sel === id ? " cited" : "") + '"' + (state.sel === id ? ' data-thread="proposed"' : "") +
+      ' data-act="sel" data-v="' + id + '" data-review="' + slug + '" data-label="' + label + '">' + text + "</button>";
+    h += "<p>R52 compared independent walks, a shared JSON walk and bounded flat probes in Rust and ARM64. Use the shared walk for membership with a single array iteration followed by a terminal string selection and field projection. Carry the unused scan interval into the comparison. Keep the instruction cursor for generation and multiple iterators. Preserve source origins, duplicate resolution, error order and logical charges.</p>" +
+      "<p>Static probes " + cl("flat", "clause-flat", "Clause, helped flat rejects", "helped flat rejects") + ", " + cl("nested", "clause-irregular", "Clause, lost on irregular inputs", "lost on some irregular inputs") +
+      " and gave no consistent advantage over the portable probe through the terminal. Keep them in research.</p><p>" +
+      link("lens", "work", "clause-reopen", "Clause, reopening criterion", "Reopen with a mixed caller win, including cancellation and the cost of refusal.", "clause") + "</p>";
+    if (state.sel !== "flat" && state.sel !== "nested") h += '<p class="cap2">The decision does not cite ' + byId[state.sel].name + " by name.</p>";
+    return h + "<small>Dashed underlines and the dashed thread are links proposed by this study. The decision text itself names no row. Paired is the shipped reader. Shared is the experimental probe column of R52.</small></section>";
+  },
+  atlas() {
+    const w = byId[state.sel], gone = state.time < 1, R = state.region;
+    const regs = [["jf", "JSONL filtering", 120, 95, 78, 36, 14, "start"], ["cr", "Compiler research", 200, 95, 78, 284, 14, "end"], ["po", "Portability", 160, 150, 62, 160, 226, "middle"]];
+    const pts = [["p", "Paired, the shipped reader", 76, 86, ["jf"]], ["s", "Shared probe", 160, 62, ["jf", "cr"]], ["r", "Portable probe, Rust", 160, 118, ["jf", "cr", "po"]]];
+    const tone = k => k === "p" || gone ? "var(--ink)" : w[k] < w.p ? "var(--win)" : "var(--loss)";
+    let h = head("atlas", "Atlas", "What does this row belong to?") + '<svg class="atlas" viewBox="0 0 320 232" role="img" aria-label="Three overlapping regions holding the same workload measured three ways">';
+    for (const g of regs) h += '<circle class="reg' + (R === g[0] ? " on" : R ? " dim" : "") + '" cx="' + g[2] + '" cy="' + g[3] + '" r="' + g[4] + '" data-act="region" data-v="' + g[0] + '" data-review="map-' + g[0] + '" data-label="Region, ' + g[1] + '"/>' +
+      '<text x="' + g[5] + '" y="' + g[6] + '" text-anchor="' + g[7] + '">' + g[1] + "</text>";
+    h += '<path class="edge" d="M76 86 160 62M160 62v56"' + (gone ? ' stroke-dasharray="2 4"' : "") + "/>";
+    for (const p of pts) {
+      const out = R && !p[4].includes(R);
+      h += '<g class="pt' + (out ? " dimmed" : "") + '"><circle cx="' + p[2] + '" cy="' + p[3] + '" r="4.5" fill="' + (gone ? "var(--bg)" : tone(p[0])) + '" stroke="' + tone(p[0]) + '"' +
+        (gone ? ' stroke-dasharray="2 2"' : "") + (p[0] === "s" ? ' data-thread="observed"' : "") + ' data-review="map-point-' + p[0] + '" data-label="' + p[1] + '"/>' +
+        '<text x="' + (p[2] + 9) + '" y="' + (p[3] + 4) + '">' + NAMES[p[0]] + (gone ? "" : " " + fmt(w[p[0]])) + "</text></g>";
+    }
+    h += '</svg><div class="stack">' + seg("Region", "region", R, regs.map(g => [g[0], g[1]])) + '</div><ul class="list">';
+    for (const p of pts) h += '<li class="' + (R && !p[4].includes(R) ? "dimmed" : "") + '">' + p[1] + " · " + (gone ? "not yet measured" : fmt(w[p[0]]) + " ms") + " · in " +
+      p[4].map(r => regs.find(g => g[0] === r)[1]).join(", ") + "</li>";
+    h += '</ul><div class="stack">' + seg("Perspective", "persp", state.persp, [["observation", "Observation"], ["inquiry", "Inquiry"], ["direction", "Direction"], ["work", "Work"]]) + "</div>";
+    const late = state.time < 1;
+    const view = {
+      observation: gone ? "Not measured at this point in time." : w.name + ": Paired " + fmt(w.p) + " ms, Shared " + fmt(w.s) + " ms, portable probe " + fmt(w.r) + " ms. Median from Enter to settled page. " + link("lens", "source", "atlas-to-source", "Open source rows", "Open the source rows"),
+      inquiry: "R52 asks: can a validated JSONL filter avoid a second object walk without guessing the shape of the next record? The lesson it left: can one failure choose the rest of a batch?",
+      direction: late ? "D42 is not recorded yet at " + T[state.time].name + "." : "D42 keeps static probes in research. They helped flat rejects and lost on some irregular inputs. " + link("lens", "decision", "atlas-to-decision", "Open decision", "Open the decision"),
+      work: late ? "No reopening criterion exists yet at " + T[state.time].name + "." : "Reopen with a mixed caller win, including cancellation and the cost of refusal. " + link("lens", "work", "atlas-to-work", "Open work", "Open the work")
+    };
+    return h + '<p data-review="perspective-text" data-label="Perspective reading">' + view[state.persp] + "</p><small>The regions are a grouping proposed for this study. Each figure is one observation and is drawn once, however many regions hold it.</small></section>";
+  },
+  work() {
+    let h = head("work", "Work", "What would reopen this?");
+    if (state.time < 1) return h + absent("Nothing is measured at b445a78, so no work follows from it yet.") + "</section>";
+    const cs = W.map(w => +(w.s - w.p).toFixed(2)), wins = cs.filter(c => c < 0).length;
+    h += '<p data-thread="observed" data-review="tally" data-label="Win and loss tally">Shared settled faster than Paired on ' + wins + " of " + W.length + " workloads and slower on " + (W.length - wins) + ".</p>";
+
+    const rel = (id, n) => link("sel", id, "work-row-" + id + "-" + n, "Related row, " + byId[id].name, byId[id].name, "link suggest");
+    return h + '<ul class="list"><li><b>Reopening criterion, D42.</b> A mixed caller win, including cancellation and the cost of refusal.</li>' +
+      "<li><b>Vary where exceptions land.</b> Rows that already move the exception: " + rel("mixed", 1) + " and " + rel("late", 1) + ".</li>" +
+      "<li><b>Preserve unused scan budget at handoff.</b> Shared hands the remaining 3,968 bytes to the paired walk.</li>" +
+      "<li><b>Test the same choice through the caller.</b> " + link("lens", "source", "work-to-source", "Open source rows", "See the terminal rows") + "</li></ul>" +
+      "<small>The three checks come from the research lessons. Dashed links to rows are suggestions from this study, not recorded relationships.</small></section>";
+  },
+  chronicle() {
+    let h = head("chronicle", "Chronicle", "When did this become known?") + '<ol class="stops">';
+    T.forEach((t, i) => {
+      h += '<li><button class="' + (i > state.time ? "later" : "") + '" data-act="time" data-v="' + i + '" aria-pressed="' + (i === state.time) + '"' + (i === state.time ? ' data-thread="observed"' : "") +
+        ' data-review="stop-' + t.id + '" data-label="' + t.name + ", " + t.sub + '"><b>' + t.name + " · " + t.sub + "</b>" + t.text + "</button></li>";
+    });
+    return h + "</ol><small>R52 and D42 are two perspectives on the same revision. Their order here does not establish a sequence of events.</small></section>";
+  }
+};
+
+function reading() {
+  const t = (act, on, slug, label) => '<div class="line"><span>' + label + '</span><span class="seg"><button data-act="' + act + '" aria-pressed="' + on + '" data-review="' + slug + '" data-label="' + label + '">' + (on ? "On" : "Off") + "</button></span></div>";
+  return '<div class="line"><span>Text size ' + Math.round(state.size * 100) + '%</span><span class="seg"><button data-act="size" data-v="-0.1" aria-label="Smaller text" data-review="size-down" data-label="Smaller text">A−</button>' +
+    '<button data-act="size" data-v="0.1" aria-label="Larger text" data-review="size-up" data-label="Larger text">A+</button></span></div>' +
+    t("spacing", state.spacing, "spacing", "Wider spacing") + t("focus", state.focus, "focus-mode", "Dim other rows");
+}
+
+function buildRail() {
+  $("#rail").innerHTML = RAIL.map(r => {
+    if (!r.length) return "<hr>";
+    if (r[0] === "grow") return '<span class="grow"></span>';
+    return '<button data-act="' + r[0] + '" data-v="' + r[1] + '" aria-label="' + r[3] + '" data-review="rail-' + r[2] + '" data-label="' + r[3] + '">' + svg(ICON[r[5]]) +
+      '<span class="lab" aria-hidden="true"><span>' + r[3] + "</span><kbd>" + r[4] + "</kbd></span></button>";
+  }).join("");
+  $("#railtab").innerHTML = svg(ICON.rail);
+  $("#keys").innerHTML = [["↑ ↓", "select a workload"], ["M", "measure"], ["P", "pair"], ["[ ]", "move in time"], ["D", "move the dock"], ["Esc", "close"]]
+    .map(k => "<span><kbd>" + k[0] + "</kbd>" + k[1] + "</span>").join("");
+}
+function updateRail() {
+  for (const b of document.querySelectorAll("#rail button")) {
+    const a = b.dataset.act, v = b.dataset.v;
+    const on = a === "lens" ? state.dock !== "off" && state.lens === v : a === "dock" ? state.dock === "off" : a === "tools" ? state.tools : a === "reading" ? state.reading : a === "help" ? state.help : null;
+    if (on == null) b.removeAttribute("aria-pressed"); else b.setAttribute("aria-pressed", on);
+  }
+}
+
+function drawThread(fresh) {
+  const el = $("#thread"), a = $(".row.sel .val"), b = state.dock === "off" ? null : $("#lens [data-thread]");
+  if (!a || !b) { el.innerHTML = ""; return; }
+  const A = a.getBoundingClientRect(), B = b.getBoundingClientRect(), D = $("#dock").getBoundingClientRect(), S = $("#stage").getBoundingClientRect();
+  const yb = B.top + B.height / 2, ya = A.top + A.height / 2;
+  if (yb < D.top || yb > D.bottom || ya < S.top || ya > S.bottom) { el.innerHTML = ""; return; }
+  let x1, y1, x2, y2, d;
+  if (D.left >= S.right - 2) {
+    x1 = A.right + 8; y1 = ya; x2 = B.left - 3; y2 = b.tagName === "TD" ? B.bottom - 2 : yb;
+    const m = (x1 + x2) / 2;
+    d = "M" + x1 + "," + y1 + " C" + m + "," + y1 + " " + m + "," + y2 + " " + x2 + "," + y2;
+  } else {
+    x1 = A.left + A.width / 2; y1 = A.bottom + 4; x2 = Math.min(B.left + B.width / 2, B.left + 120); y2 = B.top - 6;
+    const m = (y1 + y2) / 2;
+    d = "M" + x1 + "," + y1 + " C" + x1 + "," + m + " " + x2 + "," + m + " " + x2 + "," + y2;
+  }
+  const proposed = b.dataset.thread === "proposed";
+  el.innerHTML = '<path d="' + d + '"' + (proposed ? ' class="proposed"' : fresh ? ' class="fresh" pathLength="1"' : "") + '/><circle cx="' + x1 + '" cy="' + y1 + '" r="2.5"/><circle cx="' + x2 + '" cy="' + y2 + '" r="2.5"/>';
+}
+
+function render(fresh) {
+  const root = document.documentElement, body = document.body;
+  const active = document.activeElement, keep = active && active.dataset ? active.dataset.review : "";
+  if (state.theme === "auto") root.removeAttribute("data-theme"); else root.dataset.theme = state.theme;
+  root.style.setProperty("--scale", state.size);
+  body.className = [state.rail ? "" : "norail", state.tools ? "" : "notools", state.help ? "help" : "", state.spacing ? "spaced" : "", state.focus ? "focus" : ""].join(" ").trim();
+  body.dataset.dock = state.dock;
+  $("#statement").innerHTML = statement();
+  updateRows();
+  $("#tools").innerHTML = tools();
+  updateRail();
+  const dock = $("#dock"), below = state.dock === "below";
+  dock.hidden = state.dock === "off";
+  $("#lens").innerHTML = dock.hidden ? "" : LENS[state.lens]();
+  $("#dockmove").innerHTML = svg(ICON[below ? "side" : "below"]);
+  $("#dockmove").setAttribute("aria-label", below ? "Move dock beside" : "Move dock below");
+  $("#dockmove").title = below ? "Move dock beside" : "Move dock below";
+  const rd = $("#reading");
+  rd.hidden = !state.reading;
+  rd.innerHTML = state.reading ? reading() : "";
+  $("#notice").textContent = note;
+  if (keep && !(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.review === keep)) {
+    const again = document.querySelector('[data-review="' + keep + '"]');
+    const next = again && again.offsetParent !== null ? again : $(".row.sel");
+    if (next && next.focus) next.focus({preventScroll:true});
+  }
+  drawThread(fresh !== false);
+}
+
+function act(name, v) {
+  note = "";
+  switch (name) {
+    case "sel": if (byId[v]) state.sel = v; break;
+    case "pair": state.pair = v === "ps" || v === "bp" ? v : state.pair === "ps" ? "bp" : "ps"; break;
+    case "measure": state.measure = v === "time" || v === "cpu" ? v : state.measure === "time" ? "cpu" : "time"; break;
+    case "time": {
+      const t = Math.max(0, Math.min(2, typeof v === "number" ? state.time + v : +v));
+      state.time = t;
+      note = "Seen at " + T[t].name + ", " + T[t].sub + ".";
+      break;
+    }
+    case "lens": state.lens = v; if (state.dock === "off") state.dock = lastDock; break;
+    case "dock":
+      if (v === "off") { if (state.dock !== "off") lastDock = state.dock; state.dock = "off"; note = "Comparison only. Press 1 to 5 to dock a view."; }
+      else { state.dock = state.dock === "side" ? "below" : "side"; lastDock = state.dock; }
+      break;
+    case "persp": state.persp = v; break;
+    case "region": state.region = state.region === v ? "" : v; break;
+    case "rail": state.rail = !state.rail; note = state.rail ? "" : "Rail hidden. Press " + BACKSLASH + " or use the tab at the lower left to bring it back."; break;
+    case "tools": state.tools = !state.tools; note = state.tools ? "" : "Tools dismissed. Press T to bring them back. M and P still switch measure and pair."; break;
+    case "help": state.help = !state.help; if (state.help) state.rail = true; break;
+    case "reading": state.reading = !state.reading; break;
+    case "theme": {
+      const dark = state.theme === "dark" || (state.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+      state.theme = dark ? "light" : "dark";
+      break;
+    }
+    case "size": state.size = Math.max(0.9, Math.min(1.5, +(state.size + +v).toFixed(1))); break;
+    case "spacing": state.spacing = !state.spacing; break;
+    case "focus": state.focus = !state.focus; break;
+    default: return;
+  }
+  render();
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest ? e.target.closest("[data-act]") : null;
+  if (t) act(t.dataset.act, t.dataset.v || "");
+});
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const step = k === "ArrowDown" || k === "j" ? 1 : k === "ArrowUp" || k === "k" ? -1 : 0;
+  if (step) {
+    const i = Math.max(0, Math.min(ORDER.length - 1, ORDER.indexOf(state.sel) + step));
+    const inRows = document.activeElement && document.activeElement.classList.contains("row");
+    e.preventDefault();
+    act("sel", ORDER[i]);
+    if (inRows) $(".row.sel").focus();
+    return;
+  }
+  if (k === "Escape") {
+    if (state.reading) act("reading"); else if (state.help) act("help"); else if (state.dock !== "off") act("dock", "off");
+    return;
+  }
+  const keys = {"0":["dock", "off"], "1":["lens", "source"], "2":["lens", "decision"], "3":["lens", "atlas"], "4":["lens", "work"], "5":["lens", "chronicle"],
+    m:["measure"], p:["pair"], d:["dock"], t:["tools"], r:["reading"], l:["theme"], "?":["help"], "[":["time", -1], "]":["time", 1]};
+  keys[BACKSLASH] = ["rail"];
+  const hit = keys[k];
+  if (!hit) return;
+  if (hit[0] === "dock" && hit[1] !== "off" && state.dock === "off") return;
+  e.preventDefault();
+  act(hit[0], hit[1]);
+});
+addEventListener("resize", () => drawThread(false));
+$("#stage").addEventListener("scroll", () => drawThread(false), {passive:true});
+$("#dock").addEventListener("scroll", () => drawThread(false), {passive:true});
+
+// Review hooks: a small plain object and a synchronous redraw.
+window.reviewState = () => Object.assign({}, state);
+window.reviewRestore = s => {
+  const ok = {sel:v => !!byId[v], pair:v => v === "ps" || v === "bp", measure:v => v === "time" || v === "cpu", time:v => v === 0 || v === 1 || v === 2,
+    lens:v => LENSES.includes(v), dock:v => ["side", "below", "off"].includes(v), persp:v => ["observation", "inquiry", "direction", "work"].includes(v),
+    region:v => ["", "jf", "cr", "po"].includes(v), theme:v => ["auto", "light", "dark"].includes(v), size:v => typeof v === "number" && v >= 0.9 && v <= 1.5};
+  for (const key of Object.keys(state)) {
+    if (!s || !(key in s)) continue;
+    if (ok[key] ? ok[key](s[key]) : typeof s[key] === "boolean") state[key] = s[key];
+  }
+  if (state.dock !== "off") lastDock = state.dock;
+  note = "";
+  render(false);
+  return window.reviewState();
+};
+
+buildRail();
+buildRows();
+render();
+</script>
+</body>
+</html>

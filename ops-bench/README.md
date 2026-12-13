@@ -8,6 +8,43 @@ Try answering from the page. Find a workload where adding the probe
 hurts, inspect its original row and follow the decision to the caller.
 What evidence would change the answer?
 
+## Review five designs
+
+Build from the repository root, then open `target/studio.html` in a
+browser. The file includes five independent proposals with curated
+R52 evidence. It needs neither a server nor local Git history.
+
+```sh
+mkdir -p target
+cargo run --locked -p ops-bench -- --studio > target/studio.html
+```
+
+Choose **Map** to compare the same view across A–E. **Any view** lets
+each proposal keep its own place. Use **Explore** to try a design,
+then **Select** to mark several elements, even across designs.
+**Elements** searches named targets by keyboard. Choose a numbered
+tag to return to its view. With no marks, a note covers the design.
+Press Ctrl Shift Space to hide or restore the review tools.
+
+Type or dictate, correct the text and press **Add note**. The microphone
+asks before starting. Browser recognition may send audio to its provider.
+System dictation into the text field is another option.
+
+Feedback stays in this browser where local storage is available. Moving
+the file or changing browsers can leave those notes behind. **Export**
+copies saved notes or downloads Markdown or JSON with their targets.
+Only the separate backup includes unfinished feedback. Review the text
+and view settings before sharing. Nothing posts to the project.
+
+The [browser regression](tests/studio.mjs) uses Node and a Chromium
+executable in a disposable profile. It checks grouped marks, reload,
+simulated speech, editing and the saved export. Real microphone access
+and recognition quality need a separate trial.
+
+```sh
+node ops-bench/tests/studio.mjs "$CHROMIUM" target/studio.html
+```
+
 ## Open the workspace
 
 Run this from the root with [the R52 revision](https://github.com/tomWhiting/qat/tree/5c870c6)
@@ -310,7 +347,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [workspace](#open-the-workspace) links five views, a floating or docked companion and a local project draft. The [design review](#review-five-designs) restores feedback across proposals. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
 The next useful slice is the B1 reviewer trial. Defer storage selection,
 executable behaviours, background workers and transport until their results

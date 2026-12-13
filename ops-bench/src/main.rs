@@ -3,6 +3,7 @@ mod atlas;
 mod chart;
 mod chronicle;
 mod page;
+mod studio;
 mod workspace;
 
 use ops_bench::{Account, Investigation, source};
@@ -12,6 +13,7 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next(), args.next()) {
         (None, None, None) => (),
+        (Some(flag), None, None) if flag == "--studio" => return studio::render(),
         (Some(flag), None, None) if flag == "--workspace" => {
             return Investigation::Membership.read(workspace::render);
         }
@@ -26,7 +28,7 @@ fn main() -> io::Result<()> {
         }
         _ => {
             return Err(io::Error::other(
-                "usage: ops-bench [--workspace | --atlas | --directions | --chronicle NEW_DIR]",
+                "usage: ops-bench [--studio | --workspace | --atlas | --directions | --chronicle NEW_DIR]",
             ));
         }
     }

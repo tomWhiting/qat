@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ops Bench · Design review</title>
+</head>
+<body>
+<main id="canvas" aria-label="Interactive proposal"></main>
+<button id="restore" title="Show review tools (Ctrl Shift Space)" aria-label="Show review tools" aria-expanded="false"><i data-icon="studio"></i><span></span></button>
+<aside id="panel" aria-label="Design review">
+  <header>
+    <i data-icon="studio"></i><h1>Design review</h1>
+    <button id="guide" data-icon="help" aria-label="Review shortcuts and help" title="Help"></button>
+    <button id="hide" data-icon="hide" aria-label="Hide review tools" title="Hide review tools (Ctrl Shift Space)"></button>
+  </header>
+  <nav id="designs" aria-label="Proposals"></nav>
+  <div class="line mast"><h2 id="title"></h2>
+    <select id="lens" aria-label="Compare a view across proposals" title="Compare a view across proposals">
+      <option value="">Any view</option><option value="0">Analysis</option><option value="1">Map</option>
+      <option value="2">Content</option><option value="3">Work</option><option value="4">Chronicle</option>
+    </select>
+    <button id="link" data-icon="link" aria-label="Copy link to proposal" title="Copy proposal link without notes"></button></div>
+  <div class="modes" role="group" aria-label="Pointer mode">
+    <button id="explore"><i data-icon="cursor"></i>Explore</button>
+    <button id="pick"><i data-icon="select"></i>Select</button>
+  </div>
+  <div class="scroll">
+    <section id="composer" aria-label="Write feedback">
+      <div class="line"><h3 id="context">Whole design</h3>
+      <button id="elements" title="Find elements by name" aria-label="Find elements by name"><i data-icon="plus"></i>Elements</button></div>
+      <div id="targets"></div>
+      <div class="pad">
+        <textarea id="text" placeholder="What stands out?" maxlength="12000" aria-label="Feedback"></textarea>
+        <div id="interim" hidden></div>
+        <div class="line tools">
+          <button id="mic" aria-label="Dictate feedback" title="Dictate" data-icon="mic" aria-pressed="false"></button>
+          <span id="save" role="status"></span>
+          <button id="cancel" hidden>Cancel</button>
+          <button id="add" class="solid">Add note</button>
+        </div>
+      </div>
+    </section>
+    <section class="history">
+      <div class="line"><h3>Notes <span id="count"></span></h3><button id="filter">All designs</button></div>
+      <div id="notes"></div>
+    </section>
+  </div>
+  <footer><span id="local">Local only</span>
+    <button id="export"><i data-icon="export"></i>Export</button>
+  </footer>
+</aside>
+<div id="notice" role="status" hidden></div>
+<dialog aria-labelledby="heading">
+  <div class="line"><h2 id="heading"></h2><button id="close" title="Close" aria-label="Close" data-icon="close"></button></div>
+  <div id="body"></div>
+</dialog>

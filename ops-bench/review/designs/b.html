@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Counterpoint</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#fbfaf6;--rail:#f3f2ec;--ink:#19282a;--soft:#596566;--rule:#dadcd5;--grid:#dadeD8;--gain:#006e64;--loss:#b03c20;--hot:#df5226;--cool:#008d80;--hover:#e9ebe5;--mark:#dfe9e2;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+:root.night{color-scheme:dark;--bg:#141c1f;--rail:#192427;--ink:#eef2eb;--soft:#b0c1bf;--rule:#34464a;--grid:#394d4d;--gain:#6bdccb;--loss:#ff9978;--hot:#ff7a4b;--cool:#3ad4c3;--hover:#283738;--mark:#324442}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,textarea,select{font:inherit;color:inherit;background:none;border:0;padding:0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.6em;cursor:pointer;border-radius:6px;font-size:14px;line-height:1.35;text-align:left;min-height:34px;padding:6px 10px;transition:background .18s,color .18s}
+button:hover{background:var(--hover)}
+:focus-visible{outline:2px solid var(--gain);outline-offset:3px}
+svg.icon{height:21px;width:21px;flex:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;fill:none}
+button[aria-pressed=true]{font-weight:600}
+main{display:flex;height:100dvh;overflow:hidden}
+nav{display:flex;flex:none;flex-direction:column;align-items:center;width:66px;border-right:1px solid var(--rule);background:var(--rail);padding:16px 9px;gap:7px;overflow:auto;scrollbar-width:none}
+nav.wide{width:183px;align-items:stretch}
+nav button{width:44px;min-height:44px;color:var(--soft);border-radius:11px;flex:none}
+nav.wide button{justify-content:flex-start;width:100%;padding-left:13px;gap:14px}
+nav:not(.wide) span:not(.stretch){display:none}
+nav .brand{color:var(--ink);margin-bottom:clamp(8px,4vh,42px)}
+.brand svg.icon{width:27px;height:27px;stroke-width:1.35}
+nav button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+nav .stretch{flex:1;min-height:12px}
+article,aside{min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+article{flex:1;container-type:inline-size}
+aside{width:clamp(314px,27vw,422px);background:var(--rail);border-left:1px solid var(--rule);flex:none;container-type:inline-size}
+.sheet{max-width:1420px;margin:auto;padding:clamp(24px,4.7vh,60px) clamp(20px,5cqw,86px) 34px;min-height:100%;display:flex;flex-direction:column}
+.top,.row,.choice,.tabs,.docbar,.bar{display:flex;align-items:center;gap:10px}
+.top,.row,.docbar{justify-content:space-between}
+.eyebrow,.tiny,.ref,kbd{font:12px/1.5 var(--mono);color:var(--soft);letter-spacing:.025em}
+.eyebrow{text-transform:uppercase;letter-spacing:.105em;font-weight:600;font-size:11.5px}
+.eyebrow .slash{margin:0 9px;color:var(--soft);opacity:.65}
+.tools{display:flex;align-items:center;gap:4px}
+.tools button{padding:6px 8px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font-weight:570;line-height:1.13;text-wrap:balance}
+h1{font-size:clamp(30px,4.6cqw,58px);letter-spacing:-.044em}
+h2{font-size:clamp(26px,6cqw,36px);letter-spacing:-.03em}
+h3{font-size:20px;letter-spacing:-.02em}
+.sub,.dim{color:var(--soft)}
+.sub{font-size:15px;margin-top:10px;max-width:64ch}
+.title{margin-top:clamp(16px,2.8vh,34px);gap:15px;flex-wrap:wrap}
+.title h1{display:flex;align-items:center;gap:.35em}
+.swap{padding:6px;color:var(--soft);border-radius:50%;border:1px solid var(--rule)}
+.swap:hover svg{transform:rotate(180deg)}.swap svg{transition:transform .35s}
+.choice{border-radius:9px;background:var(--rail);border:1px solid var(--rule);padding:3px;gap:3px;width:fit-content}
+.choice button{min-height:30px;font-size:13px;color:var(--soft);padding:5px 12px}
+.choice [aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px #0001;color:var(--ink)}
+.gain{color:var(--gain);--accent:var(--cool)}
+.loss{color:var(--loss);--accent:var(--hot)}
+.plot{flex:1;position:relative;min-height:clamp(320px,48vh,620px);margin:18px 0 14px;isolation:isolate}
+.plot>.chart,.map>.chart{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot .grid{stroke:var(--grid);stroke-width:1;vector-effect:non-scaling-stroke}
+.tick{position:absolute;top:50%;transform:translate(-50%,8px);font:12px var(--mono);color:var(--soft);background:var(--bg);padding:0 3px}
+.thread{fill:none;stroke:var(--accent);stroke-width:1.08;vector-effect:non-scaling-stroke;opacity:.67}
+.fan{opacity:.78;transition:opacity .3s}
+.fan.on,.plot:has(.flag.first:hover) .fan.first,.plot:has(.flag.second:hover) .fan.second{opacity:1}
+.fan.on .thread{stroke-width:1.35}
+.mark{position:absolute;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;padding:0}
+.mark:before{content:"";background:var(--accent);border:3px solid var(--bg);width:12px;height:12px;border-radius:50%}
+.mark.on:before,.mark:hover:before{box-shadow:0 0 0 1px var(--accent),0 0 0 9px color-mix(in srgb,var(--accent) 14%,transparent)}
+.flag{position:absolute;display:block;max-width:46%;padding:10px 12px;font-size:clamp(13px,1.85cqw,18px);line-height:1.3}
+.flag.right{left:55%;text-align:left}
+.flag.left{right:55%;text-align:right}
+.flag.first{top:24%;transform:translateY(-50%)}
+.flag.second{top:76%;transform:translateY(-50%)}
+.flag strong{font-size:clamp(22px,4.05cqw,54px);font-weight:545;letter-spacing:-.045em;display:block;margin:4px 0}
+.flag strong span{font-size:.56em;letter-spacing:-.02em;white-space:nowrap}
+.flag .key{display:block;color:var(--ink);font-weight:540;line-height:1.4}
+.flag .ref{font-size:clamp(11px,1.55cqw,14px)}
+.flag.on:after{content:"";position:absolute;background:var(--accent);border-radius:2px;width:3px;top:13%;bottom:13%;left:-4px}
+.flag.left.on:after{left:auto;right:-4px}
+.flag .icon{width:15px;height:15px;vertical-align:-2px;margin-left:4px}
+.footline{border-top:1px solid var(--rule);padding-top:16px}
+.footline .row{flex-wrap:wrap}
+.footline strong{font-weight:550}
+.link{padding:5px 0;border-radius:0;min-height:30px;color:var(--gain);font-weight:580}
+.link:hover{background:none;text-decoration:underline;text-underline-offset:4px}
+.link .icon{width:17px;height:17px}
+.strip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:11px}
+.strip button{padding:6px 2px 4px;flex-direction:column;gap:4px;border:1px solid transparent;border-radius:6px}
+.strip button[aria-pressed=true]{background:var(--rail);border-color:var(--rule)}
+.strip .tiny{font-size:11px}
+.gauge{position:relative;width:95%;height:19px;display:block}
+.gauge:before{content:"";position:absolute;height:100%;width:1px;left:50%;background:var(--soft);opacity:.6}
+.gauge i{position:absolute;top:7px;height:5px;background:var(--accent);border-radius:1px;min-width:1px}
+.strip [aria-pressed=true] .tiny{color:currentColor;font-weight:700}
+.side{padding:clamp(24px,4.7vh,60px) clamp(20px,8cqw,42px) 36px}
+.tabs{gap:18px;border-bottom:1px solid var(--rule);margin-bottom:clamp(22px,4vh,56px)}
+.tabs button{padding:0 0 13px;min-height:36px;border-radius:0;color:var(--soft);border-bottom:2px solid transparent}
+.tabs button:hover{color:var(--ink);background:none}
+.tabs button[aria-pressed=true]{border-color:var(--ink);color:var(--ink)}
+.tabs button:last-child{margin-left:auto}
+.copy{font-size:16px;line-height:1.65;max-width:66ch}
+.copy h2{margin:12px 0 17px}
+.copy h3{margin:10px 0}
+.copy p+p{margin-top:14px}
+.copy strong{font-weight:600}
+.block{border-top:1px solid var(--rule);margin-top:24px;padding-top:21px}
+.quote{padding-left:16px;border-left:2px solid var(--gain);margin-top:15px;font-size:16px;line-height:1.65}
+.big{font-size:clamp(22px,7cqw,33px);letter-spacing:-.04em;font-weight:520;margin:6px 0}
+.docbar{margin:10px 0 14px}
+.docbar span{font:12px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
+.paper{max-width:76ch;width:100%;margin:clamp(24px,6vh,70px) auto 0}
+.paper h2{font-size:clamp(29px,4cqw,44px)}
+.cells{display:grid;grid-template-columns:repeat(3,1fr);margin-top:17px;border-top:1px solid var(--rule)}
+.cells div{padding:10px 0;border-bottom:1px solid var(--rule);font-size:16px}
+.cells small{display:block;color:var(--soft);font-size:12px}
+.table{margin-top:26px;overflow:auto}
+.table button,.table .head{display:grid;width:100%;grid-template-columns:minmax(145px,2fr) 1fr 1fr 1fr;align-items:center;gap:12px;padding:15px 10px;border-bottom:1px solid var(--rule);border-radius:0;text-align:right;min-width:450px}
+.table .head{padding-top:4px;font-size:12px;color:var(--soft)}
+.table button span:first-child,.head span:first-child{text-align:left}
+.table [aria-pressed=true]{background:var(--rail);box-shadow:inset 3px 0 var(--accent)}
+.table .gauge{width:100%;margin:0}
+.map{position:relative;aspect-ratio:1.95;margin:24px 0;min-height:265px}
+.map button{position:absolute;transform:translate(-50%,-50%);flex-direction:column;gap:3px;font-weight:560;font-size:clamp(13px,1.8cqw,19px);background:var(--bg);border:1px solid currentColor;padding:10px;max-width:27%;text-align:center}
+.map [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.map .ref{color:inherit;font-size:11px}
+.maplabel{position:absolute;transform:translateX(-50%);top:6%}
+.focus{margin-top:20px;padding:20px 0;border-top:1px solid var(--rule)}
+.tasks{margin:26px 0}
+.task{width:100%;justify-content:flex-start;font-size:16px;border-radius:0;border-bottom:1px solid var(--rule);padding:17px 4px}
+.task:before{content:"";width:18px;height:18px;flex:none;border:1px solid var(--soft);border-radius:50%}
+.task[aria-pressed=true]:before{background:var(--gain);box-shadow:inset 0 0 0 4px var(--bg)}
+textarea{display:block;width:100%;background:var(--rail);padding:16px;border:1px solid var(--rule);border-radius:8px;resize:vertical;line-height:1.6;margin:8px 0}
+.timeline{position:relative;display:flex;align-items:center;justify-content:space-between;margin:32px 0}
+.timeline:before{content:"";position:absolute;left:4%;right:4%;top:16px;border-top:1px solid var(--soft)}
+.timeline button{position:relative;background:var(--bg);padding:6px 12px;flex-direction:column}
+.timeline button:before{content:"";width:12px;height:12px;border:1px solid var(--ink);border-radius:50%;background:var(--bg)}
+.timeline button[aria-pressed=true]:before{background:var(--ink);box-shadow:0 0 0 4px var(--mark)}
+kbd{padding:1px 6px;border:1px solid var(--rule);border-radius:4px}
+dialog{padding:30px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:12px;width:min(94%,410px)}
+dialog::backdrop{background:#111a;backdrop-filter:blur(3px)}
+dialog .row{margin:8px 0}
+[data-hit]{cursor:pointer;pointer-events:bounding-box}
+#tip{max-width:min(310px,90vw);position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 10px;border-radius:5px;z-index:8;font-size:13px}
+#recall{position:fixed;top:4px;left:6px;padding:4px;z-index:2;background:var(--bg)}
+.sr{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;white-space:nowrap}
+@media(max-width:960px){
+main{flex-wrap:wrap;align-content:stretch}nav,nav.wide{order:3;flex-direction:row;min-width:100%;height:57px;gap:3px;padding:4px 10px;border:0;border-top:1px solid var(--rule)}
+nav .brand{margin-bottom:0}nav.wide button{width:auto;padding:0 10px;gap:6px}
+article{height:calc(100dvh - var(--bar,57px));min-width:100%}
+main:has(aside) article{height:calc(56dvh - var(--bar,57px))}
+aside{height:44dvh;width:100%;border-left:0;border-top:1px solid var(--rule)}
+.side{padding:14px 22px 28px}.tabs{margin-bottom:14px}.side .copy h2{font-size:25px;margin:6px 0}
+}
+@container (max-width:570px){
+.sheet{padding:22px 16px 25px}
+.eyebrow{font-size:10px}.eyebrow .slash{margin:0 4px}
+.title{margin-top:15px;gap:10px}.title h1{font-size:29px}
+.sub{font-size:14px;margin-top:6px}
+.plot{min-height:clamp(300px,45vh,430px);margin:8px 0}
+.flag{padding:6px;max-width:47%;font-size:13px}
+.flag.right{left:52%}.flag.left{right:52%}
+.flag strong{font-size:22px}.flag .icon{display:none}.flag .ref{font-size:11px}
+.tick{font-size:10px}.strip{gap:0}.strip .tiny{font-size:10px}
+.tools button{padding:4px;min-height:28px}.tools .hideSmall{display:none}
+.maplabel{font-size:10px}.map button{font-size:12px;padding:6px 4px}
+.choice button{padding:5px 8px}.paper{margin-top:18px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head>
+<body><main id="app"></main><div class="sr" role="status" id="status"></div><div id="tip" hidden></div><dialog id="guide" data-review="guide" data-label="Keyboard guide"></dialog>
+<script>
+;(()=>{
+'use strict'
+const $=s=>document.querySelector(s),app=$('#app'),guide=$('#guide')
+const rows=[
+ ['One object per line',13795,7977,7895,3673,2370,7880,7964,8023],
+ ['128 flat objects per line',11339,2686,2433,2949,1354,2396,2435,2387],
+ ['Nested, false projection',12857,2673,2801,3481,1360,3450,2879,2648],
+ ['Escaped duplicate key',8119,1924,2009,2362,1179,2722,2026,1976],
+ ['One escaped then 127 flat',11125,2662,2373,2925,1377,2418,2371,2657],
+ ['8 KiB string',787,667,669,670,597,671,658,653],
+ ['Escape after 4,000 bytes',858,675,705,711,595,718,706,719],
+ ['Unrelated field query',18508,17708,17840,4915,4144,17917,17678,17939]
+]
+const short=['One object','128 flat objects','Nested objects','Escaped key','One escape','8 KiB string','Late escape','Unrelated field']
+const views=['Analysis','Atlas','Source','Project','Chronicle']
+const glyph={
+ emblem:'M2 12C3 2 15 2 12 12S21 22 22 12M2 12C5 18 10 18 12 12S19 6 22 12M2 12H22',
+ Analysis:'M3 20V4M3 12H21M6 9Q8 2 12 9M12 15Q17 22 21 15',
+ Atlas:'M13 7a6 6 0 1 0-1 9M11 17a6 6 0 1 0 1-9M12 10l2 2-2 2-2-2Z',
+ Source:'M4 3V21M8 3V21M12 5l5-1 4 15-5 1ZM13 9l5-1',
+ Project:'M4 3V21M4 5h13l-3 4 3 4H4M12 18l2 2 6-6',
+ Chronicle:'M7 5H2v-5M2 5a10 10 0 1 1 0 13M12 6v6l5 2',
+ swap:'M3 8H21L16 3M21 16H3l5 5',
+ dock:'M3 4H21V20H3ZM14 4v16M6 12h5m-2-2 2 2-2 2',
+ theme:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3v18M15 6v12M18 8v8',
+ help:'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0M9 10a3 3 0 1 1 5 2l-2 1v1m0 2v.2',
+ hide:'M11 5l-7 7 7 7M20 5l-7 7 7 7',show:'M4 5l7 7-7 7M13 5l7 7-7 7',
+ close:'M6 6l12 12M18 6 6 18',arrow:'M4 12h16m-6-6 6 6-6 6',cite:'M4 6h6v6H4zm0 6v6l6-6M14 6h6v6h-6zm0 6v6l6-6',
+ table:'M3 5H21V19H3ZM3 10H21M3 15H21M11 5V19',
+ mark:'M5 18 19 4M8 4h11v11'
+}
+const icon=k=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+glyph[k]+'"/></svg>'
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const tag=(id,label)=>' data-review="'+id+'" data-label="'+esc(label.length>48?label.split('. ')[0]:label)+'"'
+function btn(id,label,act,html,css='',on=null,tip=false){
+ return '<button'+tag(id,label)+' aria-label="'+esc(label)+'" data-act="'+act+'" class="'+css+'"'+(on==null?'':' aria-pressed="'+on+'"')+(tip?' data-tip="'+esc(label)+'"':'')+'>'+html+'</button>'
+}
+const link=(id,label,act)=>btn(id,label,act,label+icon('arrow'),'link')
+const fmt=n=>(n/100).toFixed(2),signed=n=>(n<0?'−':'+')+fmt(Math.abs(n)),tone=d=>d<0?'gain':'loss'
+const label=d=>d<0?'faster':'slower'
+const defaults={view:0,row:2,second:2,reverse:false,cpu:false,pair:false,table:false,dock:innerWidth>960?'decision':'',doc:'result',night:matchMedia('(prefers-color-scheme:dark)').matches,rail:1,epoch:1,point:1,lens:0,tasks:0,draft:'',help:false}
+let s={...defaults},scrolls={},lastFocus=''
+const rev='5c870c6'
+const money=n=>n==null?'—':fmt(n)
+function compare(i){
+ const row=rows[i],a=s.pair?'Baseline':'Paired',b=s.pair?'Paired':'Shared'
+ let x=row[s.cpu?(s.pair?4:5):(s.pair?1:2)],y=s.cpu?(s.pair?row[5]:null):row[s.pair?2:3]
+ if(s.reverse) [x,y]=[y,x]
+ return {x,y,base:s.reverse?b:a,test:s.reverse?a:b,d:x==null||y==null?null:y-x}
+}
+function sentence(i){
+ const {x,y,d,base,test}=compare(i)
+ return rows[i][0]+'. '+(d==null?'Shared CPU time was not reported.':test+' was '+fmt(Math.abs(d))+' milliseconds '+label(d)+' than '+base+'. '+base+' '+fmt(x)+', '+test+' '+fmt(y)+'.')
+}
+function rail(){
+ if(!s.rail)return '<button id="recall" data-act="hide" aria-label="Show tools"'+tag('restore-tools','Show tools')+'>'+icon('show')+'</button>'
+ const item=(k,name,act,on=null)=>btn('rail-'+k.toLowerCase(),name,act,icon(k)+'<span>'+name+'</span>','',on,true)
+ return '<nav aria-label="Workspace"'+tag('tools','Workspace rail')+' class="'+(s.rail===2?'wide':'')+'">'+
+ btn('brand','Toggle labels · L','labels',icon('emblem')+'<span>Counterpoint</span>','brand',null,true)+
+ views.map((v,i)=>item(v,v,'view:'+i,s.view===i)).join('')+'<span class="stretch"></span>'+
+ item('theme',s.night?'Light mode':'Dark mode','theme')+item('help','Shortcuts','help')+item('hide','Hide tools','hide')+'</nav>'
+}
+const choose=(id,items,current,act)=>'<div class="choice">'+items.map((t,i)=>btn(id+'-'+i,t,act+':'+i,t,'',i===current)).join('')+'</div>'
+const eyebrow=t=>'<div class="eyebrow">'+t+'</div>'
+const crumb=t=>'<span>'+t.join('</span><span class="slash">/</span><span>')+'</span>'
+function contextBar(){
+ return '<div class="top">'+eyebrow(crumb(['qat','JSONL filtering',s.view===0?'R52':views[s.view]]))+
+ '<div class="tools">'+(s.view===0&&(!s.cpu||s.pair)?btn('table-switch',s.table?'Show strokes':'Show all rows','table',icon(s.table?'Analysis':'table')+'<span class="hideSmall">'+(s.table?'Strokes':'All rows')+'</span>','',s.table,true):'')+
+ btn('dock-switch',s.dock?'Close dock · D':'Open dock · D','dock',icon('dock'),'',!!s.dock,true)+'</div></div>'
+}
+function chart(){
+ const max=s.pair?(s.cpu?24:120):3
+ const tick=max/3
+ let grid='',ticks='',wings='',flags=''
+ for(let j=-3;j<=3;j++){
+  const x=500+j*140
+  grid+='<path class="grid" stroke-dasharray="'+(j?'1 5':'3 4')+'" d="M'+x+' 3V497"/>'
+  ticks+='<span aria-hidden="true" class="tick" style="left:'+x/10+'%">'+(j?(j>0?'+':'−')+Math.abs(tick*j):'0 ms')+'</span>'
+ }
+ for(const [k,i] of [1,s.second].entries()){
+  const {x,y,d}=compare(i),dx=420*d/(100*max),v=k?1:-1
+  const X=500+dx,Y=250+v*130,pos=k?'second':'first',on=i===s.row,cls=pos+' '+tone(d)+(on?' on':'')
+  let lines=''
+  for(let j=0;j<31;j++){
+   const t=j/30
+   const p='M500 250 C'+(500+dx*(.015+.77*t))+' '+(250+v*221*(1-t))+' '+(500+dx*(.91-.48*t))+' '+(250+v*(260-224*t))+' '+X+' '+Y
+   lines+='<path class="thread" d="'+p+'"/>'
+  }
+  wings+='<g class="fan '+cls+'" data-hit="'+i+'"'+tag('threads-'+i,short[i]+' change')+'><path stroke="currentColor" stroke-dasharray="3 4" vector-effect="non-scaling-stroke" d="M'+X+' '+Y+'V250"/>'+lines+'</g>'
+  const text=sentence(i)
+  flags+=btn('point-'+i,text+' Inspect row.','inspect:'+i,'','mark '+cls,on).replace('<button','<button style="left:'+X/10+'%;top:'+Y/5+'%"')+
+    btn('stroke-'+i,text+' Inspect row.','inspect:'+i,'<span class="key">'+short[i]+icon('mark')+'</span><strong>'+fmt(Math.abs(d))+' <span>ms '+label(d)+'</span></strong><span class="ref">'+fmt(x)+' → '+fmt(y)+' ms</span>','flag '+cls+(d<0?' right':' left'),on)
+ }
+ return '<section class="plot"'+tag('plot','Difference in milliseconds')+' aria-label="Horizontal distance from zero measures time difference. Each fan represents one median difference.">'+
+ '<svg class="chart" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">'+grid+
+ '<path class="grid" d="M20 250H980"/>'+wings+
+ '<circle cx="500" cy="250" r="6" fill="var(--ink)" stroke="var(--bg)" stroke-width="3"/></svg>'+ticks+flags+'</section>'
+}
+function gauge(d,m){return '<span class="gauge"><i style="left:'+(50+Math.min(0,d)*48/m)+'%;width:'+Math.abs(d)*48/m+'%"></i></span>'}
+function strip(){
+ const m=Math.max(...rows.map((_,i)=>Math.abs(compare(i).d)))
+ return '<section class="footline"'+tag('workloads','Workload selector')+'><div class="row"><strong>'+rows[s.row][0]+'</strong>'+link('open-row','R52 · L'+(54+s.row),'inspect:'+s.row)+'</div><div class="strip">'+rows.map((r,i)=>{
+  const {d}=compare(i)
+  return btn('sample-'+i,sentence(i),'row:'+i,gauge(d,m)+'<span class="tiny">L'+(54+i)+'</span>',tone(d),i===s.row,true)
+ }).join('')+'</div></section>'
+}
+function grid(){
+ const {base,test}=compare(0)
+ return '<section class="table"'+tag('records','R52 workload table')+'><div class="head"><span>Rejected prefix</span><span>'+base+'</span><span>'+test+'</span><span>Δ ms</span></div>'+
+ rows.map((r,i)=>{
+  const {x,y,d}=compare(i)
+  return btn('record-'+i,sentence(i),'inspect:'+i,'<span>'+r[0]+'</span><span>'+money(x)+'</span><span>'+money(y)+'</span><span class="'+(d==null?'dim':tone(d))+'">'+(d==null?'—':signed(d))+'</span>',d==null?'':tone(d),s.row===i)
+ }).join('')+'</section>'
+}
+function analysis(){
+ const {base,test,d}=compare(s.row)
+ return '<div class="row title"><h1'+tag('comparison','Compared implementations')+'>'+test+btn('swap','Reverse comparison','swap',icon('swap'),'swap',null,true)+base+'</h1>'+
+ choose('metric',['Elapsed','CPU'],+s.cpu,'metric')+'</div>'+
+ '<p class="sub"'+tag('units','Metric and scale')+'>'+(s.cpu?'Summed owner and renderer CPU time':'Median time from Enter to a settled page')+' · '+(d==null?'milliseconds':test+' minus '+base+' in ms')+'</p>'+
+ (d==null?'<section class="focus"'+tag('cpu-gap','Absent CPU results')+'><h3>Shared CPU time is missing</h3><p class="sub">Only Baseline and Paired report CPU time. A dash means no measurement.</p>'+link('cpu-pair','Compare Paired with Baseline','pair')+'</section>':'')+
+ (s.table||d==null?grid():chart()+strip())+
+ (s.pair?'<div style="margin-top:14px">'+link('return-pair','Return to Shared and Paired','pair')+'</div>':'')
+}
+const verdict='Static probes helped flat rejects, lost on some irregular inputs and gave no consistent advantage over the portable probe through the terminal. Keep them in research.'
+const reopen='Reopen with a mixed caller win, including cancellation and the cost of refusal.'
+function evidence(prefix,doc){
+ const i=s.row,r=rows[i],{x,y,base,test,d}=compare(i),n=54+i,decision=doc==='decision'
+ const sec=(id,name)=>tag(prefix+'-'+id,name)
+ const cite='<div class="docbar"'+sec('citation','Pinned source reference')+'><span>'+(decision?'docs/decisions.md<br>L639–642':'docs/research/membership.md<br>L'+n)+'　·　'+rev+'</span></div>'
+ const result='<section class="block"'+sec('selection','Selected workload')+'>'+eyebrow('R52　/　L'+n)+'<h3>'+r[0]+'</h3>'+
+ (d==null?'<p>Shared CPU time is unavailable.</p>':'<div class="big '+tone(d)+'">'+fmt(Math.abs(d))+' ms '+label(d)+'</div><p class="dim">'+test+' against '+base+' · '+(s.cpu?'CPU':'elapsed')+'</p>')+'</section>'
+ if(decision)return '<section class="copy">'+eyebrow('D42　/　Decision')+'<h2'+sec('verdict','D42 outcome')+'>Keep the paired walk.</h2>'+
+ '<p'+sec('rationale','Reason for D42')+'>Shared saved 2.53 ms on flat objects and cost 1.28 ms on nested ones.</p>'+
+ '<div class="quote"'+sec('finding','Decision excerpt')+'>“'+verdict+'”</div>'+cite+
+ '<section class="block"'+sec('reopen','Reopening condition')+'>'+eyebrow('What would change this?')+'<p style="margin:10px 0">“'+reopen+'”</p>'+link(prefix+'-project','Open trial plan','view:3')+'</section>'+
+ result+link(prefix+'-see','Inspect selected row','inspect:'+i)+'</section>'
+ const cells=[['Baseline',1],['Paired',2],['Short',6],['Shared',3],['Rust',7],['Rest',8]]
+ return '<section class="copy">'+eyebrow('R52　/　Source row')+'<h2'+sec('heading','Source workload')+'>'+r[0]+'</h2>'+cite+
+ '<section class="block"'+sec('values','Compared source values')+'><div class="row"><b>'+base+'</b><span>'+money(x)+' ms</span></div><div class="row"><b>'+test+'</b><span>'+money(y)+' ms</span></div>'+
+ '<div class="big '+(d==null?'':tone(d))+'">'+(d==null?'CPU unavailable':signed(d)+' ms')+'</div><p class="dim">'+(s.cpu?'Summed CPU':'Elapsed median')+' · '+test+' minus '+base+'</p></section>'+
+ '<div class="block">'+eyebrow('All elapsed medians · ms')+'<div class="cells">'+cells.map(([name,j])=>'<div'+sec('cell-'+j,name+' elapsed')+'><small>'+name+'</small>'+fmt(r[j])+'</div>').join('')+'</div></div>'+
+ '<p class="sub"'+sec('conditions','Method')+'>Six rotating rounds on Apple M5 Pro. Each sample used a fresh terminal. The two CPU medians were '+fmt(r[4])+' ms for Baseline and '+fmt(r[5])+' ms for Paired.</p>'+
+ (i===2?'<p class="sub"'+sec('outlier','Nested outlier')+'>One Paired run reached 150.96 ms. The median cannot establish a tail guarantee.</p>':'')+
+ '<div class="block">'+link(prefix+'-decision','Read D42','decision')+'</div></section>'
+}
+function source(){
+ return '<div class="row title"><h1>Source</h1>'+choose('document',['R52','D42'],+(s.doc==='decision'),'doc')+'</div><div class="paper">'+evidence('paper',s.doc)+
+ '<div class="block">'+link('back-plot','Return to comparison','view:0')+'</div></div>'
+}
+function atlas(){
+ const facts=[
+ ['F5','Filtering','The reader must return a useful page quickly.','The terminal includes more than the kernel.','The caller still pays for refusals and cancellation checks.'],
+ ['R52','Terminal trial','One experiment belongs to both regions.','On flat objects Paired reduced settlement from 113.39 to 26.86 ms against Baseline.','On flat objects the static Shared probe and portable Rust probe took 24.33 and 24.35 ms. Their ranges overlap.'],
+ ['R51','Kernel trial','The earlier experiment measured the kernel in isolation.','The kernel results alone cannot predict when the page settles.','At 128 hits the static ARM64 kernel approached the installed kernel. The flat Rust and static cases took 6.73 and 5.71 µs.']
+ ]
+ const selected=facts[s.point]
+ let contours=''
+ for(let side=0;side<2;side++){
+  const on=side===s.lens
+  contours+='<g transform="'+(side?'translate(900,0) scale(-1,1)':'translate(0,0)')+'" style="color:var(--'+(side?'hot':'cool')+')">'
+  for(let j=0;j<12;j++){
+   const z=1-.026*j
+   contours+='<path transform="translate(305 220) scale('+z+') translate(-305 -220)" d="M31 206C48 48 196 13 362 80S543 115 558 207S484 375 347 387S10 363 31 206Z" stroke="currentColor" stroke-width="1.2" fill="'+(j?'none':'currentColor')+'" fill-opacity=".04" opacity="'+(on?.8:.34)+'"/>'
+  }
+  contours+='</g>'
+ }
+ return '<div class="row title"><h1>Evidence map</h1>'+choose('lens',['Reader','Compiler'],s.lens,'lens')+'</div>'+
+ '<p class="sub">Two regions share one terminal trial. Change perspective to follow the same evidence.</p>'+
+ '<section class="map"'+tag('regions','Overlapping research regions')+'><svg class="chart" viewBox="0 0 900 440" preserveAspectRatio="none" aria-hidden="true">'+contours+
+ '<path d="M180 220H720" fill="none" stroke="var(--soft)" stroke-dasharray="4 5"/></svg><span class="maplabel gain tiny" style="left:24%">Reader</span><span class="maplabel loss tiny" style="left:76%">Compiler</span>'+
+ facts.map(([id,name],i)=>btn('place-'+i,id+' '+name,'point:'+i,'<span class="ref">'+id+'</span>'+name,'',s.point===i).replace('<button','<button style="top:50%;left:'+(20+30*i)+'%"')).join('')+'</section>'+
+ '<section class="copy focus"'+tag('lens-detail','Map interpretation')+'>'+eyebrow((s.lens?'Compiler':'Reader')+'　/　'+selected[0])+
+ '<h3>'+selected[2]+'</h3><p>'+selected[3+s.lens]+'</p>'+
+ (s.point===1?'<p class="sub">'+sentence(s.row)+'</p>'+link('atlas-row','Inspect L'+(s.row+54),'inspect:'+s.row):s.point===0?link('atlas-task','Plan the mixed trial','view:3'):link('atlas-past','Read the earlier record','past'))+'</section>'
+}
+function project(){
+ const list=['Mix flat and nested records in one terminal run','Charge the cost of a probe refusal','Cancel mid-record and check the last visible result']
+ return '<div class="row title"><h1>Mixed workload trial</h1>'+btn('trial-decision','Inspect decision','decision','D42 '+icon('dock'))+'</div>'+
+ '<p class="sub">Proposed follow-up · edits last only in this session</p>'+
+ '<section class="paper copy"><div'+tag('project-criterion','Trial criterion')+'>'+eyebrow('Reopen D42 if the caller wins')+
+ '<h3>Does the shortcut survive a change of shape?</h3><p>Keep the 2.53 ms flat gain and 1.28 ms nested loss in view. Test them together before proposing a change.</p></div>'+
+ '<div class="tasks"'+tag('trial-list','Local checklist')+'>'+eyebrow('Trial plan　/　'+list.filter((_,i)=>s.tasks&(1<<i)).length+' of 3')+
+ list.map((text,i)=>btn('step-'+i,text,'step:'+i,text,'task',!!(s.tasks&(1<<i)))).join('')+'</div>'+
+ '<label for="note">Trial notes <span class="dim">· session only</span></label><textarea'+tag('trial-note','Unsent trial note')+' id="note" rows="3" maxlength="700" placeholder="What result would change the decision?"></textarea>'+
+ link('project-source','Inspect L'+(54+s.row)+' · '+short[s.row],'inspect:'+s.row)+'</section>'
+}
+function chronicle(){
+ const cuts=[
+ ['d25c744','R51','A faster kernel','For the flat case, the static ARM64 kernel took 5.71 µs against 6.73 µs for Rust. These are kernel times. The terminal result is still unknown.','docs/research/compiler.md · L277'],
+ ['d961d9c','R52 + D42','The result reverses','The probe gained 2.53 ms on flat objects and lost 1.28 ms on nested ones. R52 and D42 first appear together here. The record does not tell us which was written first.','docs/decisions.md · L629–640'],
+ [rev,'D43','A new path through the filter','D43 records search within a filter. D42 has moved down two lines. The decision and the two R52 medians are unchanged.','docs/decisions.md · L631–642']
+ ]
+ const c=cuts[s.epoch]
+ return '<div class="row title"><h1>Chronicle</h1></div><p class="sub">Three repository snapshots · 13 December 2026</p><div class="paper">'+
+ '<div class="timeline"'+tag('timeline','Repository snapshots')+'>'+cuts.map(([sha,id],i)=>btn('cut-'+i,id+' at '+sha,'epoch:'+i,id+'<span class="tiny">'+sha+'</span>','',s.epoch===i)).join('')+'</div>'+
+ '<section class="copy"'+tag('snapshot','Selected snapshot')+'>'+eyebrow(c[1]+'　/　'+c[0])+'<h2>'+c[2]+'</h2><p>'+c[3]+'</p><p class="tiny">'+c[4]+'</p></section>'+
+ '<section class="block copy"'+tag('available','Evidence present at snapshot')+'>'+eyebrow('Selected evidence　/　R52')+
+ (s.epoch===0?'<h3>Absent at this revision</h3><p>Move forward to the first terminal comparison.</p>'+link('next-cut','Step to d961d9c','epoch:1'):
+ '<h3>'+rows[s.row][0]+'</h3><p>'+sentence(s.row)+'</p>'+link('history-source','Read L'+(54+s.row)+' at '+rev,'inspect:'+s.row))+'</section></div>'
+}
+function dock(){
+ return '<aside id="aside" tabindex="-1" aria-label="Linked evidence"'+tag('dock','Citation dock')+'><div class="side">'+
+ '<div class="tabs">'+btn('dock-decision','Decision','side:decision','Decision','',s.dock==='decision')+
+ btn('dock-source','Source','side:result','Source','',s.dock==='result')+
+ btn('dock-expand','Read full width','expand',icon('mark'),'',null,true)+btn('close-dock','Close dock','dock',icon('close'),'',null,true)+'</div>'+
+ (s.view===4&&s.epoch<2?'<p class="tiny" style="margin-bottom:20px">Dock pinned to a later revision · '+rev+'</p>':'')+evidence('side',s.dock)+'</div></aside>'
+}
+const help=[
+ ['1–5','Analysis, Atlas, Source, Project, Chronicle'],
+ ['↑ ↓','Previous or next workload'],['[ ]','Earlier or later snapshot'],['X','Reverse the comparison'],
+ ['D','Open or close the dock'],['C','Read the selected row'],['L','Show labels'],
+ ['H','Hide or restore tools'],['T','Switch theme'],['Esc','Dismiss']
+]
+guide.innerHTML='<div class="row"><h3>Shortcuts</h3>'+btn('close-help','Close guide','help',icon('close'))+'</div>'+
+ help.map(([key,label])=>'<div class="row"><kbd>'+key+'</kbd><span>'+label+'</span></div>').join('')+
+ '<p class="sub">Each fan is a single difference. Only horizontal distance from zero encodes time. The threads do not represent samples or uncertainty.</p>'
+function spot(id){return [...document.querySelectorAll('[data-review]')].find(el=>el.dataset.review===id)}
+function remember(){
+ const paper=$('#main'),side=$('#aside')
+ if(paper)scrolls[paper.dataset.key]=[paper.scrollTop,paper.querySelector('.table')?.scrollLeft||0]
+ if(side)scrolls[side.dataset.key]=[side.scrollTop,0]
+}
+function render(focus='',motion=''){
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+ document.documentElement.classList.toggle('night',s.night)
+ $('#tip').hidden=true
+ const navX=$('nav')?.scrollLeft||0
+ const key='v'+s.view+(s.view===2?s.doc:s.view===0?(s.table||s.cpu&&!s.pair?'grid':'plot'):'')
+ app.style.setProperty('--bar',s.rail?'57px':'0px')
+ app.innerHTML=rail()+'<article id="main" tabindex="-1" data-key="'+key+'" aria-label="'+views[s.view]+'"'+tag('view-'+s.view,views[s.view]+' workspace')+'><div class="sheet">'+contextBar()+[analysis,atlas,source,project,chronicle][s.view]()+'</div></article>'+(s.dock?dock():'')
+ if($('nav'))$('nav').scrollLeft=navX
+ if($('#note'))$('#note').value=s.draft
+ if(s.dock){
+  const side=$('#aside')
+  side.dataset.key='dock'+s.dock
+  side.scrollTop=scrolls[side.dataset.key]?.[0]||0
+ }
+ $('#main').scrollTop=scrolls[key]?.[0]||0
+ if($('.table'))$('.table').scrollLeft=scrolls[key]?.[1]||0
+ if(!reduce&&motion){
+  const target=motion==='dock'?$('#aside'):motion==='plot'?$('.plot'):motion==='map'?$('.map'):$('.sheet')
+  const frames=motion==='dock'?[{transform:innerWidth>960?'translateX(30px)':'translateY(28px)',opacity:.6},{transform:'none',opacity:1}]:
+   [{transform:'translateY(5px)',opacity:.64},{transform:'none',opacity:1}]
+  target?.animate(frames,{duration:240,easing:'cubic-bezier(.16,.7,.23,1)'})
+  if(motion==='plot')document.querySelectorAll('.fan.on .thread').forEach((p,i)=>{
+   p.animate([{strokeDasharray:'0 1500'},{strokeDasharray:'1500 0'}],{duration:430+i*4,easing:'ease-out'})
+  })
+ }
+ if(s.help&&!guide.open)guide.showModal()
+ if(!s.help&&guide.open)guide.close()
+ if(focus){
+  const el=spot(focus)
+  ;(el||$('#main')).focus({preventScroll:true})
+  if(el?.closest('nav'))el.scrollIntoView({inline:'nearest',block:'nearest'})
+ }
+}
+function act(action,focus=''){
+ remember()
+ const [kind,arg]=action.split(':'),n=+arg
+ let motion='',status=''
+ function chooseRow(i){
+  s.row=(i+8)%8
+  if(s.row!==1)s.second=s.row
+  status=sentence(s.row)
+  if(s.view===0)motion='plot'
+ }
+ function open(doc){
+  if(!s.dock)motion='dock'
+  s.dock=doc
+  scrolls['dock'+doc]=[0,0]
+ }
+ switch(kind){
+  case 'view':s.view=n;if(n===4&&s.epoch===0)s.dock='';motion='view';break
+  case 'dock':if(s.dock){s.dock='';if(focus==='close-dock')focus=lastFocus||'dock-switch'}else {lastFocus=focus;open('decision')}break
+  case 'side':open(arg);break
+  case 'inspect':chooseRow(n);if(!s.dock)lastFocus=focus;open('result');break
+  case 'decision':open('decision');break
+  case 'expand':s.view=2;s.doc=s.dock;s.dock='';motion='view';break
+  case 'row':
+   chooseRow(n)
+   if(s.view===0&&/^(record|sample|stroke|point)-/.test(focus))
+    focus=(s.table||s.cpu&&!s.pair?'record-':'sample-')+s.row
+   break
+  case 'swap':s.reverse=!s.reverse;motion='plot';status=sentence(s.row);break
+  case 'metric':s.cpu=!!n;motion='plot';break
+  case 'pair':s.pair=!s.pair;s.reverse=false;motion='plot';break
+  case 'table':s.table=!s.table;motion='plot';break
+  case 'doc':s.doc=n?'decision':'result';break
+  case 'point':s.point=n;break
+  case 'lens':s.lens=n;motion='map';break
+  case 'step':s.tasks^=1<<n;break
+  case 'past':s.view=4;s.epoch=0;s.dock='';motion='view';break
+  case 'epoch':s.epoch=Math.max(0,Math.min(2,n));if(!s.epoch)s.dock='';focus='cut-'+s.epoch;break
+  case 'theme':s.night=!s.night;break
+  case 'labels':s.rail=s.rail===2?1:2;break
+  case 'hide':s.rail=s.rail?0:1;focus=s.rail?'brand':'restore-tools';break
+  case 'help':s.help=!s.help;focus=s.help?'close-help':'rail-help';break
+  default:return
+ }
+ render(focus,motion)
+ if(kind==='inspect'||kind==='row'){
+  const selected=spot('record-'+s.row)||spot('stroke-'+s.row)
+  if(selected&&s.view===0)selected.scrollIntoView({block:'nearest',inline:'nearest'})
+ }
+ if(status)$('#status').textContent=status
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-act]')
+ if(button){act(button.dataset.act,button.dataset.review);return}
+ const mark=e.target.closest('[data-hit]')
+ if(mark)act('inspect:'+mark.dataset.hit,'point-'+mark.dataset.hit)
+ if(e.target===guide)act('help')
+})
+document.addEventListener('input',e=>{if(e.target.id==='note')s.draft=e.target.value})
+guide.addEventListener('cancel',e=>{e.preventDefault();act('help')})
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey)return
+ if(e.target.id==='note'){if(e.key==='Escape')e.target.blur();return}
+ if(guide.open)return
+ const k=e.key.toLowerCase()
+ let a=({h:'hide',t:'theme',l:'labels','?':'help',d:'dock',c:'inspect:'+s.row})[k]
+ if(k==='x'&&s.view===0)a='swap'
+ if(/^[1-5]$/.test(k))a='view:'+(Number(k)-1)
+ if(k==='escape'&&s.dock)a='dock'
+ if(s.view===4&&(k==='['||k===']'))a='epoch:'+(s.epoch+(k===']'?1:-1))
+ if(k==='arrowup'||k==='arrowdown')a='row:'+(s.row+(k==='arrowup'?-1:1))
+ if(a){e.preventDefault();act(a,e.target.dataset.review||'')}
+})
+const tooltip=$('#tip')
+function hint(e){
+ const el=e.target.closest('[data-tip]')
+ if(!el)return
+ tooltip.textContent=el.dataset.tip;tooltip.hidden=false
+ const r=el.getBoundingClientRect(),w=tooltip.offsetWidth,h=tooltip.offsetHeight
+ tooltip.style.left=Math.max(6,Math.min(innerWidth-w-6,r.left+r.width/2-w/2))+'px'
+ tooltip.style.top=(r.top>h+10?r.top-h-7:r.bottom+5)+'px'
+}
+document.addEventListener('pointerover',hint)
+document.addEventListener('focusin',hint)
+for(const k of ['pointerout','focusout'])document.addEventListener(k,()=>tooltip.hidden=true)
+window.reviewState=()=>{
+ remember()
+ return {...s,scrolls:JSON.parse(JSON.stringify(scrolls)),lastFocus,nav:$('nav')?.scrollLeft||0,focus:document.activeElement?.dataset.review||''}
+}
+window.reviewRestore=(state={})=>{
+ const {focus='',scrolls:positions={},lastFocus:anchor='',nav=0,...props}=state
+ lastFocus=anchor
+ s={...defaults,...props}
+ scrolls=JSON.parse(JSON.stringify(positions))
+ render(focus)
+ if($('nav'))$('nav').scrollLeft=nav
+ tooltip.hidden=true
+}
+render()
+})()
+</script></body></html>
