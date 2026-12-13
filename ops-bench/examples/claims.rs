@@ -1,6 +1,6 @@
 //! Two example assertions share one participant set. The R52 header,
 //! row, units, environment and D42 come from pinned Git. Identities,
-//! versions, the review question and the task are simulated in memory.
+//! versions, placements, the review question and the task are simulated in memory.
 use ops_bench::{Investigation, source::Document};
 use std::io;
 
@@ -35,7 +35,7 @@ struct Claim<'a> {
     /// Revision, path and one-based row of the published cell pair.
     evidence: (&'static str, &'static str, usize),
     metric: Metric,
-    review: Option<&'a str>,
+    interpretation: Option<&'a str>,
 }
 
 impl Claim<'_> {
@@ -73,13 +73,23 @@ fn cells(line: &str) -> [&str; 3] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Body<'a> {
     Claim(Claim<'a>),
-    Task { target: &'a str, done: bool },
+    Task {
+        target: &'a str,
+        done: bool,
+    },
+    /// Item and collection, versioned apart from the stable item.
+    Place(&'a str, &'a str),
+    /// A review cites exactly the version its author examined.
+    Review {
+        target: (&'a str, u32),
+        question: &'a str,
+    },
 }
 
 /// Append-only immutable versions. An ID and version name one event.
 #[derive(Default)]
 struct Log<'a> {
-    entries: [Option<(&'a str, u32, Body<'a>)>; 8],
+    entries: [Option<(&'a str, u32, Body<'a>)>; 11],
     len: usize,
 }
 
@@ -141,7 +151,7 @@ fn main() -> io::Result<()> {
             decision: "D42",
             evidence: (table.revision, table.path, ROW),
             metric,
-            review: None,
+            interpretation: None,
         };
         let (a, b) = (measure(Metric::ElapsedMs), measure(Metric::CpuMs));
         let values = [a.baseline.1, a.candidate.1, b.baseline.1, b.candidate.1];
@@ -164,37 +174,87 @@ fn main() -> io::Result<()> {
         let mut moved = a;
         moved.evidence.0 = earlier.revision();
 
-        let mut qualified = b;
-        qualified.review = Some("Does summed CPU time predict energy use?");
-        let (claim, task) = (Body::Claim, |done| Body::Task { target: "B", done });
-        let mut log = Log::default();
-        let conflict = Err("conflicting replay");
-        for (id, version, body, expected) in [
-            ("A", 1, claim(a), Ok(true)),
-            ("B", 1, claim(b), Ok(true)),
-            ("A", 1, claim(a), Ok(false)),
-            ("A", 1, claim(moved), conflict),
-            ("A", 1, claim(b), conflict),
-            ("A~", 1, claim(reversed), Ok(true)),
-            ("B", 3, claim(qualified), Err("version gap")),
-            ("B", 2, claim(qualified), Ok(true)),
-            ("B", 1, claim(b), Ok(false)),
-            ("T", 1, task(false), Ok(true)),
-            ("T", 2, task(true), Ok(true)),
-        ] {
-            assert_eq!(log.append(id, version, body), expected, "{id}@{version}");
-        }
-        // Completing the task leaves both claims and the open review alone.
-        assert_eq!(log.latest("T"), Some((2, task(true))));
-        assert_eq!(log.latest("A"), Some((1, claim(a))));
-        assert_eq!(log.latest("B"), Some((2, claim(qualified))));
-        assert_eq!(log.get("B", 1), Some(claim(b)));
-        let Some(Body::Claim(back)) = log.get("A~", 1) else {
-            panic!("reversal")
-        };
-        let labels = (back.baseline, back.candidate);
-        assert_eq!(labels, (("Paired", "26.86"), ("Baseline", "113.39")));
-        assert_eq!(log.len, 6);
+        replay(a, b, reversed, moved);
         Ok(())
     })
+}
+
+fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
+    let question = "Does summed CPU time predict energy use?";
+    let reviewed = Claim {
+        interpretation: Some("Possible proxy for energy use"),
+        ..b
+    };
+    let revised = Claim {
+        interpretation: Some("Summed CPU time only"),
+        ..b
+    };
+    let review = Body::Review {
+        target: ("B", 2),
+        question,
+    };
+    let (claim, task) = (Body::Claim, |done| Body::Task { target: "B", done });
+    let place = |collection| Body::Place("B", collection);
+    let mut log = Log::default();
+    let conflict = Err("conflicting replay");
+    for (id, version, body, expected) in [
+        ("A", 1, claim(a), Ok(true)),
+        ("B", 1, claim(b), Ok(true)),
+        ("A", 1, claim(a), Ok(false)),
+        ("A", 1, claim(moved), conflict),
+        ("A", 1, claim(b), conflict),
+        ("A~", 1, claim(reversed), Ok(true)),
+        ("B", 3, claim(revised), Err("version gap")),
+        ("B", 2, claim(reviewed), Ok(true)),
+        ("R", 1, review, Ok(true)),
+        ("B", 1, claim(b), Ok(false)),
+        ("T", 1, task(false), Ok(true)),
+        ("T", 2, task(true), Ok(true)),
+        ("P", 1, place("R52 terminal"), Ok(true)),
+        ("Q", 1, place("Energy questions"), Ok(true)),
+        ("P", 2, place("D42 review"), Ok(true)),
+        ("P", 1, place("R52 terminal"), Ok(false)),
+        ("B", 1, claim(b), Ok(false)),
+    ] {
+        assert_eq!(log.append(id, version, body), expected, "{id}@{version}");
+    }
+    assert_eq!(log.latest("B"), Some((2, claim(reviewed))));
+    assert_eq!(log.append("B", 3, claim(revised)), Ok(true));
+    assert_eq!(log.append("R", 1, review), Ok(false));
+    assert_eq!(log.append("P", 3, place("R51 kernel")), Err("capacity"));
+    // Completing the task leaves both claims and the open review alone.
+    assert_eq!(log.latest("T"), Some((2, task(true))));
+    assert_eq!(log.latest("A"), Some((1, claim(a))));
+    assert_eq!(log.get("B", 1), Some(claim(b)));
+    let Some(Body::Claim(back)) = log.get("A~", 1) else {
+        panic!("reversal")
+    };
+    let labels = (back.baseline, back.candidate);
+    assert_eq!(labels, (("Paired", "26.86"), ("Baseline", "113.39")));
+    // Only P moved. Both placements follow B as its wording changes.
+    assert_eq!(log.get("P", 1), Some(place("R52 terminal")));
+    for (id, expected, collection) in [("P", 2, "D42 review"), ("Q", 1, "Energy questions")] {
+        let Some((version, Body::Place(item, at))) = log.latest(id) else {
+            panic!("missing placement {id}")
+        };
+        assert_eq!((version, item, at), (expected, "B", collection));
+        assert_eq!(log.latest(item), Some((3, claim(revised))));
+    }
+    let Some((
+        1,
+        Body::Review {
+            target: (item, version),
+            question: open,
+        },
+    )) = log.latest("R")
+    else {
+        panic!("missing review")
+    };
+    assert_eq!((item, version, open), ("B", 2, question));
+    assert_eq!(log.get(item, version), Some(claim(reviewed)));
+    assert_ne!(
+        log.get(item, version),
+        log.latest(item).map(|(_, body)| body)
+    );
+    assert_eq!(log.len, log.entries.len());
 }

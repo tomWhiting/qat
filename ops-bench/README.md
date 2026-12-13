@@ -72,9 +72,12 @@ columns, values and D42 heading at `5c870c6`. The earlier revision
 contains the same row. Substituting its citation changes the claim and
 must fail replay under the same ID and version.
 
-The claim history, review and task are simulated in memory. Questioning
-whether CPU time predicts energy use revises B alone. Replaying its old
-version or closing the task leaves the question open.
+The claim history, placements, review and task are simulated in memory.
+B appears in two collections. Moving one placement from R52 terminal
+to D42 review leaves the other in Energy questions. Both follow B to
+version 3, which reports only summed CPU time. The open question about
+energy use still cites version 2, where that interpretation was proposed.
+Closing the task and replaying old entries leave the question intact.
 
 ## Replay the Chronicle
 
@@ -169,7 +172,7 @@ the work it leads to changes. A useful interface should make both visible.
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
 | B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
-| B2 · Challenge a claim | [In-memory replay](#challenge-two-claims-about-one-row) checks role reversal, changed citations, independent review and task closure. | Open | Before adopting a schema, move B to another collection and replay its first version. Its identity and open review must survive while A stays unchanged. |
+| B2 · Challenge a claim | [In-memory replay](#challenge-two-claims-about-one-row) checks role reversal, changed citations, task closure and two placements following B while a review cites B@2. | Open | Before adopting a schema, [round-trip the named roles](PRIOR_ART.md#what-must-survive-a-round-trip) in a different order. Reconstruct both claims and the exact review target from the exported records alone. |
 | B3 · Rebuild a view | [Four revisions](MODEL.md#a-historical-example-we-can-check-today) and the [attempt example](NORTH_STAR.md#let-documents-participate-directly) define the reference. | Open | Before sync, step back to D42 without D43 and add a late correction. Compare a full rebuild after missed and repeated notices for a failure and retry. Hide a private review and check counts and links. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
 
