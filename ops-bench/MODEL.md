@@ -183,6 +183,28 @@ missing external review history. The [current page](README.md#try-the-review)
 shows the last snapshot. The proposed interaction keeps D42 selected and
 lets the reviewer step back to its introduction without carrying D43 along.
 
+### Chronicle replay
+
+Keep D41 selected and move from
+[d961d9c](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/decisions.md#L615-L640)
+back to [d25c744](https://github.com/tomWhiting/qat/blob/d25c744780d0a67554465450e1157b628b103216/docs/decisions.md#L615-L624)
+and forward again. The original paragraph is byte-identical. Only the
+later revision includes the follow-up link to D42. Direct Git reads give
+link counts of **1, 0, 1**. Reusing the later links by paragraph content
+alone gives **1, 1, 1**. Resolve each link in the selected basis, even
+when the displayed passage can be reused.
+
+| Perspective | Earlier account at R51 | Later account at D42 |
+|---|---|---|
+| Reader | The first truthy result was measured in memory. Terminal benefit remained open. | The paired walk cut the flat prefix median from 113.39 to 26.86 ms. |
+| Compiler | Static ARM64 nearly matched the installed kernel on 128 hits. Tiering lost to flat Rust at 512 records. | Static and Rust probes took 24.33 and 24.35 ms on that prefix, with overlapping ranges. |
+
+Check both later accounts against [R52](https://github.com/tomWhiting/qat/blob/d961d9c427236c66fa5205e6e59e38431658ff73/docs/research/membership.md#L45-L66).
+Count it once across regions. Keep the nested loss from 26.73 to 28.01 ms
+and the requirement to demonstrate a mixed caller win including refusal
+and cancellation costs. Neither earlier account can cite R52. Its arrival
+in the same commit as D42 leaves the order of deliberation unknown.
+
 ## Collect and reconcile
 
 1. **Start from an explicit scope.** Choose repositories, refs and allowed
