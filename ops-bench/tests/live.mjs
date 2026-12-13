@@ -50,6 +50,12 @@ async function type(text) {
   await read('document.querySelector("#text").focus()')
   await send('Input.insertText', { text })
 }
+async function key(code, modifiers = 0) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, modifiers, code, key: code === 'Space' ? ' ' : code })
+  }
+}
+const full = 'page.frame.offsetWidth===innerWidth && page.frame.offsetHeight===innerHeight'
 try {
   const [address] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) })
   const url = address.toString().trim()
@@ -67,7 +73,54 @@ try {
   const first = await start()
   await capture('idle')
   const original = await read('page.version')
-  await click('#pick')
+  assert(await read(full), 'The untouched design must occupy the viewport')
+  const handle = await read(
+    'const r=$("restore").getBoundingClientRect();[r.x+r.width/2,r.y+r.height/2]',
+  )
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
+  await until('!$("tools").inert')
+  await capture('peek')
+  assert(await read(full))
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 100 })
+  await until('$("tools").inert')
+  await key('Enter', 10)
+  await until('pick && $("cursor").textContent')
+  await key('Space')
+  await until('draft().targets.length===1')
+  await key('ArrowRight')
+  await key('Enter')
+  await until('draft().targets.length===2')
+  await capture('keyboard')
+  assert.deepEqual(await read('draft().targets.map(t=>t.id)'), ['mark-flat', 'mark-nested'])
+  assert(await read(full + ' && $("tools").inert'))
+  await key('Escape')
+  await until('!pick')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle[0], y: handle[1] })
+  await until('!$("tools").inert')
+  await key('Escape')
+  await until('$("tools").inert')
+  await key('KeyM', 10)
+  await until('document.activeElement===text && $("targets").children.length===2')
+  await type('Keep this')
+  await read('text.setSelectionRange(5,9)')
+  await click('#targets .row:nth-child(2) .cite')
+  assert.equal(await read('text.value'), 'Keep [this](#2)')
+  await click('#targets .row button:last-child')
+  assert.equal(await read('text.value'), 'Keep [this](#1)')
+  await click('#targets .row button:last-child')
+  assert.deepEqual(await read('draft().targets.map(t=>t.id)'), ['mark-nested'])
+  await read('text.select()')
+  await send('Input.insertText', { text: '' })
+  await click('#targets .row button:last-child')
+  await key('Escape')
+  await settle()
+  assert(await read(full))
+  await pointer(...handle)
+  await settle()
+  await pointer(
+    ...await read('const pickRect=$("pick").getBoundingClientRect();[pickRect.x+18,pickRect.y+18]'),
+  )
+  await until('pick && $("tools").inert')
   await pointer(230, 348)
   await pointer(600, 432)
   await click('#write')
@@ -137,12 +190,27 @@ try {
   await until('document.querySelectorAll("#discussion article").length===2')
   assert.equal(await read('text.value'), 'Unsent reply')
   assert.equal(await read('document.activeElement.id'), 'text')
-  await click('#hide')
+  await read('text.setSelectionRange(2,6)')
+  await key('Space', 10)
   await settle()
-  assert.equal(await read('document.querySelector("iframe.current").offsetWidth===innerWidth'), true)
+  assert(await read(full))
+  await key('Space', 10)
+  await until('document.activeElement===text')
+  assert.deepEqual(await read('[text.value,text.selectionStart,text.selectionEnd,!!reply]'), [
+    'Unsent reply',
+    2,
+    6,
+    true,
+  ])
+  await click('#hide')
   use(second)
   await click('#targets .row:nth-child(2) button')
   await until('location.hash.endsWith("/1")')
+  await key('Space', 10)
+  await until('$("drawer").inert')
+  await key('Space', 10)
+  await until('!$("drawer").inert')
+  assert(await read('location.hash.endsWith("/1")'))
   await navigate('Page.reload')
   await until('document.querySelectorAll("#discussion article").length===2')
   assert.equal(await read('page.version'), original)
@@ -176,10 +244,21 @@ try {
   }
   assert.deepEqual(await read('draft().targets.map(t=>t.key)'), ['E', 'B'])
   await type('Link the two')
+  await read('text.setSelectionRange(9,12)')
+  await click('#targets .row:first-child .cite')
+  await type(' for ')
+  await click('#topic')
+  await type('reading order')
   await click('#send')
   await until('document.querySelector("#discussion article")')
-  await click('#targets .row:first-child button')
+  assert.equal(await read('$("discussion").querySelector(".citation").textContent'), 'two')
+  await click('#discussion .citation')
   await until('page.key==="E"')
+  await until('location.hash.endsWith("/0")')
+  await click('#discussion .concept')
+  assert.equal(await read('$("find").value'), '[[reading order]]')
+  assert.equal(await read('$("threads").querySelectorAll("button").length'), 1)
+  await click('#close')
   await send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
   })
@@ -198,9 +277,14 @@ try {
     ),
   )
   assert.equal(await read('document.getAnimations().length'), 0)
+  await click('#close')
+  await click('#restore')
+  assert(await read(full + ' && !$("tools").inert'))
+  await key('Escape')
+  assert(await read('$("tools").inert'))
   assert.deepEqual(errors, [])
   console.log(
-    'Live update, original marks, reload, simulated speech, replies, focus and whole-page feedback passed.',
+    'Full-width picker, linked phrases, topics, pinned revisions, simulated speech, live replies and draft restoration passed.',
   )
 } finally {
   stop()

@@ -6,6 +6,14 @@ globalThis.reviewer = function (live) {
   let picking = false, marks = [], layer, pointer, scheduled = false
   let fine = false, alt = false, emphasis = 0
   const outlines = new Map()
+  let candidates, cursor, announcement = '', palette = false
+  function anchor(el) {
+    const child = live && el.querySelector('[data-review-anchor]')
+    return child && child.closest('[data-review]') === el ? child : null
+  }
+  function bounds(el) {
+    return (anchor(el) || el).getBoundingClientRect()
+  }
   const label = (el) =>
     (el.dataset.label || el.getAttribute('aria-label') ||
       el.getAttribute('title') || el.innerText || el.textContent || el.localName)
@@ -34,10 +42,7 @@ globalThis.reviewer = function (live) {
   }
   function visible(el) {
     if (!el || !el.getClientRects().length) return false
-    // A large hit area may contain one small visual mark. Keep the
-    // hit area accessible but outline only the visible subject.
-    const anchor = live && el.querySelector('[data-review-anchor]')
-    const r = (anchor || el).getBoundingClientRect()
+    const r = bounds(el)
     return (r.width || r.height) && getComputedStyle(el).visibility !== 'hidden'
   }
   // Only the view travels with a mark. Keep the proposal's private writing
@@ -67,17 +72,51 @@ globalThis.reviewer = function (live) {
       requestAnimationFrame(draw)
     }
   }
+  // One subtle corner per named target. Keep the page's DOM and tab order
+  // intact, including SVG marks and plain text that never take focus.
+  function targets() {
+    if (candidates) return candidates
+    candidates = []
+    for (const el of document.querySelectorAll('[data-review]')) {
+      if (!visible(el)) continue
+      const r = bounds(el)
+      if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue
+      const x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2
+      const y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2
+      if (!el.contains(document.elementFromPoint(x, y)) && !el.closest('svg')) continue
+      const hint = document.createElement('i')
+      hint.style.left = Math.max(1, r.left - 3) + 'px'
+      hint.style.top = Math.max(1, r.top - 3) + 'px'
+      candidates.push({ mark: describe(el), hint, anchor: !!anchor(el) })
+    }
+    return candidates.sort((a, b) => Number(b.anchor) - Number(a.anchor))
+  }
+  function browse(code) {
+    const items = targets()
+    const hit = pointer && describe(document.elementFromPoint(...pointer), fine || alt)
+    if (hit) cursor = hit.id
+    if (hit && (code === 'Enter' || code === 'Space')) return capture(hit)
+    if (!items.length) return
+    pointer = null
+    const index = items.findIndex((item) => item.mark.id === cursor)
+    if (code === 'Enter' || code === 'Space') {
+      if (index >= 0) capture(items[index].mark)
+    } else {
+      const delta = code === 'ArrowLeft' || code === 'ArrowUp' ? -1 : 1
+      cursor = items[index < 0 ? 0 : (index + delta + items.length) % items.length].mark.id
+    }
+    update()
+  }
   function draw() {
     scheduled = false
     const boxes = []
     const threads = new Set()
-    function outline(mark, number) {
+    function outline(mark, number, focused = false) {
       const el = resolve(mark)
       if (!visible(el) || (live && number && describe(el, true)?.label !== mark.label)) return
       // A large hit area may contain one small visual mark. Keep the
       // hit area accessible but outline only the visible subject.
-      const anchor = live && el.querySelector('[data-review-anchor]')
-      const r = (anchor || el).getBoundingClientRect()
+      const r = bounds(el)
       if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return
       if (mark.thread) {
         if (threads.has(mark.id)) return
@@ -97,6 +136,7 @@ globalThis.reviewer = function (live) {
       const rect = outlines.get(key) || document.createElement('div')
       outlines.set(key, rect)
       rect.className = number ? 'mark' : 'hover'
+      rect.classList.toggle('focused', focused)
       rect.classList.toggle('lit', !!emphasis && emphasis === number)
       rect.classList.toggle('dim', !!emphasis && emphasis !== number)
       Object.assign(rect.style, {
@@ -106,17 +146,33 @@ globalThis.reviewer = function (live) {
         height: r.height + 4 + 'px',
       })
       const chip = rect.firstChild || document.createElement('span')
-      chip.textContent = number || mark.label
+      chip.textContent = focused ? number + ' · ' + mark.label : number || mark.label
       chip.style.top = (r.top > 24 ? -19 : 3) + 'px'
-      chip.style.left = Math.max(-r.left + 4, Math.min(0, innerWidth - r.left - (number ? 25 : 190))) +
+      chip.style.left =
+        Math.max(-r.left + 4, Math.min(0, innerWidth - r.left - (number && !focused ? 25 : 190))) +
         'px'
       if (!chip.parentNode) rect.append(chip)
       boxes.push(rect)
     }
-    for (const mark of marks) outline(mark, mark.number)
-    if (picking && pointer) {
-      const hit = describe(document.elementFromPoint(...pointer), fine || alt)
-      if (hit && !marks.some((m) => m.id === hit.id)) outline(hit)
+    for (const mark of marks) {
+      outline(mark, mark.number, live && picking && !pointer && mark.id === cursor)
+    }
+    if (picking) {
+      const items = live ? targets() : []
+      for (const item of items) boxes.push(item.hint)
+      const index = items.findIndex((item) => item.mark.id === cursor)
+      const hit = pointer
+        ? describe(document.elementFromPoint(...pointer), fine || alt)
+        : items[index]?.mark
+      const chosen = hit && marks.some((m) => m.id === hit.id)
+      if (hit && !chosen) outline(hit)
+      if (live && !pointer) {
+        const message = hit
+          ? (index + 1) + ' of ' + items.length + ' · ' + hit.label +
+            (chosen ? ' · selected' : ' · not selected')
+          : 'Use the arrow keys to browse visible elements.'
+        if (announcement !== message) post('cursor', announcement = message)
+      }
     }
     const active = new Set(boxes)
     for (const [key, rect] of outlines) if (!active.has(rect)) outlines.delete(key)
@@ -148,14 +204,21 @@ globalThis.reviewer = function (live) {
     if (e.source !== parent || !layer) return
     const { kind, payload } = e.data
     if (kind === 'mode') {
+      if (live && picking !== payload.pick) {
+        pointer = null
+        candidates = null
+        announcement = ''
+        cursor = payload.pick ? targets()[0]?.mark.id : null
+      }
       marks = payload.marks
       emphasis = 0
       picking = payload.pick
       fine = !!payload.fine
       document.documentElement.toggleAttribute('data-picking', picking)
-      pointer = null
       update()
     }
+    if (live && picking && kind === 'browse') browse(payload)
+    if (live && kind === 'palette') palette = payload
     if (kind === 'jump') revisit(payload)
     if (kind === 'emphasis') {
       emphasis = payload
@@ -183,10 +246,20 @@ globalThis.reviewer = function (live) {
     if (kind === 'select') capture(payload)
   })
   addEventListener('keydown', (e) => {
+    if (e.isComposing) return
     const shortcut = e.ctrlKey && e.shiftKey &&
       (live && e.code === 'KeyM' ||
         ['Space', 'Enter', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(e.code))
-    if (shortcut || picking && ['Escape', 'Enter', ' '].includes(e.key)) {
+    if (
+      live && picking && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      /^(Arrow(Left|Right|Up|Down)|Space|Enter)$/.test(e.code)
+    ) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (!e.repeat || e.code.startsWith('Arrow')) browse(e.code)
+    } else if (
+      shortcut || palette && e.key === 'Escape' || picking && ['Escape', 'Enter', ' '].includes(e.key)
+    ) {
       e.preventDefault()
       e.stopImmediatePropagation()
       if (shortcut || e.key === 'Escape') post('key', e.code)
@@ -215,6 +288,7 @@ globalThis.reviewer = function (live) {
       if (!name.startsWith('pointer')) e.preventDefault()
       if (name === 'click') {
         const mark = describe(e.target, fine || e.altKey)
+        if (live && mark) cursor = mark.id
         if (mark) capture(mark)
       }
     }, true)
@@ -254,6 +328,9 @@ globalThis.reviewer = function (live) {
       root.querySelector('style').textContent += `
       div div{background:#6454d911;box-shadow:0 0 0 1.5px #5d4bd6,0 0 0 3px #ffffffe0;border-radius:4px}
       .hover{background:#6454d909;box-shadow:0 0 0 1px #604fde}
+      .focused{z-index:1;box-shadow:0 0 0 2px #5143ce,0 0 0 4px white}
+      i{position:absolute;width:6px;height:6px;border:solid #6855dc;border-width:1.5px 0 0 1.5px;
+        filter:drop-shadow(0 0 1px white);border-top-left-radius:2px}
       span,button{background:#5644cf;font:550 12px/16px system-ui;color:white}
       button{position:absolute;border-radius:50% 50% 50% 3px;border:1px solid white;box-shadow:0 1px 5px #13172729;
         cursor:pointer;width:23px;height:23px;pointer-events:auto;padding:0}
@@ -269,6 +346,7 @@ globalThis.reviewer = function (live) {
     }
     document.body.append(cover)
     const refresh = () => {
+      candidates = null
       if (marks.length || picking) update()
     }
     for (const ev of ['resize', 'scroll', 'transitionend', 'animationend']) {

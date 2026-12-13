@@ -56,9 +56,8 @@ small,.small{font-size:.84rem;color:var(--quiet)}
 .soft{padding:0 11px;border:1px solid var(--hair);border-radius:6px;font-size:.87rem}
 .text{font-size:.9rem;color:var(--sea);font-weight:550}
 .compact{gap:5px}
-.chart{position:relative;isolation:isolate;min-height:clamp(290px,34cqw,440px);flex:1 0 290px;margin:5px 0 9px;overflow:hidden;background-image:radial-gradient(circle,var(--grid) .65px,transparent .85px);background-size:16px 16px;background-position:center;border-block:1px solid var(--hair)}
-.chart:before{position:absolute;inset:0;z-index:-1;content:"";background:linear-gradient(to right,var(--bg),transparent 20%,transparent 80%,var(--bg)),linear-gradient(var(--bg),transparent 32%,transparent 68%,var(--bg))}
-.flow{position:absolute;inset:5% 0 13%;width:100%;height:82%;pointer-events:none}
+.chart{position:relative;isolation:isolate;min-height:clamp(290px,34cqw,440px);flex:1 0 290px;margin:5px 0 9px;overflow:hidden;border-block:1px solid var(--hair)}
+.flow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .mark{position:absolute;inset-inline:0;width:100%;min-height:0;display:block;border-radius:0;color:var(--tone);height:43%}
 .mark:hover{color:var(--tone)}.mark:focus-visible{outline-offset:-3px}
 .mark.top{top:3%}.mark.bottom{bottom:13%}
@@ -66,7 +65,7 @@ small,.small{font-size:.84rem;color:var(--quiet)}
 .mark.bottom .caption{bottom:0;top:auto}
 .mark.right .caption{left:auto;right:1%;align-items:flex-end}
 .mark:hover .caption{transform:translateY(-3px)}
-.caption b{font-size:clamp(1.85rem,5.35cqw,4.9rem);letter-spacing:-.056em;font-weight:480;line-height:1.06}
+.caption b{font-size:clamp(1.85rem,4.1cqw,3.7rem);letter-spacing:-.056em;font-weight:450;line-height:1.06}
 .caption b span{font-size:.48em;letter-spacing:-.025em}
 .caption strong{font-size:clamp(.89rem,1.82cqw,1.4rem);color:var(--ink);font-weight:560}
 .caption .percent{font-weight:550;font-size:.94rem}
@@ -75,10 +74,8 @@ small,.small{font-size:.84rem;color:var(--quiet)}
 .axis span:before{position:absolute;height:5px;top:-11px;left:50%;content:"";border-left:1px solid var(--quiet)}
 .mid{position:absolute;top:5%;left:50%;transform:translateX(-50%);color:var(--quiet);font-size:.79rem;background:var(--bg);padding:2px 9px;text-align:center;pointer-events:none}
 .mid strong{display:block;color:var(--ink);font-weight:550}
-.pulse{transition:opacity .22s}
-.pin{position:absolute;width:13px;height:13px;transform:translate(-50%,-50%);background:var(--tone);border:2px solid var(--bg);border-radius:50%;box-shadow:0 0 0 1px var(--tone);pointer-events:none;transition:box-shadow .23s}
-.pin.active,.mark:hover .pin,.mark:focus-visible .pin{box-shadow:0 0 0 1px var(--tone),0 0 0 7px var(--wash),0 0 0 8px var(--tone)}
-#plot:has(.top:hover) .lower,#plot:has(.bottom:hover) .upper{opacity:.38}
+.pin{position:absolute;width:10px;height:10px;transform:translate(-50%,-50%);background:var(--tone);border:2px solid var(--bg);border-radius:50%;box-shadow:0 0 0 1px var(--tone);pointer-events:none;transition:box-shadow .23s}
+.pin.active,.mark:hover .pin,.mark:focus-visible .pin{box-shadow:0 0 0 1px var(--tone),0 0 0 4px var(--wash),0 0 0 5px var(--tone)}
 .rows{margin-top:6px}
 .data{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(68px,.7fr) minmax(68px,.7fr) minmax(86px,.8fr) 22px;gap:12px;width:100%;align-items:center;text-align:right;padding:14px 10px;border-bottom:1px solid var(--hair);font-size:.96rem}
 .data>:first-child{text-align:left}
@@ -329,32 +326,52 @@ function graph(){
  if(vs[0].d==null)return `<section class="missing" ${tag('absent','Missing CPU observations')}>${icon('compare',32)}<h2>Shared CPU time is missing.</h2><p>R52 reports combined owner and renderer CPU for Baseline and Paired only. The two workloads and your comparison are still selected.</p>${btn('with-cpu','Compare Paired vs Baseline','other','Use Paired vs Baseline'+icon('right',17),'soft')}</section>`;
  const extent=s.other?s.metric==='wall'?120:18:3, x=d=>500+420*d/extent;
  const ticks=Array.from({length:7},(_,i)=>(i-3)*extent/3);
- const defs=[],paths=[],marks=[];
- vs.forEach(({d,description,percent,tone},i)=>{
-  const end=x(d), sign=i===0?-1:1, py=200+sign*41, c=tone==='sea'?'var(--sea)':'var(--heat)';
+ const marks=[];
+ vs.forEach(({d,percent,tone},i)=>{
+  const end=x(d), py=i?241:159;
   const id=rows[i].key, active=s.row===i;
-  // Horizontal displacement is time. Each contour joins the same endpoints.
-  const contour=k=>{
-   const dx=end-500;
-   const rise=sign*(45+173*k), dip=sign*(2+95*k);
-   return `M500,200 C${500+dx*.26},${200+rise} ${500+dx*.58},${py-dip*.15+rise*.68} ${end},${py}`
-  }
-  defs.push(`<linearGradient id="flow-${i}" x1="${d<0?'100%':'0%'}" x2="${d<0?'0%':'100%'}"><stop stop-color="${c}" stop-opacity=".39"/><stop offset=".55" stop-color="${c}" stop-opacity=".82"/><stop offset="1" stop-color="${c}"/></linearGradient>`);
-  paths.push(`<g class="pulse ${i?'lower':'upper'}" opacity="${active?1:.83}">
-    <path d="M${end} ${py}V419" stroke="${c}" opacity=".58" vector-effect="non-scaling-stroke" stroke-dasharray="2 4"/>
-    <g fill="none" stroke="url(#flow-${i})">${Array.from({length:26},(_,n)=>`<path d="${contour(n/25)}" stroke-width="${n===0||n===25?1.55:active?1.03:.88}" vector-effect="non-scaling-stroke"/>`).join('')}</g></g>`);
   let text=`<span class="caption" data-review-anchor><strong>${rows[i].short}</strong><b>${signed(d)}<span> ms</span></b><span class="percent">${percent}</span></span>
     <span aria-hidden="true" class="pin ${active?'active':''}" style="left:${end/10}%;top:${(5+.82*py/4-(i?44:3))/43*100}%"></span>`;
   marks.push(btn('mark-'+id,status(rows[i])+' Inspect the source row.','inspect:'+i,text,`mark ${tone} ${i?'bottom':'top'} ${d>0?'right':''}`,`aria-pressed="${active}"`))
  });
  return `<section class="chart" id="plot" ${tag('delta-plot','Time difference in milliseconds')} aria-label="Time difference in milliseconds. Left is faster. Stroke width has no quantitative meaning.">
- <svg class="flow" aria-hidden="true" viewBox="0 0 1000 400" preserveAspectRatio="none"><defs>${defs.join('')}</defs>
- <path d="M500 0V419" stroke="var(--quiet)" opacity=".53" stroke-dasharray="4 5" vector-effect="non-scaling-stroke"/>${paths.join('')}</svg>
+ <canvas class="flow" aria-hidden="true"></canvas>
  <div class="mid" ${tag('zero-name','Reference path')}><strong>${vs[0].from}</strong><span>Reference</span></div>
  <span class="pin" style="left:50%;top:46%;--tone:var(--ink)"></span>${marks.join('')}
  <div class="axis" ${tag('axis','Signed time scale')} aria-hidden="true">${ticks.map((v,i)=>`<span class="${i===1||i===5?'minor':''}" style="left:${x(v)/10}%">${v<0?'−':v>0?'+':''}${Math.abs(v)}${i===3?' ms':''}</span>`).join('')}</div>
  </section>`
 }
+// The buttons own the measured endpoints, labels, hit areas and focus.
+// The canvas only connects them. Bound the backing store on large screens.
+function drawFlow(){
+ const layer=document.querySelector('canvas.flow');
+ if(!layer)return;
+ const rect=layer.getBoundingClientRect(),w=rect.width,h=rect.height;
+ if(!w||!h)return;
+ const scale=Math.min(devicePixelRatio,3,Math.sqrt(3_000_000/(w*h)));
+ layer.width=Math.round(w*scale);layer.height=Math.round(h*scale);
+ const ctx=layer.getContext('2d');
+ if(!ctx)return;
+ ctx.scale(layer.width/w,layer.height/h);
+ const x=w/2,y=h*.46;
+ function guide(at,from,to,color){
+  ctx.beginPath();ctx.moveTo(at,from);ctx.lineTo(at,to);
+  ctx.setLineDash([2,4]);ctx.strokeStyle=color;ctx.lineWidth=.8;ctx.globalAlpha=.52;ctx.stroke();
+ }
+ guide(x,h*.05,h*.91,getComputedStyle(layer).getPropertyValue('--quiet'));
+ for(const mark of layer.parentElement.querySelectorAll('.mark')){
+  const point=mark.querySelector('.pin').getBoundingClientRect();
+  const end=point.left+point.width/2-rect.left,level=point.top+point.height/2-rect.top;
+  const color=getComputedStyle(mark).color;
+  guide(end,level,h*.91,color);
+  ctx.beginPath();ctx.moveTo(x,y);
+  const dx=end-x;
+  ctx.bezierCurveTo(x+.38*dx,y,end-.38*dx,level,end,level);
+  ctx.setLineDash([]);ctx.strokeStyle=color;ctx.globalAlpha=1;
+  ctx.lineWidth=mark.ariaPressed==='true'?1.35:1;ctx.stroke()
+ }
+}
+const flowSize=new ResizeObserver(drawFlow);
 function table(id){
  const {from,to}=values(rows[0]);
  return `<section class="rows" ${tag(id,'Measured medians by workload')}><div class="data"><span>Workload</span><span>${from}</span><span>${to}</span><span>Δ ms</span></div>
@@ -521,6 +538,9 @@ function paint({focus='',mode='',reset=false}={}){
  ${s.dock?`<div id="split" role="separator" aria-label="Resize dock" aria-controls="companion" aria-valuemin="24" aria-valuemax="60" tabindex="0" ${tag('divider','Pane divider')}></div>
  <aside id="companion" aria-label="Linked detail" tabindex="-1" ${tag('companion','Companion pane')}><div class="dock ${mode==='dock'?'arrive':''}">${dock()}</div></aside>`:''}</div>`;
  size();
+ flowSize.disconnect();
+ const layer=document.querySelector('canvas.flow');
+ if(layer)flowSize.observe(layer);
  $('space').scrollTop=reset?0:s.scroll[place()]||0;
  if($('companion'))$('companion').scrollTop=s.scroll[beside()]||0;
  if($('draft')){
@@ -614,7 +634,8 @@ app.addEventListener('pointermove',e=>{
 });
 app.addEventListener('lostpointercapture',()=>{drag=null});
 narrow.addEventListener('change',size);
-dark.addEventListener('change',()=>{if(s.theme==='auto')document.documentElement.dataset.theme=dark.matches?'dark':'light'});
+dark.addEventListener('change',()=>{if(s.theme==='auto'){document.documentElement.dataset.theme=dark.matches?'dark':'light';drawFlow()}});
+window.addEventListener('resize',drawFlow);
 document.addEventListener('keydown',e=>{
  if(e.metaKey||e.altKey||e.ctrlKey||e.isComposing)return;
  const k=e.key;

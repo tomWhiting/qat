@@ -217,6 +217,12 @@ need a fresh human reading. Ask for a first guess before revealing names.
   deliberately so a pinned comparison can stay still.
   Deep-link to a section, graph mark, query or versioned comparison.
   Opening a link beside the current work should be as easy as replacing it.
+- **Connect ideas in the sentence.** Let a reader attach different words
+  in a passage to different objects. Hover or focus a phrase to locate
+  its mark. Follow it to inspect the cited version. A concept can also
+  lead to an evolving set of related passages. Give the two links
+  distinct treatments and announce their destinations. Similar terms
+  alone do not establish that two concepts are identical.
 - **Keep state legible.** Distinguish a link to a moving item from a citation
   to a fixed version. A saved workspace may include layout by explicit
   choice. Keep drafts private, recoverable and visibly saved, pending,
@@ -265,6 +271,19 @@ acceleration. Extract a reusable library when a second host can use the
 same interactions without importing project policy.
 
 ## Review it together
+
+In the [live room](README.md#review-five-designs), start with the tools
+away. Mark the flat and nested results by keyboard. Opening the picker
+must leave both results in place at the original viewport size. Link
+two phrases to these marks, then try removing the first mark. A link
+to the second must never silently start pointing at another result.
+Tag the idea under discussion and follow that tag across conversations.
+
+Design A draws the two displacements on Canvas with one stroke apiece.
+The endpoints, values, keyboard targets and table remain in the document.
+Compare with B and E, which retain a few fine vector contours. Check
+whether any extra lines imply a distribution the study did not measure.
+These are visual studies. No comparison of rendering throughput has run.
 
 In the [five independent proposals](README.md#review-five-designs),
 find the workload where the result reverses. Select the mark that

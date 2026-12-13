@@ -54,10 +54,10 @@ h3{font-size:20px;letter-spacing:-.02em}
 .plot>.chart,.map>.chart{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .plot .grid{stroke:var(--grid);stroke-width:1;vector-effect:non-scaling-stroke}
 .tick{position:absolute;top:50%;transform:translate(-50%,8px);font:12px var(--mono);color:var(--soft);background:var(--bg);padding:0 3px}
-.thread{fill:none;stroke:var(--accent);stroke-width:1.08;vector-effect:non-scaling-stroke;opacity:.67}
+.thread{fill:none;stroke:var(--accent);stroke-width:.8;vector-effect:non-scaling-stroke;opacity:.67}
 .fan{opacity:.78;transition:opacity .3s}
 .fan.on,.plot:has(.flag.first:hover) .fan.first,.plot:has(.flag.second:hover) .fan.second{opacity:1}
-.fan.on .thread{stroke-width:1.35}
+.fan.on .thread{stroke-width:1}
 .mark{position:absolute;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;padding:0}
 .mark:before{content:"";background:var(--accent);border:3px solid var(--bg);width:12px;height:12px;border-radius:50%}
 .mark.on:before,.mark:hover:before{box-shadow:0 0 0 1px var(--accent),0 0 0 9px color-mix(in srgb,var(--accent) 14%,transparent)}
@@ -247,8 +247,8 @@ function chart(){
   const {x,y,d}=compare(i),dx=420*d/(100*max),v=k?1:-1
   const X=500+dx,Y=250+v*130,pos=k?'second':'first',on=i===s.row,cls=pos+' '+tone(d)+(on?' on':'')
   let lines=''
-  for(let j=0;j<31;j++){
-   const t=j/30
+  for(let j=0;j<5;j++){
+   const t=j/4
    const p='M500 250 C'+(500+dx*(.015+.77*t))+' '+(250+v*221*(1-t))+' '+(500+dx*(.91-.48*t))+' '+(250+v*(260-224*t))+' '+X+' '+Y
    lines+='<path class="thread" d="'+p+'"/>'
   }

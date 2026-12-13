@@ -105,18 +105,18 @@ kbd {
 .fulcrum .scale { fill: var(--faint); font-size: 11.5px; }
 .mark { cursor: pointer; outline: none; }
 .mark .hit { fill: transparent; }
-.mark .stroke { stroke-width: 2; stroke-linecap: round; transition: stroke-width var(--t) var(--ease), opacity var(--t); }
+.mark .stroke { vector-effect: non-scaling-stroke; stroke-width: 1; stroke-linecap: round; transition: stroke-width var(--t) var(--ease), opacity var(--t); }
 .mark .cap { transition: r var(--t) var(--ease); }
 .mark.faster .stroke, .mark.faster .cap { stroke: var(--faster); fill: var(--faster); }
 .mark.slower .stroke, .mark.slower .cap { stroke: var(--slower); fill: var(--slower); }
-.mark[aria-pressed="true"] .stroke { stroke-width: 5; }
+.mark[aria-pressed="true"] .stroke { stroke-width: 1.65; }
 .mark .ring { fill: none; stroke: var(--focus); stroke-width: 1.5; opacity: 0; }
 .mark:focus-visible .ring { opacity: 1; }
 .mark.withdrawn .stroke { stroke-dasharray: 2 5; opacity: .55; }
 .mark .end { font-weight: 600; }
 .mark .name { fill: var(--soft); }
 .mark[aria-pressed="true"] .name { fill: var(--ink); font-weight: 600; }
-.mark.hot .stroke { stroke-width: 5; }
+.mark.hot .stroke { stroke-width: 1.65; }
 .legend { display: flex; justify-content: space-between; color: var(--faint); font-size: 12.5px; margin: 2px 0 18px; }
 
 .account { max-width: 64ch; font-size: 16px; line-height: 1.75; margin: 6px 0 22px; }

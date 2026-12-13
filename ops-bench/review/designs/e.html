@@ -86,9 +86,9 @@ option{color:var(--ink);background:var(--paper)}
 .axis{position:absolute;left:0;transform:translateY(-50%);font: .72rem var(--mono);color:var(--sub)}
 .base{position:absolute;transform:translate(-50%,-50%);left:12%;background:var(--ink);width:13px;height:13px;border:3px solid var(--paper);border-radius:50%;box-shadow:0 0 0 1px var(--ink)}
 .bundle{cursor:pointer;color:var(--paint);transition:opacity .22s}
-.bundle .hair{stroke:currentColor;stroke-width:1.1;opacity:.79;fill:none;vector-effect:non-scaling-stroke}
+.bundle .hair{stroke:currentColor;stroke-width:.85;opacity:.85;fill:none;vector-effect:non-scaling-stroke}
 .bundle .hit{fill:none;stroke:transparent;stroke-width:32;vector-effect:non-scaling-stroke;pointer-events:stroke}
-.bundle:hover .hair,.bundle:focus-visible .hair{stroke-width:1.65;opacity:1}
+.bundle:hover .hair,.bundle:focus-visible .hair{stroke-width:1.1;opacity:1}
 .bundle:focus-visible{outline:none;filter:drop-shadow(0 0 4px var(--paint))}
 .end{position:absolute;left:66%;transform:translate(-.55rem,-50%);display:flex;align-items:center;gap:clamp(.55rem,2.2cqw,1.55rem);width:calc(34% + .55rem)}
 .dot{height:1.1rem;width:1.1rem;border-radius:50%;border:3px solid var(--paper);background:var(--paint);box-shadow:0 0 0 1px var(--paint);flex:none}
@@ -314,13 +314,13 @@ function plot(p,i){
  }
  ids.forEach((j,l)=>{
   const {x,y:b,d}=pair(j),label=summary(j),c=tone(d),sel=i===j;
-  const target=ys[l]*4,start=z*4,amp=Math.min(112,Math.abs(target-start)*.6+16);
+  const target=ys[l]*4,start=z*4,amp=Math.min(32,Math.abs(target-start)*.15+5);
   let strokes='';
-  for(let k=0;k<37;k++){
-   const f=k/36,offset=(f-.5)*amp;
+  for(let k=0;k<3;k++){
+   const f=k/2,offset=(f-.5)*amp;
    const path='M120 '+start+' C'+(285+140*f)+' '+(start+offset)+' '+(370+135*f)+' '+(target-offset*1.45)+' 660 '+target;
    strokes+='<path class="hair" d="'+path+'"/>';
-   if(k===18)strokes+='<path class="hit" d="'+path+'"/>';
+   if(k===1)strokes+='<path class="hit" d="'+path+'"/>';
   }
   paths+='<g class="bundle '+c+'" role="button" tabindex="0" '+mark(p+'-strand-'+j,rows[j][2]+' comparison')+act('pick-'+j,label+(sel&&s.fixed===null?' Open source.':''))+' aria-pressed="'+sel+'">'+strokes+(pos[l]!==ys[l]?'<path d="M660 '+target+'V'+pos[l]*4+'" stroke="currentColor" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><circle cx="660" cy="'+target+'" r="5" fill="currentColor"/>':'')+'</g>';
   ends+='<div class="end '+c+(sel?' chosen':'')+'" style="top:'+pos[l]+'%"><i class="dot"></i><button '+act('pick-'+j,label+(sel&&s.fixed===null?' Open source.':''))+mark(p+'-endpoint-'+j,rows[j][2]+' result')+' aria-pressed="'+sel+'"><span class="name">'+(l===0?glyph('pin'):'')+rows[j][2]+'</span><span class="delta">'+fmt(Math.abs(d))+'<span> ms '+dir(d)+'</span></span><span class="nums">'+fmt(x)+' → '+fmt(b)+' ms</span></button></div>';

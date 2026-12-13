@@ -117,8 +117,11 @@ function persist(d) {
 function formStatus() {
   const d = draft(reply)
   const sending = pending.has(reply)
+  const missing = invalidLink(d.text, targetList().length)
   $('saving').textContent = sending
     ? 'Sending…'
+    : missing
+    ? 'Missing mark ' + missing
     : d.conflict
     ? 'Changed in another tab · session only'
     : volatile
@@ -126,11 +129,13 @@ function formStatus() {
     : d.text || d.targets.length
     ? 'Private draft'
     : ''
-  $('send').disabled = sending || voice.listening || !d.text.trim() || !$('author').value.trim() ||
+  $('send').disabled = sending || !!missing || voice.listening || !d.text.trim() ||
+    !$('author').value.trim() ||
     d.text.length > 12000
   $('send').textContent = reply ? 'Reply' : 'Post'
   $('text').readOnly = sending
   $('mic').disabled = sending
+  $('topic').disabled = sending
 }
 function whole() {
   return { key: page.key, version: page.version, label: 'Whole design' }
@@ -284,20 +289,13 @@ function choose(mark) {
   if (reply) openPanel('write')
   const d = draft()
   const i = d.targets.findIndex((t) => same(t, page) && t.id === mark.id)
-  if (i >= 0) d.targets.splice(i, 1)
+  if (i >= 0) return removeTarget(i)
   else if (d.targets.length === 32) return notify('Post these 32 elements before adding more')
   else d.targets.push({ ...mark, key: page.key, version: page.version })
   d.whole = !d.targets.length && d.text ? whole() : null
   delete d.attempt
   persist(d)
   refresh()
-  if (panel !== 'write') {
-    notify(
-      d.targets.length
-        ? d.targets.length + ' selected · Comment with Ctrl ⇧ M or the pen'
-        : 'Selection cleared',
-    )
-  }
 }
 addEventListener('message', (e) => {
   const sender = [...frames.values()].find((p) => p.frame?.contentWindow === e.source)
@@ -314,6 +312,7 @@ addEventListener('message', (e) => {
   if (kind === 'choose' && (pick || panel === 'write')) choose(payload)
   if (kind === 'list' && panel === 'write') picker(payload)
   if (kind === 'key') shortcut(payload)
+  if (kind === 'cursor' && pick) $('cursor').textContent = payload
   if (kind === 'thread' && rootFor(payload)) openThread(rootFor(payload))
   if (kind === 'fault') notify(payload)
 })
@@ -326,10 +325,13 @@ const sections = {
 }
 function openPanel(which = '', thread = null) {
   if (!page) return
+  parked = null
   voice.stop()
   panel = which
   reply = thread
-  if (reply || panel === 'inbox') pick = false
+  if (panel) body.classList.remove('quiet')
+  pick = false
+  paletteOpen(false)
   body.classList.toggle('open', !!panel)
   $('drawer').inert = !panel
   // Leave the outgoing contents intact for the closing slide.
@@ -358,6 +360,9 @@ function openPanel(which = '', thread = null) {
 }
 function refresh() {
   if (!page) return
+  body.classList.toggle('picking', pick)
+  if (!pick) $('cursor').textContent = ''
+  launcher()
   $('letter').textContent = page.key
   $('pages').ariaLabel = 'Designs · ' + page.name
   const isCurrent = same(page, latest(page.key))
@@ -427,6 +432,79 @@ $('follow').onclick = () => show(following ? page : latest(page.key), !following
 function targetList() {
   return reply ? rootFor(reply).targets : draft().targets
 }
+// Numbers are local to one thread's ordered, immutable targets. Never
+// reinterpret user text as HTML or an external URL.
+const links = /\[([^\[\]\n]+)\]\(#([1-9]\d*)\)|\[\[([^\[\]\n]+)\]\]/g
+function invalidLink(value, count) {
+  for (const m of value.matchAll(links)) if (+m[2] > count) return m[2]
+}
+function removeTarget(index) {
+  if (pending.has(null)) return
+  const d = draft()
+  const n = index + 1
+  if (Array.from(d.text.matchAll(links)).some((m) => +m[2] === n)) {
+    notify('Remove the link to mark ' + n + ' from the draft first')
+    return
+  }
+  d.text = d.text.replace(
+    links,
+    (match, words, id) => +id > n ? '[' + words + '](#' + (+id - 1) + ')' : match,
+  )
+  d.targets.splice(index, 1)
+  if (!d.targets.length && d.text) d.whole = whole()
+  delete d.attempt
+  if (panel === 'write') text.value = d.text
+  persist(d)
+  refresh()
+}
+function cite(t, i) {
+  if (text.readOnly) return
+  const start = text.selectionStart
+  const selected = text.value.slice(start, text.selectionEnd)
+  const words = selected || (t ? t.label.replace(/[\[\]\n]/g, ' ') : 'concept')
+  const inside = Array.from(text.value.matchAll(links)).some((m) =>
+    start < m.index + m[0].length && text.selectionEnd > m.index
+  )
+  if (inside || /[\[\]\n]/.test(words)) {
+    return notify('Select words within a single line, outside other links')
+  }
+  const token = t ? '[' + words + '](#' + (i + 1) + ')' : '[[' + words + ']]'
+  if (text.value.length + token.length - (text.selectionEnd - text.selectionStart) > text.maxLength) {
+    return notify('Link exceeds the comment limit')
+  }
+  text.setRangeText(token, text.selectionStart, text.selectionEnd, 'end')
+  if (!t && !selected) text.setSelectionRange(start + 2, start + 2 + words.length)
+  text.focus()
+  save()
+}
+$('topic').onclick = () => cite()
+function linkedText(value, targets) {
+  const p = make('p')
+  let end = 0
+  for (const m of value.matchAll(links)) {
+    const [, words, id, topic] = m
+    const i = +id - 1, t = targets[i]
+    if (!t && !topic?.trim()) continue
+    p.append(value.slice(end, m.index))
+    const b = t
+      ? action(words, () => jump(t, i), words + ' · ' + t.key + ' · ' + t.label)
+      : action(topic, () => {
+        filterPage = false
+        $('find').value = m[0]
+        openPanel('inbox')
+        $('find').focus()
+      }, 'Find conversations about ' + topic)
+    b.className = t ? 'citation' : 'citation concept'
+    if (t) {
+      b.onpointerenter = b.onfocus = () => tell('emphasis', same(t, page) ? i + 1 : 0)
+      b.onpointerleave = b.onblur = () => tell('emphasis', 0)
+    }
+    p.append(b)
+    end = m.index + m[0].length
+  }
+  p.append(value.slice(end))
+  return p
+}
 function composer() {
   const targets = targetList()
   const wholeTarget = targets.length ? targets[0] : draft().whole || whole()
@@ -444,13 +522,13 @@ function composer() {
     tag.className = 'tag'
     go.append(tag, make('span', t.label))
     row.append(go)
+    const link = action('', () => cite(t, i), 'Link words to ' + t.label)
+    link.className = 'cite'
+    link.innerHTML = glyph('link')
+    row.append(link)
     if (!reply) {
       const remove = action('', () => {
-        if (pending.has(null)) return
-        draft().targets.splice(i, 1)
-        delete draft().attempt
-        save()
-        refresh()
+        removeTarget(i)
         $('more').focus()
       }, 'Remove ' + t.label)
       remove.innerHTML = glyph('close')
@@ -469,7 +547,7 @@ function composer() {
       const by = make('div')
       by.className = 'row'
       by.append(make('strong', m.author), make('small', stamp(m.at)))
-      article.append(by, make('p', m.text))
+      article.append(by, linkedText(m.text, targets))
       $('discussion').append(article)
     }
   }
@@ -538,7 +616,7 @@ function inbox() {
       b.append(
         make('strong', m.author),
         make('small'),
-        make('span', m.text),
+        make('span', m.text.replace(links, (_, words, _id, concept) => words || concept)),
         make('small', m.targets.map((t) => t.key + ' · ' + t.label).join(' / ')),
       )
       list.append(b)
@@ -607,21 +685,24 @@ $('composer').onsubmit = async (e) => {
   }
 }
 function togglePick() {
+  const start = !pick
+  parked = null
   if (reply) openPanel('write')
-  pick = !pick
+  body.classList.remove('quiet')
+  paletteOpen(false)
+  pick = start
   refresh()
-  if (pick) notify('Select one or more elements · Alt for fine detail')
+  page.frame.focus()
 }
 $('more').onclick = $('pick').onclick = togglePick
 $('precise').onclick = () => {
   precise = !precise
-  pick = true
-  refresh()
+  if (!pick) togglePick()
+  else refresh()
 }
 function close() {
-  const previous = panel
   openPanel()
-  if (previous) $(previous).focus()
+  $('restore').focus({ preventScroll: true })
 }
 $('close').onclick = close
 for (const key of Object.keys(sections)) {
@@ -633,20 +714,89 @@ for (const key of Object.keys(sections)) {
   }
 }
 $('basis').onclick = () => openPanel('versions')
-function quiet(on) {
-  if (on) {
-    pick = false
-    openPanel()
-  }
-  body.classList.toggle('quiet', on)
-  $('restore').inert = !on
-  $('tools').inert = on
-  $(on ? 'restore' : 'pages').focus()
-  highlight()
+// A hover is temporary. A tap or a keyboard invocation holds the palette
+// until an action, Escape or a return to the design.
+const handle = $('restore'), tools = $('tools')
+let held = false, parked = null
+function launcher() {
+  const n = draft().targets.length
+  const badge = handle.querySelector('b')
+  badge.hidden = !n
+  badge.textContent = n
+  handle.toggleAttribute('data-news', !!unread || !connected || !same(page, latest(page.key)))
+  handle.ariaLabel = 'Review tools' + (n ? ' · ' + n + ' selected' : '') +
+    (unread ? ' · ' + unread + ' unread' : '')
 }
-$('hide').onclick = () => quiet(true)
-$('restore').onclick = () => quiet(false)
-$('restore').inert = true
+function paletteOpen(on, pin = false) {
+  held = on && pin
+  tools.inert = !panel && !on
+  handle.ariaExpanded = String(!tools.inert)
+  tell('palette', on && !panel)
+}
+for (const id of ['pick', 'write', 'hide']) {
+  $(id).dataset.keys = '   ⌃ ⇧ ' + ({ pick: 'Enter', write: 'M', hide: 'Space' })[id]
+}
+function reveal(keyboard) {
+  body.classList.remove('quiet')
+  if (parked && parked.page === page) {
+    const saved = parked
+    openPanel(saved.panel, saved.reply)
+    if (saved.reply) history.replaceState(null, '', saved.hash)
+    $(panel + 'View').scrollTop = saved.scroll
+    if (panel === 'write') text.setSelectionRange(saved.start, saved.end)
+    const focus = saved.focus.isConnected && $('drawer').contains(saved.focus)
+      ? saved.focus
+      : $(panel === 'write' ? 'text' : 'close')
+    focus.focus({ preventScroll: true })
+    return
+  }
+  parked = null
+  paletteOpen(true, true)
+  highlight()
+  if (keyboard) $('pages').focus()
+}
+function quiet() {
+  const saved = panel
+    ? {
+      page,
+      panel,
+      reply,
+      hash: location.hash,
+      focus: document.activeElement,
+      scroll: $(panel + 'View').scrollTop,
+      start: text.selectionStart,
+      end: text.selectionEnd,
+    }
+    : null
+  openPanel()
+  parked = saved
+  body.classList.add('quiet')
+  highlight()
+  page?.frame.focus()
+}
+$('hide').onclick = quiet
+handle.onclick = (e) => {
+  if (held) paletteOpen(false)
+  else reveal(e.detail === 0)
+}
+handle.onpointerenter = (e) => {
+  if (
+    e.pointerType === 'mouse' && !held && !body.classList.contains('quiet') &&
+    matchMedia('(min-width:761px) and (min-height:397px)').matches
+  ) paletteOpen(true)
+}
+$('float').onpointerleave = () => {
+  if (!held && !tools.contains(document.activeElement)) paletteOpen(false)
+}
+tools.onfocusin = () => {
+  if (!panel) held = true
+}
+addEventListener('blur', () => {
+  if (!panel) paletteOpen(false)
+})
+document.addEventListener('focusin', (e) => {
+  if (!$('float').contains(e.target)) paletteOpen(false)
+})
 $('link').onclick = async () => {
   const target = rootFor(reply)?.targets
   const i = target?.findIndex((t) => same(page, t))
@@ -672,27 +822,39 @@ $('download').onclick = () => {
 }
 function shortcut(code) {
   if (!page) return
-  if (code === 'Space') return quiet(!body.classList.contains('quiet'))
+  if (code === 'Space') return panel || !tools.inert || pick ? quiet() : reveal(true)
   if (code === 'Escape') {
     if (voice.listening) voice.stop()
-    else if (!$('chooser').hidden) $('chooser').hidden = true
+    else if (!panel && !tools.inert) {
+      paletteOpen(false)
+      handle.focus()
+    } else if (!$('chooser').hidden) $('chooser').hidden = true
     else if (pick) {
       pick = false
       refresh()
-    } else close()
+    } else if (panel) close()
     return
   }
-  if (body.classList.contains('quiet')) quiet(false)
+
   if (code === 'Enter') togglePick()
   if (code === 'KeyM') {
-    openPanel('write')
+    if (panel !== 'write' || reply) openPanel('write')
+    if (pick) togglePick()
     text.focus()
   }
   if (code.startsWith('Digit')) show(latest('ABCDE'[+code.at(-1) - 1]))
 }
 addEventListener('keydown', (e) => {
   if (e.isComposing) return
-  if (e.code === 'Escape' || e.ctrlKey && e.shiftKey && /^(Space|KeyM|Enter|Digit[1-5])$/.test(e.code)) {
+  if (
+    pick && e.target === body && !e.ctrlKey && !e.metaKey &&
+    /^(Arrow(Left|Right|Up|Down)|Enter|Space)$/.test(e.code)
+  ) {
+    e.preventDefault()
+    tell('browse', e.code)
+  } else if (
+    e.code === 'Escape' || e.ctrlKey && e.shiftKey && /^(Space|KeyM|Enter|Digit[1-5])$/.test(e.code)
+  ) {
     e.preventDefault()
     shortcut(e.code)
   } else if (e.target === text && e.code === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -754,6 +916,7 @@ events.onmessage = (e) => {
     if (tail) view.scrollTop = view.scrollHeight
   }
   if (panel === 'inbox') inbox()
+  launcher()
   $('unread').textContent = unread
   $('unread').hidden = !unread
   if (

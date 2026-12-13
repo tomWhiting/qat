@@ -7,18 +7,21 @@
 <link rel="stylesheet" href="/live.css">
 <body>
 <main id="canvas" aria-label="Design"></main>
-<nav id="tools" aria-label="Review">
+<div id="float">
+<button id="restore" aria-label="Review tools" aria-controls="tools" aria-expanded="false" aria-keyshortcuts="Control+Shift+Space" data-icon="review"><b hidden></b></button>
+<nav id="tools" aria-label="Review" inert>
   <button id="pages" aria-label="Designs"><b id="letter">A</b><i></i></button>
   <hr>
-  <button id="pick" aria-label="Select elements" data-icon="select"></button>
-  <button id="write" aria-label="Comment" data-icon="write"><b id="count" hidden></b></button>
+  <button id="pick" aria-label="Select elements" aria-keyshortcuts="Control+Shift+Enter" data-icon="select"></button>
+  <button id="write" aria-label="Comment" aria-keyshortcuts="Control+Shift+M" data-icon="write"><b id="count" hidden></b></button>
   <button id="inbox" aria-label="Conversations" data-icon="inbox"><b id="unread" hidden></b></button>
   <button id="versions" aria-label="Revisions" data-icon="time"><i id="signal"></i></button>
   <hr>
   <button id="guide" aria-label="Review controls" data-icon="keys"></button>
   <button id="hide" aria-label="Hide review tools" data-icon="hide"></button>
 </nav>
-<button id="restore" aria-label="Show review tools" title="Show review tools · Ctrl Shift Space"></button>
+</div>
+<div id="cursor" role="status" class="sr"></div>
 <aside id="drawer" aria-labelledby="heading" inert>
   <header><button id="back" data-icon="back" aria-label="All conversations" hidden></button>
   <h1 id="heading"></h1><button id="link" data-icon="link" aria-label="Copy link" title="Copy link"></button>
@@ -50,17 +53,20 @@
     <div id="voice" hidden><p></p><button type="button" id="startVoice">Start dictation</button><button type="button" id="dismissVoice">Close</button></div>
     <div id="interim" hidden role="status"></div>
     <div class="row"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
+      <button type="button" id="topic" data-icon="topic" aria-label="Tag concept" title="Tag concept"></button>
       <span id="saving" role="status"></span><button type="submit" id="send">Post</button></div>
   </form>
   <div id="guideView" class="scroll" hidden>
     <div class="row"><strong>Appearance</strong><button id="theme"></button></div>
     <h2>Shortcuts</h2>
     <dl><dt>Change design</dt><dd>Ctrl ⇧ 1–5</dd><dt>Select elements</dt><dd>Ctrl ⇧ Enter</dd>
+    <dt>Browse while selecting</dt><dd>← → or ↑ ↓</dd><dt>Add or remove</dt><dd>Space / Enter</dd>
     <dt>Comment</dt><dd>Ctrl ⇧ M</dd><dt>Show or hide tools</dt><dd>Ctrl ⇧ Space</dd>
     <dt>Post</dt><dd>⌘ / Ctrl Enter</dd><dt>Step back</dt><dd>Esc</dd></dl>
     <h2>Review together</h2>
     <p>Select several marks, even on different designs. Choose the pen to comment. With nothing selected, your comment covers the whole design.</p>
     <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
+    <p>Select words in a draft and use the link beside a mark to cite it. Type [[a concept]] to connect conversations about the same subject.</p>
     <p>Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
     <button id="download" data-icon="export">Export conversations</button>
   </div>

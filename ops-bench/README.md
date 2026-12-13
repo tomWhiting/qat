@@ -18,18 +18,30 @@ an exchange. No package install or build is needed.
 node ops-bench/review/server.mjs
 ```
 
-The right rail moves below the design on a narrow screen.
+The design gets the full window. Hover over the speech bubble at the
+right edge to peek at the tools. Click, tap or press Ctrl Shift Space
+to hold them open. Only opening a panel takes space from the design.
+On a narrow screen the panel docks below it.
 
 | Action | How |
 |---|---|
 | Compare | Choose the letter, then a view and a design. Ctrl Shift 1–5 switches proposals. |
-| Mark | Choose the selection cursor or press Ctrl Shift Enter. Click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
+| Mark | Ctrl Shift Enter shows corners on named targets. Arrows step through the visible targets in sequence. Space or Enter toggles each mark. Escape keeps the marks and returns control to the design. |
+| Point | With selection on, click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
 | Comment | Choose the pen or press Ctrl Shift M. Search for named elements with the magnifier. With no marks, comment on the whole design. |
+| Cite | Select words in a draft and choose the link beside a mark. After posting, follow the underlined words back to that page revision and view. Replies can cite the same marks. |
+| Connect | Choose Tag concept beside the microphone or type `[[reading order]]`. The dotted link finds conversations in this room using that tag. |
 | Speak | Use the microphone, review the browser disclosure and correct the transcript. System dictation also works in the text field. |
 | Post | Set a display name. Ctrl or Command Enter posts to everyone in this room. Drafts stay in browser storage where available. |
 | Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. |
 | Rewind | Use Revisions to pin an observed save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
-| Dismiss | Escape steps back. Ctrl Shift Space hides or restores everything. The keyboard icon opens help, theme and export. |
+| Dismiss | Escape steps back. Ctrl Shift Space tucks the tools away and restores the panel on the same page, including a reply selection. The keyboard icon opens help, theme and export. |
+
+For example, `Compare [this curve](#1) with [these labels](#2) for [[reading order]]`
+connects two marks in one comment. The numbers refer to the thread's
+ordered marks. Removing an earlier mark renumbers later citations.
+Remove a citation before dropping its mark. The room treats these as
+plain text conventions, with no external links or inferred relationships.
 
 The [server](review/server.mjs) watches the five self-contained pages
 in `review/designs/`. It groups saves over 40 ms and keeps the last good

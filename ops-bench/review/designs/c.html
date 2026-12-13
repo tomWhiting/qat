@@ -67,7 +67,7 @@ td .cpu{display:block;font-size:.83em}
 .row.win{--c:var(--win)}.row.loss{--c:var(--loss)}.row.none{--c:var(--muted)}
 .plot{position:relative;height:100%;min-height:2.875rem}
 .row .plot::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--line)}
-.bar{position:absolute;top:50%;margin-top:-1px;border-top:2px solid var(--c);width:calc(var(--len)*1%);transition:width .3s cubic-bezier(.2,.7,.2,1)}
+.bar{position:absolute;top:50%;margin-top:-.5px;border-top:1px solid var(--c);width:calc(var(--len)*1%);transition:width .3s cubic-bezier(.2,.7,.2,1)}
 .cap{position:absolute;top:50%;width:.625rem;height:.625rem;margin-top:-.3125rem;transition:left .3s cubic-bezier(.2,.7,.2,1),right .3s cubic-bezier(.2,.7,.2,1)}
 .win .bar{right:50%}.loss .bar{left:50%}.none .bar{display:none}
 .win .cap{right:calc(50% + var(--len)*1% - .3125rem);border-radius:50%;background:var(--c)}
@@ -138,7 +138,7 @@ body.norail #reading{left:2.25rem}
 #reading[hidden]{display:none}
 #reading .line{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 #thread{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
-#thread path{fill:none;stroke:var(--acc);stroke-width:1.25}
+#thread path{fill:none;stroke:var(--acc);stroke-width:1}
 #thread path.proposed{stroke-dasharray:4 4}
 #thread path.fresh{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .4s ease-out forwards}
 @keyframes draw{to{stroke-dashoffset:0}}
