@@ -15,9 +15,11 @@ def capture(data, cut, mono=False):
         with open("probe", "wb", buffering=0) as writer:
             assert writer.write(data[:cut]) == cut
             with pager.run("--no-config", "--paging=never", "probe", mono=mono) as trial:
-                # The parent never reads. Only the child can drain the prefix.
+                # Only the child drains the prefix. FIONREAD reaching zero
+                # has no wakeup of its own when the child buffers the line.
                 trial.observe(lambda: not struct.unpack(
-                    "i", fcntl.ioctl(reader, termios.FIONREAD, bytes(4)))[0])
+                    "i", fcntl.ioctl(reader, termios.FIONREAD, bytes(4)))[0],
+                    probe_interval=0.05)
                 if cut < len(data):
                     assert writer.write(data[cut:]) == len(data) - cut
                 writer.close()

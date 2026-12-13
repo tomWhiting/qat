@@ -35,6 +35,9 @@ current test discards and find two implementations it cannot distinguish.
    or exercise a real caller. Agree on file ownership and who integrates.
    Keep a single owner for a shared edit. Small changes can use the same
    steps with one contributor.
+   For a review, name the revision, question and stopping point. Invite
+   the reviewer to challenge the premise. Flag assumptions that would
+   change the contract before building on them.
 3. **Exchange the smallest failing case directly.** Include the revision,
    command, expected and observed results, and remaining uncertainty.
    Share synthetic inputs when the original data is private. A source
@@ -44,6 +47,8 @@ current test discards and find two implementations it cannot distinguish.
    regression test, and checks the combined change at the caller. Run
    `just check` before committing and `just release-pty` for terminal
    changes. Report what passed, failed, was skipped or remains untested.
+   Return the decision and the evidence to the reviewer. A delivered
+   message alone establishes neither agreement nor verification.
 
 ## Keep gaps visible
 

@@ -37,6 +37,10 @@ verbatim. The [ledger](docs/decisions.md) records adopted decisions.
   acceptance cases. Require results and limits. The lead reviews integration
   and verifies affected release paths, including ordinary terminal access
   when sandboxing changes device selection.
+- Share verification. Contributors run focused cases and the integrator
+  runs shared checks once per candidate. Use suite timings to find repeated
+  setup and waits. Keep speed comparisons in research and tests focused
+  on distinct failures.
 
 ## Maintain the record
 

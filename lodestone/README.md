@@ -80,6 +80,11 @@ The [subset and budgets](../docs/queries/jq.md) apply. The example prints
 source tokens verbatim with a newline after each. A selected object can
 itself contain newlines. Filtering in the pager remains open.
 
+An optional third argument sets the work cap. Try `filter '.[]' '[]' 3`
+and `filter '.[]' '[ ]' 3`. Both print nothing. The first succeeds, the
+second exits 6 because the extra byte exhausts the budget. Exit 5 signals
+an evaluation error. See [completion and reuse](../docs/queries/pipeline.md#completion-and-reuse).
+
 ## Where a host belongs
 
 A host chooses its grammar, sources, authority, budgets and output policy.

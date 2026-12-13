@@ -132,26 +132,50 @@ implements the first single-record cases. No persistent cache exists yet.
    Use original ordinals to break ties for stable sorts. Require a
    declared ordering for sources with no intrinsic sequence.
 3. **Account consistently.** Specify work units and error precedence in
-   the evaluator version. Separate scheduling quanta from logical budgets.
-   A faster implementation must still charge the agreed work. Treat a
-   deadline, cancellation or missing history as incomplete execution.
+   the evaluator version. A query's explicit limit defines its answer.
+   Input, work and output safety caps can interrupt evaluation. A faster
+   implementation must still charge the agreed logical work. A scheduling
+   quantum only suspends a cursor.
 4. **Challenge reuse.** Vary worker count, hash seeds, input cuts, pause
    points and execution strategy. Compare the ordered trace including error
    positions and logical charges. Challenge a cache hit by changing one
    dependency at a time. [R42](../research/search.md#experiment-r42)
    shows why object reordering can invalidate a result.
 
+### Completion and reuse
+
+With three work units, `.[]` exhausts `[]` cleanly and stops with a work
+error on `[ ]`. Both produce zero values. Traversal charges one instruction
+plus each opened container's raw byte length. Even a caller interested only
+in decoded values can distinguish the two. Bind exact input bytes, caps
+and accounting version before reuse. An index must preserve the original
+charge or decline that execution path. Compare remaining work at each pull.
+
+Keep clean end and a deterministic language error after an ordered prefix
+distinct. Either can describe a completed evaluation for the requested
+contract. A safety cap, cancellation, deadline, unavailable history or early
+consumer stop describes an incomplete attempt. A trace of that attempt can
+have a digest for diagnostics. Never replay it as a complete answer.
+Check the current caps before serving a cached answer. Preserve the
+synthetic vs source value tag even when the caller omits exact spans.
+See the [regression](../../lodestone/crates/lodestone-jq/tests/selection.rs).
+
 ### What gets an address?
 
 | Identity | Required distinction |
 |---|---|
 | Source | Bind immutable bytes and record boundaries. Two spellings of the same decoded string can have different spans. |
-| Evaluation request | Bind the declared inputs above, duplicate and number policies, semantic limits and requested output contract. Keep execution strategy out only once equivalence is demonstrated. |
+| Evaluation request | Bind the declared inputs above, duplicate and number policies, semantic limits, safety caps, accounting version and requested output contract. Keep execution strategy out only once equivalence is demonstrated. |
 | Result | Encode ordered, length-delimited typed values, multiplicity and terminal outcome. Include origins when the caller can inspect them. A page cursor also needs the snapshot and next emission position. |
 | Native artifact | Include code generator, target, ABI, CPU features and stencil set. A different artifact may implement the same evaluation. |
 
-Use versioned, domain-separated encodings. Define test vectors before
-choosing a digest or promising cross-host reuse. Canonical encoding of
+Keep hashing with the host. [R43](../research/search.md#experiment-r43)
+uses BLAKE3 over a versioned sequence of length-delimited events. A host
+can reuse an existing immutable source digest when the byte and framing
+contracts agree. Opening a reader must never require hashing the entire
+document. For a live input, identify the committed prefix separately.
+
+Test the encoding on independent hosts before promising reuse. Canonical encoding of
 an envelope must preserve order inside observable inputs. Sorting JSON
 members before execution can change iteration. The [JSON Canonicalization
 Scheme](https://www.rfc-editor.org/rfc/rfc8785#section-3.1) also excludes

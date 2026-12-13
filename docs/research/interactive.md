@@ -199,3 +199,44 @@ Zig linker ignored a deprecated optimisation setting. Arm64 used the
 Rust LLD driver with Zig startup objects and libraries, retaining the
 Cortex-A53 workaround. Native Linux execution and hosted workflow runs
 remain unverified. See the [Linux workflow](../../.github/workflows/linux.yml).
+
+## Experiment R45
+
+**Which part of the normal suite rewards reducing overhead?** On
+2026-12-13 two single-threaded workspace runs at `1021538` spent 11.64
+of 19.50 seconds and 9.92 of 13.87 seconds in the one nextest case
+covering six PTY fixtures. The slowest other test in the first run took
+0.63 seconds. The Rust differential tests check answers. The sparse
+1 GiB search and table fixtures check cancellation at visible transitions.
+Retain those cases. Investigate the shared harness first.
+
+Run from the root on macOS arm64, Python 3.14.10, rustc 1.100.1. Use
+the same debug reader for both sets (SHA-256 prefix `4ca2cc26c20b312a`).
+The [driver](../../research/pty_waits.py) prints fixture, empty 50 ms
+waits, seconds in those waits, elapsed seconds and maximum RSS for the
+Python process and its children. Keep timing outside the test assertions.
+
+```sh
+cargo build --locked -p qat
+work=$(mktemp -d)
+git archive 1021538 tests | tar -x -C "$work"
+for dir in "$work/tests" tests; do
+  for fixture in pager search table records pretty detail; do
+    python3 -IB research/pty_waits.py "$dir/$fixture.py" target/debug/qat || exit 1
+  done
+done
+```
+
+| Harness | Empty waits | Time in empty waits | Sum of fixture times | Largest harness / child RSS in bytes |
+|---|---:|---:|---:|---:|
+| Timed status checks | 135 | 7.22 s | 9.37 s | 57,229,312 / 3,899,392 |
+| Child state notifications | 0 | 0 s | 2.78 s | 59,621,376 / 3,915,776 |
+
+One before/after pair on a shared host. These are harness observations,
+with no claim about reader performance, Linux timings or memory savings.
+The parent holds the PTY slave open, so child exit need not make the
+master readable. Wake on SIGCHLD and still check child status, output,
+process group and terminal restoration independently. An intentionally
+wrong expected exit for `--version` failed. R41 still samples FIFO
+occupancy because consuming a prefix can produce no output or state signal.
+Revisit on a missed event or if setup dominates again.

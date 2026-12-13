@@ -139,6 +139,34 @@ fn invalid_or_unsupported_never_becomes_an_empty_success() {
 }
 
 #[test]
+fn equal_decoded_arrays_can_have_different_work_outcomes() {
+    let query = Query::compile(".[]").expect("query");
+    let limits = Limits {
+        work: 3,
+        ..Limits::default()
+    };
+    let mut compact = query.run(parse(b"[]"), limits);
+    let mut spaced = query.run(parse(b"[ ]"), limits);
+    assert!(compact.next().is_none());
+    assert_eq!(compact.remaining_work(), 0);
+    let err = spaced.next().expect("attempt").expect_err("work cap");
+    assert_eq!(err, Error::Work);
+    assert!(err.is_incomplete());
+    assert_eq!(spaced.remaining_work(), 2);
+    assert!(spaced.next().is_none());
+    for err in [Error::Cancelled, Error::InputBytes, Error::Outputs] {
+        assert!(err.is_incomplete());
+    }
+    assert!(
+        !Error::Type {
+            query: 0,
+            input: None
+        }
+        .is_incomplete()
+    );
+}
+
+#[test]
 fn exact_and_exhausted_limits() {
     let bytes = b"[0,1]";
     let input = parse(bytes);
@@ -200,6 +228,7 @@ fn exact_and_exhausted_limits() {
     };
     let mut run = query.run(parse(data), first);
     assert_eq!(run.next().expect("first").expect("ok").raw(), b"1");
+    assert_eq!(run.remaining_work(), 0);
     assert!(matches!(run.next(), Some(Err(Error::Work))));
 }
 

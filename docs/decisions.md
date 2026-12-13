@@ -534,3 +534,20 @@ a design constraint. A parallel implementation must reproduce the
 serial prefix and first error. Revisit reuse across distinct source
 spellings only for an explicit output contract with demonstrated
 equivalence. Object iteration and persistent addressing remain open.
+[D36](#2026-12-13--d36--complete-answers-and-interrupted-attempts) refines completion and reuse.
+
+## 2026-12-13 · D36 · Complete answers and interrupted attempts
+
+Refine [D35](#2026-12-13--d35--observable-order-in-selection). Hashing
+output tokens without framing equated six pairs in [R43](research/search.md#experiment-r43).
+At work cap three, `.[]` distinguishes `[]` from `[ ]` even though both
+emit nothing. At caps 20 and 21, `.[].x` on `[{"x":1},2]` emits the same
+prefix before reaching a work cap and a type error respectively. Run the
+[R42 driver](research/search.md#experiment-r42) for these extra controls.
+
+Treat safety caps as interruptions and query limits as semantic operations.
+Keep exact request bytes and logical charges. Restrict reuse to
+[complete answers](queries/pipeline.md#completion-and-reuse) and keep
+host hashing optional. Revisit spelling-independent reuse when an
+alternative accounting model preserves the result, status, provenance
+and resource bounds at every suspension. No digest format adopted.

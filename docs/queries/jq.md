@@ -21,8 +21,13 @@ Default per-run limits are 1 MiB of input value, 16 Mi work units and
 each container opened, including revisits. The host pays for validation,
 retaining the backing record and serialisation. Drop at an output or use
 `Run::pull` for cancellation between candidates and object members.
-A single child scan can still reach the input limit. Measure that case
-before interactive use and add checkpoints inside long scans.
+`Run::remaining_work` reports unspent units at each suspension. A rejected
+charge spends nothing. `Error::is_incomplete` distinguishes interruption
+by a safety cap or cancellation from an evaluation error. Apply the
+[completion rules](pipeline.md#completion-and-reuse) before reusing results.
+[R44](../research/search.md#experiment-r44) finds a gap even for a one-byte
+value followed by whitespace. Bound validation, scanning and equality
+separately before interactive use.
 
 ## Execution model
 

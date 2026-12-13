@@ -449,3 +449,95 @@ The external object and sort observations are candidates for future
 compatibility. The library explicitly rejects object iteration. These
 cases establish neither broad jq compatibility nor a cross-platform
 [cache or replay protocol](../queries/pipeline.md#determinism-and-identity).
+
+## Experiment R43
+
+**Can a host address a result by hashing each emitted token in turn?**
+Test the [selection interpreter](../../lodestone/crates/lodestone-jq/src/lib.rs)
+at `1021538` with a [disposable Rust host](../../research/identity.rs).
+Use BLAKE3 1.8.7 in the host only. The [incremental API](https://docs.rs/blake3/1.8.7/blake3/struct.Hasher.html#method.update)
+accepts multiple writes. Their boundaries carry no meaning in the digest.
+
+On macOS arm64 with rustc 1.100.1, run from the root with dependencies
+available in the local Cargo cache. Keep the host and lockfile outside Git.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/src"
+cp research/identity.rs "$work/src/main.rs"
+cat > "$work/Cargo.toml" <<EOF_HOST
+[package]
+name = "identity-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+blake3 = { version = "=1.8.7", features = ["pure"] }
+lodestone-jq = { path = "$PWD/lodestone/crates/lodestone-jq" }
+lodestone-json = { path = "$PWD/lodestone/crates/lodestone-json" }
+EOF_HOST
+cargo run --offline -j 1 --manifest-path "$work/Cargo.toml"
+```
+
+**Result, 2026-12-13.** All six pairs gave identical bytes to the
+unframed hasher. Each pair separated under the experimental encoding.
+Two full 32-byte digest vectors are pinned in the driver.
+
+| Cases | What the host must retain |
+|---|---|
+| `.[]` on `[1,23]` and `[12,3]` both feed `123` | Value boundaries |
+| `.` on `1` and ` 1` | Source offsets when observable |
+| `.x` on `{}` and `{"x":null}` | Synthetic vs source null |
+| One output, then end, consumer stop or type error, compared pairwise | Terminal outcome and error location |
+
+The test starts with a versioned result tag, then writes typed events with
+little-endian 64-bit offsets and lengths. It retains only incremental hash
+state alongside the cursor. An unchanged selected field at the same offset
+also produced the same trace digest after an unrelated field changed.
+The source digests differed. Keep the source binding separately.
+
+This experiment only encodes outcomes in the table. It establishes no
+production format, full cache key, cross-host agreement or performance
+result. Before reusing results, test [the request contract](../queries/pipeline.md#determinism-and-identity)
+and verify that changing one observable dependency invalidates reuse.
+
+## Experiment R44
+
+**Does a short emitted value imply frequent cancellation checks?**
+At `1021538` use the R43 machine and scratch manifest. The
+[probe](../../research/query_cancel.rs) calls the public cursor on
+validated records with a callback that counts checks and never cancels.
+
+```sh
+mkdir -p "$work/src/bin"
+cp research/query_cancel.rs "$work/src/bin/query_cancel.rs"
+cargo run --offline --locked -j 1 --manifest-path "$work/Cargo.toml" --bin query_cancel
+```
+
+**No.** For each of 4,095, 4,096, 4,097, 16,384 and 65,536 bytes of
+variable data the counts on 2026-12-13 stayed the same.
+
+| Shape | Checks during first pull | Total through exhaustion |
+|---|---:|---:|
+| Array with one long string | 2 | 3 |
+| Array with zero then spaces before the closing bracket | 2 | 3 |
+| Field after a long skipped string | 3 | 3 |
+| Rejected equality on an escaped string | 2 | 2 |
+| Three nested arrays around one long string | 4 | 5 |
+
+[Child traversal](../../lodestone/crates/lodestone-json/src/value.rs)
+can scan padding, keys, escapes and nested contents between calls into
+the [evaluator](../../lodestone/crates/lodestone-jq/src/run.rs). String
+equality can inspect an entire token again. Host validation precedes the
+first pull. Counts alone establish neither elapsed latency nor a maximum
+interval. Calling the callback repeatedly before a scan would raise
+the count without reducing the longest interval.
+
+Before reader integration, bound bytes examined between checkpoints
+across validation, traversal and comparison. Test tiny grants, escape
+cuts, long keys, numbers and whitespace. Check actual progress against
+each grant and compare every completed child with unrestricted traversal.
+Cancel at each checkpoint and require terminal cancellation with no later
+output. Recheck before yielding. A request can still race publication,
+so the reader must reject a result from a superseded query generation.

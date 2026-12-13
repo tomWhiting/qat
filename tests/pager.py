@@ -101,21 +101,50 @@ class Screen:
             raise AssertionError(("unexpected terminal control", seq))
 
 
+@contextmanager
+def child_events():
+    # The parent retains the slave, so the master need not see EOF when
+    # qat exits. Wake select on child state changes. Only waitpid or poll
+    # can establish which child changed state and how.
+    reader, writer = os.pipe()
+    try:
+        os.set_blocking(writer, False)
+        previous = signal.signal(signal.SIGCHLD, lambda *_: None)
+        try:
+            old_fd = signal.set_wakeup_fd(writer)
+            try:
+                yield reader
+            finally:
+                signal.set_wakeup_fd(old_fd)
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
 class Run:
-    def __init__(self, child, errors, output, original):
+    def __init__(self, child, errors, output, original, events):
         self.child = child
         self.errors = errors
         self.trace = bytearray()
         self.screen = Screen()
         self.screen.resize(termios.tcgetwinsize(1)[0])
         self.output = output
+        self.events = events
         self.original = original
 
-    def observe(self, ready):
+    def observe(self, ready, *, probe_interval=None):
         deadline = time.monotonic() + 4
+        if ready():
+            return
         while (remaining := deadline - time.monotonic()) > 0:
             exited = self.child.poll() is not None
-            if select.select([self.output], [], [], 0 if exited else min(remaining, 0.05))[0]:
+            wait = min(remaining, probe_interval) if probe_interval else remaining
+            readable, _, _ = select.select([self.output, self.events], [], [], 0 if exited else wait)
+            if self.events in readable:
+                os.read(self.events, 4096)
+            if self.output in readable:
                 chunk = os.read(self.output, 8192)
                 self.trace.extend(chunk)
                 self.screen.feed(chunk)
@@ -207,7 +236,7 @@ def run(*args, pipe=False, mono=False, separate=False, typeahead=b"", settings=N
         env.update(settings)
     if mono:
         env["NO_COLOR"] = "1"
-    with tempfile.TemporaryFile() as errors:
+    with tempfile.TemporaryFile() as errors, child_events() as events:
         output, stdout = os.openpty() if separate else (master, 1)
         if separate:
             termios.tcsetwinsize(stdout, (5, 80))
@@ -216,7 +245,7 @@ def run(*args, pipe=False, mono=False, separate=False, typeahead=b"", settings=N
                                  stdin=subprocess.PIPE if pipe else None,
                                  preexec_fn=foreground, bufsize=0)
         try:
-            yield Run(child, errors, output, original)
+            yield Run(child, errors, output, original, events)
             assert child.poll() is not None
             try:
                 os.killpg(child.pid, 0)

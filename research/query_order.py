@@ -9,9 +9,12 @@ import subprocess
 import sys
 
 
-def run(tool, query, data, status):
+def run(tool, query, data, status, *, work=None):
     native = tool == binary
     args = [tool, query, data] if native else [tool, "-c", query]
+    if work is not None:
+        assert native
+        args.append(str(work))
     proc = subprocess.run(args, input=None if native else data, capture_output=True, timeout=5)
     if proc.returncode != status or bool(proc.stderr) != bool(status):
         raise AssertionError((tool, query, data, proc.returncode, proc.stderr))
@@ -70,6 +73,10 @@ def selection():
     assert not run(binary, ".[]", b'{"b":1}', 5)
     assert not run(binary, ".a |", b"{", 3)
     assert not run(binary, ".a", b'{"a":1}!', 4)
+    assert not run(binary, ".[]", b"[]", 0, work=3)
+    assert not run(binary, ".[]", b"[ ]", 6, work=3)
+    assert run(binary, ".[].x", b'[{"x":1},2]', 6, work=20) == [b"1"]
+    assert run(binary, ".[].x", b'[{"x":1},2]', 5, work=21) == [b"1"]
 
 
 def decoded(lines):

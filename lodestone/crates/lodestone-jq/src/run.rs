@@ -48,6 +48,18 @@ pub enum Output<'a> {
     Null,
 }
 
+impl Error {
+    /// A safety cap or cancellation cut this attempt short. Its prefix
+    /// cannot stand in for an exhausted stream or a language error.
+    #[must_use]
+    pub const fn is_incomplete(self) -> bool {
+        match self {
+            Self::Cancelled | Self::InputBytes | Self::Work | Self::Outputs => true,
+            Self::Type { .. } | Self::ObjectIteration { .. } => false,
+        }
+    }
+}
+
 impl<'a> Output<'a> {
     #[must_use]
     pub const fn raw(self) -> &'a [u8] {
@@ -95,6 +107,13 @@ impl Query<'_> {
 }
 
 impl<'a> Run<'_, 'a> {
+    /// Logical work left after the last successful charge. A rejected
+    /// charge does not spend any part of the requested amount.
+    #[must_use]
+    pub const fn remaining_work(&self) -> usize {
+        self.remaining.work
+    }
+
     fn charge(&mut self, units: usize) -> Result<(), Error> {
         self.remaining.work = self.remaining.work.checked_sub(units).ok_or(Error::Work)?;
         Ok(())
