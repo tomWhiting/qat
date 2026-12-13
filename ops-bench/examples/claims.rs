@@ -1,7 +1,9 @@
 //! Two example assertions share one participant set. The R52 header,
 //! row, units, environment and D42 come from pinned Git. Identities,
-//! versions, placements, the review question, the task and the named-role
-//! export are simulated in memory.
+//! versions, placements, review, task, export and refresh are simulated in memory.
+#[path = "claims/moves.rs"]
+mod moves;
+
 use ops_bench::{Investigation, source::Document};
 use std::io;
 
@@ -160,7 +162,7 @@ impl<'a, C> Body<'a, C> {
     }
 }
 
-type Entries<'a, C> = [Option<(&'a str, u32, Body<'a, C>)>; 11];
+type Entries<'a, C> = [Option<(&'a str, u32, Body<'a, C>)>; 13];
 
 /// Append-only immutable versions. An ID and version name one event.
 #[derive(Default)]
@@ -326,6 +328,8 @@ fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
         ("P", 2, place("D42 review"), Ok(true)),
         ("P", 1, place("R52 terminal"), Ok(false)),
         ("B", 1, claim(b), Ok(false)),
+        ("X", 1, Body::Place("R", "Plan one"), Ok(true)),
+        ("X", 2, Body::Place("R", "Plan two"), Ok(true)),
     ] {
         assert_eq!(log.append(id, version, body), expected, "{id}@{version}");
     }
@@ -335,6 +339,7 @@ fn replay(a: Claim<'_>, b: Claim<'_>, reversed: Claim<'_>, moved: Claim<'_>) {
     assert_eq!(log.append("P", 3, place("R51 kernel")), Err("capacity"));
     // All remaining checks read only the reconstructed log.
     let log = round_trip(&log);
+    moves::exercise(&log);
     // Completing the task leaves both claims and the open review alone.
     assert_eq!(log.latest("T"), Some((2, task(true))));
     assert_eq!(log.latest("A"), Some((1, claim(a))));
