@@ -93,6 +93,25 @@ different display orders. Phrases and playback events are simulated.
 It exits silently on success. Browser speech and highlighting remain
 [designs for review](WORKSPACE.md#listen-across-a-section).
 
+## Explore the Atlas study
+
+Generate one self-contained page with the same checkout and pinned
+revision as the review. Open it locally with JavaScript enabled.
+
+```sh
+cargo run --locked -p ops-bench -- --atlas > target/atlas.html
+```
+
+Start on **Nested**. Zoom from **Universe** to **Study** to **Row**.
+Switch to **Chronicle** and check the workload stays selected. Choose
+**Flat** to see the direction reverse. Copy the address fragment
+(`#Chronicle/Row/Flat`) into another copy of the page. Compare the
+selected evidence and the link back to the published table.
+
+This is a [design exercise](WORKSPACE.md#atlas). It uses two real rows
+and five authored perspectives. The orbit layout illustrates one grouping.
+The page has no live sync, speech, drafts or general graph navigation.
+
 ## Try the glyphs
 
 Open a local copy of [glyphs.svg](glyphs.svg) directly in a browser.

@@ -1,4 +1,5 @@
 //! Two curated investigations over pinned Git objects.
+mod atlas;
 mod chart;
 mod chronicle;
 mod page;
@@ -10,10 +11,17 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next(), args.next()) {
         (None, None, None) => (),
+        (Some(flag), None, None) if flag == "--atlas" => {
+            return Investigation::Membership.read(atlas::render);
+        }
         (Some(flag), Some(dir), None) if flag == "--chronicle" => {
             return chronicle::generate(std::path::Path::new(&dir));
         }
-        _ => return Err(io::Error::other("usage: ops-bench [--chronicle NEW_DIR]")),
+        _ => {
+            return Err(io::Error::other(
+                "usage: ops-bench [--atlas | --chronicle NEW_DIR]",
+            ));
+        }
     }
     Investigation::Membership.read(review)
 }

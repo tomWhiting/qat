@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas · R52</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101620;color:#edf3ff;font:16px/1.55 system-ui,sans-serif;--accent:#87ddda;--muted:#acbbd0;--hair:#364154}
+main{display:grid;grid-template-columns:6rem minmax(0,1fr) minmax(20rem,29%);min-height:100svh}
+nav,aside{background:#151d29;padding:1.5rem;border-left:1px solid var(--hair)}
+nav{border:0;border-right:1px solid var(--hair);padding:1.5rem .4rem;display:flex;flex-direction:column;gap:.5rem}
+button,a{color:inherit;font:inherit;cursor:pointer}
+button{border:1px solid transparent;border-radius:.7rem;background:none;padding:.58rem .8rem}
+button:hover{background:#ffffff0a}
+button[aria-pressed=true]{color:var(--accent);background:#20333e;border-color:#395861}
+button:focus-visible,a:focus-visible{outline:2px solid #f7ca86;outline-offset:3px}
+button:is(:hover,:focus-visible,[aria-pressed=true]){--glyph-active:1}
+@media(prefers-reduced-motion:no-preference){button{--glyph-motion:.35s}#scene svg{animation:arrive .28s ease-out}@keyframes arrive{from{transform:translateY(5px)}}}
+nav button{font-size:.8rem;min-height:4.6rem;padding:.6rem .25rem}
+nav svg{display:block;width:1.5rem;height:1.5rem;margin:0 auto .35rem}
+section{padding:2rem;display:flex;flex-direction:column;justify-content:space-between;min-width:0;background:radial-gradient(ellipse at 45% 49%,#1b3041,transparent 66%)}
+small,dt{font: .76rem ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+h1,h2{font-weight:520;line-height:1.18;letter-spacing:-.03em;margin:.5rem 0}
+h1{font-size:clamp(1.8rem,3vw,3rem)}
+h2{font-size:1.7rem}
+#scene svg{width:100%;max-height:63vh;display:block;overflow:visible}
+#scene text{font-size:18px;fill:currentColor;font-weight:500;text-anchor:middle}
+#scene .hint{font:14px ui-monospace,monospace;fill:var(--muted)}
+.line{fill:none;stroke:#536a85;stroke-width:1}
+#scale,.pair{display:flex;gap:.35rem;flex-wrap:wrap}
+#scale{align-self:center;background:#101620;border:1px solid var(--hair);border-radius:1rem;padding:.25rem}
+aside{padding:2rem 1.6rem}
+aside p{color:#c6d3e6}
+aside a{color:var(--accent);text-underline-offset:.25em}
+dl{border-block:1px solid var(--hair);padding-block:1rem;display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.5rem}
+dd{margin:0;font-variant-numeric:tabular-nums}
+.pair{margin:1rem 0 .5rem}
+.pair button{flex:1;border-color:var(--hair)}
+#delta{font-size:1.6rem;font-weight:500;line-height:1.25;letter-spacing:-.02em}
+@media(max-width:950px){
+ main{grid-template-columns:1fr}
+ nav{flex-direction:row;justify-content:space-evenly;padding:.35rem;border-right:0;border-bottom:1px solid var(--hair);gap:0;flex-wrap:wrap}
+ nav button{min-height:3rem;font-size:.75rem}
+ section,aside{padding:1rem;border-left:none}
+ #scale button{padding:.46rem .55rem;font-size:.85rem}
+ #scene{max-width:620px;width:100%;margin:auto}
+}
+@media(max-width:520px){#scene text{font-size:24px}#scene .hint{font-size:19px}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><!-- symbols -->
+<nav aria-label="Perspective"></nav>
+<section aria-labelledby="scope">
+  <div><small>Ops Bench · Design study</small><h1 id="scope"></h1></div>
+  <div id="scene"></div>
+  <div id="scale" role="group" aria-label="Scale"></div>
+</section>
+<aside aria-label="Selected observation">
+  <small>R52 · Workload</small>
+  <div class="pair" role="group" aria-label="Workload"></div>
+  <div aria-live="polite">
+    <p id="delta"></p>
+    <dl><dt>Paired</dt><dd id="paired"></dd><dt>Shared</dt><dd id="shared"></dd></dl>
+    <small id="lens"></small>
+    <h2 id="question"></h2>
+    <p id="answer"></p>
+    <a id="citation"></a>
+  </div>
+</aside>
+</main>
+<script>
+const el = s => document.querySelector(s)
+const {rev, ms100} = el('main').dataset
+const values = JSON.parse(ms100)
+const time = n => (n/100).toFixed(2) + ' ms'
+const rows = ['Flat', 'Nested']
+const scales = ['Universe','Study','Row']
+const views = {
+  Atlas: ['Who shares this result?', 'The reader, compiler investigation and design review all refer to one observation. The map groups related questions. Distance carries no score.'],
+  Chronicle: ['When did we know?', 'The earlier compiler trial left the terminal cost open. R52 and the decision appeared together. Their order of deliberation is unknown.'],
+  Analysis: ['Does the gain hold?', 'Compare median time from Enter to a settled page. Shared helps on the flat workload and loses on the nested one. Shared CPU time was not reported.'],
+  Library: ['Where is the source?', 'The table records elapsed milliseconds. Figures in parentheses give summed CPU time for the owner and renderer.'],
+  Plan: ['What would reopen D42?', 'The portable walk stayed. A proposed next trial needs a mixed workload win including the costs of refusal and cancellation.']
+}
+const choices = [Object.keys(views), scales, rows]
+const controls = ['nav','#scale','.pair'].map((selector,axis) => choices[axis].map(name => {
+  const b = document.createElement('button')
+  if (!axis) b.innerHTML = '<svg aria-hidden="true"><use href="#'+name.toLowerCase()+'"/></svg>'
+  b.append(name)
+  b.onclick = () => {
+    const next = selection()
+    next[axis] = name
+    location.hash = next.join('/')
+  }
+  el(selector).append(b)
+  return b
+}))
+function selection(){
+  const parts = location.hash.slice(1).split('/')
+  return choices.map((options,i) => options.includes(parts[i]) ? parts[i] : options[i===2 ? 1 : 0])
+}
+function world(x,y,r,title,subtitle,tilt){
+  return `<g transform="translate(${x} ${y})"><g transform="rotate(${tilt})" class="line">
+    <circle r="${r}" fill="url(#light)" stroke="#b9d6ec"/>
+    <ellipse rx="${r*.52}" ry="${r}"/><ellipse rx="${r}" ry="${r*.27}"/>
+    <path d="M0 -${r}V${r}M-${r} 0H${r}"/></g>
+    <text y="${r+27}">${title}</text><text class="hint" y="${r+50}">${subtitle}</text></g>`
+}
+function render(){
+  const state = selection()
+  const [view, scale, row] = state
+  controls.forEach((group,axis)=>group.forEach((b,index)=>b.setAttribute('aria-pressed',choices[axis][index]===state[axis])))
+  const index = rows.indexOf(row)
+  const [paired,shared] = values.slice(2*index)
+  const change = shared-paired
+  const delta = time(Math.abs(change)) + (change>0?' slower':' faster')
+  const workload = index?'Nested, false projection':'128 flat objects per line'
+  el('#paired').textContent=time(paired)
+  el('#shared').textContent=time(shared)
+  el('#delta').textContent=delta
+  el('#delta').style.color=change>0?'#ffc790':'var(--accent)'
+  el('#lens').textContent=view
+  el('#question').textContent=views[view][0]
+  el('#answer').textContent=views[view][1]
+  const decision=view==='Plan'
+  const line=55+index
+  el('#citation').href='https://github.com/tomWhiting/qat/blob/'+rev+'/docs/'+(decision?'decisions.md#L631-L644':'research/membership.md#L'+line)
+  el('#citation').textContent=(decision?'D42':'Row '+line)+' · '+rev.slice(0,7)+' ↗'
+  const universe=scale==='Universe', close=scale==='Row'
+  el('#scope').textContent=universe?'One observation, three worlds':close?workload:'Filtering JSON Lines'
+  if (el('#scene').dataset.position===scale+row) return
+  el('#scene').dataset.position=scale+row
+  const map = universe ? [
+    [116,222,63,'qat','Reader',-22],[403,78,48,'Lodestone','Compiler',27],[489,312,57,'Ops Bench','Review',14]
+  ] : [
+    [118,224,48,'Paired','Portable walk',-22],[405,77,42,'Shared','ARM64 probe',27],[489,310,45,'D42','Decision',14]
+  ]
+  const linework=map.map(([x,y])=>`<path class="line" stroke-dasharray="3 5" d="M311 204L${x} ${y}"/>`).join('')
+  const plot = rows.map((name,i)=>{
+    const diff=values[2*i+1]-values[2*i], x=320+diff*.62, y=140+145*i
+    const color=diff>0?'#ffc790':'#87ddda'
+    return `<g opacity="${i===index?1:.64}">
+      <text x="320" y="${y-36}">${name}</text>
+      <path d="M320 ${y}H${x}" stroke="${color}" stroke-width="4"/>
+      <circle cx="${x}" cy="${y}" r="8" fill="${color}"/>
+      <text x="${x}" y="${y+39}">${diff>0?'+':'−'}${time(Math.abs(diff))}</text></g>`
+  }).join('')
+  const description = close?'Elapsed time, Shared minus Paired. Negative is faster.':map.map(w=>w[3]+' · '+w[4]).join(', ')
+  el('#scene').innerHTML=`<svg role="img" aria-label="${description}. R52, ${workload}, ${delta}." viewBox="0 0 640 460">
+    <defs><radialGradient id="light" cx=".25" cy=".16" r=".84"><stop stop-color="#466883"/><stop offset="1" stop-color="#111c2d"/></radialGradient>
+    <pattern id="sky" width="78" height="94" patternUnits="userSpaceOnUse"><circle cx="8" cy="37" r=".8" fill="#86a8c2"/><circle cx="59" cy="89" r="1" fill="#577189"/></pattern></defs>
+    ${close?`<path class="line" d="M320 64V340"/><text x="320" y="47" class="hint">Shared − Paired</text>${plot}`:
+    `<rect width="640" height="405" fill="url(#sky)" opacity=".53"/>
+    <g class="line" opacity=".5" transform="rotate(-20 311 204)">
+      <ellipse cx="311" cy="204" rx="275" ry="153"/><ellipse cx="311" cy="204" rx="191" ry="111"/></g>
+    ${linework}${map.map(w=>world(...w)).join('')}
+    <circle cx="311" cy="204" r="28" fill="#87ddda" opacity=".08"/>
+    <circle cx="311" cy="204" r="17" fill="#142831" stroke="#87ddda"/>
+    <circle cx="311" cy="204" r="7" fill="#87ddda"/>
+    <text x="311" y="255">R52 · ${row}</text><text class="hint" x="311" y="279">${delta}</text>`}
+    <text class="hint" x="320" y="432">${workload}</text></svg>`
+}
+addEventListener('hashchange', render)
+render()
+</script>
+</html>

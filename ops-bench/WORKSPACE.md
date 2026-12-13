@@ -117,6 +117,9 @@ Two views may follow the same selection while answering different questions.
 
 ## Atlas
 
+[Try the offline Atlas study](README.md#explore-the-atlas-study) with
+the two workloads above.
+
 **Zoom to change detail. Turn to change the question. Follow a link
 to change the subject.** Try these as three independent actions. Each should work
 from a keyboard and a list as well as on the map.
