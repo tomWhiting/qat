@@ -1,0 +1,479 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "object",
+      "properties": {
+        "V1": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Trace plan step 3 to the request."
+        },
+        "V2": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Trace plan step 1 to the request."
+        },
+        "V3": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Trace plan step 2 to the request."
+        },
+        "V4": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Check where the requested behaviour sits in the plan order."
+        },
+        "V5": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Check how the plan handles a file now shorter than the saved line."
+        },
+        "V6": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "How does the target satisfy the original intent and the latest corrections?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Check how the plan handles a file replaced since the last visit."
+        }
+      },
+      "required": [
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "V5",
+        "V6"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "additionalProperties": false
+}

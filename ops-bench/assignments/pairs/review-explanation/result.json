@@ -1,0 +1,48 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "It states what F does, which is the basis of the decision.",
+      "evidence": [
+        {
+          "reference": "Exhibit F help entry, paragraph 1",
+          "observation": "F follows new lines as they are written.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "It describes internals and states no consequence for the reader. It does not change the decision.",
+      "evidence": [
+        {
+          "reference": "Exhibit F help entry, paragraph 2",
+          "observation": "Explains how the reader polls files internally.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit F help entry, paragraph 2",
+          "issue": "Delete the paragraph from the help entry."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "Knowing how to stop makes it safe to start.",
+      "evidence": [
+        {
+          "reference": "Exhibit F help entry, paragraph 3",
+          "observation": "Press any key to stop following.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    }
+  }
+}

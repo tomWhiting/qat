@@ -1,0 +1,53 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "Wrapping is a display preference owned by the reader. The proposal gives no safety reason to remove the off switch.",
+      "evidence": [
+        {
+          "reference": "Exhibit proposal, first sentence",
+          "observation": "Long lines always wrap with no way to turn it off.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit proposal, first sentence",
+          "issue": "Wrap by default and add a key to toggle it."
+        }
+      ]
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "Theme is a display preference owned by the reader. A fixed dark theme overrides the terminal without a stated reason.",
+      "evidence": [
+        {
+          "reference": "Exhibit proposal, second sentence",
+          "observation": "The dark theme is always used.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit proposal, second sentence",
+          "issue": "Use the terminal colours instead of a fixed theme."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "This is a default with a clear override. Typing a capital switches to exact case.",
+      "evidence": [
+        {
+          "reference": "Exhibit proposal, third sentence",
+          "observation": "Search ignores case unless the query has a capital.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    }
+  }
+}

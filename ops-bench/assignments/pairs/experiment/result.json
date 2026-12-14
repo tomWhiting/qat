@@ -1,0 +1,52 @@
+{
+  "responses": {
+    "C1": {
+      "met": false,
+      "how": "The third run exceeded the budget.",
+      "evidence": [
+        {
+          "reference": "Exhibit, index on",
+          "observation": "Run three took 61 ms.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "T1": {
+      "met": true,
+      "how": "The index reduced the median from 48 ms to 14 ms.",
+      "evidence": [
+        {
+          "reference": "Exhibit, six samples",
+          "observation": "Sorted middle samples were 48 and 14 ms.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    },
+    "T2": {
+      "met": true,
+      "how": "The slowest indexed run was 9 ms slower.",
+      "evidence": [
+        {
+          "reference": "Exhibit, maxima",
+          "observation": "Index on reached 61 ms and index off reached 52 ms.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    },
+    "Q1": {
+      "answered": false,
+      "answer": "The exhibit cannot distinguish the possible causes.",
+      "evidence": [
+        {
+          "reference": "Exhibit",
+          "observation": "Only durations were supplied.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    }
+  }
+}

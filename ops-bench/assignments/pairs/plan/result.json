@@ -1,0 +1,40 @@
+{
+  "responses": {
+    "S1": {
+      "met": false,
+      "how": "Mouse selection remains blocked by capture support.",
+      "evidence": [
+        {
+          "reference": "Exhibit",
+          "observation": "Capture work has not started.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "M1": {
+      "met": true,
+      "how": "The reader team will reuse y on a keyboard-selected range. Compare the pasted bytes with the five selected lines.",
+      "evidence": [
+        {
+          "reference": "Exhibit",
+          "observation": "Single-line copy already exists.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    },
+    "M2": {
+      "met": true,
+      "how": "The terminal team must supply capture and release events. The reader team can then map the drag to the same range and check clean release on exit.",
+      "evidence": [
+        {
+          "reference": "Exhibit",
+          "observation": "Mouse capture is a prerequisite for dragging.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    }
+  }
+}

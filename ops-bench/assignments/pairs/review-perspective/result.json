@@ -1,0 +1,53 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "The file text appears with its name on the bottom line.",
+      "evidence": [
+        {
+          "reference": "Exhibit mockup, first sentence",
+          "observation": "Opening a file shows the text and a bottom line reading notes.txt.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "The screen names no search key. Help holds the answer, but nothing on screen points to help.",
+      "evidence": [
+        {
+          "reference": "Exhibit mockup, second sentence",
+          "observation": "No key hints are shown.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit mockup bottom line",
+          "issue": "Show a short hint such as ? help beside the file name."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "The screen names no quit key. The only route is help behind an unmentioned ? key.",
+      "evidence": [
+        {
+          "reference": "Exhibit mockup, third sentence",
+          "observation": "Help opens with ?.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit mockup bottom line",
+          "issue": "Include q quit in the same hint as ? help."
+        }
+      ]
+    }
+  }
+}

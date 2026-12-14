@@ -1,0 +1,248 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "object",
+      "properties": {
+        "V1": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does the reader need at this point? What could be shorter or deferred?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Assess whether paragraph 1 helps the decision to press F."
+        },
+        "V2": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does the reader need at this point? What could be shorter or deferred?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Assess whether paragraph 2 helps the decision to press F."
+        },
+        "V3": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does the reader need at this point? What could be shorter or deferred?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Assess whether paragraph 3 helps the decision to press F."
+        }
+      },
+      "required": [
+        "V1",
+        "V2",
+        "V3"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "additionalProperties": false
+}

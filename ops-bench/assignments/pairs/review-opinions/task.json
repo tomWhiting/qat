@@ -1,0 +1,29 @@
+{
+  "kind": "review-opinions",
+  "title": "Example opinions review of a defaults proposal",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit proposal. Long lines always wrap with no way to turn it off. The dark theme is always used. Search ignores case unless the query has a capital."
+    },
+    {
+      "source": "Authorities",
+      "content": "The reader owns display preferences. The project owns safe behaviour. The choices under review are line wrapping, theme and search case."
+    }
+  ],
+  "target": "The defaults proposal in the exhibit.",
+  "choices": [
+    {
+      "id": "V1",
+      "text": "Assess who controls line wrapping."
+    },
+    {
+      "id": "V2",
+      "text": "Assess who controls the colour theme."
+    },
+    {
+      "id": "V3",
+      "text": "Assess who controls search case sensitivity."
+    }
+  ]
+}

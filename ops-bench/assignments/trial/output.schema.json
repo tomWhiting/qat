@@ -1,0 +1,479 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "object",
+      "properties": {
+        "S1": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How can the person in this story now accomplish what they set out to do?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "As a listener, I can tell the player is still running while the narrator says stopped."
+        },
+        "C1": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "The seek track keeps the same position and width when the word changes."
+        },
+        "C2": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "The footer contains only the playback icon, time and seek track."
+        },
+        "L1": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does this label tell the user? Could it go without losing an essential cue or accessible name?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "The quoted current word"
+        },
+        "L2": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does this label tell the user? Could it go without losing an essential cue or accessible name?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "The original and follow labels"
+        },
+        "L3": {
+          "type": "object",
+          "properties": {
+            "reviewed": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "assessment": {
+              "type": "string",
+              "description": "What does this label tell the user? Could it go without losing an essential cue or accessible name?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "location",
+                  "issue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "reviewed",
+            "assessment",
+            "evidence",
+            "findings",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "The help hint"
+        }
+      },
+      "required": [
+        "S1",
+        "C1",
+        "C2",
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "additionalProperties": false
+}

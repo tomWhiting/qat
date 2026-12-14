@@ -1,0 +1,54 @@
+{
+  "responses": {
+    "S1": {
+      "met": true,
+      "how": "The proposed overlay leaves the underlying viewport intact.",
+      "evidence": [
+        {
+          "reference": "Proposed overlay",
+          "observation": "Closing it reveals the original viewport.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": [
+        "Design reasoning only. Interaction is untested."
+      ]
+    },
+    "C1": {
+      "met": true,
+      "how": "Route q and Escape to closing help while it is visible.",
+      "evidence": [
+        {
+          "reference": "Design answer D1",
+          "observation": "The close keys affect the topmost layer only.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    },
+    "D1": {
+      "answered": true,
+      "answer": "Open an overlay with ?. Close it with q or Escape. It covers some content but keeps the viewport in place.",
+      "evidence": [
+        {
+          "reference": "Required behaviour",
+          "observation": "The user must return to the previous line.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "D2": {
+      "answered": true,
+      "answer": "Use a full-screen help view until the overlay fits again. Keep the same underlying viewport.",
+      "evidence": [
+        {
+          "reference": "Required behaviour",
+          "observation": "The source position must survive a change in presentation.",
+          "basis": "inferred"
+        }
+      ],
+      "notes": []
+    }
+  }
+}

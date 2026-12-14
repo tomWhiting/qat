@@ -1,0 +1,29 @@
+{
+  "kind": "review-repetition",
+  "title": "Example repetition review of the help screen",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit help screen. The header says Press q to quit. The keys list has q quit. The footer says Press q to quit."
+    },
+    {
+      "source": "Boundaries",
+      "content": "Header Keys list Footer Repetition is needed only if the keys list can scroll out of view."
+    }
+  ],
+  "target": "The help screen in the exhibit.",
+  "occurrences": [
+    {
+      "id": "V1",
+      "text": "Assess the quit instruction in the header."
+    },
+    {
+      "id": "V2",
+      "text": "Assess the quit entry in the keys list."
+    },
+    {
+      "id": "V3",
+      "text": "Assess the quit instruction in the footer."
+    }
+  ]
+}

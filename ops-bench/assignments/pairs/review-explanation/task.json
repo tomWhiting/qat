@@ -1,0 +1,30 @@
+{
+  "kind": "review-explanation",
+  "title": "Example explanation review of follow mode help",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit help entry for F. Paragraph 1 says F follows new lines as they are written. Paragraph 2 explains how the reader polls files internally. Paragraph 3 says press any key to stop following."
+    },
+    {
+      "source": "Audience",
+      "content": "A reader watching a log that is still being written. The decision point is whether to press F. Scope is the F help entry only."
+    }
+  ],
+  "target": "The F help entry in the exhibit.",
+  "audience": "A reader watching a log that is still being written.",
+  "passages": [
+    {
+      "id": "V1",
+      "text": "Assess whether paragraph 1 helps the decision to press F."
+    },
+    {
+      "id": "V2",
+      "text": "Assess whether paragraph 2 helps the decision to press F."
+    },
+    {
+      "id": "V3",
+      "text": "Assess whether paragraph 3 helps the decision to press F."
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "kind": "experiment",
+  "title": "Example experiment on first search keystroke latency",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit with fictional timings for a 10,000 line log. Index on gives 12 ms, 14 ms and 61 ms. Index off gives 48 ms, 47 ms and 52 ms."
+    },
+    {
+      "source": "Comparison rule",
+      "content": "Use the same log and compare the median and worst latency."
+    }
+  ],
+  "hypothesis": "The index keeps the first keystroke under 50 ms on a 10,000 line log.",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "Every indexed run finishes in under 50 ms."
+    }
+  ],
+  "trials": [
+    {
+      "id": "T1",
+      "text": "Compare the median first-keystroke latency."
+    },
+    {
+      "id": "T2",
+      "text": "Compare the slowest runs."
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "What caused the slowest result?"
+    }
+  ]
+}

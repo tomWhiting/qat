@@ -1,0 +1,815 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "object",
+      "properties": {
+        "S1": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How can the person in this story now accomplish what they set out to do?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "As the commissioner, I can add a criterion and have the harness require a new answer without editing a schema by hand."
+        },
+        "C01": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the research input and output schemas, including an individual answer for each entry in questions."
+        },
+        "C02": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the experiment input and output schemas, including an individual answer for each entry in trials."
+        },
+        "C03": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the design input and output schemas, including an individual answer for each entry in design_questions."
+        },
+        "C04": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the plan input and output schemas, including an individual answer for each entry in milestones."
+        },
+        "C05": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the implement input and output schemas, including an individual answer for each entry in checks."
+        },
+        "C06": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-standards input and output schemas, including an individual answer for each entry in standards."
+        },
+        "C07": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-intent input and output schemas, including an individual answer for each entry in intentions."
+        },
+        "C08": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-adversarial input and output schemas, including an individual answer for each entry in challenges."
+        },
+        "C09": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-perspective input and output schemas, including an individual answer for each entry in steps."
+        },
+        "C10": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-labels input and output schemas, including an individual answer for each entry in labels."
+        },
+        "C11": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-repetition input and output schemas, including an individual answer for each entry in occurrences."
+        },
+        "C12": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-explanation input and output schemas, including an individual answer for each entry in passages."
+        },
+        "C13": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How did you meet this criterion? Point to the result that demonstrates it."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Supply the review-opinions input and output schemas, including an individual answer for each entry in choices."
+        }
+      },
+      "required": [
+        "S1",
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12",
+        "C13"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "additionalProperties": false
+}

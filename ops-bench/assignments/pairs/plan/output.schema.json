@@ -1,0 +1,188 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "object",
+      "properties": {
+        "S1": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How can the person in this story now accomplish what they set out to do?"
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "A reader can select and copy five log lines using the mouse."
+        },
+        "M1": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How will this be delivered? Specify order, dependencies, handoff and the check for completion."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Plan a copy path independent of mouse support."
+        },
+        "M2": {
+          "type": "object",
+          "properties": {
+            "met": {
+              "type": "boolean",
+              "description": "True only when fully supported. If false, explain the specific gap."
+            },
+            "how": {
+              "type": "string",
+              "description": "How will this be delivered? Specify order, dependencies, handoff and the check for completion."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "observation": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "supplied",
+                      "inferred"
+                    ]
+                  }
+                },
+                "required": [
+                  "reference",
+                  "observation",
+                  "basis"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional notes for this item only. Use [] when unnecessary."
+            }
+          },
+          "required": [
+            "met",
+            "how",
+            "evidence",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "description": "Identify the handoff for mouse selection."
+        }
+      },
+      "required": [
+        "S1",
+        "M1",
+        "M2"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,33 @@
+{
+  "kind": "review-adversarial",
+  "title": "Example adversarial review of a byte preservation claim",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit research note. It claims redirected output matches the input byte for byte. It was checked with two ASCII files that end in a newline."
+    },
+    {
+      "source": "Claims",
+      "content": "Redirected output matches the input byte for byte."
+    }
+  ],
+  "target": "The byte preservation note in the exhibit.",
+  "challenges": [
+    {
+      "id": "V1",
+      "text": "Check the claim against a file with CRLF line endings."
+    },
+    {
+      "id": "V2",
+      "text": "Check the claim against a file with invalid UTF-8."
+    },
+    {
+      "id": "V3",
+      "text": "Check the claim against a file with no final newline."
+    },
+    {
+      "id": "V4",
+      "text": "Check the claim against an empty file."
+    }
+  ]
+}

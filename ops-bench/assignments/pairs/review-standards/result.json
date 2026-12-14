@@ -1,0 +1,53 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "Red is the only error signal named. No word, symbol or position change goes with it.",
+      "evidence": [
+        {
+          "reference": "Exhibit design note, second sentence",
+          "observation": "Errors appear in red only.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit design note, second sentence",
+          "issue": "Pair the red with a text marker such as the word error."
+        }
+      ]
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "The note lists three fields but gives no width or column budget. This is missing evidence, not a proven overflow.",
+      "evidence": [
+        {
+          "reference": "Exhibit design note, first sentence",
+          "observation": "The status line shows file name, mode and line number.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit design note",
+          "issue": "State the column budget and which field shrinks first at 80 columns."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "Cutting from the left keeps the end of the name in view.",
+      "evidence": [
+        {
+          "reference": "Exhibit design note, fourth sentence",
+          "observation": "Long file names are cut from the left.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    }
+  }
+}

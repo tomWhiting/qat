@@ -1,0 +1,33 @@
+{
+  "kind": "review-standards",
+  "title": "Example standards review of a status line design note",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit design note. The status line shows file name, mode and line number. Errors appear in red only. Long file names are cut from the left."
+    },
+    {
+      "source": "Applicability",
+      "content": "The target is a design note, not code. All three standards apply to designs as well as code. Each standard is judged on its own."
+    },
+    {
+      "source": "Example standards",
+      "content": "Never signal by colour alone. Fit 80 columns. Keep the end of long names visible."
+    }
+  ],
+  "target": "The status line design note in the exhibit.",
+  "standards": [
+    {
+      "id": "V1",
+      "text": "Check whether the note signals any state by colour alone."
+    },
+    {
+      "id": "V2",
+      "text": "Check whether the status line fits within 80 columns."
+    },
+    {
+      "id": "V3",
+      "text": "Check whether the end of a long file name stays visible."
+    }
+  ]
+}

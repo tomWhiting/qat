@@ -1,0 +1,30 @@
+{
+  "kind": "review-perspective",
+  "title": "Example perspective review of a first run screen",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit mockup. Opening a file shows the text and a bottom line reading notes.txt. No key hints are shown. Help opens with ?."
+    },
+    {
+      "source": "Perspective",
+      "content": "The reader has never used a terminal pager. The reader sees only what the first run mockup shows. The journey is open notes.txt, find the word error, then quit."
+    }
+  ],
+  "target": "The first run mockup in the exhibit.",
+  "perspective": "Someone who has never used a terminal pager.",
+  "steps": [
+    {
+      "id": "V1",
+      "text": "Assess what the newcomer sees on opening notes.txt."
+    },
+    {
+      "id": "V2",
+      "text": "Assess how the newcomer finds the search key for the word error."
+    },
+    {
+      "id": "V3",
+      "text": "Assess how the newcomer finds the key to quit."
+    }
+  ]
+}

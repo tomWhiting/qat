@@ -1,0 +1,37 @@
+{
+  "kind": "review-labels",
+  "title": "Example label review of a status bar",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit status bar reading notes.txt, NORMAL, Line 12 of 340, 3 percent, 340 lines."
+    },
+    {
+      "source": "Essential cues",
+      "content": "File name Position in the file"
+    }
+  ],
+  "target": "The status bar in the exhibit.",
+  "labels": [
+    {
+      "id": "V1",
+      "text": "Assess the file name cue notes.txt."
+    },
+    {
+      "id": "V2",
+      "text": "Assess the mode cue NORMAL."
+    },
+    {
+      "id": "V3",
+      "text": "Assess the position cue Line 12 of 340."
+    },
+    {
+      "id": "V4",
+      "text": "Assess the percent cue 3 percent."
+    },
+    {
+      "id": "V5",
+      "text": "Assess the total cue 340 lines."
+    }
+  ]
+}

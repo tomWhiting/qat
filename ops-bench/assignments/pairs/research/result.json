@@ -1,0 +1,54 @@
+{
+  "responses": {
+    "G1": {
+      "met": true,
+      "how": "The terminals impose different conditions on clipboard writes.",
+      "evidence": [
+        {
+          "reference": "Manuals A and B",
+          "observation": "One describes a size limit and one specifies a setting.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "R1": {
+      "met": true,
+      "how": "I compared the two manual excerpts.",
+      "evidence": [
+        {
+          "reference": "Manuals A and B",
+          "observation": "The excerpts are included in the brief.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "Q1": {
+      "answered": true,
+      "answer": "No. The documented range ends at 74 kB.",
+      "evidence": [
+        {
+          "reference": "Manual A",
+          "observation": "The excerpt caps writes at 74 kB.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "Q2": {
+      "answered": false,
+      "answer": "The excerpt does not identify the default.",
+      "evidence": [
+        {
+          "reference": "Manual B",
+          "observation": "It describes what happens when the setting is off.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [
+        "Check the versioned settings reference."
+      ]
+    }
+  }
+}

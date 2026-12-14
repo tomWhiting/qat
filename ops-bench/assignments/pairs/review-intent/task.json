@@ -1,0 +1,37 @@
+{
+  "kind": "review-intent",
+  "title": "Example intent review of a reopen position plan",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit. Request says reopen a file at the line where I left it. Plan step 1 adds named bookmarks. Plan step 2 adds a bookmark list screen. Plan step 3 saves the last line on quit."
+    }
+  ],
+  "target": "The three step plan in the exhibit.",
+  "intentions": [
+    {
+      "id": "V1",
+      "text": "Trace plan step 3 to the request."
+    },
+    {
+      "id": "V2",
+      "text": "Trace plan step 1 to the request."
+    },
+    {
+      "id": "V3",
+      "text": "Trace plan step 2 to the request."
+    },
+    {
+      "id": "V4",
+      "text": "Check where the requested behaviour sits in the plan order."
+    },
+    {
+      "id": "V5",
+      "text": "Check how the plan handles a file now shorter than the saved line."
+    },
+    {
+      "id": "V6",
+      "text": "Check how the plan handles a file replaced since the last visit."
+    }
+  ]
+}

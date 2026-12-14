@@ -1,0 +1,64 @@
+{
+  "responses": {
+    "R1": {
+      "met": true,
+      "how": "Only rows 2 and 3 changed in the illustrative patch.",
+      "evidence": [
+        {
+          "reference": "Change record",
+          "observation": "Row 1 stayed unchanged.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "S1": {
+      "met": false,
+      "how": "The mapping changed, but I cannot attest to the viewport position.",
+      "evidence": [
+        {
+          "reference": "Change record",
+          "observation": "The terminal behaviour has not been exercised.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "C1": {
+      "met": false,
+      "how": "The change assigns the expected action. A keyboard run is still needed.",
+      "evidence": [
+        {
+          "reference": "Change record, row 2",
+          "observation": "The row maps q to closing help.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "C2": {
+      "met": false,
+      "how": "The mapping alone cannot establish correct escape-sequence handling.",
+      "evidence": [
+        {
+          "reference": "Change record, row 3",
+          "observation": "Only the action is documented.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    },
+    "T1": {
+      "met": false,
+      "how": "I did not run the terminal check.",
+      "evidence": [
+        {
+          "reference": "Change record",
+          "observation": "No tests ran.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": []
+    }
+  }
+}

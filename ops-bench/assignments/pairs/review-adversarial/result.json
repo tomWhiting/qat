@@ -1,0 +1,76 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": false,
+      "assessment": "No CRLF input was tried. The claim is unsupported here, not shown false.",
+      "evidence": [
+        {
+          "reference": "Exhibit research note, second sentence",
+          "observation": "It was checked with two ASCII files that end in a newline.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit research note",
+          "issue": "Add a CRLF file and compare output bytes with input bytes."
+        }
+      ]
+    },
+    "V2": {
+      "reviewed": false,
+      "assessment": "Both inputs were ASCII. No invalid byte sequence was tried.",
+      "evidence": [
+        {
+          "reference": "Exhibit research note, second sentence",
+          "observation": "It was checked with two ASCII files that end in a newline.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit research note",
+          "issue": "Add a file with invalid UTF-8 sequences and compare bytes."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": false,
+      "assessment": "Both inputs end in a newline. A missing final newline is a gap, not a shown failure.",
+      "evidence": [
+        {
+          "reference": "Exhibit research note, second sentence",
+          "observation": "It was checked with two ASCII files that end in a newline.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit research note",
+          "issue": "Add a file whose last byte is not a newline and compare bytes."
+        }
+      ]
+    },
+    "V4": {
+      "reviewed": false,
+      "assessment": "Both inputs had content. Zero bytes in and zero bytes out was not tried.",
+      "evidence": [
+        {
+          "reference": "Exhibit research note, second sentence",
+          "observation": "It was checked with two ASCII files that end in a newline.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit research note",
+          "issue": "Add an empty file and confirm the output is empty."
+        }
+      ]
+    }
+  }
+}

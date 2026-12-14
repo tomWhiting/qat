@@ -1,0 +1,42 @@
+{
+  "kind": "implement",
+  "title": "Example fix so q in help closes help",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit key table. Row 1 maps q in file view to quit. Row 2 maps q in help to quit. Row 3 maps Escape in help to nothing."
+    },
+    {
+      "source": "Illustrative change record",
+      "content": "Rows 2 and 3 now close help. Row 1 is untouched. No terminal tests have run."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Change only the help rows."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "text": "I can dismiss help and resume reading where I was."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "Pressing q in help returns to the file."
+    },
+    {
+      "id": "C2",
+      "text": "Escape closes help without swallowing an arrow sequence."
+    }
+  ],
+  "checks": [
+    {
+      "id": "T1",
+      "text": "Verify q still quits in file view."
+    }
+  ]
+}

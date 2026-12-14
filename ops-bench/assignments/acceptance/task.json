@@ -1,0 +1,74 @@
+{
+  "kind": "implement",
+  "title": "Can every assignment be checked item by item?",
+  "context": [
+    {
+      "source": "Commissioning rule",
+      "content": "The commissioner defines the items before dispatch. Each answer must carry its own sign-off, explanation and evidence."
+    },
+    {
+      "source": "Harness requirement",
+      "content": "Use inline schemas without remote references. Attach assignment metadata at the host."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "text": "As the commissioner, I can add a criterion and have the harness require a new answer without editing a schema by hand."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "C01",
+      "text": "Supply the research input and output schemas, including an individual answer for each entry in questions."
+    },
+    {
+      "id": "C02",
+      "text": "Supply the experiment input and output schemas, including an individual answer for each entry in trials."
+    },
+    {
+      "id": "C03",
+      "text": "Supply the design input and output schemas, including an individual answer for each entry in design_questions."
+    },
+    {
+      "id": "C04",
+      "text": "Supply the plan input and output schemas, including an individual answer for each entry in milestones."
+    },
+    {
+      "id": "C05",
+      "text": "Supply the implement input and output schemas, including an individual answer for each entry in checks."
+    },
+    {
+      "id": "C06",
+      "text": "Supply the review-standards input and output schemas, including an individual answer for each entry in standards."
+    },
+    {
+      "id": "C07",
+      "text": "Supply the review-intent input and output schemas, including an individual answer for each entry in intentions."
+    },
+    {
+      "id": "C08",
+      "text": "Supply the review-adversarial input and output schemas, including an individual answer for each entry in challenges."
+    },
+    {
+      "id": "C09",
+      "text": "Supply the review-perspective input and output schemas, including an individual answer for each entry in steps."
+    },
+    {
+      "id": "C10",
+      "text": "Supply the review-labels input and output schemas, including an individual answer for each entry in labels."
+    },
+    {
+      "id": "C11",
+      "text": "Supply the review-repetition input and output schemas, including an individual answer for each entry in occurrences."
+    },
+    {
+      "id": "C12",
+      "text": "Supply the review-explanation input and output schemas, including an individual answer for each entry in passages."
+    },
+    {
+      "id": "C13",
+      "text": "Supply the review-opinions input and output schemas, including an individual answer for each entry in choices."
+    }
+  ]
+}

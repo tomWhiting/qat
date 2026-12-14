@@ -1,0 +1,107 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "Saving the last line on quit is what reopening at that line needs.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan step 3",
+          "observation": "Plan step 3 saves the last line on quit.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "The request names one remembered line. Named bookmarks add a feature nobody asked for.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan step 1",
+          "observation": "Plan step 1 adds named bookmarks.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit plan step 1",
+          "issue": "Drop the step or move it to a separate request."
+        }
+      ]
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "A list screen only serves bookmarks. The request does not need it.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan step 2",
+          "observation": "Plan step 2 adds a bookmark list screen.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit plan step 2",
+          "issue": "Drop the step with step 1."
+        }
+      ]
+    },
+    "V4": {
+      "reviewed": true,
+      "assessment": "The only serving step comes after two extra steps. Work on extras could delay or crowd out the request.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan order",
+          "observation": "Plan step 3 saves the last line on quit.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit plan",
+          "issue": "Make the save on quit step the first step."
+        }
+      ]
+    },
+    "V5": {
+      "reviewed": true,
+      "assessment": "No step says what happens when the saved line no longer exists.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan steps 1 to 3",
+          "observation": "Plan step 3 saves the last line on quit.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit plan step 3",
+          "issue": "Add the rule for a saved line past the end of the file."
+        }
+      ]
+    },
+    "V6": {
+      "reviewed": true,
+      "assessment": "The plan keys only on a line number. It does not say whether a replaced file reuses that line.",
+      "evidence": [
+        {
+          "reference": "Exhibit plan steps 1 to 3",
+          "observation": "Plan step 3 saves the last line on quit.",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit plan step 3",
+          "issue": "State whether a replaced file reopens at the saved line or at the top."
+        }
+      ]
+    }
+  }
+}

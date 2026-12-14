@@ -1,0 +1,26 @@
+{
+  "kind": "plan",
+  "title": "Example plan for copying a multi-line selection",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit. The reader can copy one line with y. A request asks to copy several lines chosen with the mouse. Mouse capture is listed as not started."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "text": "A reader can select and copy five log lines using the mouse."
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M1",
+      "text": "Plan a copy path independent of mouse support."
+    },
+    {
+      "id": "M2",
+      "text": "Identify the handoff for mouse selection."
+    }
+  ]
+}

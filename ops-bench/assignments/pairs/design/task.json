@@ -1,0 +1,36 @@
+{
+  "kind": "design",
+  "title": "Example design for opening help inside the reader",
+  "context": [
+    {
+      "source": "Fictional exhibit",
+      "content": "Example exhibit. Pressing ? today replaces the file view with help. Pressing q in help quits the reader and loses the scroll position."
+    },
+    {
+      "source": "Required behaviour",
+      "content": "Opening help must preserve the visible file position. Keep the file read-only."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "text": "A reader can check a shortcut and return to the same line."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "The design includes a way to close help without quitting."
+    }
+  ],
+  "design_questions": [
+    {
+      "id": "D1",
+      "text": "How should help open and close?"
+    },
+    {
+      "id": "D2",
+      "text": "What if a resize makes the overlay too wide?"
+    }
+  ]
+}

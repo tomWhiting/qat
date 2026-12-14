@@ -1,0 +1,172 @@
+{
+  "responses": {
+    "S1": {
+      "met": true,
+      "how": "The compiler makes each supplied item ID a required response key. A missing answer fails before rendering.",
+      "evidence": [
+        {
+          "reference": "test_pair.py · test_address_each_new_item",
+          "observation": "Adding C3 rejected the previous answer. An explicit no with an explanation passed. A yes with no evidence failed.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C01": {
+      "met": true,
+      "how": "The brief separates terminal manuals from internal help. One question has a documented answer. The other stays open because neither manual gives the default.",
+      "evidence": [
+        {
+          "reference": "pairs/research/input.schema.json and pairs/research/output.schema.json",
+          "observation": "The example validated against both schemas. Q1, Q2 each have an individual attestation in pairs/research/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C02": {
+      "met": true,
+      "how": "The median and worst run have separate comparisons against the control. A failed latency criterion stays visible beside those results.",
+      "evidence": [
+        {
+          "reference": "pairs/experiment/input.schema.json and pairs/experiment/output.schema.json",
+          "observation": "The example validated against both schemas. T1, T2 each have an individual attestation in pairs/experiment/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C03": {
+      "met": true,
+      "how": "The overlay choice and the small-screen fallback are independent design questions. Each answer identifies its trade-off.",
+      "evidence": [
+        {
+          "reference": "pairs/design/input.schema.json and pairs/design/output.schema.json",
+          "observation": "The example validated against both schemas. D1, D2 each have an individual attestation in pairs/design/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C04": {
+      "met": true,
+      "how": "Keyboard selection and mouse capture are separate handoffs. The blocked mouse story stays open even though both planning milestones have answers.",
+      "evidence": [
+        {
+          "reference": "pairs/plan/input.schema.json and pairs/plan/output.schema.json",
+          "observation": "The example validated against both schemas. M1, M2 each have an individual attestation in pairs/plan/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C05": {
+      "met": true,
+      "how": "The help keys have separate criteria. Changing the mapping does not certify the terminal behaviour. A passed execution check requires observed evidence.",
+      "evidence": [
+        {
+          "reference": "pairs/implement/input.schema.json and pairs/implement/output.schema.json",
+          "observation": "The example validated against both schemas. T1 each have an individual attestation in pairs/implement/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C06": {
+      "met": true,
+      "how": "Each standard has its own assessment. The colour violation and the missing width evidence remain attached to different rules.",
+      "evidence": [
+        {
+          "reference": "pairs/review-standards/input.schema.json and pairs/review-standards/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3 each have an individual attestation in pairs/review-standards/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C07": {
+      "met": true,
+      "how": "The review follows each plan step back to the request and records unrequested work against the relevant step.",
+      "evidence": [
+        {
+          "reference": "pairs/review-intent/input.schema.json and pairs/review-intent/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3, V4, V5, V6 each have an individual attestation in pairs/review-intent/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C08": {
+      "met": true,
+      "how": "Each attempted counterexample gets a separate answer. The supplied ASCII runs cannot establish the four untested cases.",
+      "evidence": [
+        {
+          "reference": "pairs/review-adversarial/input.schema.json and pairs/review-adversarial/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3, V4 each have an individual attestation in pairs/review-adversarial/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C09": {
+      "met": true,
+      "how": "The first-use journey separates opening, finding the search command and quitting. Evidence identifies simulated interpretations as inferences.",
+      "evidence": [
+        {
+          "reference": "pairs/review-perspective/input.schema.json and pairs/review-perspective/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3 each have an individual attestation in pairs/review-perspective/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C10": {
+      "met": true,
+      "how": "Five labels get five independent assessments. Evidence for the position cue cannot substitute for an assessment of the mode label.",
+      "evidence": [
+        {
+          "reference": "pairs/review-labels/input.schema.json and pairs/review-labels/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3, V4, V5 each have an individual attestation in pairs/review-labels/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C11": {
+      "met": true,
+      "how": "The header, keys list and footer are assessed separately so a useful repetition can survive.",
+      "evidence": [
+        {
+          "reference": "pairs/review-repetition/input.schema.json and pairs/review-repetition/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3 each have an individual attestation in pairs/review-repetition/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C12": {
+      "met": true,
+      "how": "The review treats the three paragraphs separately and identifies which one interrupts the decision to press F.",
+      "evidence": [
+        {
+          "reference": "pairs/review-explanation/input.schema.json and pairs/review-explanation/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3 each have an individual attestation in pairs/review-explanation/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    },
+    "C13": {
+      "met": true,
+      "how": "Wrapping, theme and search behaviour have distinct answers. Each is traced to who controls that choice.",
+      "evidence": [
+        {
+          "reference": "pairs/review-opinions/input.schema.json and pairs/review-opinions/output.schema.json",
+          "observation": "The example validated against both schemas. V1, V2, V3 each have an individual attestation in pairs/review-opinions/result.json.",
+          "basis": "observed"
+        }
+      ],
+      "notes": []
+    }
+  }
+}

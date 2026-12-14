@@ -1,0 +1,19 @@
+{
+  "kind": "review-labels",
+  "title": "Can a listener tell what stopped?",
+  "target": "Exhibit A, the player footer at 80 columns",
+  "context": [
+    {"source":"Exhibit A","content":"The player is running. The body highlights the current word. The footer reads ▶ 00:20 / 00:36 ━━━●──── original · follow · “stopped” · ? help. The track shortens to fit each word."},
+    {"source":"Owner's correction","content":"Keep only the playback icon, time and fixed seek track. Show the current word in the text. Default to following playback."}
+  ],
+  "stories": [{"id":"S1","text":"As a listener, I can tell the player is still running while the narrator says stopped."}],
+  "criteria": [
+    {"id":"C1","text":"The seek track keeps the same position and width when the word changes."},
+    {"id":"C2","text":"The footer contains only the playback icon, time and seek track."}
+  ],
+  "labels": [
+    {"id":"L1","text":"The quoted current word"},
+    {"id":"L2","text":"The original and follow labels"},
+    {"id":"L3","text":"The help hint"}
+  ]
+}

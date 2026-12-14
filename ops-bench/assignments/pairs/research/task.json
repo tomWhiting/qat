@@ -1,0 +1,41 @@
+{
+  "kind": "research",
+  "title": "Example research on clipboard copy across terminals",
+  "context": [
+    {
+      "source": "Fictional internal help, line 4",
+      "content": "Press y to copy the current line."
+    },
+    {
+      "source": "Fictional terminal A manual",
+      "content": "OSC 52 writes are accepted up to 74 kB."
+    },
+    {
+      "source": "Fictional terminal B manual",
+      "content": "OSC 52 writes are ignored unless allow-clipboard is on."
+    }
+  ],
+  "direction": "mixed",
+  "goals": [
+    {
+      "id": "G1",
+      "text": "Identify when the copy command might fail."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Use the supplied terminal notes only."
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "Does terminal A promise to accept a 90 kB line?"
+    },
+    {
+      "id": "Q2",
+      "text": "Does terminal B enable writes by default?"
+    }
+  ]
+}

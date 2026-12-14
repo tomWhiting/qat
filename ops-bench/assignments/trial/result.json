@@ -1,0 +1,147 @@
+{
+  "responses": {
+    "S1": {
+      "met": false,
+      "how": "Not met. The ▶ icon and the time suggest playback is running. But the footer also shows the quoted word “stopped” next to them. A listener can read it as the player's state. The two cues conflict.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The footer reads ▶ 00:20 / 00:36 ━━━●──── original · follow · “stopped” · ? help.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Exhibit A",
+          "observation": "The body already highlights the current word.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Exhibit A",
+          "observation": "Quote marks are the only thing separating the spoken word from a status label. That is a weak signal.",
+          "basis": "inferred"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A footer, quoted word",
+          "issue": "The narrated word “stopped” sits in the status footer and contradicts the ▶ running cue."
+        }
+      ],
+      "notes": []
+    },
+    "C1": {
+      "met": false,
+      "how": "Not met. The track shortens to fit each word. Its width changes with every word, and items after it move.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The track shortens to fit each word.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Owner's correction",
+          "observation": "Keep a fixed seek track.",
+          "basis": "supplied"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A seek track",
+          "issue": "Track width depends on the current word's length, so it changes when the word changes."
+        }
+      ],
+      "notes": []
+    },
+    "C2": {
+      "met": false,
+      "how": "Not met. Besides the icon, time and track, the footer has the original and follow labels, the quoted word and the help hint.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The footer reads ▶ 00:20 / 00:36 ━━━●──── original · follow · “stopped” · ? help.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Owner's correction",
+          "observation": "Keep only the playback icon, time and fixed seek track.",
+          "basis": "supplied"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A footer",
+          "issue": "Contains four extra items: original, follow, the quoted word and ? help."
+        }
+      ],
+      "notes": []
+    },
+    "L1": {
+      "reviewed": true,
+      "assessment": "It repeats the current word that the body already highlights. It can go with no lost cue. Removing it also removes the false “stopped” status and the cause of the track resizing.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The body highlights the current word. The track shortens to fit each word.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Owner's correction",
+          "observation": "Show the current word in the text.",
+          "basis": "supplied"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A footer",
+          "issue": "Duplicate word label misreads as playback state and resizes the track."
+        }
+      ],
+      "notes": []
+    },
+    "L2": {
+      "reviewed": true,
+      "assessment": "They name the view and the follow mode. The owner makes following the default, so they need not show in the footer. They can go without losing an essential cue.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The footer shows original · follow.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Owner's correction",
+          "observation": "Default to following playback. Keep only the icon, time and fixed track.",
+          "basis": "supplied"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A footer",
+          "issue": "Mode labels crowd the footer and are outside the owner's allowed set."
+        }
+      ],
+      "notes": []
+    },
+    "L3": {
+      "reviewed": true,
+      "assessment": "It tells the user that ? opens help. The owner's footer excludes it, so it can go. The supplied material does not show where help is found instead.",
+      "evidence": [
+        {
+          "reference": "Exhibit A",
+          "observation": "The footer ends with ? help.",
+          "basis": "supplied"
+        },
+        {
+          "reference": "Owner's correction",
+          "observation": "Keep only the playback icon, time and fixed seek track.",
+          "basis": "supplied"
+        }
+      ],
+      "findings": [
+        {
+          "location": "Exhibit A footer",
+          "issue": "Help hint is outside the owner's allowed footer contents."
+        }
+      ],
+      "notes": []
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "It repeats the keys list entry. The header serves no separate boundary for quit.",
+      "evidence": [
+        {
+          "reference": "Exhibit help screen header",
+          "observation": "Press q to quit",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit help screen header",
+          "issue": "Delete the quit line."
+        }
+      ]
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "The keys list is where every key is looked up. This is the copy to keep.",
+      "evidence": [
+        {
+          "reference": "Exhibit help screen keys list",
+          "observation": "q quit",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "The exhibit does not show the list scrolling. This removal rests on that absence and would need review if the help grows to scroll.",
+      "evidence": [
+        {
+          "reference": "Exhibit help screen footer",
+          "observation": "Press q to quit",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit help screen footer",
+          "issue": "Delete the quit line."
+        }
+      ]
+    }
+  }
+}

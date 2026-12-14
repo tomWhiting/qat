@@ -1,0 +1,81 @@
+{
+  "responses": {
+    "V1": {
+      "reviewed": true,
+      "assessment": "It is one of the two essential cues and nothing else names the file.",
+      "evidence": [
+        {
+          "reference": "Exhibit status bar, first cue",
+          "observation": "notes.txt",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V2": {
+      "reviewed": true,
+      "assessment": "One screenshot cannot establish that the mode is fixed. Retain the label if the mode can change.",
+      "evidence": [
+        {
+          "reference": "Exhibit status bar, second cue",
+          "observation": "NORMAL",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [
+        "Check another mode before removing this cue."
+      ],
+      "findings": []
+    },
+    "V3": {
+      "reviewed": true,
+      "assessment": "It gives both position and total in one cue.",
+      "evidence": [
+        {
+          "reference": "Exhibit status bar, third cue",
+          "observation": "Line 12 of 340",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": []
+    },
+    "V4": {
+      "reviewed": true,
+      "assessment": "It restates position already given by Line 12 of 340. Some readers may prefer percent, but the exhibit gives no basis for keeping both.",
+      "evidence": [
+        {
+          "reference": "Exhibit status bar, fourth cue",
+          "observation": "3 percent",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit status bar, fourth cue",
+          "issue": "Delete 3 percent."
+        }
+      ]
+    },
+    "V5": {
+      "reviewed": true,
+      "assessment": "The total already appears in Line 12 of 340.",
+      "evidence": [
+        {
+          "reference": "Exhibit status bar, fifth cue",
+          "observation": "340 lines",
+          "basis": "supplied"
+        }
+      ],
+      "notes": [],
+      "findings": [
+        {
+          "location": "Exhibit status bar, fifth cue",
+          "issue": "Delete 340 lines."
+        }
+      ]
+    }
+  }
+}
