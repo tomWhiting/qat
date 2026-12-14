@@ -1,6 +1,7 @@
 # Ops Bench · North Star
 
-*13 December 2026 · Design proposal. No service, schema or integration has been adopted.*
+*13 December 2026 · Design proposal.* The [local review room](README.md#review-five-designs)
+is a working prototype. Shared services, storage and integrations remain open.
 
 [Capabilities](CAPABILITIES.md) · [Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
 [Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle) ·
@@ -204,6 +205,12 @@ If maintaining the Chronicle means entering every event twice, redesign it.
 
 ## Let documents participate directly
 
+[Project knowledge and governance](GOVERNANCE.md) asks how to keep
+superseded documents recoverable while giving each task only the
+guidance that applies. It proposes a parallel trial with Haematite,
+generated skills and independent stewardship. The authority assignments
+below remain in effect during the trial.
+
 Read headings, links, ledger identifiers, tables, source syntax and test
 definitions before asking anyone to label them twice. Optional Markdown
 front matter could supply stable IDs, aliases, concepts or explicit links.
@@ -211,8 +218,9 @@ A template can guide a new investigation. Existing prose must remain
 readable and useful without migration.
 
 At `5c870c6` the decision ledger had 43 headings and a subject index
-ending at D39. A useful first check can show the four missing entries
-and cite both locations. Choosing the right subjects requires judgement.
+ending at D39. The [progress check](../tests/progress.py) now compares
+the subject index with the headings. It reports D40–D43 missing on that
+ledger. Choosing the right subjects requires judgement.
 Distinguish extracted facts, inferred links and accepted interpretations.
 Let contributors correct a suggestion at its source and keep the reason
 for declining it. Re-indexing unchanged inputs should yield the same view.
