@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod chain;
+pub mod ordered;
 
 pub use chain::Chain;
 use std::{marker::PhantomData, num::NonZeroUsize};
@@ -203,6 +204,8 @@ struct Account {
     remaining: Limits,
 }
 
+type Pull<C> = Result<Step<<C as Chain>::Output>, Error<<C as Chain>::Error>>;
+
 pub struct Run<'a, C: Chain> {
     plan: &'a Plan<C>,
     input: &'a [Result<C::Input, C::Error>],
@@ -236,23 +239,37 @@ impl<C: Chain> Run<'_, C> {
     pub fn pull(
         &mut self,
         grant: NonZeroUsize,
-        mut cancelled: impl FnMut() -> bool,
+        cancelled: impl FnMut() -> bool,
     ) -> Result<Step<C::Output>, Error<C::Error>> {
+        self.turn(grant, cancelled, true).0
+    }
+
+    /// One pull, and the stage of the last unit it paid for. A caller that
+    /// publishes nothing itself passes `publishing` false and is not asked
+    /// whether to stop between a value and its publication.
+    fn turn(
+        &mut self,
+        grant: NonZeroUsize,
+        mut cancelled: impl FnMut() -> bool,
+        publishing: bool,
+    ) -> (Pull<C>, Option<usize>) {
         let Some(cursor) = self.state.as_mut() else {
-            return Ok(Step::Closed);
+            return (Ok(Step::Closed), None);
         };
         let mut turn = chain::Turn {
             account: &mut self.account,
             grant: grant.get(),
             cancelled: &mut cancelled,
+            charged: None,
         };
         let result = self.plan.chain.drive(cursor, self.input, &mut turn);
+        let charged = turn.charged;
         let output = match result {
             Ok(chain::Event::Item(value)) => {
                 let a = &mut self.account;
                 let record = a.next - 1;
                 let stage = self.plan.len - 1;
-                if cancelled() {
+                if publishing && cancelled() {
                     Err(Error {
                         stage,
                         record,
@@ -270,19 +287,20 @@ impl<C: Chain> Run<'_, C> {
                     let ordinal = a.ordinal;
                     a.ordinal += 1;
                     a.remaining.outputs -= 1;
-                    return Ok(Step::Output {
+                    let output = Step::Output {
                         record,
                         ordinal,
                         value,
-                    });
+                    };
+                    return (Ok(output), charged);
                 }
             }
-            Ok(chain::Event::Yield) => return Ok(Step::Yield),
+            Ok(chain::Event::Yield) => return (Ok(Step::Yield), charged),
             Ok(chain::Event::Limit(at)) => Ok(Step::Limit(at)),
             Ok(chain::Event::End) => Ok(Step::End),
             Err(error) => Err(error),
         };
         self.state = None;
-        output
+        (output, charged)
     }
 }

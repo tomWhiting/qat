@@ -1,6 +1,7 @@
 """Exercise JSONL from a public PTY, with source spans as the oracle."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import termios
@@ -50,9 +51,17 @@ def exercise():
         termios.tcsetwinsize(1, (6, 24))
         assert frame(trial, b"", b"byte 47", 6)[0] == b"ok"
         trial.finish()
+    nested_cells(path)
+    nested_filter(path)
+    nested_rewrite(path)
+    nested_schema(path)
+    nested_pieces(path)
+    nested_limits(path)
     filtering(path)
     filter_errors(path)
     filter_projection(path)
+    filter_objects(path)
+    filter_decimal(path)
     filtered_search(path)
     filtered_keys(path)
     filtered_key_rewrite(path)
@@ -67,6 +76,184 @@ def exercise():
     large(path)
     live()
     retention()
+
+
+def nested_cells(path):
+    # The selected second occurrence expands in place. A neighbouring
+    # array and the spelling of a nested decimal must survive intact.
+    first = b'{"v":1,"v":{"s":[2.0,3]},"raw":[4,5]}'
+    path.write_bytes(first + b'\r\n{"extra":true}\nbad\n{"v":null}\n{"v":""}\n')
+    selection = b"byte 0 col 2 bytes 11..24"
+    with pager.run("--table=jsonl", path, height=9) as trial:
+        frame(trial, height=9)
+        original = trial.frame(b"l", height=9, marker=selection)
+        assert b"^K expand" in trial.screen.pending
+        opened = frame(trial, b"\x0b", b"expanded cell 11..24", 9)
+        assert opened[:6] == [
+            b'{"v":1,"v":{', b'  "s": [', b"    2.0,", b"    3", b"  ]", b'},"raw":[4,5]}'
+        ], opened
+        assert b"38;2;" in trial.screen.body[3]
+        assert frame(trial, b"\x1b[B", b"expanded cell", 9)[0] == opened[1]
+        assert trial.frame(b"\x1b", height=9, marker=selection) == original
+        for key in (b"\x0b", b"t"):
+            frame(trial, b"\x0b", b"expanded cell", 9)
+            assert trial.frame(key, height=9, marker=selection) == original
+        assert frame(trial, b"p", b"p source", 9)[0] == b"{"
+        frame(trial, b"t", selection, 9)
+        assert frame(trial, b"\r", b"cell 11..24", 9)[0] == first
+        frame(trial, b"t", selection, 9)
+        frame(trial, b"h", b"col 1 bytes 5..6", 9)
+        for i, expected in enumerate((b"1", b"missing", b"malformed", b"null", b'""')):
+            if i:
+                frame(trial, b"j", b"col 1", 9)
+            assert b"^K expand" not in trial.screen.pending
+            # Ctrl-K leaves a scalar or diagnostic alone. Synchronise
+            # with a gutter toggle instead of waiting for no output.
+            body = frame(trial, b"\x0bn", b"col 1", 9)
+            assert body[2].split()[1 - i % 2] == expected, body
+        trial.finish()
+
+
+def nested_filter(path):
+    row = b'{"show":true,"body":{"s":[2.0,3]}}'
+    last = b'{"show":true,"body":[42]}'
+    path.write_bytes(row + b'\n{"show":false}\n' + last)
+    with pager.run("--table=jsonl", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"f.show\r", b"filtered byte 0")
+        key = row.index(b'"s"') + 1
+        saved = b"filtered key match byte %d " % key
+        frame(trial, b"/", b"filtered / ")
+        original = trial.frame(b"\x0bs\r", height=7, marker=saved)
+        frame(trial, b"\x0b", b"expanded cell")
+        assert trial.frame(b"t", height=7, marker=saved) == original
+        # A filter edit belongs to the suspended table. Cancelling it
+        # must recover the earlier key with its original predicates.
+        frame(trial, b"\x0b", b"expanded cell")
+        frame(trial, b"f", b"filter jq")
+        assert trial.frame(b"\x1b", height=7, marker=saved) == original
+        frame(trial, b"t", b"byte %d " % key)
+        frame(trial, b"\x0b", b"byte %d " % row.index(b"["))
+        trial.finish()
+
+
+def nested_rewrite(path):
+    # A write with restored mtime can invalidate both the cell and
+    # admission of the entire record. Check before entry and on return.
+    row = b'{"show":true,"body":{"s":[2.0,3]}}\n'
+    tail = b'{"show":true,"body":[42]}'
+    for action in (b"open", b"t", b"resize"):
+        path.write_bytes(row + tail)
+        with pager.run("--table=jsonl", path, height=7) as trial:
+            frame(trial)
+            frame(trial, b"f.show\rl", b"filtered byte 0 col 2")
+            if action != b"open":
+                frame(trial, b"\x0b", b"expanded cell")
+            pager.rewrite(path, row.index(b"show"), b"x")
+            send = b"\x0b" if action == b"open" else action
+            if action == b"resize":
+                termios.tcsetwinsize(1, (7, 79))
+                send = b""
+            changed = b"selection changed  filtered byte %d col 2" % len(row)
+            body = frame(trial, send, changed)
+            assert b"[42]" in body[2] and not any(body[3:]), body
+            here = b"expanded cell %d.." % (len(row) + tail.index(b"["))
+            assert frame(trial, b"\x0b", here)[1] == b"  42"
+            frame(trial, b"\x1b", b"filtered byte %d col 2" % len(row))
+            trial.finish()
+
+    # Joining the two leading records leaves the container bytes
+    # untouched. Returning to the old row start would still admit it.
+    path.write_bytes(row + row + tail)
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"f.show\rl", b"filtered byte 0 col 2")
+        frame(trial, b"j", b"filtered byte %d col 2" % len(row))
+        frame(trial, b"\x0b", b"expanded cell")
+        pager.rewrite(path, len(row) - 1, b" ")
+        body = frame(trial, b"\x1b", b"selection changed  filtered byte 0 col 2")
+        assert body[2] == b"1 malformed" and b"[42]" in body[3], body
+        assert b"^K expand" not in trial.screen.pending
+        trial.finish()
+
+
+def nested_schema(path):
+    # Force a schema rebase, then a duplicate with an escaped spelling
+    # beyond several source windows and many terminal wraps.
+    prefix = b"{" + b",".join(b'"key%d":1' % i for i in range(128)) + b"}\n"
+    row = b'{"v":"' + b"x" * 70000 + br'","\u0076":{"tag":[-0.0,3]}}'
+    path.write_bytes(prefix + row)
+    start = len(prefix) + row.index(b'{"tag"')
+    span = b"col 2 bytes %d..%d" % (start, len(prefix + row) - 1)
+    with pager.run("--table=jsonl", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"j", b"byte %d col 1" % len(prefix))
+        original = trial.frame(b"l", height=7, marker=span)
+        assert b"#2" in original[1]
+        nested = b"expanded cell %d.." % start
+        opened = frame(trial, b"\x0b", nested)
+        assert opened[0].endswith(b"{") and opened[1:3] == [b'  "tag": [', b"    -0.0,"], opened
+        termios.tcsetwinsize(1, (7, 36))
+        assert frame(trial, marker=nested)[1] == opened[1]
+        frame(trial, b"j", nested)
+        frame(trial, b"t", b"col 2")
+        termios.tcsetwinsize(1, (7, 80))
+        assert trial.frame(height=7, marker=span) == original
+        trial.finish()
+
+
+def nested_pieces(path):
+    # One array element per display piece, enough to evict the oldest
+    # layout positions. Reverse several pages without losing the table.
+    record = bytearray(b'{"v":[')
+    for n in range(16):
+        record.extend(b"%d," % n)
+        record.extend(b" " * ((n + 1) * (16384 - 4) - len(record)))
+    record.extend(b'16],"raw":[3]}')
+    path.write_bytes(record + b'\n{"v":null}\n')
+    expected = [b'{"v":['] + [b"  %d," % i for i in range(16)]
+    expected += [b"  16", b'],"raw":[3]}', b'{"v":null}']
+    with pager.run("--table=jsonl", path, mono=True) as trial:
+        table = trial.frame(marker=b"^K expand")
+        opened = b"expanded cell 5.."
+        for key, top in [(b"\x0b", 0), (b" ", 4), (b" ", 8), (b" ", 12), (b" ", 16),
+                         (b"b", 12), (b"b", 8), (b"b", 4), (b"b", 0)]:
+            actual = frame(trial, key, opened, 5)
+            assert actual == expected[top:top+4], (top, actual)
+        assert trial.frame(b"jjjkk\x0b", marker=b"^K expand") == table
+        trial.finish()
+
+
+def nested_limits(path):
+    # An over-wide or invalid record exposes no provisional containers.
+    path.write_bytes(b'{"v":[0],' + b'"x":1,' * 127 + b'"x":1}\n{"v":[0]}!\n')
+    with pager.run("--table=jsonl", path) as trial:
+        for key, note in ((b"", b"wide"), (b"j", b"malformed")):
+            trial.frame(key, marker=note)
+            assert b"^K expand" not in trial.screen.pending
+            trial.frame(b"\x0bn", marker=note)
+        assert b"expanded cell" not in trial.trace
+        trial.finish()
+    # A live record can expire. The table keeps the ordinary source path.
+    with pager.run("--table=jsonl", pipe=True) as trial:
+        trial.child.stdin.write(b'{"v":[1]}\n')
+        trial.frame(marker=b"bytes 5..8")
+        assert b"^K expand" not in trial.screen.pending
+        trial.frame(b"\x0b\r", marker=b"cell 5..8")
+        assert b"expanded cell" not in trial.trace
+        trial.finish()
+
+    # A step beyond the visited file must end the visit, even if the
+    # next file has a different container at precisely the same span.
+    path.write_bytes(b'{"v":[1]}\n')
+    second = Path("second.jsonl")
+    second.write_bytes(b'{"v":[2]}\n')
+    with pager.run("--table=jsonl", path, second) as trial:
+        table = trial.frame(marker=b"^K expand")
+        body = frame(trial, b"\x0b", b"expanded cell 5..8", 5)
+        assert body[1] == b"  1", body
+        assert trial.frame(b" ", marker=b"^K expand") == table
+        trial.finish()
 
 
 def filtering(path):
@@ -187,6 +374,14 @@ def filtered_keys(path):
         frame(trial, b"?", b"? ", 8)
         hit(trial, b"\x0bname\r", array)
         hit(trial, b"[", nested, True)
+        # Revealing the admitted row preserves the exact nested occurrence.
+        frame(trial, b"t", b"byte %d " % nested, 8)
+        value = raw.index(b'"name"', nested)
+        frame(trial, b"\x0b", b"byte %d " % value, 8)
+        assert b"skipped malformed, JSON value" in trial.screen.pending
+        selected = re.findall(rb"\x1b\[7m([^\x1b]*)", trial.screen.body[1])
+        assert b"".join(selected) == b'"name"', selected
+        frame(trial, b"\x0b", b"byte %d " % nested, 8)
         trial.finish()
 
 
@@ -212,6 +407,13 @@ def filtered_key_rewrite(path):
             marker = b"filtered skipped malformed, key match byte %d " % expected
             body = frame(trial, b"d\r", marker)
             assert body[2].split()[0] == b"2", body
+            if rows == 2:
+                # A second rewrite invalidates the selected key before
+                # switching out of the filtered projection.
+                pager.rewrite(path, expected + 1, b"x")
+                source = frame(trial, b"t", b"selection changed")
+                assert b'"ix":1' in source[0], source
+                assert b"\x1b[7m" not in trial.screen.body[1]
             trial.finish()
 
 
@@ -353,6 +555,51 @@ def filter_projection(path):
         assert not any(rows[5:]) and rows[4].startswith(b"5 ") and b"filter type" in rows[4], rows
         frame(trial, b"jj", b"filtered byte %d " % last)
         frame(trial, b"kk", b"filtered byte %d " % first)
+        trial.finish()
+
+
+def filter_objects(path):
+    # The nested object walks first key positions with the last decoded
+    # value. Scalar rows and scalar children are skipped only at a '?'.
+    rows = [
+        rb'{"id":1,"v":{"a":[true],"\u0061":[false]}}',
+        rb'{"id":2,"v":{"a":[false],"b":0,"\u0061":[true]}}',
+        rb'{"id":3,"v":42}',
+        rb'{"id":4,"v":{"a":[],"b":[false,0]}}',
+        rb'{"id":5,"v":{"a":[true,false]}}',
+    ]
+    path.write_bytes(b"\n".join(rows))
+    first = len(rows[0]) + 1
+    second = sum(len(row)+1 for row in rows[:3])
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        body = frame(trial, b"f.v[]? | .[-1]?\r", b"filtered byte %d " % first)
+        assert [r.split()[:2] for r in body[2:] if r] == [[b"2", b"2"], [b"4", b"4"]], body
+        frame(trial, b"j", b"filtered byte %d " % second)
+        frame(trial, b"k", b"filtered byte %d " % first)
+        trial.finish()
+
+
+def filter_decimal(path):
+    # Adjacent JSON integers above 2^53 collapse in a binary64 comparison.
+    # Keep the scientific spelling, but never coerce a string or use a
+    # value shadowed by a later escape-equivalent key.
+    rows = [
+        rb'{"id":1,"v":9007199254740992}',
+        rb'{"id":2,"v":900719925474099.3e1}',
+        rb'{"id":3,"v":"9007199254740993"}',
+        rb'{"id":4,"v":9007199254740993,"\u0076":null}',
+        rb'{"id":5,"v":9007199254740993.0}',
+    ]
+    path.write_bytes(b"\n".join(rows))
+    first = len(rows[0]) + 1
+    last = sum(len(r) + 1 for r in rows[:-1])
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        body = frame(trial, b"fselect(.v == 9007199254740993)\r", b"filtered byte %d " % first)
+        assert [r.split()[:2] for r in body[2:] if r] == [[b"2", b"2"], [b"5", b"5"]], body
+        frame(trial, b"j", b"filtered byte %d " % last)
+        frame(trial, b"k", b"filtered byte %d " % first)
         trial.finish()
 
 

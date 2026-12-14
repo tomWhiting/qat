@@ -216,3 +216,60 @@ impl Part {
         }
     }
 }
+
+// At a scalar boundary in a validated token the first scalar always fits.
+// Leave an incomplete suffix for the next block. Flatten *before* decoding
+// JSON escapes, which can cross a block or form an isolated surrogate.
+const BLOCK: usize = CHECKPOINT_BYTES / 16;
+fn encoded(mut rest: &[u8]) -> impl Iterator<Item = u16> + '_ {
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let part = &rest[..rest.len().min(BLOCK)];
+        let text = part.utf8_chunks().next()?.valid();
+        debug_assert_ne!(text, "");
+        rest = &rest[text.len()..];
+        Some(text.encode_utf16())
+    })
+    .flatten()
+}
+
+impl Value<'_> {
+    /// Compare two validated string tokens by their decoded UTF-16 units.
+    /// A non-string on either side gives false. Unlike replacement decoding,
+    /// two different isolated surrogate escapes remain distinguishable.
+    ///
+    /// # Errors
+    /// Return [`super::Cancelled`] before comparing or during a long name.
+    pub fn same_name_with(
+        self,
+        other: Value<'_>,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<bool, super::Cancelled> {
+        if cancelled() {
+            return Err(super::Cancelled);
+        }
+        let (a, b) = (self.raw(), other.raw());
+        if a[0] != b'"' || b[0] != b'"' {
+            return Ok(false);
+        }
+        let mut left = encoded(&a[1..a.len() - 1]);
+        let mut right = encoded(&b[1..b.len() - 1]);
+        loop {
+            // Each comparison consumes at most six bytes on each side.
+            // Even including one block of lookahead per side, 14 * BLOCK
+            // stays within CHECKPOINT_BYTES across both names.
+            for _ in 0..BLOCK {
+                match (unit(&mut left), unit(&mut right)) {
+                    (None, None) => return Ok(true),
+                    (Some(x), Some(y)) if x == y => (),
+                    _ => return Ok(false),
+                }
+            }
+            if cancelled() {
+                return Err(super::Cancelled);
+            }
+        }
+    }
+}

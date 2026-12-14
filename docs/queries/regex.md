@@ -19,7 +19,7 @@ use the same branch priority and permit an empty match at EOF. Reverse
 search evaluates forwards through the entire domain.
 
 - Classes operate on bytes. Shorthand classes use ASCII. Dot excludes LF.
-  Both kinds of parentheses group without capturing. `^` and `$` are absolute.
+  In `Regex`, `(...)` and `(?:...)` group without capturing. `^` and `$` are absolute.
   Assertions accept fixed byte widths including equal-width alternatives.
   Nested lookaround, backreferences and variable widths are rejected.
 - Finite counts expand in order, including empty iterations. An unbounded
@@ -37,6 +37,101 @@ search evaluates forwards through the entire domain.
   Queues and visited tags scale with program size. Pending branches also
   depend on loop depth. The assertion machine has separate reusable scratch.
   The input stays borrowed. A step limit gives no elapsed-time guarantee.
+
+### Capture byte spans
+
+Use [`CaptureRegex::new`](../../lodestone/crates/lodestone-regex/src/capture.rs)
+when a caller needs parts of the winning match. The pager still uses
+`Regex`. Its program emits no capture tags and its threads carry zero
+capture registers.
+
+```rust
+use lodestone_regex::{CaptureRegex, Order, Progress};
+let re = CaptureRegex::new(br"id=(?<number>\d+)(;)?").unwrap();
+let mut cursor = re.scan(b"user id=9021", Order::Forward).with_budget(512);
+assert_eq!(cursor.resume(512), Progress::Hit(5..12));
+assert_eq!(cursor.get(re.group_index("number").unwrap()), Some(8..12));
+assert_eq!(cursor.get(2), None);
+```
+
+- Group zero is the whole match. `(...)` and `(?<name>...)` take numbers
+  from one in opening order. `(?:...)` reserves no number. Names follow
+  `[A-Za-z_][A-Za-z0-9_]*` and must be unique, with case significant.
+  Captures inside assertions and backreferences are unsupported. A
+  capture may enclose an assertion.
+- After `Progress::Hit`, call `get(index)` on the cursor or stream for
+  half-open offsets in the original byte domain. An empty capture gives
+  `Some(i..i)`. An absent group or invalid index gives `None`. Before
+  settlement, after a miss or exhaustion, and on restart all groups give
+  `None`. A stream retains offsets. The caller must keep or replay bytes
+  needed to read the captured text.
+- Repetition keeps each group's last participation on the winning path.
+  For `((a)?b)+` on `abb`, the forward match is `0..3`, group one
+  is `2..3` and group two is `0..1`. The reverse match is `2..3` and
+  group two never participated. Failed paths contribute nothing.
+- `GROUP_LIMIT` is eight groups besides group zero, even across alternatives
+  and zero-count repeats. Each emitted capture adds two instructions.
+  Opening and closing each cost a VM step. A thread carries eight pairs of
+  `usize` offsets, copied on a fork. The separate assertion machine carries
+  none. A saved winner survives while higher-priority paths can still
+  succeed. Names together occupy at most the pattern length in bytes.
+
+The [ordered path oracle](../../lodestone/crates/lodestone-regex/tests/groups.rs)
+compares all five spans for 29,760 small pattern and input pairs, including
+every anchored start in addition to forward and reverse searches.
+[Capture checks](../../lodestone/crates/lodestone-regex/tests/capture.rs)
+exercise read cuts, exact step limits, restart, rejection and a capture
+longer than retained input. Run both with
+`cargo test --locked -p lodestone-regex --test groups --test capture`.
+[R61](../research/search.md#experiment-r61) shows where Python retains
+an empty capture from an abandoned alternative.
+
+### Iterate over a slice
+
+Both profiles expose [`matches(input, order, overlap)`](../../lodestone/crates/lodestone-regex/src/machine/matches.rs).
+Each successful byte boundary contributes one winning span, with the
+same anchors, assertion context and branch priority as a fresh search
+at that boundary. `Order::At(i)` yields at most one hit.
+
+| Policy on `aa\|a` in `aaa` | Forward | Backward |
+|---|---|---|
+| `Overlap::Allow` | `0..2`, `1..3`, `2..3` | `2..3`, `1..3`, `0..2` |
+| `Overlap::Disallow` | `0..2`, `2..3` | `2..3`, `0..2` |
+
+In disjoint order a forward hit moves the next eligible start to its
+end. A reverse hit sets the latest eligible end to its start. A winner
+crossing that boundary removes the entire start from consideration,
+including any shorter alternatives. Adjacent spans may touch. An empty
+hit always advances one boundary in the search direction, ending at
+the edge. For example, `a*` on `aaa` with overlap disabled yields
+`0..3`, then `3..3` forward and `3..3`, then `2..3` backward.
+
+```rust
+use lodestone_regex::{CaptureRegex, Order, Overlap, Progress};
+let re = CaptureRegex::new(b"(?<long>aa)|(a)").unwrap();
+let mut walk = re.matches(b"aaa", Order::Backward, Overlap::Disallow)
+    .with_budget(512);
+let mut grant = 256;
+assert_eq!(walk.resume_with_grant(&mut grant), Progress::Hit(2..3));
+assert_eq!(walk.get(1), None);
+assert_eq!(walk.resume_with_grant(&mut grant), Progress::Hit(0..2));
+assert_eq!(walk.get(1), Some(0..2));
+assert_eq!(walk.resume_with_grant(&mut grant), Progress::Miss);
+```
+
+Each `Hit` is delivered once. Read captures before the next `resume`
+or `resume_with_grant` call, even if its grant is zero. `Yield` pauses
+the current search. `Miss` ends iteration and `Exhausted` ends a search
+that ran out of steps. Both are final. When no starts remain, finishing
+costs zero steps. Drop the cursor to cancel.
+
+One cursor reuses queues across hits. It borrows the complete slice
+and stores no result list. The total step cap spans all calls, including
+skipped reverse candidates. Replaying earlier starts or following long
+greedy alternatives can take quadratic work in input length for a fixed
+program. [Iteration checks](../../lodestone/crates/lodestone-regex/tests/matches.rs)
+compare against independent anchored searches and interrupt execution
+at every step of selected traces.
 
 ### Open input
 
@@ -68,6 +163,54 @@ Continue a suspended search with `feed` to preserve its spent work.
 [R47](../research/pipeline.md#experiment-r47) measures repeated searches
 in the pipeline example.
 
+### Resource accounting
+
+Count the compiled program once, the scratch of each concurrent cursor,
+the caller's source and every answer the caller keeps. A step cap bounds
+VM work. There is no caller-set byte cap on compilation or scratch.
+
+- Compilation limits pattern length, nesting, lowering visits and emitted
+  instructions separately. The syntax tree, growing instruction vector
+  and final shared program can coexist during compilation. A program with
+  `P` instructions has `P ≤ 4,096`. Cloning a capture program shares code
+  and copies its names. A stream shares code without retaining names.
+- In each [machine](../../lodestone/crates/lodestone-regex/src/machine.rs),
+  the visited table has `P` entries. Each of two frontiers holds at most
+  `P` threads since a byte instruction consumes once per position. The
+  pending stack holds at most `1 + 34P` threads. One pending branch can
+  be added per first visit at a position and empty-loop depth. Depths
+  range from zero through 33, counting the innermost atom and 32 enclosing
+  groups. Each main capture thread carries 16 extra `usize` offsets.
+  Lookaround can use a second machine with no capture registers.
+  These are logical lengths. Allocated capacity can exceed length and
+  survives restart.
+- A slice cursor borrows the entire input. A stream borrows the offer
+  during a call and keeps at most the two assertion widths plus one byte
+  between calls. A caller retaining the match itself may need the whole
+  source. Each hit returns one span and callers can copy up to eight
+  subgroup spans. Collecting all hits can take input-sized space.
+
+The [public caller](../../lodestone/crates/lodestone-regex/tests/retained.rs)
+uses a test-only allocator on the calling thread. Run
+`cargo test --locked -j1 -p lodestone-regex --test retained -- --nocapture`
+and repeat with `--release` before `--test`. On macOS arm64, rustc
+1.100.1 at `f32e086` plus captures and iteration, debug and release
+reported the same requested bytes.
+
+| Case | Peak live heap | Check |
+|---|---:|---|
+| One-byte hits, 32 then 262,144 bytes | 2,515 | 307 compiled and 2,208 scratch. No further request after the first two hits. |
+| One capture over the same two lengths | 2,355 | Cancelling one step before settlement released scratch. |
+| 2,046 optional bytes, 4,096 instructions | 885,363 | 196,627 compiled, compilation peak 393,515. Hit in 14,326 steps, exhausted at 14,325. One more instruction refused. |
+| Both assertion widths 2,045 | 393,756 | The stream held 4,090 input bytes awaiting EOF, then 4,091 after probing a byte. The latter accounted for part of 336,776 live heap bytes including code. |
+
+For the one-byte hits, the compiled handle, iteration cursor, one
+`Progress` and one copied `Option<Range<usize>>` occupy 1,104 inline bytes.
+The larger case accounts for 262,144 borrowed + 1,104 inline + 2,515 heap
+= 265,763 bytes. This counts source length once and excludes extra caller
+storage, allocator overhead, transient copies inside reallocation and
+native stack frames. The observations apply to these cases only.
+
 ## From pattern to result
 
 1. Parse into a span-carrying syntax tree with an explicit depth limit.
@@ -79,7 +222,7 @@ in the pipeline example.
    Describe required left and right context to the caller.
 3. Compile the graph to ordered branches, consumes, assertions and accept.
    Keep the program shareable. Allocate visited sets, queues, deferred
-   assertions and later capture registers in caller-owned scratch. A
+   assertions and optional capture registers in caller-owned scratch. A
    suspended cursor names the program and input generation.
 4. Return half-open offsets in the original domain. A region can restrict
    eligible starts without redefining anchors. Support one-shot, resumable
@@ -93,7 +236,7 @@ in the pipeline example.
 |---|---|---|
 | Reference | Exhaustive bounded interpreter, tiny patterns and closed inputs | Hand-labelled traces, nested nullable loops, every input cut, rejection spans and work exhaustion. Never ship this as an unlimited fallback. |
 | First pager | Ordered Thompson machine and fixed-width positive and negative assertions in both directions | `ab\|a` across a cut, greedy extension at an open tail, empty EOF, a lookbehind straddling the live floor, repeated previous on long failures. |
-| Captures | Numbered and named groups, unmatched vs empty, branch priority, capture iteration and split | Tag capture boundaries on ordered paths. Compare copy, save/restore and persistent histories under a hard register budget. Repeated optional subgroups and captures inside assertions require explicit precedence tests. |
+| Wider captures | Stream iteration and split, larger budgets, groups inside assertions | Compare the [fixed register copy](#capture-byte-spans) with save/restore and persistent histories. Set precedence for assertions. Require a replay policy for overlaps across expired reads. |
 | Text | Opt-in UTF-8 scalar domain, Unicode properties, classes, word boundaries, line modes and case folding | Pin table version. Test invalid input, CRLF cuts, multi-byte boundaries, scoped flags and fold expansions. Preserve byte offsets. Choose simple or full folds explicitly. |
 | Wider assertions | Bounded unequal alternatives, then variable and nested lookaround | Track actual context and dependency order. Compare concurrent captureless lookbehind with reverse summaries on replayable input. A negative unbounded lookahead may need EOF. Refuse unavailable history explicitly. |
 | Advanced syntax | Atomic groups and possessive repeats if a compatibility profile needs them | Prove when lower-priority alternatives can be discarded. A backreference reads captured content and invalidates ordinary state merging. Evaluate it only in a separate explicitly budgeted profile. |

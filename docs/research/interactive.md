@@ -743,3 +743,149 @@ merged `find.scan.skipped` on pending results in `Cursor::Lines` kept
 the right hit but showed a stale warning on the repaired preview.
 The checks cover forward key search on regular files, without a filter.
 They establish neither a common snapshot across files nor a timing bound.
+
+## Experiment R60
+
+**Does a long failing suffix cost more when reversing a greedy search?**
+Hold the visible rows, line breaks and correct spans constant. Count work
+through the foreground [reader](../../research/greedy.py) before timing
+the unmodified release.
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/greedy.py build "$work/run" f32e086
+python3 -IB research/greedy.py controls "$work/run"
+python3 -IB research/greedy.py time "$work/run" > "$work/repeats.jsonl"
+```
+
+2026-12-14, shared macOS 26.6.2 arm64, rustc 1.100.1, Python 3.14.10.
+Two clean Git archives of `f32e086`, locked offline release builds with
+`-j1` and native CPU flags. SHA-256 prefixes `a824add237499b9f` with
+counters and `8a958031fcc9d524` without. Use a fresh 5 × 80 monochrome
+PTY, `--require-device`, forced paging and no configuration per trial.
+
+Each synthetic 524,322-byte `.rs` file starts with `start` and LF. Four blocks
+start with `XZa`, a failing candidate, `XaZ` and a failing candidate.
+Each has 2,048 lines of 63 copies of `a`, then `Z!` for a hit or `Y!`
+for a miss. Every line ends in LF. Change only the two failing starts
+from `Xba` to `Xaa`. This moves rejection from the second byte to the
+distant `Y`. Python byte regex `X[a\nZ]*Z` gives [6,131083) and
+[262164,393241) in both files. No hit can contain another `X`.
+
+Enter the literal spelling after `/`, toggle Ctrl-R and accept the
+first hit with Enter. Send `][` twice and then `]][` twice.
+Wait for the settled status after each
+key. Next from the second hit must preserve it and offer wrap. Inspect
+all four visible rows including highlight boundaries. Replacing the
+first hit's final `Z` with `Y` kept the same byte 6 and prompt but
+highlighted only `XZ`. A separate scratch variant (`54b6b28b13b4bfe0`)
+subtracted one from the reported end at start 262,164 in `Window::step`.
+All visible rows passed. The span check rejected 393,240 instead of
+393,241 on both the provisional and settled frames.
+
+| Action | Matcher steps, early → late failure | Bytes consumed | Feed calls | Full yields |
+|---|---:|---:|---:|---:|
+| `]` to second hit | 1,179,709 → 1,704,009 | 393,235 both | 27 → 31 | 10 → 22 |
+| `[` to first hit | 1,163,322 → 1,802,308 | 376,844 → 491,530 | 26 → 36 | 10 → 20 |
+| `]` from second hit to end | 524,320 → 1,048,620 | 262,157 both | 17 → 21 | 0 → 12 |
+
+The probe reads the unused part of each 65,536-step grant. Count
+consumption by changes in the stream offset, including replay. A call
+offers at most 16 KiB and can yield before consuming it. These are
+matcher counters, independent of disk traffic. On reverse, the fourth
+window begins at 16,404 and ordinarily ends at 147,476. The pending
+candidate at 131,085 extends that scan to 262,162, replaying 114,686
+bytes. The fifth window starts at zero in both cases.
+
+The first forward repeat recovered 261,962 bytes in 16 batches from
+byte 202. The first highlight left 15 batches, 245,578 bytes and
+3,840 lines to recover. Every subsequent previous and successful next
+recovered just one line, six and three bytes respectively. End needed
+none. The initial forward repeat drew 12 items, the rest eight each.
+Check each batch against LF positions. Draw counts include rows the
+terminal can reuse.
+
+In the late-failure file, interrupt Ctrl-N from the first preview and
+Ctrl-P from the second. Hold the first full matcher yield until the
+owner confirms forwarding Escape. This occurred on calls 9 and 15
+respectively. Neither scan consumed a further grant or published a
+hit. Both restored the starting rows, found `start` in a new query,
+exited cleanly and restored the terminal. This establishes cancellation
+at those boundaries only.
+
+Six serial pairs alternated which file went first. Fresh processes,
+newly written files, no cache flush or CPU pinning. One-minute load
+11.25 → 10.75. Time from the key write to the expected status and
+highlighted rows on the PTY. Keep the first next separate. Average
+each remaining action within a session (three warm successful next,
+four previous, two end notices). Report medians and ranges across the six
+sessions per file. CPU sums owner and renderer through settlement.
+
+| Action | Settled ms, early | Settled ms, late | CPU ms, early → late | Terminal bytes |
+|---|---:|---:|---:|---:|
+| First next | 7.16 (6.32–8.28) | 9.57 (9.03–10.96) | 6.17 → 8.80 | 271 |
+| Warm next | 6.20 (5.59–7.26) | 8.56 (7.77–9.76) | 5.43 → 7.77 | 184 |
+| Previous | 5.92 (5.16–7.48) | 8.87 (8.07–10.23) | 5.20 → 8.06 | 184 |
+| End | 3.03 (2.40–3.51) | 5.40 (4.63–6.65) | 2.60 → 4.93 | 146 |
+
+All 12 first repeats showed a provisional `styling` status, at
+5.93 (5.41–6.81) and 8.60 (8.15–9.86) ms. The median remaining wait
+was 1.14 and 1.07 ms. Every subsequent answer arrived settled. Across
+all 120 post-action samples, summed RSS was 3,588,096–3,686,400 bytes
+and footprint 2,245,112–2,343,416 bytes. These snapshots omit peaks
+and allocation counts.
+
+Late failure cost more in every paired comparison for each action.
+For previous, paired CPU rose 2.73 ms (1.37–3.30), with a renderer
+increase of 2.74 ms (1.37–3.29). How much more did previous suffer
+than warm next? Subtract each round's warm next increase. The residual
+was 0.28 ms CPU (−0.17 to 0.71) and 0.59 ms elapsed (−1.16 to 1.36).
+Keep the general matcher for now. The reverse replay is real, but
+these timings cannot isolate its cost. Before specialising, move the
+failing start across a reverse window boundary at fixed rejection
+distance and test whether the extra work and paired latency follow it.
+This single byte class on regular files says little about assertions,
+live input or other patterns.
+
+## Experiment R64
+
+Which changes to the JSON reader escape the current tests? Run in a
+fresh snapshot of the candidate with no built artefacts. Both macOS
+arm64 debug trials used `f32e086` plus the corresponding working
+Lodestone crates. The baseline ran successfully each time. The project
+selects nextest and excludes proof functions. The automatic test
+deadline was 20 seconds.
+
+```sh
+CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=1 cargo mutants -p lodestone-json -j 1 --no-shuffle
+```
+
+| Trial | Total | Caught | Missed | Unviable | Timed out |
+|---|---:|---:|---:|---:|---:|
+| First | 460 | 367 | 15 | 53 | 25 |
+| With boundary tests and cancellable name comparison | 478 | 396 | 6 | 53 | 23 |
+
+Both commands exited 3. The populations differ. The second added
+[boundary checks](../../lodestone/crates/lodestone-json/tests/boundaries.rs)
+and a new name comparison path. One surviving mutation changed the
+non-string guard from OR to AND. Comparing an empty array with an empty
+string then returned true. A [new case](../../lodestone/crates/lodestone-json/tests/names.rs)
+checks both argument orders, including null against the string `"ul"`.
+The isolated incorrect guard failed the new check. This came after the
+table above.
+
+The five remaining changes have no known public witness. XOR and OR
+combine disjoint hexadecimal nibbles. Allowing another prefix iteration
+when the destination is full can inspect an extra item. Starting a name
+match at an unreachable depth cannot pass the corresponding value guard.
+Inspecting one more UTF-8 continuation position reaches a leading byte
+in validated input. Completing a partial string assumes the grammar has
+already delivered all its bytes. These are source observations, not
+equivalence proofs. Timeouts include variants that stop advancing the
+child cursor, unit iterator or text decoder. Keep them separate from
+caught failures.
+
+A separate working snapshot passed `just prove` and `just verified`
+on the same host. Eleven Kani harnesses completed and Verus reported
+three verified source functions and two style functions. The harnesses
+above have no claim on the new name comparison or the jq grammar.

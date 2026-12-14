@@ -18,6 +18,16 @@ struct Clip {
     take: usize,
 }
 
+impl Clip {
+    fn part(&mut self, n: usize) -> Range<usize> {
+        let skip = self.skip.min(n);
+        let take = self.take.min(n - skip);
+        self.skip -= skip;
+        self.take -= take;
+        skip..skip + take
+    }
+}
+
 /// A buffered writer that tracks the terminal's current style, so an escape
 /// sequence is written only when the style actually changes. Every line ends
 /// in the plain style, so no colour bleeds into the next one, into a pager,
@@ -33,6 +43,7 @@ pub struct Out<W: Write> {
     clip: Option<Clip>,
     mapping: Option<Mapping>,
     pub(crate) layout: Option<Layout>,
+    layout_range: Option<Clip>,
 }
 
 impl<W: Write> Out<W> {
@@ -48,6 +59,7 @@ impl<W: Write> Out<W> {
             clip: None,
             mapping: None,
             layout: None,
+            layout_range: None,
         }
     }
 
@@ -65,6 +77,20 @@ impl<W: Write> Out<W> {
     /// Clipped renderers must deliver source bytes verbatim in source order.
     pub const fn clip(&mut self, skip: usize, take: usize) {
         self.clip = Some(Clip { skip, take });
+    }
+
+    /// Apply JSON layout only within this range of the retained source
+    /// piece. Lexer lookbehind is clipped before any layout is applied.
+    pub(crate) fn expand(&mut self, range: Range<usize>, layout: Layout) {
+        self.layout = Some(layout);
+        self.layout_range = Some(Clip {
+            skip: range.start,
+            take: range.len(),
+        });
+    }
+
+    pub(crate) const fn expanding(&self) -> bool {
+        self.layout_range.is_some()
     }
 
     /// Track a nonempty range in a live, stationary source slice.
@@ -160,17 +186,20 @@ impl<W: Write> Out<W> {
     /// Fails if the underlying stream does.
     pub fn paint(&mut self, style: Style, mut bytes: &[u8]) -> io::Result<()> {
         if let Some(clip) = &mut self.clip {
-            let skip = clip.skip.min(bytes.len());
-            let take = clip.take.min(bytes.len() - skip);
-            clip.skip -= skip;
-            clip.take -= take;
-            bytes = &bytes[skip..skip + take];
+            bytes = &bytes[clip.part(bytes.len())];
             if bytes.is_empty() {
                 return Ok(());
             }
         }
         if let Some(mut layout) = self.layout {
-            layout.paint(self, style, bytes)?;
+            if let Some(range) = &mut self.layout_range {
+                let part = range.part(bytes.len());
+                self.styled(style, &bytes[..part.start])?;
+                layout.paint(self, style, &bytes[part.clone()])?;
+                self.styled(style, &bytes[part.end..])?;
+            } else {
+                layout.paint(self, style, bytes)?;
+            }
             self.layout = Some(layout);
             return Ok(());
         }

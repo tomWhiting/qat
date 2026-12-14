@@ -1,12 +1,16 @@
 //! Ordered byte regular expressions over slices or contiguous reads. Anchors and
 //! assertions refer to the original domain, even for a single start.
-//! No captures or text coercion. A cursor can suspend inside an assertion.
+//! [`Regex`] groups without capturing. Use [`CaptureRegex`] to extract byte
+//! spans. Either cursor can suspend inside an assertion.
 #![forbid(unsafe_code)]
 
+mod capture;
 mod compile;
 mod machine;
 mod parse;
 mod stream;
+pub use capture::{CaptureCursor, CaptureRegex, CaptureStream, GROUP_LIMIT};
+pub use machine::matches::{CaptureMatches, Matches, Overlap};
 pub use stream::{InputError, Stream};
 
 use compile::Op;
@@ -50,12 +54,6 @@ impl Regex {
     /// Rejects malformed or unsupported syntax, variable-width lookaround
     /// and patterns exceeding the parse or expansion budgets.
     pub fn new(pattern: &[u8]) -> Result<Self, Error> {
-        if pattern.len() > LIMIT {
-            return Err(Error {
-                span: LIMIT..pattern.len(),
-                kind: ErrorKind::Limit,
-            });
-        }
         compile::program(&parse::parse(pattern)?, pattern.len())
     }
 

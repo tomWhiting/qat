@@ -14,6 +14,48 @@ const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
 const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
 const REDRAW: u8 = 0xff; // Not a UTF-8 input byte.
 
+// Only a double failure needs this allocation. Keep both original errors
+// for the caller and defer formatting until the supervisor is finished.
+#[derive(Debug)]
+struct RestoreError {
+    primary: io::Error,
+    restoration: io::Error,
+}
+
+impl std::fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} (terminal restoration also failed: {})",
+            self.primary, self.restoration
+        )
+    }
+}
+
+impl std::error::Error for RestoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.primary)
+    }
+}
+
+fn both(primary: io::Error, restoration: io::Error) -> io::Error {
+    io::Error::new(
+        primary.kind(),
+        RestoreError {
+            primary,
+            restoration,
+        },
+    )
+}
+
+fn restored<T>(result: io::Result<T>, cleanup: io::Result<()>) -> io::Result<T> {
+    match (result, cleanup) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(other)) => Err(both(error, other)),
+    }
+}
+
 /// The candidate controlling terminal. Probing never changes its modes.
 pub struct Terminal {
     tty: File,
@@ -169,6 +211,9 @@ impl Terminal {
     fn transition(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         let fd = self.tty.as_raw_fd();
         while !bytes.is_empty() {
+            if !sys::foreground(fd) {
+                return Err(io::Error::other("lost terminal foreground"));
+            }
             match self.tty.write(bytes) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Ok(n) => {
@@ -190,9 +235,6 @@ impl Terminal {
                 }
                 Err(e) => return Err(e),
             }
-            if !bytes.is_empty() && !sys::foreground(fd) {
-                return Err(io::Error::other("lost terminal foreground"));
-            }
         }
         Ok(())
     }
@@ -208,8 +250,8 @@ impl Terminal {
         }
         let original = Attributes::get(fd)?;
         self.original = Some(original);
-        if original.keys().apply(fd).is_err() {
-            self.restore()?;
+        if let Err(error) = original.keys().apply(fd) {
+            self.restore().map_err(|other| both(error, other))?;
             return Ok(false);
         }
         self.screen = true;
@@ -221,18 +263,33 @@ impl Terminal {
         let Some(saved) = self.original.take() else {
             return Ok(());
         };
-        if !sys::foreground(self.tty.as_raw_fd()) {
-            return Err(io::Error::other(
-                "lost terminal foreground before restoration",
-            ));
-        }
+        let fd = self.tty.as_raw_fd();
+        let check = || {
+            if sys::foreground(fd) {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "lost terminal foreground before restoration",
+                ))
+            }
+        };
+        check()?;
         let screen = if std::mem::take(&mut self.screen) {
             self.transition(LEAVE)
         } else {
             Ok(())
         };
-        saved.apply(self.tty.as_raw_fd())?;
-        screen
+        // LEAVE may have waited for output. Check ownership again, and
+        // retry an interrupted set or readback just once. Never repeat
+        // escape sequences or allow Drop to restart a failed rollback.
+        let apply = || check().and_then(|()| saved.apply(fd));
+        let modes = match apply() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                apply().map_err(|other| both(error, other))
+            }
+            result => result,
+        };
+        restored(screen, modes)
     }
 
     /// Run the renderer under a supervisor and return its failure flag.
@@ -291,8 +348,7 @@ impl Terminal {
             self.pump(&mut owner, &mut receipt, &mut handlers.wake, &mut child)
                 .map(Some)
         })();
-        self.restore()?;
-        result
+        restored(result, self.restore())
     }
 
     fn pause(&mut self, child: &mut Child) -> io::Result<()> {
@@ -398,6 +454,11 @@ impl Terminal {
             }
             if watches[0].has(BAD) {
                 return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            // Foreground ownership can pass back to the shell during poll.
+            // A ready byte may already belong to the shell.
+            if watches[0].has(IN | OUT) && !sys::foreground(fd) {
+                return Err(io::Error::other("lost terminal foreground"));
             }
             if watches[2].has(IN | BAD) {
                 let mut ack = [0];

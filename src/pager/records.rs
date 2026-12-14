@@ -2,6 +2,7 @@
 //! syntax errors. Only complete records are visible. All offsets are source
 //! bytes, so searching and leaving this view need no coordinate conversion.
 mod filtered;
+mod inspect;
 mod motion;
 mod paint;
 mod project;
@@ -25,6 +26,9 @@ pub(super) struct View {
     file: usize,
     pub active: bool,
     pub busy: bool,
+    generation: u64,
+    changed: bool,
+    return_to: Option<inspect::Origin>,
     prefs: TablePrefs,
     schema: Schema,
     preview: Option<Schema>,
@@ -54,6 +58,9 @@ impl View {
             file,
             active: false,
             busy: false,
+            generation: 0,
+            changed: false,
+            return_to: None,
             prefs,
             schema,
             preview: None,
@@ -153,6 +160,7 @@ impl View {
     }
 
     fn reposition(&mut self, byte: u64, pages: &mut Pages) -> io::Result<()> {
+        self.generation = pages.replay_generation();
         if let Some(filter) = &mut self.filter {
             filter.reset();
         }
@@ -455,6 +463,7 @@ impl Pager {
         let view = self.records.as_mut().expect("current view");
         view.prefs = self.prefs;
         view.active = true;
+        view.changed = false;
         view.anchor = Some(at);
         self.top.header = false;
         self.top.anchor = 0;
@@ -506,15 +515,22 @@ impl Pager {
     fn reveal_record(&mut self) -> io::Result<()> {
         let view = self.records.as_mut().expect("active projection");
         view.leave();
-        let pages = &mut self.inputs.docs[view.file].pages;
-        self.search.cancel();
         if let Some(hit) = self.scratch.hit {
             self.scratch.cell = None;
-            self.search.message = if hit.start == hit.end {
-                "empty match"
+            if let Some(member) = self.search.member(hit) {
+                if !self.check_member(&member)? {
+                    return Ok(());
+                }
+                self.search.show_member(self.top.byte, hit, false);
             } else {
-                "match"
-            };
+                self.search.cancel();
+                self.search.message = if hit.start == hit.end {
+                    "empty match"
+                } else {
+                    "match"
+                };
+            }
+            let pages = &mut self.inputs.docs[hit.file].pages;
             self.top.byte = pages.containing(
                 hit.start
                     .min(pages.end().saturating_sub(1))
@@ -522,6 +538,8 @@ impl Pager {
             )?;
             return Ok(());
         }
+        self.search.cancel();
+        let pages = &mut self.inputs.docs[view.file].pages;
         self.scratch.cell = view
             .rows
             .first()
@@ -538,6 +556,7 @@ impl Pager {
     }
 
     pub(super) fn record_key(&mut self, key: Action) -> io::Result<bool> {
+        self.records.as_mut().expect("active records").changed = false;
         if self.filtered_column().is_some() {
             match key {
                 Action::SearchForward
@@ -549,6 +568,7 @@ impl Pager {
                     if let Some((file, keep)) = self.search.paused(&self.inputs.docs, self.top) =>
                 {
                     self.scratch.hit = None;
+                    self.search.forget_selection();
                     let pages = &mut self.inputs.docs[file].pages;
                     if keep <= pages.start() {
                         self.search.cancel();

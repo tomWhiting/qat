@@ -67,7 +67,7 @@ impl Layout {
         selected: Option<usize>,
         pages: &mut Pages,
         out: &mut impl Write,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if let Some(note) = row.notice {
             self.style(out, theme::KEYWORD)?;
             cell(
@@ -76,8 +76,10 @@ impl Layout {
                 self.count * (self.width + 3) - 3,
                 false,
             )?;
-            return self.style(out, Style::PLAIN);
+            self.style(out, Style::PLAIN)?;
+            return Ok(false);
         }
+        let mut container = false;
         for i in 0..self.count {
             if i > 0 {
                 write!(out, " │ ")?;
@@ -99,6 +101,7 @@ impl Layout {
             };
             self.style(out, style)?;
             if selected == Some(col) {
+                container = matches!(bytes.first(), Some(b'{' | b'['));
                 out.write_all(b"\x1b[7m")?;
             }
             cell(out, bytes, self.width, more)?;
@@ -107,7 +110,7 @@ impl Layout {
             }
             self.style(out, Style::PLAIN)?;
         }
-        Ok(())
+        Ok(container)
     }
 }
 
@@ -150,6 +153,7 @@ impl Pager {
             layout.header(view, out, rule)?;
             y += 1 + usize::from(rule);
         }
+        let mut container = false;
         for (i, row) in view.rows.iter().take(height).enumerate() {
             write!(out, "\x1b[{};1H", y + i)?;
             if gutter > 0 {
@@ -165,7 +169,7 @@ impl Pager {
                     write!(out, "{:>w$} ", "?")?;
                 }
             }
-            layout.row(row, (i == 0).then_some(view.column), pages, out)?;
+            container |= layout.row(row, (i == 0).then_some(view.column), pages, out)?;
         }
         let detail = view.prefs.detail;
         let reserved = detail.height(view.room(size));
@@ -194,10 +198,15 @@ impl Pager {
             }
             return self.search.draw_prompt(direction, size.cols, out);
         }
-        self.record_status(out, reserved)
+        self.record_status(out, reserved, container && self.can_inspect())
     }
 
-    fn record_status(&self, out: &mut impl Write, reserved: usize) -> io::Result<()> {
+    fn record_status(
+        &self,
+        out: &mut impl Write,
+        reserved: usize,
+        container: bool,
+    ) -> io::Result<()> {
         let view = self.records.as_ref().expect("active projection");
         let pages = &self.inputs.docs[self.top.file].pages;
         let mut buf = [0; 384];
@@ -206,6 +215,9 @@ impl Pager {
             write!(label, "scroll input skipped  ")?;
         }
         write!(label, "q quit  JSONL ")?;
+        if view.changed {
+            write!(label, "selection changed  ")?;
+        }
         if view.filtered() {
             write!(label, "filtered ")?;
             if !self.search.message.is_empty() {
@@ -245,6 +257,9 @@ impl Pager {
             write!(label, " paused: Space")?;
         } else if pages.is_live() {
             write!(label, " live {}..{}", pages.start(), pages.end())?;
+        }
+        if container {
+            write!(label, "  ^K expand")?;
         }
         write!(label, "  {} source", char::from(self.search.keys.table))?;
         view.prefs

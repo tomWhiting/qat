@@ -2,19 +2,20 @@
 //! logical charges. Specialisation may change the number of cancellation
 //! checks. Every walk remains interruptible, including before publication.
 use super::keys::Keys;
-use lodestone_jq::{Error, Limits, Output, Plan};
+use lodestone_jq::{Error, Limits, Output, Plan, Run};
 use lodestone_json::{Children, Value};
 
-enum State<'a> {
+enum State<'q, 'a> {
     Start(Value<'a>),
     Messages(Children<'a>),
+    Object(Run<'q, 'a, 1>),
     Done,
 }
 
 pub struct Fused<'a, 'q, K> {
     plan: &'q Plan<'q>,
     keys: &'q K,
-    state: State<'a>,
+    state: State<'q, 'a>,
     remaining: Limits,
 }
 
@@ -70,9 +71,13 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
                     if root.raw().len() > self.remaining.input_bytes {
                         return Err(Error::InputBytes);
                     }
-                    let children = self.messages(root, cancelled)?;
-                    self.state = State::Messages(children);
+                    self.state = self.messages(root, cancelled)?;
                     continue;
+                }
+                State::Object(run) => {
+                    let result = run.pull(cancelled);
+                    self.remaining.work = run.remaining_work();
+                    return result;
                 }
                 State::Messages(children) => {
                     if cancelled() {
@@ -126,7 +131,7 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
         &mut self,
         root: Value<'a>,
         cancelled: &mut impl FnMut() -> bool,
-    ) -> Result<Children<'a>, Error> {
+    ) -> Result<State<'q, 'a>, Error> {
         self.charge(1)?;
         let [array, each, _] = self.plan.offsets;
         let field = match root.raw()[0] {
@@ -162,12 +167,11 @@ impl<'a, 'q, K: Keys> Fused<'a, 'q, K> {
         match value.raw()[0] {
             b'[' => {
                 self.charge(value.raw().len())?;
-                Ok(value.children())
+                Ok(State::Messages(value.children()))
             }
-            b'{' => Err(Error::ObjectIteration {
-                query: each,
-                input: value.span().start,
-            }),
+            b'{' => Ok(State::Object(
+                self.plan.resume_object(value, self.remaining)?,
+            )),
             _ => Err(Error::Type {
                 query: each,
                 input: Some(value.span().start),

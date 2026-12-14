@@ -21,11 +21,57 @@ use qat_view::rows::suffix;
 use super::Place;
 use super::document::Document;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Hit {
     pub file: usize,
     pub start: u64,
     pub end: u64,
+}
+
+/// One validated occurrence. The value can contain other matches, so a
+/// repeat in either direction always starts from the key, even at the value.
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    pub key: Hit,
+    value: Hit,
+    // While visiting the value retain the entire piece shown at the key.
+    // Keeping just the key interior could let its opening quote expire.
+    floor: u64,
+    pub generation: u64,
+    pub expandable: bool,
+    skipped: bool,
+    wrapped: bool,
+}
+
+impl Member {
+    fn new(key: Hit, value: Hit, docs: &[Document], job: &Job) -> Self {
+        Self {
+            key,
+            value,
+            floor: key.start,
+            generation: docs[key.file].pages.replay_generation(),
+            expandable: false,
+            skipped: job.skipped,
+            wrapped: job.extent == Extent::Wrapped,
+        }
+    }
+
+    const fn key_message(self) -> &'static str {
+        match (self.skipped, self.wrapped) {
+            (true, true) => "skipped malformed, wrapped key match",
+            (true, false) => "skipped malformed, key match",
+            (false, true) => "wrapped key match",
+            (false, false) => "key match",
+        }
+    }
+
+    pub fn other(self, hit: Hit) -> Hit {
+        if hit == self.value {
+            self.key
+        } else {
+            self.value
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -42,6 +88,10 @@ pub(super) struct Column {
 #[derive(Clone, Copy)]
 pub(super) struct Bookmark {
     pub generation: u64,
+    /// A draft found invalid JSON in the document of the saved key.
+    /// Restore the position and the query without that selection.
+    pub refuted: bool,
+    pub expansion: Option<super::expand::Point>,
     pub field: Option<Column>,
     pub top: Place,
     pub end: Option<Place>,
@@ -58,6 +108,7 @@ struct Prompt {
     direction: Direction,
     saved: Bookmark,
     previous: Option<Query>,
+    member: Option<Member>,
     field_row: Option<u64>,
     table_error: Option<u64>,
     mode: Mode,
@@ -120,9 +171,13 @@ pub(super) struct Search {
     default_regex: bool,
     rejected: bool,
     pattern: Option<Query>,
+    member: Option<Member>,
     job: Option<Job>,
     repeats: fields::Repeats,
     boundary: Option<Direction>,
+    /// The last grant found invalid JSON in the file of the validated
+    /// key. Its bytes changed, whatever the file stamps say.
+    pub refuted: bool,
     pub table_error: Option<u64>,
     pub field_row: Option<u64>,
     pub message: &'static str,
@@ -142,9 +197,11 @@ impl Search {
             query: Vec::new(),
             rejected: false,
             pattern: None,
+            member: None,
             job: None,
             repeats: fields::Repeats::default(),
             boundary: None,
+            refuted: false,
             table_error: None,
             field_row: None,
             message: "",
@@ -155,10 +212,48 @@ impl Search {
         matches!(&self.job, Some(job) if !job.waiting)
     }
 
-    /// Space releases a source selection. Until then, keep the full
-    /// logical row available to reopen a multiline hit as a table.
+    pub fn member(&self, hit: Hit) -> Option<Member> {
+        self.member
+            .filter(|m| self.job.is_none() && (hit == m.key || hit == m.value))
+    }
+
+    pub fn saved_member(&self) -> Option<Member> {
+        self.editing.as_ref()?.member
+    }
+
+    fn repeat_origin(&self, hit: Hit) -> Hit {
+        self.member
+            .filter(|m| hit == m.value)
+            .map_or(hit, |m| m.key)
+    }
+
+    pub const fn forget_selection(&mut self) {
+        self.field_row = None;
+        self.member = None;
+    }
+
+    pub fn show_member(&mut self, from: u64, target: Hit, expandable: bool) {
+        let member = self.member.as_mut().expect("validated key");
+        member.expandable = expandable;
+        self.boundary = None;
+        self.message = if target == member.key {
+            member.key_message()
+        } else {
+            member.floor = from;
+            if member.skipped {
+                "skipped malformed, JSON value"
+            } else {
+                "JSON value"
+            }
+        };
+    }
+
+    /// Until Space releases the selection, keep the logical row for a
+    /// table return or the earlier key for a jump back from its value.
     pub fn protect(&self, top: u64) -> u64 {
-        self.field_row.map_or(top, |row| top.min(row))
+        self.field_row
+            .or_else(|| self.member.map(|m| m.floor))
+            .map_or(top, |row| top.min(row))
     }
 
     pub fn paused(&self, docs: &[Document], top: super::Place) -> Option<(usize, u64)> {
@@ -232,7 +327,7 @@ impl Search {
     }
 
     pub fn cancel(&mut self) {
-        self.field_row = None;
+        self.forget_selection();
         self.repeats = fields::Repeats::default();
         self.job = None;
         self.editing = None;
@@ -253,17 +348,21 @@ impl Search {
             if let Some(row) = prompt.saved.field.map(|f| f.row).or(prompt.field_row) {
                 top.byte = top.byte.min(row);
             }
+            if let Some(member) = prompt.member {
+                top.byte = top.byte.min(member.floor);
+            }
             top
         })
     }
 
-    pub fn prompt(&mut self, direction: Direction, saved: Bookmark) {
+    pub fn prompt(&mut self, direction: Direction, saved: &Bookmark) {
         self.repeats = fields::Repeats::default();
         self.editing = Some(Prompt {
             evidence: Evidence::new(),
-            saved,
+            saved: *saved,
             direction,
             previous: self.pattern.take(),
+            member: self.member.take(),
             table_error: self.table_error.take(),
             field_row: self.field_row.take(),
             mode: if self.default_regex {
@@ -293,6 +392,7 @@ impl Search {
                 self.job = None;
                 self.repeats = fields::Repeats::default();
                 self.pattern = old.previous;
+                self.member = old.member;
                 self.table_error = old.table_error;
                 self.field_row = old.field_row;
                 self.boundary = old.boundary;
@@ -354,6 +454,7 @@ impl Search {
             _ => return Ok(Edit::Stay),
         }
         self.job = None;
+        self.member = None;
         self.repeats = fields::Repeats::default();
         self.boundary = None;
         self.message = "";
@@ -571,6 +672,7 @@ impl Search {
             return;
         };
         let wrapped = self.boundary.take() == Some(direction);
+        let repeat = repeat.map(|hit| self.repeat_origin(hit));
         if let Query::Literal(_, Scope::Column(column, _)) = pattern {
             if file != column.file || filtered {
                 self.job = None;
@@ -665,12 +767,26 @@ impl Search {
         self.message = "searching source";
     }
 
+    /// Only strict JSON reports invalid bytes. A key validated in the same
+    /// file cannot stand, here or behind an open draft. Other files, the
+    /// position and the query are unaffected.
+    fn refute(&mut self, file: usize) {
+        let held = |member: Option<Member>| member.is_some_and(|m| m.key.file == file);
+        self.refuted = held(self.member);
+        if let Some(prompt) = &mut self.editing
+            && held(prompt.member)
+        {
+            prompt.saved.refuted = true;
+        }
+    }
+
     pub fn tick(
         &mut self,
         docs: &mut [Document],
         view: Option<&mut super::records::View>,
         stop: &mut impl FnMut() -> bool,
     ) -> io::Result<Option<(Hit, Option<u64>)>> {
+        self.refuted = false;
         let (Some(job), Some(pattern)) = (&mut self.job, &self.pattern) else {
             return Ok(None);
         };
@@ -689,6 +805,12 @@ impl Search {
                 };
                 return Ok(None);
             }
+            Progress::Member { key, value } => {
+                result = Some((key, job.row()));
+                let member = Member::new(key, value, docs, job);
+                self.member = Some(member);
+                member.key_message()
+            }
             Progress::Found(hit) => {
                 result = Some((hit, job.row()));
                 self.field_row = job.field_row();
@@ -697,13 +819,6 @@ impl Search {
                         "wrapped column match"
                     } else {
                         "column match"
-                    }
-                } else if matches!(pattern, Query::Key(_)) {
-                    match (job.skipped, job.extent == Extent::Wrapped) {
-                        (true, true) => "skipped malformed, wrapped key match",
-                        (true, false) => "skipped malformed, key match",
-                        (false, true) => "wrapped key match",
-                        (false, false) => "key match",
                     }
                 } else {
                     match (
@@ -724,7 +839,11 @@ impl Search {
                 self.table_error = Some(offset);
                 "malformed row"
             }
-            Progress::Malformed => "invalid JSON",
+            Progress::Malformed => {
+                let file = job.file;
+                self.refute(file);
+                "invalid JSON"
+            }
             Progress::Exhausted
                 if matches!(pattern, Query::Key(_))
                     && !docs.iter().any(|d| d.json() || d.records()) =>

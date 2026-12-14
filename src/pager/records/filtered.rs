@@ -36,7 +36,6 @@ fn decide(query: &Query<'_>, bytes: &[u8], stop: &mut impl FnMut() -> bool) -> D
         Err(Error::Work) => Decision::Notice("filter work limit"),
         Err(Error::Outputs) => Decision::Notice("filter output limit"),
         Err(Error::Type { .. }) => Decision::Notice("filter type"),
-        Err(Error::ObjectIteration { .. }) => Decision::Notice("filter object order"),
     }
 }
 

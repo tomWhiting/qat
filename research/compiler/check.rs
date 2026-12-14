@@ -167,6 +167,77 @@ fn boundaries() {
     );
 }
 #[test]
+fn object_resumption_keeps_order_work_and_cancellation() {
+    struct NoProbe;
+    impl Keys for NoProbe {
+        fn element(&self, _: &[u8], _: &lodestone_jq::Plan<'_>) -> u64 {
+            panic!("an object is not an array window");
+        }
+    }
+    let query = Query::compile(FILTER).unwrap();
+    let plan = query.lower().unwrap();
+    let b = r#""b":{"role":"assistant","content":2}"#;
+    for (prefix, expected) in [
+        (format!(r#""a":0,{b}"#), [b"1", b"2"]),
+        (format!(r#"{b},"a":0"#), [b"2", b"1"]),
+    ] {
+        // A duplicate at the root too. The shadowed zero would fail the
+        // predicate if we iterated raw members instead of decoded names.
+        let doc = format!(
+            r#"{{"messages":[],"m\u0065ssages":{{{prefix},"\u0061":{{"role":"assistant","content":1}},"late":false}}}}"#
+        );
+        exercise(FILTER, &doc);
+        let value = Value::parse(doc.as_bytes()).unwrap();
+        let limits = Limits::default();
+        let mut fast = Fused::new(&plan, &NoProbe, value, limits);
+        let mut polls = 0;
+        let mut pull = || {
+            fast.pull(|| {
+                polls += 1;
+                false
+            })
+        };
+        for raw in expected {
+            assert_eq!(pull().unwrap().unwrap().raw(), raw);
+        }
+        assert_eq!(
+            pull().unwrap_err(),
+            Error::Type {
+                query: 14,
+                input: Some(doc.find("false").unwrap() as u64),
+            }
+        );
+        // On this exit even the poll schedule must match. Repeating the
+        // root lookup would give the same hits and different stop positions.
+        for stop in 1..=polls {
+            let mut fast = Fused::new(&plan, &NoProbe, value, limits);
+            let mut base = query.run(value, limits);
+            let (mut a, mut b) = (0, 0);
+            for _ in 0..3 {
+                let reference = base
+                    .pull(|| {
+                        a += 1;
+                        a >= stop
+                    })
+                    .map(|o| o.map(origin));
+                let got = fast
+                    .pull(|| {
+                        b += 1;
+                        b >= stop
+                    })
+                    .map(|o| o.map(origin));
+                assert_eq!(reference, got);
+                assert_eq!((a, base.remaining_work()), (b, fast.remaining_work()));
+                if got == Err(Error::Cancelled) {
+                    break;
+                }
+            }
+            assert_eq!((a, b), (stop, stop));
+        }
+    }
+}
+
+#[test]
 fn guard_exit_after_publication() {
     let doc = r#" {"messages":0,"m\u0065ssages":[
         {"role":"assistant","content":0},
@@ -219,7 +290,8 @@ fn long_rejection_and_no_output() {
         "a".repeat(65536)
     );
     exercise(FILTER, &doc);
-    let p = Query::compile(FILTER).unwrap().lower().unwrap();
+    let query = Query::compile(FILTER).unwrap();
+    let p = query.lower().unwrap();
     let mut run = Fused::new(
         &p,
         &Decoded,
@@ -243,6 +315,9 @@ fn refuse_wrong_program() {
         ".x[] | .a | .y",
         ".x[][] | .y",
         ".x[]|select(.a==\"a\")|.y[]",
+        ".x?[]|select(.a==\"a\")|.y",
+        ".x[]?|select(.a==\"a\")|.y",
+        ".x[]|select(.a==\"a\")|.y?",
     ] {
         assert!(Query::compile(other).unwrap().lower().is_none());
     }

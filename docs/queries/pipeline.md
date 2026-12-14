@@ -3,7 +3,9 @@
 [First combined trace](../queries.md#composition) · [R30](../research/search.md#experiment-r30) · [F6](../../SPEC.md#further-outcomes)
 
 The [Rust builder](../../lodestone/crates/lodestone-pipeline/src/lib.rs)
-runs typed serial plans. The [example](../../lodestone/README.md#try-a-pipeline)
+runs typed serial plans. An opt-in [ordered merge](#ordered-commit) lets a
+host evaluate records apart and still deliver the serial answer. It starts
+no thread. The [example](../../lodestone/README.md#try-a-pipeline)
 composes jq and regex. The expression frontend, optimiser and reader
 integration are design targets. No shell evaluation.
 
@@ -47,6 +49,128 @@ uses grants of 1,024 regex steps and a cap of 1,048,576. The next search
 starts one byte after the previous start, including for empty matches.
 Reuse matcher scratch within one selected string on renewed demand.
 Exit 5 reports a data or language error. Exit 6 marks an incomplete run.
+
+## Ordered commit
+
+A host with its own workers can evaluate the records of a limit-free plan
+in any order and still give the consumer the serial trace. The
+[merge](../../lodestone/crates/lodestone-pipeline/src/ordered.rs) is a
+single-threaded state machine. The host owns scheduling. qat has no
+parallel runtime and does not use this path yet.
+
+- `plan.merge::<W>(input, limits, storage, caps)` borrows the plan and
+  the input and commits units in record order. `W` records may run ahead
+  of the commit point. Each may keep `storage.len() / W` units waiting.
+  The caller supplies the storage. The engine still allocates nothing.
+- `merge.worker(record)` issues the one worker for a record inside the
+  window. A second request is refused before anything is built. A worker
+  evaluates one charged unit per `tick`. Its stop callback is asked
+  before the unit and inside the stage's step, never about publication.
+  A worker asked to stop hands over one last unit that carries the place.
+- A unit carries its record, sequence, stage, effect, whether the
+  stage's count rose and the run number of its merge. A host can neither
+  build nor copy one. A unit of another plan, input or run is refused as
+  `Foreign`. A unit no evaluation of the plan could produce is refused as
+  `Shape`. Neither changes an account. Run numbers come from one
+  process-wide counter that never wraps. A process that has spent them
+  all is refused a merge.
+- `pull` returns the serial step for the same grant sequence, or
+  `Wait { record }` naming the record whose next unit is missing. The
+  next pull resumes the same grant, so a wait never moves a yield. A
+  starved pull performs no cancellation check. The caller owns that wait.
+- A lost worker is not replaced. The pull that needs its record keeps
+  waiting. The host calls `merge.cancel()`, which ends the run, discards
+  and counts the waiting units and charges nothing more. Later pulls
+  report `Closed` with no position. A retry is a new merge with a new
+  run number.
+- Limits count when a value commits, so they follow every host stage.
+  A plan containing a limit is refused before any work. Caps, the first
+  error and cancellation apply at commit with the serial precedence:
+  yield, then cancellation, then work, and before publication
+  cancellation, then the output cap.
+- `wanted()` and `room(record)` are the demand controls. An offer
+  refused as `Full` is returned to the host and succeeds after a commit.
+  After any terminal result `wanted()` is empty, every offer is refused
+  as `Closed` and waiting units are dropped.
+
+**Logical and physical work are separate accounts.** `reads()`,
+`passed()` and `remaining()` report what the serial run would have paid.
+`physical()` reports units accepted from workers, records opened, the
+most units waiting and units discarded unused at the end. Speculation is
+never charged to the answer and is never free. Every unit a worker made
+was accepted or handed back. Every accepted unit was charged or
+discarded and counted. Accepted units exceed charged units by at most
+the storage length. The merge needs the next unit to name its stage, so
+even a host that works only on demand may evaluate one unit and open one
+record that are never charged.
+
+Five [example](../../lodestone/README.md#try-a-pipeline) records under
+`limit(1)`, with a malformed fourth record that the serial run never
+reads:
+
+| Host | Charged | Reads | Accepted | Opened | Discarded | Paused | Handed back |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Serial run | 5 | 1 | | | | | |
+| On demand, one unit of room | 5 | 1 | 5 | 1 | 0 | 0 | 0 |
+| Everything first, room for all | 5 | 1 | 29 | 5 | 24 | 0 | 0 |
+| Everything first, one unit of room each | 5 | 1 | 10 | 5 | 5 | 10 | 5 |
+
+**A consumer that stays away.** Workers fill the window and are pushed
+back. Nothing is charged and an idle host makes nothing more. With no
+pull at all and then a stop, the same records with room for every unit
+cost the answer nothing: 29 units were made and discarded. With one unit
+of room each, 5 waited and were discarded and 5 more were paused in the
+workers' hands and handed back.
+
+**Cancellation.** The consumer's stop is asked at every commit with the
+serial precedence, and is reported exactly as the serial run reports a
+stop raised between pulls or as a value is published. A worker's stop is
+reported in record order, where the serial run reports a stop raised at
+the same poll: at that stage, record and ordinal, uncharged before a
+unit and charged inside a step. The consumer's own request and the work
+cap keep their places ahead of it. Stopping one worker therefore ends
+the run at that record. A stop that reaches a record the serial run
+never reads is never reported.
+
+**Retained memory.** A worker pushed back by a full share keeps its
+stage state. For the example that is the decoded text and matcher
+scratch of one record, the same bytes the serial run holds at that
+point. A window of `W` holds exactly `W` records of it. A worker stopped
+inside its step has released its state before the host drops it. The
+merge's own terminal result frees only its store. A host that stops only
+the consumer must drop the workers to release theirs.
+[R62](../research/pipeline.md#retained-scratch) has the figures.
+
+A stage must treat each input independently for its records to be
+evaluated apart. The types cannot check that. A limit between two host
+stages, a budget on what the window retains, a non-deterministic stage
+and any speed claim are outside this contract. No timing has run.
+
+```sh
+cargo test --locked -p lodestone-pipeline
+cargo test --locked -p qat --test pipeline_schedule
+```
+
+The [schedule sweep](../../lodestone/crates/lodestone-pipeline/tests/schedules.rs)
+compares 1,286,352 traces with `Run::pull`, pull by pull, on the step or
+error, reads, logical counts and remaining caps. It covers five inputs,
+twelve plan shapes, demands of 0, 1, 2 and all, grants of 1, 2 and 64,
+every completion order of up to five records at windows 1, 2 and all,
+seeded unit interleavings, storage shares of one, two and ample units,
+exact and exhausted caps, every cancellation poll, and each tight cap
+against every poll. Four wrong policies are rejected by name: commit in
+arrival order, earliest-arriving failure first, physical counts reported
+as the answer's, and a limit counted on arrival. The first three agree
+with the serial trace when nothing speculates, so one schedule is not
+evidence. The [edge cases](../../lodestone/crates/lodestone-pipeline/tests/merge.rs)
+cover refusals, foreign units, single issue, a lost worker, a stopped
+worker, a blocked consumer, back-pressure, release at the end and a
+failure waiting its turn. The [example sweep](../../tests/pipeline_schedule.rs) binds the jq
+and regex stages from the expression and compares 18,124 merged traces
+with the typed serial plan. It blocks the consumer before every pull and
+then resumes or stops, and it stops one worker at every poll of every
+unit, before the unit and inside jq and matcher steps. [R62](../research/pipeline.md#experiment-r62)
+records the conditions and the mutants.
 
 ## One trace through the system
 
@@ -131,7 +255,7 @@ total, count all qualifying rows even when retaining only the first page.
 | Push a predicate into a source | Same null, number, text and error semantics. Retain a residual check for approximate indexes. | Decoded escape absent from raw search, or rejected row would throw. |
 | Fuse streaming stages | Same ordering, yield bound, per-stage accounting, provenance and first error. | First jq output succeeds, second fails after a consumer pauses. |
 | Replace sort then limit with bounded top-k | Same total order, stable input ordinal for ties, same evaluated keys and errors. Still consume all required input. | Last item wins, equal keys cross partitions, or final key fails. |
-| Parallelise a scan | Independent records, bounded reorder queue and deterministic first error. | Slow first partition, fast failure in a later partition. |
+| Parallelise a scan | Independent records, bounded reorder queue and deterministic first error. Use the [ordered merge](#ordered-commit) and keep physical work in its own account. | Slow first partition, fast failure in a later partition. The [sweep](../../lodestone/crates/lodestone-pipeline/tests/schedules.rs) rejects both early answers. |
 
 Expose actual reads, parse count, stage inputs and outputs, yields,
 retention high-water marks and time to first result. Check against direct
@@ -143,7 +267,11 @@ semantic limit from display pagination and host safety caps in both reports.
 1. [R47](../research/pipeline.md#experiment-r47) compares first output,
    completion and scratch allocations with direct calls. Measure
    cancellation latency and account for the entire retained input and
-   stack. Vary schedules against the same trace before using workers.
+   stack. Worker order now varies against the serial trace in the
+   [ordered merge](#ordered-commit), for synthetic stages and for the
+   example's jq and regex stages. Before a host adds workers, give each
+   worker a retention budget, decide how a lost worker is retried and
+   measure what speculation costs against what it saves.
 2. Lower the example expression to the same typed plan. Reject bad quoting
    and unknown stages before source access. Exercise cancelled drafts and
    expired source return when connecting the reader.
@@ -183,7 +311,10 @@ implements the first single-record cases. No persistent cache exists yet.
    quantum only suspends a cursor.
 4. **Challenge reuse.** Vary worker count, hash seeds, input cuts, pause
    points and execution strategy. Compare the ordered trace including error
-   positions and logical charges. Challenge a cache hit by changing one
+   positions and logical charges. The [ordered merge](#ordered-commit)
+   covers worker order, window, storage and pause points for one and two
+   host stages. Hash seeds, input cuts and fused stages remain.
+   Challenge a cache hit by changing one
    dependency at a time. [R42](../research/search.md#experiment-r42)
    shows why object reordering can invalidate a result.
 

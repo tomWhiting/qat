@@ -334,6 +334,60 @@ impl Pages {
         Ok(self.span(offset..offset.saturating_add(LIMIT as u64).min(self.end)))
     }
 
+    /// Extent of the cached page when it starts a regular file, else zero.
+    /// These bytes can outlive an in-place write that leaves the length
+    /// and every timestamp equal.
+    #[must_use]
+    pub fn resident_head(&self) -> u64 {
+        match self.source {
+            Source::Disk { base: Some(0), .. } => self.end.min(FILE_BYTES as u64),
+            _ => 0,
+        }
+    }
+
+    /// As [`Self::window`], first comparing an already cached window with
+    /// the open file. Differing bytes are replaced. The first difference
+    /// seen through `changed` advances the replay generation, so one flag
+    /// covers one scan and equal bytes change nothing. An uncached window
+    /// is read as usual and compared with nothing. Costs one positioned
+    /// read of the window into fixed scratch and no allocation.
+    ///
+    /// # Errors
+    /// As for [`Self::window`].
+    pub fn window_compared(&mut self, offset: u64, changed: &mut bool) -> io::Result<&[u8]> {
+        let end = offset.saturating_add(LIMIT as u64).min(self.end);
+        let cached = matches!(
+            self.source,
+            Source::Disk { base: Some(at), .. }
+                if at <= offset && end.saturating_sub(at) <= FILE_BYTES as u64
+        );
+        self.prepare(offset, true)?;
+        if cached && offset < end {
+            self.verify()?;
+            let Source::Disk {
+                file,
+                base,
+                generation,
+                ..
+            } = &mut self.source
+            else {
+                unreachable!("only a file keeps a cached page")
+            };
+            let index = small(offset - base.unwrap_or_default());
+            let old = &mut self.buf[index..index + small(end - offset)];
+            let mut scratch = [0; LIMIT];
+            let new = &mut scratch[..old.len()];
+            file.read_exact_at(new, offset)?;
+            if old != new {
+                old.copy_from_slice(new);
+                *generation += u64::from(!*changed);
+                *changed = true;
+            }
+            self.verify()?;
+        }
+        Ok(self.span(offset..end))
+    }
+
     /// Borrow up to [`LIMIT`] retained bytes immediately before `end`.
     /// Consume a short cached suffix before asking for earlier bytes.
     /// Only the retained start returns an empty slice.
@@ -735,6 +789,67 @@ mod tests {
             unreachable!()
         };
         base
+    }
+
+    #[test]
+    fn a_compared_window_replaces_cached_bytes_and_counts_one_change() {
+        let path = std::env::temp_dir().join(format!("qat-pages-head-{}", std::process::id()));
+        let mut file = File::create_new(&path).expect("private input");
+        std::fs::remove_file(&path).expect("unlink owned test input");
+        let mut bytes = vec![b'a'; 2 * LIMIT + 5];
+        file.write_all(&bytes).expect("populate input");
+        let modified = file.metadata().and_then(|m| m.modified()).expect("stamp");
+        let mut pages = Pages::file(file.try_clone().expect("shared handle")).expect("cache");
+        let end = bytes.len() as u64;
+
+        // Nothing is cached yet. The window is read and compared with nothing.
+        let mut changed = false;
+        assert_eq!(pages.resident_head(), 0);
+        let first = pages.window_compared(0, &mut changed).expect("read");
+        assert_eq!(first, &bytes[..LIMIT]);
+        assert_eq!(pages.resident_head(), end);
+        // Equal bytes change nothing, at every window and at the end.
+        for at in [0, LIMIT, 2 * LIMIT, bytes.len()] {
+            let window = pages
+                .window_compared(at as u64, &mut changed)
+                .expect("read");
+            assert_eq!(window, &bytes[at..(at + LIMIT).min(bytes.len())]);
+        }
+        assert_eq!((changed, pages.replay_generation()), (false, 0));
+
+        // Overwrite one byte in each of two windows. Keep length and mtime.
+        file.write_all_at(b"x", 3).expect("rewrite");
+        file.write_all_at(b"y", LIMIT as u64 + 7).expect("rewrite");
+        file.set_modified(modified).expect("restore stamp");
+        assert_eq!(
+            pages.window(0).expect("cached")[3],
+            b'a',
+            "the page survives"
+        );
+        bytes[3] = b'x';
+        bytes[LIMIT + 7] = b'y';
+        for at in [0, LIMIT] {
+            let window = pages
+                .window_compared(at as u64, &mut changed)
+                .expect("read");
+            assert_eq!(window, &bytes[at..at + LIMIT]);
+            // One scan reports one change, however many windows differ.
+            assert_eq!((changed, pages.replay_generation()), (true, 1));
+        }
+        assert_eq!(
+            pages.window(0).expect("cached")[3],
+            b'x',
+            "the page was replaced"
+        );
+        let mut again = false;
+        pages.window_compared(0, &mut again).expect("read");
+        assert_eq!((again, pages.replay_generation()), (false, 1));
+
+        // A visible change is still refused, and a pipe has no head.
+        file.set_len(end - 1).expect("truncate test input");
+        assert!(pages.window_compared(0, &mut again).is_err());
+        assert_eq!(pages.replay_generation(), 1);
+        assert_eq!(Pages::live().expect("ring").resident_head(), 0);
     }
 
     #[test]

@@ -216,3 +216,274 @@ ms for short rows and 1.26 (1.19–1.38) → 1.34 (1.16–1.42) ms for long
 ones. Median CPU changed from 2.24 to 2.07 and 1.20 to 1.27 ms. Both
 frame ranges overlap. Terminal byte counts held. RSS medians were
 3,596,288–3,653,632 bytes and footprint 2,286,072–2,327,032 bytes.
+
+## Experiment R63
+
+**Can an immediate reversal compare fewer decoded keys safely?** The
+[scratch prototype](../../research/reversal.py) keeps one earlier key
+start alongside the current occurrence. After Ctrl-N, Ctrl-P still
+validates from byte zero through EOF. Only name comparisons use the
+half-open interval between starts. A hit wins because every later
+eligible start was considered. A miss schedules the original full
+search on a fresh grant before offering to wrap. A detected generation
+change also restores the original bounds. The experiment covers one
+regular JSON operand. JSONL, filtered views, edits and wraps do not
+take this shortcut.
+
+Run `python3 -IB research/reversal.py` from the root. An optional commit
+containing the F2 member search selects a clean archive instead of
+overlaying working Rust sources.
+2026-12-14, shared Darwin 25.6 arm64, rustc 1.100.1, Python 3.14.10.
+Base `f32e086` plus concurrent changes including the F2 reader, Rust
+source digest `4978ffeac6e99a47`. One serial offline locked debug
+build (`bd45e73101010c38`). Drive the pager key dispatcher and search
+grant through selection without drawing. Count bytes offered to the
+validator, eligible names, lookups of UTF-16 query units, replay
+checks and file fills separately. Fills include positioning the answer.
+The extra start and fallback flag increased the observed sizes of
+`Search` from 1,304 to 1,312 bytes and the key cursor from 1,208 to
+1,216 bytes. These are type sizes in this build.
+
+The reader has since learned to [compare its cached head](#comparing-the-head-during-validation).
+The default and paired arms now switch that comparison off in the
+scratch copy, for full and hint alike, so they still describe a reader
+that trusts its page. Read them as a historical reconstruction on later
+sources. A rerun at source digest `350027d080c84b68` (debug
+`5d95aa3d15c20c4e`, exit 0) reproduced every counter in this
+experiment. `Search` again measured 1,304 and 1,312 bytes. The key
+cursor measured 1,224 bytes with and without the hint. Without the
+switch the same command exits 1 at the first stale-page control,
+because the full search no longer returns byte 9. The release pair
+was not rebuilt. Its timings say nothing about the later reader.
+
+On the [R58 late fixtures](interactive.md#warm-json-repeats), settle
+`id`, then repeat the pair Ctrl-N, Ctrl-P twice. The final Ctrl-P always
+selected the literal key at 1,048,553 after the escaped key at 1,048,563.
+
+| Final Ctrl-P | Eligible names | Unit lookups | Validation bytes | Grants | Replay checks | Fill bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Empty, either | 1 | 2 | 1,048,577 | 17 | 18 | 1,081,369 |
+| Nested, full | 91,460 | 132,109 | 1,048,577 | 17 | 18 | 1,081,369 |
+| Nested, hint | 1 | 2 | 1,048,577 | 17 | 18 | 1,081,369 |
+
+### A page can survive a complete scan
+
+Select bytes 2, 9 and 16 of `{"id":0,"id":1,"id":2}` plus one space.
+Change byte 10 to `x` before Ctrl-P. Preserve length and mtime, then
+inject coincident inode change times at open and every check. Both
+the full and restricted search returned stale byte 9 when the first
+page remained cached. This held at 23 bytes and with trailing padding
+to 65,537 bytes. Moving the padding before the object displaced that
+page and both found the earlier key. Validating through EOF does not
+establish that the validator saw fresh bytes.
+
+Discarding the reader's cached page before the reversal gave the right
+answer in all three placements. On the 65,537-byte early case a full
+fresh scan used 2 grants, 3 checks and 131,073 fill bytes. The hint
+missed, retried and reached byte 2 using 4 grants, 6 checks and
+196,610 fill bytes. With a visible stamp change the original scan
+resumed directly. Changing the byte after the final feed but before
+publication required a second pass and published only byte 2.
+
+Remove the literal predecessor in the nested fixture instead. A full
+fresh miss used 17 grants, 18 checks and 1,048,577 fill bytes. The
+hint used 34 grants, 36 checks and 2,097,154 fill bytes, increasing
+unit lookups from 132,109 to 132,111. No name comparisons were saved.
+
+Inserting a neighbour and corrupting the last byte separately produced
+the new key and invalid JSON respectively. Removing the sole predecessor
+offered wrap only after both passes. Escape after one 65,536-byte
+grant published nothing. The escaped duplicate control visited
+2, 9, 21, 9, 2 with just one hint. No snapshot guarantee follows for
+overlapping writes or for other actions that retain cached pages.
+
+### Paired caller
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/reversal.py --build "$work/pair"
+python3 -IB research/reversal.py --measure "$work/pair" > "$work/pairs.jsonl"
+```
+
+Two offline release builds, one job at a time, native flags. The same
+working snapshot (`c4a1c66efc8b59a1`, later than the counter build)
+produced full `27b59d3f2a6e0e80` and hint `280bae307c73f90b`. Both
+carry the R58 first-recovery signal. Neither has work counters or a
+writer gate. Both passed the [D54 rewrite controls](interactive.md#reversing-after-a-rewrite)
+and both invalid suffix placements with `--require-device`. A further
+test selected `id` in a filtered JSONL view showing rows 1 and 3.
+After Ctrl-N, changing `weep` on row 2 to `keep` admitted it without
+changing any `id`. Ctrl-P reached row 2 at byte 35 in both releases.
+
+At 10:39 UTC, alternate full and hint order over six paired rounds
+per shape, 24 fresh sessions in all. Other project work was held.
+One-minute host load was 18.96 at both ends. Use the [R58 warm
+procedure](interactive.md#warm-json-repeats) after recovery, requiring
+the escaped and literal highlights in order. Medians in ms, with
+ranges for each key and the sum. CPU covers both keys together.
+
+| Fixture | Ctrl-N | Ctrl-P | Frame sum | Owner CPU | Renderer CPU | Total CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Empty, full | 3.56 (2.89–9.36) | 3.47 (2.97–18.29) | 7.03 (5.87–27.64) | 0.27 | 5.90 | 6.19 |
+| Empty, hint | 3.54 (2.92–4.96) | 3.31 (3.00–3.86) | 6.63 (6.10–8.82) | 0.25 | 5.70 | 5.95 |
+| Nested, full | 4.17 (3.66–4.95) | 4.46 (3.88–5.17) | 8.74 (7.54–9.35) | 0.26 | 7.60 | 7.86 |
+| Nested, hint | 4.77 (3.93–5.83) | 4.19 (3.79–8.38) | 8.95 (7.81–13.92) | 0.30 | 7.17 | 7.48 |
+
+Subtract full from hint within each round. Nested Ctrl-P improved
+in five of six pairs, median −0.30 ms (−0.63 to +4.01). Yet the
+empty control, with no comparisons saved, gave −0.40 ms. Nested
+frame sums changed by +0.30 ms (−0.99 to +5.34), total CPU by
+−0.15 ms (−1.02 to +0.48), with lower CPU in three pairs. Every
+pair of keys wrote 212 terminal bytes. Across all end samples the
+two processes summed to 3,620,864–3,702,784 bytes RSS and
+2,277,880–2,327,032 bytes footprint. No peak or allocation inference.
+
+**Keep full search.** The comparison reduction failed to show a
+consistent caller gain and the lost neighbour can double validation.
+Reopen if the miss can stay within one pass and the caller beats
+the empty control. Page freshness is a separate question.
+
+### Resident-page control at the terminal
+
+Run `python3 -IB research/reversal.py --resident` with ordinary PTY
+access. Same host and tools, later working tree on `f32e086`, source
+digest `7a3f42684d448e30`, serial offline debug probe
+`f6394516e47535e9`. No reversal hint. Use the 23-byte document above
+in monochrome. After `/ Ctrl-K id Ctrl-N Ctrl-N`, check exactly one
+highlight at byte 16. Overwrite one byte in place, restore mtime and
+require the real ctime to advance. Then press Ctrl-P. Each cell below
+is a separate session. Only the last three rows mask ctime at open
+and subsequent checks. This simulates a collision, with real file I/O.
+
+| Policy | Byte 10 becomes `x` | Final space becomes `!` |
+|---|---|---|
+| Observe ctime | Revised row, highlight 2 | Invalid JSON, no highlight |
+| Keep page | Old row, highlight 9 | Old row, highlight 9 |
+| Discard page | Revised row, highlight 2 | Invalid JSON, **highlight 16 remains** |
+| Compare and refresh page | Revised row, highlight 2 | Invalid JSON, no highlight |
+
+With equal stamps [Pages](../../crates/qat-source/src/pages.rs)
+keeps its generation and `prepare` can satisfy the entire scan
+from the old page. Evicting the bytes alone leaves the generation
+unchanged. [The pager](../../src/pager/interaction.rs) then retains
+the prior selection on a diagnostic. Checking only the status would
+miss that second failure.
+
+The smallest repair tested compared the resident head against the
+open descriptor when a new whole-document key scan started. It
+replaced differing chunks and advanced the generation once before the
+existing [replay checks](../../src/pager/search/job.rs). Equal bytes
+left the generation alone. That probe used one 16 KiB scratch buffer
+and up to four reads covering 64 KiB, **in addition** to the first
+validation grant. The driver still applies it to sources that lack
+the repair below.
+
+### Comparing the head during validation
+
+The reader now does this itself. A new whole-document key scan of a
+regular strict JSON file notes the cached head once, at its first
+grant. It reads those windows through a compared path in
+[Pages](../../crates/qat-source/src/pages.rs). The comparison is the
+validation read, inside the same 64 KiB grant. A differing window
+replaces the cached bytes. The first one advances the generation
+once, so the replay check restarts the scan and [D54](../decisions.md#2026-12-14--d54--refresh-the-displayed-selection)
+clears the selection. JSONL, filtered views and pipes take the old
+path. There is no reversal hint.
+
+Rerun `--resident` on 2026-12-14 at source digest `350027d080c84b68`,
+serial offline debug probe `01f9d39b84ba91d7`, exit 0. The scratch
+copy now only masks ctime. The two middle rows break the repaired
+reader on purpose: ignore the head, or drop it without comparing. The
+last column rewrites byte 10 with the same `d`, which advances ctime
+and changes no byte. Twelve separate sessions.
+
+| Policy | Byte 10 becomes `x` | Final space becomes `!` | Byte 10 rewritten as `d` |
+|---|---|---|---|
+| Observe ctime | Revised row, highlight 2 | Invalid JSON, no highlight | Same row, highlight 9 |
+| Keep page | Old row, highlight 9 | Old row, highlight 9 | Same row, highlight 9 |
+| Discard page | Revised row, highlight 2 | Invalid JSON, **highlight 16 remains** | Same row, highlight 9 |
+| Reader as built | Revised row, highlight 2 | Invalid JSON, no highlight | Same row, highlight 9 |
+
+With an unchanged file each cached window below the head costs one
+positioned read of that window into a fixed 16 KiB buffer and two
+metadata checks. That is at most four reads and 64 KiB per scan start,
+where the trusting reader read nothing. Grants do not change. A [unit
+test](../../src/pager/search/job.rs) on 65,559 bytes settles the scan
+in two grants whether or not the head differs, and a second scan of
+equal bytes leaves the generation alone. A changed head adds one pass.
+On the 23-byte document the counter build without the historical
+switch (debug `fea150c7573c367a`) used 2 grants and 4 replay checks
+and offered the 23 bytes twice. Trusting the page took 1 grant and 2
+checks. These costs follow from the code and those counters. No time
+or syscall measurements.
+
+Only the head cached when the scan starts is compared. That is at
+most the first 64 KiB, and only while the cached page starts the file.
+Later bytes are read fresh and validated. They claim no generation.
+Displaced pages, writes racing the scan and other readers of a cached
+page are not covered. The cancellation, Escape, JSONL, wrap and suffix
+controls of the default command now run with the comparison switched
+off. They no longer exercise this path.
+
+### Invalid JSON beyond the compared head
+
+Pad the same object with spaces to 65,542 bytes and select the key at
+16. Change the final space at 65,541 to `!`, with length, mtime and
+the masked ctime all equal. The head compares equal, so the generation
+stays. The scan then reads the tail fresh and reports invalid JSON.
+At source digest `350027d080c84b68` (debug `f5dd5565a0fd2fa3`) the
+reader as built, with only ctime masked, did this. Each line is
+checked on the reconstructed screen in its own step.
+
+| After the rewrite | Screen | Status |
+|---|---|---|
+| Ctrl-P in the open prompt | **Highlight 16 remains** | `invalid JSON` |
+| Then Enter | **Highlight 16 remains** | `invalid JSON`, `byte 16`, `^K value` |
+| Then Ctrl-K | **Value `2` at 20 selected** | |
+| Accepted key, new draft `id`, Escape | **Highlight 16 restored** | `key match`, `byte 16`, `^K value` |
+
+With the real ctime every one of these was already empty.
+
+A key is only selected after its document validated through EOF.
+Invalid JSON in that file therefore proves a rewrite, whatever the
+stamps say. [The search](../../src/pager/search.rs) now reports that
+for the file of the validated key, and marks a saved selection behind
+an open draft. [The pager](../../src/pager/interaction.rs) treats
+either as it treats a changed generation. It drops the selection and
+cached line counts. Escape restores the position and keeps the query.
+No extra read, stamp check or wakeup. The two flags grew `Search` by
+8 bytes in the counter build, to 1,312 bytes, or 1,320 with the hint.
+That build (debug `83deb2086d8624fd`, exit 0) otherwise repeated every
+historical counter.
+
+Rerun `--resident` at source digest `0bc723c8c09c37cc`, debug probe
+`2fd5852511675dd4`, exit 0. All four rows above show no highlight.
+Ctrl-K selects nothing. Escape leaves the idle status and a repeat
+of the kept query reports invalid JSON again. In the first table the
+discarded page no longer leaves highlight 16 on the diagnostic. These
+controls keep their selection:
+
+- rewriting the final space with a space keeps key 9, its value and a
+  saved key 16 on Escape
+- after the file is valid again, a new search selects key 2 and a
+  following miss at the start keeps it, across a yielding grant
+- an ordinary miss keeps key 2 and its value
+- invalid JSON found in a second file keeps key 16 in the first, also
+  when a draft meets it there before Escape.
+
+Seven single changes to the repair each made the command exit 1:
+ignoring the report in the grant or on Escape, never marking the
+draft, refuting keys in any file, marking any draft, refuting on a
+miss, and never clearing the report. Restoring the two reader files
+to their earlier text reproduced the bold rows with the final driver
+(debug `6f76145e1c724124`). The public search and JSONL suites passed
+on an unpatched scratch build of the same sources (debug
+`102a3ac588a1f759`, `--require-device`).
+
+A rewrite beyond the compared head that leaves valid JSON is still
+unseen when the stamps collide. The next scan answers from the fresh
+bytes. Nothing releases an earlier selection, value or line count.
+A text match is not a validated key and keeps its highlight beside
+the diagnostic. JSONL and filtered views skip malformed records and
+never take this path. Expanded values, tables and live input were not
+driven here. No timings.

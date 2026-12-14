@@ -104,7 +104,8 @@ fn object_declines_do_not_consume_a_child() {
         r#"{"role":"assistant","content":1,"ro\u006ce":"user"}"#,
     ] {
         let raw = format!("{item}]");
-        let plan = Query::compile(FILTER).unwrap().lower().unwrap();
+        let query = Query::compile(FILTER).unwrap();
+        let plan = query.lower().unwrap();
         assert_eq!(flat::probe(raw.as_bytes(), &plan), 0);
         #[cfg(native)]
         assert_eq!(
@@ -152,7 +153,8 @@ fn vector_boundaries() {
 #[cfg(native)]
 #[test]
 fn constants_cannot_escape_the_filter_that_bound_them() {
-    let plan = Query::compile(FILTER).unwrap().lower().unwrap();
+    let query = Query::compile(FILTER).unwrap();
+    let plan = query.lower().unwrap();
     let other = Query::compile(r#".messages[]|select(.role=="user")|.content"#).unwrap();
     let input = Value::parse(br#"{"messages":[{"role":"assistant","content":2}]}"#).unwrap();
     compare(

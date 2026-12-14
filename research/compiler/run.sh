@@ -16,7 +16,8 @@ cat "$here/window.rs" >> "$out/json/value.rs"
 build --crate-type rlib --crate-name lodestone_json "$out/json/lib.rs" --out-dir "$out"
 # Expose only the lowering pass to the private instruction format.
 cp "$src/lodestone-jq/src/"*.rs "$here/lower.rs" "$out/"
-printf '\nmod lower;\npub use lower::Plan;\n' >> "$out/lib.rs"
+printf '\n#[path = "lower.rs"] mod lower;\npub use lower::Plan;\n' >> "$out/run.rs"
+printf '\npub use run::Plan;\n' >> "$out/lib.rs"
 set -- --extern "lodestone_json=$out/liblodestone_json.rlib"
 build --crate-type rlib --crate-name lodestone_jq "$out/lib.rs" "$@" --out-dir "$out"
 # Same interpreter, enough capacity for just this instruction count.

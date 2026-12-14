@@ -1,6 +1,6 @@
 //! Only the assertion horizon survives a read. The caller owns the source
 //! and any replay needed to display a result.
-use super::{Order, Progress, Regex, machine::State};
+use super::{GROUP_LIMIT, Order, Progress, Regex, machine::State};
 use std::ops::RangeInclusive;
 
 pub struct Input<'a> {
@@ -51,9 +51,11 @@ pub enum InputError {
 }
 
 /// A resumable search over contiguous reads in one immutable byte domain.
-pub struct Stream {
+/// The compiler selects the register count `N`, zero for [`Regex`] or
+/// [`GROUP_LIMIT`] for [`crate::CaptureRegex`].
+pub struct Stream<const N: usize = 0> {
     re: Regex,
-    state: State,
+    state: State<N>,
     offset: usize,
     final_end: Option<usize>,
     #[expect(
@@ -67,23 +69,37 @@ impl Regex {
     /// Restrict eligible starts, keeping absolute anchors and assertion context.
     /// Use an unbounded upper endpoint (`usize::MAX`) for an open forward search.
     #[must_use]
+    pub fn stream(&self, order: Order, starts: RangeInclusive<usize>) -> Stream {
+        Stream::new(self, order, &starts)
+    }
+}
+
+impl Stream<GROUP_LIMIT> {
+    /// Read a group after a settled hit. The range uses original byte
+    /// offsets even when the stream no longer holds the corresponding bytes.
+    /// See [`crate::CaptureCursor::get`].
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        self.state.get(index)
+    }
+}
+
+impl<const N: usize> Stream<N> {
     #[expect(
         clippy::disallowed_types,
         reason = "empty history allocates only when assertion bytes cross reads"
     )]
-    pub fn stream(&self, order: Order, starts: RangeInclusive<usize>) -> Stream {
-        let state = State::new(self, order, &starts);
-        Stream {
-            offset: state.position().saturating_sub(self.left),
+    pub(super) fn new(re: &Regex, order: Order, starts: &RangeInclusive<usize>) -> Self {
+        let state = State::new(re, order, starts);
+        Self {
+            offset: state.position().saturating_sub(re.left),
             state,
-            re: self.clone(),
+            re: re.clone(),
             final_end: None,
             prior: std::collections::VecDeque::new(),
         }
     }
-}
 
-impl Stream {
     /// Begin a separate search with the same pattern and a new step cap.
     ///
     /// Discard any pending result, history and end marker. Retain scratch

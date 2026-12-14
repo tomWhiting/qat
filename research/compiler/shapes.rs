@@ -95,6 +95,26 @@ fn step(op: &Op, shape: &Shape) -> (Vec<Shape>, u32, Option<u32>, bool) {
         }
         (Op::Iter, Shape::Unknown) => (vec![Shape::Unknown], 0, None, true),
         (Op::Iter, Shape::Array(items)) => (items.clone(), 0, None, false),
+        (Op::Iter, Shape::Object { open: true, .. }) => (vec![Shape::Unknown], 0, None, false),
+        (
+            Op::Iter,
+            Shape::Object {
+                fields,
+                open: false,
+            },
+        ) => {
+            let mut may = vec![];
+            for (_, field) in fields {
+                // A missing name emits nothing, even for an optional slot.
+                for shape in &field.may {
+                    join(&mut may, shape.clone());
+                    if may.len() > SHAPES {
+                        return (vec![Shape::Unknown], 0, None, true);
+                    }
+                }
+            }
+            (may, 0, None, false)
+        }
         (Op::Select(key, text), Shape::Unknown) => {
             (vec![narrowed(&[], true, key, text)], 0, Some(1), true)
         }
@@ -208,6 +228,15 @@ pub fn run(ops: &[Op], value: &Val, out: &mut Vec<Val>) -> Result<(), ()> {
             run(rest, get(value, key).unwrap_or(&Val::Null), out)
         }
         (Op::Iter, Val::Arr(items)) => items.iter().try_for_each(|item| run(rest, item, out)),
+        (Op::Iter, Val::Obj(members)) => {
+            for (i, (raw, _)) in members.iter().enumerate() {
+                let name = decode(raw);
+                if members[..i].iter().all(|m| decode(m.0) != name) {
+                    run(rest, get(value, &name).expect("last occurrence"), out)?;
+                }
+            }
+            Ok(())
+        }
         (Op::Select(key, text), Val::Obj(_) | Val::Null) => match get(value, key) {
             Some(Val::Str(found)) if found == text => run(rest, value, out),
             _ => Ok(()),
@@ -322,6 +351,29 @@ mod tests {
     }
     fn open(fields: Vec<(String, Slot)>) -> Shape {
         Shape::Object { fields, open: true }
+    }
+
+    #[test]
+    fn iterate_objects_in_first_name_order_with_the_last_values() {
+        for (fields, expected) in [
+            (
+                vec![("a", Num(0)), ("b", Null), (r"\u0061", Num(2))],
+                vec![Num(2), Null],
+            ),
+            (
+                vec![("b", Null), ("a", Num(0)), (r"\u0061", Num(2))],
+                vec![Null, Num(2)],
+            ),
+        ] {
+            let object = Obj(fields);
+            let mut out = Vec::new();
+            run(&[Iter], &object, &mut out).unwrap();
+            assert_eq!(out, expected);
+            for shape in [observe(&object, false), open(vec![])] {
+                let abs = analyse(&[Iter], vec![shape], 4);
+                assert!(!abs.fail && holds(&abs, &[Iter], &object));
+            }
+        }
     }
 
     #[test]

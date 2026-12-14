@@ -372,12 +372,15 @@ impl History {
             return Ok(false);
         }
         let skip = usize::try_from(gap).expect("bounded by window");
-        if out.layout.is_some() {
+        // A cell has its own checkpoint at the display cut. The record
+        // restart can still be inside an unrelated sibling's string.
+        let whole = lang.has(RECORD_LINES) && !out.expanding();
+        if whole && out.layout.is_some() {
             out.layout = cursor.layout;
         }
         if skip > 0 {
             let first = pages.context_window(cursor.at)?;
-            if let Some(layout) = &mut out.layout {
+            if whole && let Some(layout) = &mut out.layout {
                 layout.advance(&first[..skip]);
             }
             // A live prefix may already have been published literally.
@@ -476,7 +479,7 @@ impl History {
         }
         let mut sink = Out::new(io::sink(), Depth::None);
         while cursor.at < target {
-            if budget.lines == 0 || budget.bytes < LIMIT as u64 {
+            if !budget.available() {
                 self.replay = Some(cursor);
                 return Ok(true);
             }
@@ -484,8 +487,7 @@ impl History {
             if !cursor.advance(pages, 1, &mut sink)? {
                 return Ok(false);
             }
-            budget.lines -= 1;
-            budget.bytes -= cursor.at - at;
+            budget.charge(cursor.at - at);
             if cursor.at > target || (cursor.at == pages.end() && !cursor.starts_line) {
                 return Ok(false);
             }
@@ -503,6 +505,14 @@ pub(super) struct Budget {
 }
 
 impl Budget {
+    pub(super) const fn available(&self) -> bool {
+        self.lines != 0 && self.bytes >= LIMIT as u64
+    }
+
+    pub(super) const fn charge(&mut self, n: u64) {
+        self.lines -= 1;
+        self.bytes -= n;
+    }
     pub(super) const fn new() -> Self {
         Self {
             lines: 256,

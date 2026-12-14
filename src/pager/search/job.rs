@@ -13,6 +13,7 @@ use std::ops::Range;
 pub enum Progress {
     Pending,
     Found(Hit),
+    Member { key: Hit, value: Hit },
     Exhausted,
     Malformed,
     TableError(u64),
@@ -210,9 +211,9 @@ impl Cursor {
     fn verify(&mut self, doc: &mut Document, direction: Direction) -> io::Result<()> {
         match self {
             Self::Fields(fields) => fields.verify(doc, Fields::restart_file),
-            Self::Document(keys) => {
-                keys.verify(doc, |_, _, starts| KeyDomain::new(0, starts, direction))
-            }
+            Self::Document(keys) => keys.verify(doc, |_, _, starts| {
+                KeyDomain::document_scan(starts, direction)
+            }),
             Self::Lines(lines) => lines.verify(doc, |_, doc, origin| {
                 Find::source(&doc.pages, direction, origin)
             }),
@@ -278,7 +279,7 @@ impl Cursor {
                         0..origin.unwrap_or_else(|| pages.end()).saturating_add(1)
                     }
                 };
-                let scan = KeyDomain::new(0, starts.clone(), direction);
+                let scan = KeyDomain::document_scan(starts.clone(), direction);
                 Self::Document(Box::new(Replay::new(scan, starts)))
             }
             Query::Key(_) => Self::Empty,
@@ -582,6 +583,86 @@ fn literal(
 }
 
 #[test]
+fn a_new_document_scan_rereads_a_cached_head() -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::FileExt;
+
+    let path = std::env::temp_dir().join(format!("qat-resident-{}", std::process::id()));
+    let mut file = std::fs::File::create_new(&path)?;
+    std::fs::remove_file(path)?;
+    file.write_all(br#"{"id":0,"id":1,"id":2} "#)?;
+    // Past one grant, so the second page is never the cached head.
+    file.write_all(&vec![b' '; 4 * LIMIT])?;
+    let modified = file.metadata()?.modified()?;
+    let mut key = lodestone_json::Key::default();
+    key.replace("id").expect("short key");
+    let mut pages = Pages::file(file.try_clone()?)?;
+    // Ctrl-P from the key at 16. Run grants until the scan settles.
+    let previous = |pages: &mut Pages, document: bool| -> io::Result<(Option<u64>, usize)> {
+        let mut scan = if document {
+            KeyDomain::document_scan(0..16, Direction::Backward)
+        } else {
+            KeyDomain::new(0, 0..16, Direction::Backward)
+        };
+        for grants in 1.. {
+            match scan.document(pages, &key, 0, &mut false)? {
+                Progress::Pending => (),
+                Progress::Member { key, .. } => return Ok((Some(key.start), grants)),
+                Progress::Malformed => return Ok((None, grants)),
+                _ => panic!("unexpected search result"),
+            }
+        }
+        unreachable!()
+    };
+    // Unchanged: the same answer, two grants and no new generation.
+    assert_eq!(previous(&mut pages, true)?, (Some(9), 2));
+    pages.window(0)?;
+    assert_eq!(
+        (pages.resident_head(), pages.replay_generation()),
+        (4 * LIMIT as u64, 0)
+    );
+    let rewrite = |at: u64, byte: &[u8]| -> io::Result<()> {
+        file.write_all_at(byte, at)?;
+        file.set_modified(modified)
+    };
+
+    // The key at 9 becomes another name. Length and mtime stay.
+    rewrite(10, b"x")?;
+    // A scan that trusts the cached page still answers from it.
+    assert_eq!(previous(&mut pages, false)?, (Some(9), 2));
+    assert_eq!(pages.replay_generation(), 0);
+
+    // Cache the revised head, then put the key back. A new document scan
+    // compares as it validates, within the same grants.
+    assert_eq!(pages.window(0)?[10], b'x');
+    rewrite(10, b"d")?;
+    assert_eq!(pages.window(0)?[10], b'x', "the page survives");
+    assert_eq!(previous(&mut pages, true)?, (Some(9), 2));
+    assert_eq!(pages.replay_generation(), 1);
+    pages.window(0)?;
+    assert_eq!(previous(&mut pages, true)?, (Some(9), 2));
+    assert_eq!(pages.replay_generation(), 1, "equal bytes are no change");
+
+    // Invalid JSON in the head is a diagnostic with a new generation.
+    pages.window(0)?;
+    rewrite(22, b"!")?;
+    assert_eq!(previous(&mut pages, true)?.0, None);
+    assert_eq!(pages.replay_generation(), 2);
+
+    // Beyond the cached head the scan reads the file as before. The fresh
+    // bytes are validated. No generation is claimed for them.
+    pages.window(0)?;
+    rewrite(22, b" ")?;
+    assert_eq!(previous(&mut pages, true)?, (Some(9), 2));
+    assert_eq!(pages.replay_generation(), 3);
+    pages.window(0)?;
+    rewrite(4 * LIMIT as u64 + 5, b"!")?;
+    assert_eq!(previous(&mut pages, true)?.0, None);
+    assert_eq!(pages.replay_generation(), 3);
+    Ok(())
+}
+
+#[test]
 fn only_a_settling_grant_rechecks_the_file() -> io::Result<()> {
     use std::io::Write;
 
@@ -607,11 +688,18 @@ fn only_a_settling_grant_rechecks_the_file() -> io::Result<()> {
             } else {
                 assert!(matches!(
                     outcome,
-                    Progress::Found(Hit {
-                        start: 2,
-                        end: 4,
-                        ..
-                    })
+                    Progress::Member {
+                        key: Hit {
+                            start: 2,
+                            end: 4,
+                            ..
+                        },
+                        value: Hit {
+                            start: 6,
+                            end: 7,
+                            ..
+                        },
+                    }
                 ));
             }
             // Force a visible change even on coarse filesystem clocks.

@@ -11,6 +11,11 @@ pub enum Op {
     },
     Split(usize, usize),
     Enter(usize),
+    Tag {
+        slot: usize,
+        close: bool,
+        next: usize,
+    },
     Loop {
         body: usize,
         exit: usize,
@@ -29,6 +34,7 @@ pub enum Op {
 fn width(expr: &Expr) -> Option<usize> {
     match expr {
         Expr::Byte(_) => Some(1),
+        Expr::Group { expr, .. } => width(expr),
         Expr::Start | Expr::End | Expr::Look { .. } => Some(0),
         Expr::Seq(parts) => parts
             .iter()
@@ -70,7 +76,7 @@ fn validate(expr: &Expr) -> Result<(), Error> {
             }),
         },
         Expr::Alt(parts) | Expr::Seq(parts) => parts.iter().try_for_each(validate),
-        Expr::Repeat { expr, .. } => validate(expr),
+        Expr::Group { expr, .. } | Expr::Repeat { expr, .. } => validate(expr),
         _ => Ok(()),
     }
 }
@@ -147,6 +153,19 @@ impl Compiler {
         self.visits = self.visits.checked_sub(1).ok_or_else(|| self.limit())?;
         match expr {
             Expr::Byte(set) => self.emit(Op::Byte(*set, next)),
+            Expr::Group { slot, expr } => {
+                let close = self.emit(Op::Tag {
+                    slot: *slot,
+                    close: true,
+                    next,
+                })?;
+                let body = self.expr(expr, close)?;
+                self.emit(Op::Tag {
+                    slot: *slot,
+                    close: false,
+                    next: body,
+                })
+            }
             Expr::Start | Expr::End => self.emit(Op::Boundary {
                 end: matches!(expr, Expr::End),
                 next,

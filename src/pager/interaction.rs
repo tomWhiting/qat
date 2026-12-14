@@ -11,7 +11,7 @@ use qat_terminal::{Control, Event};
 use qat_view::screen::Screen;
 
 use super::rank::{Goal, Rank};
-use super::search::{Bookmark, Column, Edit};
+use super::search::{Bookmark, Column, Edit, Member};
 use super::{Budget, Pager, Place};
 
 #[derive(Default)]
@@ -23,6 +23,15 @@ struct Work {
     jumping: bool,
     dirty: bool,
     recovering: bool,
+}
+
+impl Work {
+    const fn redraw_selection(&mut self) {
+        self.rank = None;
+        self.back = 0;
+        self.jumping = false;
+        self.dirty = true;
+    }
 }
 
 impl Pager {
@@ -57,6 +66,9 @@ impl Pager {
     }
 
     fn toggle_pretty(&mut self) -> io::Result<()> {
+        if self.inputs.docs[self.top.file].json() {
+            return self.toggle_expansion();
+        }
         if let Some(view) = self.records.as_mut().filter(|view| view.active) {
             self.search.cancel();
             self.scratch.hit = None;
@@ -105,6 +117,8 @@ impl Pager {
     fn prompt(&mut self, direction: Direction, field: Option<Column>) -> io::Result<()> {
         let saved = Bookmark {
             generation: self.inputs.docs[self.top.file].pages.replay_generation(),
+            refuted: false,
+            expansion: self.scratch.expansion.as_ref().map(|e| e.top),
             top: self.top,
             end: self.end_origin,
             hit: self.scratch.hit,
@@ -119,7 +133,7 @@ impl Pager {
                 .expect("filtered view")
                 .begin_preview()?;
         }
-        self.search.prompt(direction, saved);
+        self.search.prompt(direction, &saved);
         Ok(())
     }
 
@@ -142,10 +156,11 @@ impl Pager {
 
     // A structural search can detect a rewrite that also invalidates
     // displayed spans and line counts, even if the byte offsets survive.
-    fn invalidate_selection(&mut self) {
+    pub(super) fn invalidate_selection(&mut self) {
         self.cache = super::rank::Cache::default();
         self.top.number = None;
         self.scratch.hit = None;
+        self.scratch.expansion = None;
         self.scratch.cell = None;
     }
 
@@ -166,10 +181,14 @@ impl Pager {
                 // A later draft can invalidate the saved result. Keep
                 // its position and pattern without rerunning it on Esc.
                 let pages = &mut self.inputs.docs[saved.top.file].pages;
-                if key == 27 {
+                if key == 27 || saved.expansion.is_some() && matches!(edit, Edit::Restore(_)) {
                     pages.verify_replay()?;
                 }
-                let changed = pages.replay_generation() != saved.generation;
+                let changed = saved.refuted || pages.replay_generation() != saved.generation;
+                self.scratch.expansion = saved
+                    .expansion
+                    .filter(|_| !changed && matches!(edit, Edit::Restore(_)))
+                    .map(super::expand::Expansion::resume);
                 if changed {
                     self.invalidate_selection();
                     if key == 27 {
@@ -204,17 +223,25 @@ impl Pager {
             Edit::Jump(direction) => self.repeat(direction, None)?,
             Edit::Stay => {}
         }
-        if self.search.editing().is_none()
-            && let Some(view) = &mut self.records
-        {
-            view.finish_preview();
+        if self.search.editing().is_none() {
+            // An unavailable scope can leave the saved preview on screen
+            // without accepting its member. Its layout cannot outlive it.
+            if self.scratch.expansion.is_some() && self.expandable().is_none() {
+                self.scratch.expansion = None;
+                self.scratch.hit = None;
+                self.top.anchor = 0;
+            }
+            if let Some(view) = &mut self.records {
+                view.finish_preview();
+            }
         }
         Ok(())
     }
 
     fn ignores(&self, action: Action) -> bool {
         if action == Action::TogglePretty {
-            return self.table() && !self.records() || !self.inputs.docs[self.top.file].records();
+            return self.table() && !self.records()
+                || !self.inputs.docs[self.top.file].records() && self.expandable().is_none();
         }
         !self.table()
             && (matches!(
@@ -232,6 +259,104 @@ impl Pager {
                 && self.inputs.docs[self.top.file].dialect().is_none())
     }
 
+    /// A saved pair can outlive a grant or a table view. A detected
+    /// rewrite can invalidate both spans and the row containing them.
+    pub(super) fn check_member(&mut self, member: &Member) -> io::Result<bool> {
+        let pages = &mut self.inputs.docs[member.key.file].pages;
+        if pages.verify_replay()? == member.generation && member.key.start >= pages.start() {
+            return Ok(true);
+        }
+        self.top.byte = pages.containing(self.top.byte.max(pages.start()))?;
+        self.top.anchor = 0;
+        self.invalidate_selection();
+        if self.search.editing().is_none() {
+            self.search.cancel();
+            self.search.message = "selection changed, search again";
+        }
+        Ok(false)
+    }
+
+    fn toggle_member(&mut self, work: &mut Work) -> io::Result<()> {
+        let Some(hit) = self.scratch.hit else {
+            return Ok(());
+        };
+        let Some(member) = self.search.member(hit) else {
+            return Ok(());
+        };
+        work.redraw_selection();
+        if !self.check_member(&member)? {
+            return Ok(());
+        }
+        let target = member.other(hit);
+        let doc = &mut self.inputs.docs[hit.file];
+        let expandable = hit == member.key
+            && doc.pipe.is_none()
+            && doc.json()
+            && matches!(doc.pages.window(target.start)?[0], b'{' | b'[');
+        self.scratch.expansion = None;
+        self.search.show_member(self.top.byte, target, expandable);
+        self.select_hit(target, None)
+    }
+
+    fn expandable(&self) -> Option<Member> {
+        self.search
+            .member(self.scratch.hit?)
+            .filter(|m| m.expandable)
+    }
+
+    fn toggle_expansion(&mut self) -> io::Result<()> {
+        let Some(member) = self.expandable() else {
+            return Ok(());
+        };
+        if self.check_member(&member)? {
+            if self.scratch.expansion.take().is_some() {
+                self.select_hit(self.scratch.hit.expect("expanded value"), None)?;
+            } else {
+                self.scratch.expansion = Some(super::expand::Expansion::default());
+            }
+        }
+        Ok(())
+    }
+
+    fn expanded_action(&mut self, action: Action) -> io::Result<bool> {
+        if action == Action::Quit || self.inspecting() {
+            return Ok(true);
+        }
+        let member = self.expandable().expect("expanded selection");
+        if !self.check_member(&member)? {
+            return Ok(false);
+        }
+        match action {
+            Action::Up
+            | Action::Down
+            | Action::PageDown
+            | Action::PageUp
+            | Action::SearchForward
+            | Action::SearchBackward
+            | Action::ToggleNumbers => {}
+            Action::PreviousMatch | Action::NextMatch => {
+                self.select_hit(self.scratch.hit.expect("expanded value"), None)?;
+            }
+            _ => self.scratch.expansion = None,
+        }
+        Ok(true)
+    }
+
+    // Resizes and continued recovery can paint without a new command.
+    fn refresh_expansion(&mut self, work: &mut Work) -> io::Result<()> {
+        if self.inspecting() {
+            if !self.check_cell()? {
+                work.redraw_selection();
+            }
+        } else if self.scratch.expansion.is_some()
+            && let Some(member) = self.expandable().or_else(|| self.search.saved_member())
+            && !self.check_member(&member)?
+        {
+            work.redraw_selection();
+        }
+        Ok(())
+    }
+
     fn command(&mut self, key: u8, keys: &mut Keys, work: &mut Work) -> io::Result<Option<Action>> {
         if self.filter_prompt.is_some() {
             work.dirty = true;
@@ -243,10 +368,18 @@ impl Pager {
             return Ok(None);
         }
         let Some(action) = keys.feed(key) else {
+            if key == 11 && (self.records() || self.inspecting()) {
+                if self.toggle_cell()? {
+                    work.redraw_selection();
+                }
+            } else if key == 11 && !self.table() {
+                self.toggle_member(work)?;
+            }
             return Ok(None);
         };
         if action == Action::Cancel
             && (work.back != 0
+                || self.scratch.expansion.is_some()
                 || self.scanning_table()
                 || self
                     .records
@@ -257,6 +390,28 @@ impl Pager {
             // projection. Pause until the owner forwards the next byte.
             work.escape = Some(Instant::now() + Duration::from_millis(50));
             return Ok(None);
+        }
+        if self.inspecting() && action != Action::Quit {
+            if !self.check_cell()? {
+                work.redraw_selection();
+                return Ok(None);
+            }
+            // Scroll within the expansion. Other commands act on the
+            // original table, including changes to its filter or query.
+            if !matches!(
+                action,
+                Action::Up
+                    | Action::Down
+                    | Action::PageDown
+                    | Action::PageUp
+                    | Action::ToggleNumbers
+            ) {
+                self.resume_table();
+                work.redraw_selection();
+                if action == Action::ToggleTable {
+                    return Ok(None);
+                }
+            }
         }
         let action = if self.records() && matches!(key, b'\n' | b'\r') {
             Action::ToggleTable
@@ -299,6 +454,9 @@ impl Pager {
             self.toggle_pretty()?;
             return Ok(false);
         }
+        if self.scratch.expansion.is_some() && !self.expanded_action(action)? {
+            return Ok(false);
+        }
         // Revealing a table switches to source mode. Capture the actual
         // ordinal first, even if this row lacks the selected field.
         let field = match action {
@@ -337,7 +495,7 @@ impl Pager {
                 // every byte that could still begin the pending match.
                 let pages = &mut self.inputs.docs[file].pages;
                 let byte = pages.containing(keep)?;
-                self.search.field_row = None;
+                self.search.forget_selection();
                 if byte <= pages.start() {
                     self.search.cancel();
                     self.search.message = "query exceeds live history";
@@ -356,8 +514,10 @@ impl Pager {
             movement => {
                 self.end_origin = None;
                 self.scratch.cell = None;
-                self.scratch.hit = None;
-                self.search.cancel();
+                if self.scratch.expansion.is_none() {
+                    self.scratch.hit = None;
+                    self.search.cancel();
+                }
                 match movement {
                     Action::Up => work.back = pending.saturating_add(1),
                     Action::Down => self.down(1)?,
@@ -386,6 +546,7 @@ impl Pager {
     }
 
     fn select_hit(&mut self, hit: super::search::Hit, row: Option<u64>) -> io::Result<()> {
+        self.scratch.expansion = None;
         self.end_origin = None;
         self.scratch.cell = None;
         self.scratch.hit = Some(hit);
@@ -409,6 +570,29 @@ impl Pager {
         };
         if row.is_some() {
             self.locate_record(0, Some(hit.start))?;
+        }
+        Ok(())
+    }
+
+    fn advance_scroll(&mut self, back: &mut usize) -> io::Result<()> {
+        if *back != 0 {
+            // Many arrows can arrive during one cold replay. Keep the
+            // distance, but walk at most a viewport per input check.
+            let rows = (*back).min(self.height().max(1));
+            let remaining = self.up(rows, false)?;
+            *back -= rows - remaining;
+        }
+        if self.scratch.expansion.is_some()
+            && self.scratch.hit.is_some_and(|h| h.file != self.top.file)
+        {
+            if self.inspecting() {
+                self.resume_table();
+                *back = 0;
+                return Ok(());
+            }
+            self.scratch.expansion = None;
+            self.scratch.hit = None;
+            self.search.cancel();
         }
         Ok(())
     }
@@ -452,15 +636,9 @@ impl Pager {
             view.reset(self.top.byte, &mut self.inputs.docs[self.top.file].pages)?;
             work.dirty = true;
         }
+        self.advance_scroll(&mut work.back)?;
         if work.back != 0 {
-            // Many arrows can arrive during one cold replay. Keep the
-            // distance, but walk at most a viewport per input check.
-            let rows = work.back.min(self.height().max(1));
-            let remaining = self.up(rows, false)?;
-            work.back -= rows - remaining;
-            if work.back != 0 {
-                return Ok(());
-            }
+            return Ok(());
         }
         if self.search.active() {
             let last = self.search.message;
@@ -471,12 +649,15 @@ impl Pager {
             let result =
                 self.search
                     .tick(&mut self.inputs.docs, self.records.as_mut(), &mut stop)?;
-            if self.inputs.docs[file].pages.replay_generation() != generation {
+            // Invalid JSON around a validated key proves a rewrite that
+            // the file stamps did not report.
+            if self.search.refuted || self.inputs.docs[file].pages.replay_generation() != generation
+            {
                 self.invalidate_selection();
                 work.rank = None;
                 work.dirty = true;
                 if result.is_none() {
-                    self.search.field_row = None;
+                    self.search.forget_selection();
                     if let Some(column) = self.filtered_column() {
                         self.restore_record(column, true)?;
                     }
@@ -599,7 +780,15 @@ impl Pager {
                 work.back = 0;
                 work.jumping = false;
                 work.dirty = true;
-                self.table_key(Action::Cancel)?;
+                if self.inspecting() {
+                    self.toggle_cell()?;
+                } else if self.scratch.expansion.is_some() {
+                    self.toggle_expansion()?;
+                    self.scratch.hit = None;
+                    self.search.cancel();
+                } else {
+                    self.table_key(Action::Cancel)?;
+                }
             }
         }
         work.escape = None;
@@ -623,9 +812,17 @@ impl Pager {
             if (work.dirty || work.recovering) && work.back == 0 {
                 work.recovering = !self.table()
                     && !self.top.header
-                    && self.inputs.docs[self.top.file]
-                        .recover(self.top.byte, &mut Budget::new())?;
-                if !work.recovering || (work.dirty && !self.inputs.docs[self.top.file].records()) {
+                    && self.inputs.docs[self.top.file].prepare(
+                        self.top.file,
+                        self.top.byte,
+                        &mut Budget::new(),
+                        &mut self.scratch,
+                    )?;
+                if !work.recovering
+                    || (work.dirty
+                        && !self.inputs.docs[self.top.file].records()
+                        && self.scratch.expansion.is_none())
+                {
                     let mut frame = screen.begin(&mut output, self.size.rows);
                     self.draw(&mut frame, work.recovering)?;
                     frame.finish()?;
@@ -648,6 +845,7 @@ impl Pager {
                     }
                 }
                 Event::Resize(size) => {
+                    self.refresh_expansion(&mut work)?;
                     screen.invalidate();
                     self.size = size;
                     if let Some(v) = self.records.as_mut().filter(|v| v.active) {
@@ -680,7 +878,7 @@ impl Pager {
                         work.dirty = true;
                     }
                 }
-                Event::Timeout => {}
+                Event::Timeout => self.refresh_expansion(&mut work)?,
             }
             if work.escape.is_none() && self.filter_prompt.is_none() {
                 self.advance(&mut work, control)?;

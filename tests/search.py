@@ -319,6 +319,223 @@ def json_keys():
         trial.finish()
 
 
+def json_member():
+    # Every spelling is significant. The next nested k belongs to the
+    # third value, and reverse from that value must skip its own key.
+    path = Path("member.json")
+    doc = br'{"k":1,"k":2.0,"\u006b":{"k":-1.2300e+04}}'
+    assert doc[8:9] == b"k" and doc[11:14] == b"2.0"
+    assert doc[16:22] == br"\u006b" and doc[24:41] == br'{"k":-1.2300e+04}'
+    for mono in [True, False]:
+        path.write_bytes(doc)
+        with pager.run("--paging=always", path, mono=mono) as trial:
+            def at(key, start, spelling):
+                body = trial.frame(key, marker=b"byte %d " % start)
+                assert pager.CSI.sub(b"", body[1]) == doc, body
+                assert pager.CSI.sub(b"", body[1].split(INVERSE)[0]) == doc[:start], body
+                assert b"".join(inverse(body)) == spelling, body
+                return body
+
+            trial.frame()
+            at(b"/\x0bk\r", 2, b"k")
+            second = at(b"]", 8, b"k")
+            value = at(b"\x0b", 11, b"2.0")
+            assert b"^K key" in trial.screen.pending
+            trial.frame(b"/missing", marker=b"not found")
+            assert at(b"\x1b", 11, b"2.0") == value
+            assert at(b"\x0b", 8, b"k") == second
+            assert b"^K value" in trial.screen.pending
+            at(b"]", 16, br"\u006b")
+            at(b"\x0b", 24, br'{"k":-1.2300e+04}')
+            at(b"]", 26, b"k")
+            at(b"\x0b", 29, b"-1.2300e+04")
+            at(b"[", 16, br"\u006b")
+            at(b"\x0b", 24, br'{"k":-1.2300e+04}')
+            assert at(b"[", 8, b"k") == second
+            if mono:
+                # With a gutter the key and decimal wrap onto different rows.
+                trial.frame(b"n", marker=b"byte 8 ")
+                termios.tcsetwinsize(1, (5, 16))
+                assert inverse(trial.frame()) == [b"k"]
+                assert b"".join(inverse(trial.frame(b"\x0b"))) == b"2.0"
+                termios.tcsetwinsize(1, (5, 80))
+                trial.frame(marker=b"byte 11 ")
+                assert at(b"n", 11, b"2.0") == value
+                assert at(b"\x0b", 8, b"k") == second
+            assert not inverse(trial.frame(b"\x1b", marker=b"find"))
+            trial.finish()
+
+
+def json_expand():
+    path = Path("tree.json")
+    data = br'{"k":1,"k":{"k":2.0,"more":[1,"}]"]},"tail":[3]}'
+    expected = [br'{"k":1,"k":{', b'  "k": 2.0,', b'  "more": [', b'    1,',
+                b'    "}]"', b'  ]', b'},"tail":[3]}']
+    for mono in [True, False]:
+        path.write_bytes(data)
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        with pager.run("--paging=always", path, mono=mono) as trial:
+            def rows(body):
+                result = [pager.CSI.sub(b"", row) for row in body.values()]
+                while result and not result[-1]:
+                    result.pop()
+                return result
+
+            trial.frame()
+            search(trial, b"/", b"\x0bk", b"byte 2 ")
+            key = trial.frame(b"]", marker=b"byte 8 ")
+            value = trial.frame(b"\x0b", marker=b"byte 11 ")
+            opened = trial.frame(b"p", marker=b"expanded")
+            assert rows(opened) == expected[:4], opened
+            assert rows(trial.frame(b"\x1b[B", marker=b"expanded")) == expected[1:5]
+            assert trial.frame(b"k", marker=b"expanded") == opened
+            trial.frame(b"jjj", marker=b"expanded")
+            trial.observe(lambda: rows(trial.screen.body) == expected[3:])
+            trial.frame(b"/missing", marker=b"/ missing  ^N wrap")
+            assert rows(trial.frame(b"\x1b", marker=b"expanded")) == expected[3:]
+            assert trial.frame(b"p", marker=b"byte 11 ") == value
+            assert trial.frame(b"p", marker=b"expanded") == opened
+            assert trial.frame(b"\x0b", marker=b"byte 8 ") == key
+            trial.frame(b"\x0b", marker=b"byte 11 ")
+            trial.frame(b"p", marker=b"expanded")
+            if mono:
+                # Accepting an unavailable scope abandons the expansion.
+                trial.frame(b"/\x06x\r", marker=b"column unavailable")
+                assert rows(trial.frame(b"j", marker=b"find")) == [data]
+                search(trial, b"/", b"\x0bk", b"byte 2 ")
+                trial.frame(b"]", marker=b"byte 8 ")
+                trial.frame(b"\x0b", marker=b"byte 11 ")
+                trial.frame(b"p", marker=b"expanded")
+            inside = trial.frame(b"]", marker=b"byte 13 ")
+            assert rows(inside) == [data] and inverse(inside) == [b"k"], inside
+            trial.frame(b"[", marker=b"byte 8 ")
+            trial.frame(b"\x0b", marker=b"byte 11 ")
+            trial.frame(b"p", marker=b"expanded")
+            if mono:
+                pager.rewrite(path, 13, b"x")
+                termios.tcsetwinsize(1, (5, 79))
+                raw = trial.frame(marker=b"selection changed")
+                assert rows(raw) == [data[:13] + b"x" + data[14:]]
+            else:
+                raw = trial.frame(b"\x1b", marker=b"find")
+                assert rows(raw) == [data]
+                search(trial, b"/", b"\x0bk", b"byte 2 ")
+                trial.frame(b"]", marker=b"byte 8 ")
+                trial.frame(b"\x0b", marker=b"byte 11 ")
+                trial.frame(b"p", marker=b"expanded")
+                trial.frame(b"/", marker=b"/ ")
+                pager.rewrite(path, 13, b"x")
+                termios.tcsetwinsize(1, (5, 79))
+                draft = trial.frame(marker=b"/ ")
+                assert rows(draft) == [data[:13] + b"x" + data[14:]]
+                assert not inverse(draft)
+                raw = trial.frame(b"\x1b", marker=b"find")
+            assert not inverse(raw)
+            trial.finish()
+
+
+def json_expand_files():
+    # The configured command has different scope in the next operand.
+    config = Path("expand-config")
+    config.write_text("paging=always\ntoggle_pretty=P\ntoggle_numbers=p\n")
+    first, second = Path("tree.json"), Path("rows.jsonl")
+    first.write_bytes(b'{"k":[1]}')
+    second.write_bytes(b'{"k":[2]}\n')
+    with pager.run("--config", config, first, second, mono=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x0bk", b"byte 2 ")
+        trial.frame(b"\x0b", marker=b"P expand")
+        body = trial.frame(b"P", marker=b"expanded  P source")
+        assert pager.CSI.sub(b"", body[3]) == b"]}", body
+        raw = trial.frame(b" ", marker=b"P pretty")
+        assert raw[1] == b'{"k":[2]}' and not inverse(raw), raw
+        body = trial.frame(b"P", marker=b"P source")
+        assert body[1] == b"{" and body[3] == b"    2", body
+        trial.finish()
+
+
+def json_expand_pieces():
+    # One number per display piece. Earlier layout states are evicted
+    # before reverse traversal, with several recovery grants still to go.
+    path = Path("cuts.json")
+    step = 16384 - 4
+    data = bytearray(b'{"k":[')
+    for i in range(16):
+        data.extend(b"%d," % i)
+        data.extend(b" " * ((i + 1) * step - len(data)))
+    data.extend(b'16],"tail":[3]}')
+    path.write_bytes(data)
+    expected = [b'{"k":['] + [b"  %d," % i for i in range(16)] + [b"  16", b'],"tail":[3]}']
+    with pager.run("--paging=always", path, mono=True) as trial:
+        trial.frame()
+        search(trial, b"/", b"\x0bk", b"byte 2 ")
+        value = trial.frame(b"\x0b", marker=b"byte 5 ")
+        for key, top in [(b"p", 0), (b" ", 4), (b" ", 8), (b" ", 12), (b" ", 16),
+                         (b"b", 12), (b"b", 8), (b"b", 4), (b"b", 0)]:
+            body = trial.frame(key, marker=b"expanded")
+            actual = [pager.CSI.sub(b"", row) for row in body.values() if row]
+            assert actual == expected[top:top+4], (top, actual)
+            if key == b" " and top == 12:
+                trial.frame(b"/missing", marker=b"/ missing  ^N wrap")
+                trial.frame(b"\x1bj", marker=b"expanded")
+                trial.observe(lambda: [pager.CSI.sub(b"", r) for r in
+                                       trial.screen.body.values() if r] == expected[13:17])
+                trial.frame(b"k", marker=b"expanded")
+        assert trial.frame(b"p", marker=b"byte 5 ") == value
+        trial.finish()
+
+
+def json_member_revision():
+    # The key and its value occupy different pages. A malformed suffix
+    # after both cannot publish either half of the previous selection.
+    path = Path("span.json")
+    start = 65536
+    doc = (b'{"k":1,"k":'.ljust(start) + b'2.0}').ljust(2 * start + 1)
+    path.write_bytes(doc)
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    with pager.run("--paging=always", path, mono=True) as trial:
+        trial.frame()
+        trial.frame(b"G")
+        key = search(trial, b"?", b"\x0bk", b"byte 8 ")
+        assert key[1].startswith(INVERSE + b"k\x1b[27m", 8), key
+        value = trial.frame(b"\x0b", marker=b"byte 65536 ")
+        assert inverse(value) == [b"2.0"], value
+        assert trial.frame(b"\x0b", marker=b"byte 8 ") == key
+        pager.rewrite(path, len(doc) - 1, b"!")
+        mark = len(trial.trace)
+        assert not inverse(trial.frame(b"\x0b", marker=b"selection changed"))
+        search(trial, b"/", b"", b"invalid JSON")
+        # Ctrl-K on a rejected result cannot recover the old value.
+        trial.frame(b"\x0bn", marker=b"invalid JSON")
+        assert INVERSE not in trial.trace[mark:]
+        trial.finish()
+
+
+def json_member_retention():
+    # Even with a fresh prompt open over the value, backpressure must
+    # protect the piece containing the key until the jump is released.
+    head = b'{"k":'.ljust(16384) + b'2.0}\n'
+    with pager.run("--paging=always", "-ljsonl", pipe=True, mono=True) as trial:
+        trial.frame()
+        termios.tcsetwinsize(1, (5, 120))
+        search(trial, b"/", b"\x0bk", b"waiting")
+        trial.child.stdin.write(head[:16384])
+        trial.frame(marker=b"0..16384")
+        trial.child.stdin.write(head[16384:])
+        key = trial.frame(marker=b"byte 2 ")
+        value = trial.frame(b"\x0b", marker=b"byte 16384 ")
+        assert inverse(value) == [b"2.0"], value
+        # Subsequent records should not displace the beginning of this one.
+        fill_history(trial, head.ljust(HISTORY), len(head))
+        trial.frame(b"/", marker=b"/ ")
+        trial.child.stdin.write(b"\n")
+        trial.frame(b"\x1b", marker=b"paused: Space")
+        assert trial.frame(b"\x0b", marker=b"byte 2 ") == key
+        trial.frame(b"\x0b", marker=b"byte 16384 ")
+        assert not inverse(trial.frame(b" ", marker=b"1..%d" % (HISTORY + 1)))
+        trial.finish()
+
+
 def json_key_reversal():
     # The two endpoint keys survive both edits. They cannot establish
     # adjacency or the validity of the rest of the document.
@@ -429,6 +646,7 @@ def json_keys_live():
                 trial.frame(marker=b"invalid JSON")
             else:
                 trial.frame(marker=b"byte 2 ")
+                assert inverse(trial.frame(b"\x0b", marker=b"byte 11 ")) == [b"0"]
                 trial.frame(b"]", marker=b"waiting")
                 trial.child.stdin.write(b'{"id":2}')
                 trial.frame(marker=b"0..23")
@@ -778,9 +996,9 @@ def live():
 HISTORY = (1 << 20) - 2 * (1 << 14) - 9
 
 
-def fill_history(trial, data):
+def fill_history(trial, data, sent=0):
     assert len(data) == HISTORY
-    remaining = memoryview(data)
+    remaining = memoryview(data)[sent:]
     while remaining:
         n = os.write(trial.child.stdin.fileno(), remaining[:16384])
         remaining = remaining[n:]
@@ -992,6 +1210,12 @@ def run_all():
     comment_regex()
     comment_resume()
     json_keys()
+    json_member()
+    json_expand()
+    json_expand_files()
+    json_expand_pieces()
+    json_member_revision()
+    json_member_retention()
     json_key_rewrite()
     json_key_reversal()
     json_key_restore()

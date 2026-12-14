@@ -35,6 +35,15 @@ pub enum KeyOrder {
     Last,
 }
 
+/// One object member, as half-open byte ranges from the first byte fed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyHit {
+    /// Original key spelling, excluding the enclosing quotes.
+    pub key: Range<u64>,
+    /// Complete value, including quotes or container delimiters, without surrounding whitespace.
+    pub value: Range<u64>,
+}
+
 /// One JSON value, fed in source order. Only a successful finish can
 /// release a match. Drop between chunks to cancel without publishing.
 pub struct KeyScan {
@@ -46,10 +55,21 @@ pub struct KeyScan {
 struct State {
     starts: Range<u64>,
     order: KeyOrder,
-    found: Option<Range<u64>>,
+    found: Option<Candidate>,
     start: u64,
     matched: Option<usize>,
     part: Part,
+}
+
+// Only an open member needs its level. A completed value uses that space
+// for its end offset instead. No stack of matching ancestors is needed.
+enum Candidate {
+    Open {
+        key: Range<u64>,
+        level: usize,
+        start: u64,
+    },
+    Complete(KeyHit),
 }
 
 impl KeyScan {
@@ -89,25 +109,38 @@ impl KeyScan {
     /// point to an unfinished name. Only finish establishes a match.
     #[must_use]
     pub fn retain_from(&self) -> Option<u64> {
-        self.state
-            .found
-            .as_ref()
-            .map(|r| r.start)
-            .or_else(|| self.state.matched.map(|_| self.state.start))
+        match &self.state.found {
+            Some(Candidate::Open { key, .. }) => Some(key.start),
+            Some(Candidate::Complete(hit)) => Some(hit.key.start),
+            None => self.state.matched.map(|_| self.state.start),
+        }
     }
 
     /// Return the original source range, excluding the enclosing quotes.
     ///
     /// # Errors
     /// Reject invalid or incomplete input, including after a matching name.
-    pub fn finish(mut self) -> Result<Option<Range<u64>>, Error> {
+    pub fn finish(self) -> Result<Option<Range<u64>>, Error> {
+        self.finish_member().map(|hit| hit.map(|h| h.key))
+    }
+
+    /// Return the selected key and the exact source token of its value.
+    /// The eligible starts and order apply only to the keys.
+    ///
+    /// # Errors
+    /// Reject invalid or incomplete input, including after a matching value.
+    pub fn finish_member(mut self) -> Result<Option<KeyHit>, Error> {
         if let Some(error) = self.invalid {
             return Err(error);
         }
         // Only a trailing number can complete at EOF. Every key needs a
         // closing quote, so all comparisons have already run during feed.
         self.grammar.finish(&mut Names(&mut self.state, &[]))?;
-        Ok(self.state.found)
+        match self.state.found {
+            Some(Candidate::Complete(hit)) => Ok(Some(hit)),
+            Some(Candidate::Open { .. }) => unreachable!("valid members have complete values"),
+            None => Ok(None),
+        }
     }
 }
 
@@ -136,13 +169,43 @@ impl Observer for Names<'_> {
         }
     }
 
-    fn key_end(&mut self, _: usize, end: u64) {
+    fn key_end(&mut self, level: usize, end: u64) {
         let s = &mut *self.0;
         if s.matched.take() == Some(self.1.len()) && s.part.is_empty() {
-            s.found = Some(s.start..end - 1);
+            // Last may supersede a parent before that parent's value ends.
+            // Only the winning key's level can supply its value boundaries.
+            s.found = Some(Candidate::Open {
+                key: s.start..end - 1,
+                level,
+                start: 0,
+            });
         }
     }
 
-    fn begin(&mut self, _: usize, _: bool, _: u8, _: u64) {}
-    fn end(&mut self, _: usize, _: u64) {}
+    fn begin(&mut self, level: usize, _: bool, _: u8, pos: u64) {
+        if let Some(Candidate::Open {
+            level: owner,
+            start,
+            ..
+        }) = &mut self.0.found
+            && level == *owner
+        {
+            *start = pos;
+        }
+    }
+
+    fn end(&mut self, level: usize, end: u64) {
+        if let Some(Candidate::Open {
+            key,
+            level: owner,
+            start,
+        }) = &self.0.found
+            && level == *owner
+        {
+            self.0.found = Some(Candidate::Complete(KeyHit {
+                key: key.clone(),
+                value: *start..end,
+            }));
+        }
+    }
 }

@@ -43,11 +43,13 @@ prefix and prints a notice. Redirected output still copies bytes by default.
 | Ctrl-R in search | Toggle between literal and regular expression search |
 | Ctrl-T in search | Restrict a literal or regular expression to comments, or return to source |
 | Ctrl-K in search | Toggle exact decoded JSON key search |
+| Ctrl-K in source after accepting a key | Visit its original value or return to that occurrence |
 | Ctrl-F in search opened from CSV or TSV | Toggle literal search in the selected column |
 | Ctrl-N / Ctrl-P | Jump to the next / previous match while typing |
 | Enter / Escape in search | Accept the preview / restore the starting view and previous query |
 | `]` / `[` | Select the next / previous match after accepting, including overlaps |
 | `p` | Switch between indented JSON and original lines in JSONL or NDJSON |
+| `p` on a selected object or array in a regular JSON file | Expand that value inline, or collapse it to the original source |
 | `t` | Switch between table and source in CSV, TSV, JSONL or NDJSON |
 | `h` / `l`, left / right | Move by column in a table |
 | `w` | Open or close a wrapped preview of the selected table value |
@@ -96,7 +98,17 @@ match starting there in forward order. Reverse visits them in reverse order.
 In JSON or JSON Lines, press `/` or `?`, then Ctrl-K and type a whole
 key name. In `{"id":"id","\u0069d":2}`, `id` finds both names in their
 original spelling and skips the value. Matching is case-sensitive at
-every depth. Ctrl-K again returns to ordinary literal search.
+every depth. Ctrl-K again in the prompt returns to ordinary literal search.
+Press Enter to accept. From source, Ctrl-K now switches between that
+name and its value. In `{"k":1,"k":2.0}`, accept the second `k` to see
+`2.0`. Repeats start from the key even while viewing the value. Escape
+clears the selection. From a filtered table, reveal source first.
+
+In `{"k":1,"k":{"k":2.0},"tail":[3]}`, accept the second `k`, press
+Ctrl-K to visit its object and press `p`. The object expands while the
+other members keep their original spelling and layout. Press `p` again
+to collapse it, then Ctrl-K to return to that second key.
+
 If a repeat detects an overwrite, qat clears the old highlight and
 rechecks which rows belong in a filtered JSON Lines view.
 
@@ -185,7 +197,9 @@ The table keeps each record once, as soon as a result is truthy. Only
 `false` and `null` are falsy. A record with no results is hidden too. Try
 `.messages[] | select(.role == "assistant")` to find records with any
 assistant message. This [jq subset](docs/queries/jq.md) includes fields,
-array iteration, pipes and string selection. Lookup uses the last
+object and array iteration, indexing, pipes and string selection. Try `.messages[-1]?.content?`
+for the last message. A trailing `?` skips a type error at that step.
+It cannot suppress work limits. Lookup uses the last
 occurrence of a decoded key. The table keeps all occurrences.
 
 Move by visible records with `j/k`, Space and `b`. Line numbers and `42g`
@@ -212,6 +226,13 @@ appear as labelled rows you can open. The reader allows up to 1 MiB per
 filter input excluding LF. Larger records remain readable in source.
 
 ## Inspect a cell
+
+In a JSON Lines file, select a cell containing an array or object. Once
+the table has settled, press Ctrl-K to expand that value in the original
+row. Scroll with `j`, `k` or the page keys. Ctrl-K, `t` and Escape return
+to the same row, column, filter and accepted hit. A detected rewrite
+forces the reader to check the row again. This visit requires a regular
+file. The preview below also works for scalars and piped records.
 
 Press `w` in a JSONL, CSV or TSV table. The preview follows the selected
 cell and uses the full terminal width. It shows up to four lines by

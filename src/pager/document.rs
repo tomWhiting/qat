@@ -143,12 +143,42 @@ impl Inputs {
 pub(super) struct Scratch {
     bytes: Vec<u8>,
     pub pretty: bool,
+    pub expansion: Option<super::expand::Expansion>,
     pub hit: Option<Hit>,
     pub cell: Option<Hit>,
     pub locate: Option<usize>,
 }
 
 impl Scratch {
+    fn renderer(
+        &mut self,
+        at: Place,
+        next: Place,
+        depth: Depth,
+        pretty: bool,
+    ) -> io::Result<(Out<&mut Self>, bool)> {
+        let region = if let Some(expansion) = &self.expansion
+            && let Some(hit) = self.hit.filter(|h| h.file == at.file)
+            && hit.start.max(at.byte) < hit.end.min(next.byte)
+        {
+            let state = expansion.entry(at.byte, hit.start)?;
+            let from = usize::try_from(hit.start.saturating_sub(at.byte)).expect("one piece");
+            let to = usize::try_from(hit.end.min(next.byte) - at.byte).expect("one piece");
+            Some((from..to, state))
+        } else {
+            None
+        };
+        let mut out = Out::terminal(self, depth);
+        if let Some((range, state)) = region {
+            out.expand(range, state);
+            return Ok((out, true));
+        }
+        if pretty {
+            out.layout = Some(crate::out::Layout::default());
+        }
+        Ok((out, false))
+    }
+
     fn target(
         &self,
         at: Place,
@@ -338,6 +368,7 @@ impl Document {
             return self.header(at, columns, depth, buf).map(Some);
         }
         self.detect()?;
+        let pretty = buf.pretty && self.records();
         let live = self.pages.is_live();
         let end = self.pages.end();
         let Some(piece) = self.pages.at(at.byte)? else {
@@ -361,23 +392,10 @@ impl Document {
         if newline {
             next.number = next.number.and_then(|n| n.checked_add(1));
         }
-        let label = if !numbers {
-            Label::Off
-        } else if piece.continued {
-            Label::Continuation(at.number.unwrap_or(1))
-        } else {
-            at.number.map_or(Label::Unknown, Label::Number)
-        };
+        let label = line_label(numbers, piece.continued, at.number);
         let (selection, point) = buf.target(at, next, end, bytes);
-        let pretty = buf.pretty
-            && self
-                .language
-                .is_some_and(|lang| lang.has(lang::RECORD_LINES));
         let locate = buf.locate.take();
-        let mut out = Out::terminal(&mut *buf, depth);
-        if pretty {
-            out.layout = Some(crate::out::Layout::default());
-        }
+        let (mut out, expanded) = buf.renderer(at, next, depth, pretty)?;
         if let Some(offset) = locate {
             out.locate(bytes, offset);
         } else if let Some(range) = &selection {
@@ -397,7 +415,7 @@ impl Document {
             &mut out,
         )? {
             let raw = self.literal(at.byte, next.byte)?;
-            if piece_continued {
+            if piece_continued && !expanded {
                 out.layout = None;
             }
             out.clip(0, raw.len());
@@ -407,7 +425,13 @@ impl Document {
         out.flush()?;
         let source = out.source_offset();
         let mut mapped = out.mapped().filter(|range| !range.is_empty());
-        let revealed = locate.is_none() && mapped.is_none() && selection.is_some();
+        if expanded && let Some(state) = out.layout {
+            buf.expansion
+                .as_mut()
+                .expect("expanded selection")
+                .remember(next.byte, state);
+        }
+        let revealed = !expanded && locate.is_none() && mapped.is_none() && selection.is_some();
         if revealed && let Some(range) = selection {
             // Markdown may hide the bytes or replace them with generated
             // glyphs. Only expose the matching piece, retaining lexer state.
@@ -420,10 +444,15 @@ impl Document {
             mapped = literal.mapped();
         }
         let mut row = Line::new(&buf.bytes, columns, label);
-        if pretty {
+        if pretty || expanded {
             row = row.with_breaks();
         }
-        let selected = mapped.as_ref().map(|range| range.start);
+        // Scrolling an expanded value is independent of the selection.
+        let selected = if expanded && buf.cell.is_none() {
+            None
+        } else {
+            mapped.as_ref().map(|r| r.start)
+        };
         if !point && let Some(range) = mapped {
             row.select(range);
         }
@@ -445,6 +474,16 @@ impl Document {
             .ok_or(io::ErrorKind::UnexpectedEof)?
             .bytes;
         Ok(content(&bytes[..len]))
+    }
+}
+
+fn line_label(numbers: bool, continued: bool, number: Option<u64>) -> Label {
+    if !numbers {
+        Label::Off
+    } else if continued {
+        Label::Continuation(number.unwrap_or(1))
+    } else {
+        number.map_or(Label::Unknown, Label::Number)
     }
 }
 

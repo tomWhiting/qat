@@ -99,13 +99,13 @@ fn invalid_or_unsupported_never_becomes_an_empty_success() {
         ". | ",
         ".a.",
         ".x ?",
-        ".x[1]",
+        ".x[1:]",
         "..",
         ".[",
         ".[]foo",
-        "select(.x == 1)",
+        "select(.x == 01)",
         r#"select(.x == "unterminated)"#,
-        r#"select(.x == "\n")"#,
+        "select(.x == \"a\tb\")",
         ".a | select((true,true))",
         ".x | .y, .z",
         ".x | 🦀",
@@ -116,10 +116,7 @@ fn invalid_or_unsupported_never_becomes_an_empty_success() {
         );
     }
     assert!(Value::parse(br#"{"messages":[],"later":]"#).is_err());
-    assert_eq!(
-        values(".[]", b" {}"),
-        Err(Error::ObjectIteration { query: 1, input: 1 })
-    );
+    assert_eq!(values(".[]", b" {}"), Ok(Vec::<&[u8]>::new()));
     assert_eq!(
         values(".a[]", b"{}"),
         Err(Error::Type {

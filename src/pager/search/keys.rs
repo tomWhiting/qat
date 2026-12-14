@@ -11,6 +11,13 @@ pub(in crate::pager) struct Keys {
     base: u64,
     at: u64,
     scan: Option<KeyScan>,
+    /// A whole-document scan that has not yet looked at the source.
+    begins: bool,
+    /// Bytes before this offset were cached when the scan began. Compare
+    /// them with the file as they are validated.
+    head: u64,
+    /// The cached head differed from the file during this scan.
+    revised: bool,
 }
 
 impl Keys {
@@ -24,6 +31,19 @@ impl Keys {
             base,
             at: base,
             scan: Some(scan),
+            begins: false,
+            head: 0,
+            revised: false,
+        }
+    }
+
+    /// A new scan of one whole regular JSON document. An in-place write
+    /// can keep the length and every timestamp, leaving the first page
+    /// cached. Its first grant rereads that page as it validates it.
+    pub fn document_scan(starts: Range<u64>, direction: Direction) -> Self {
+        Self {
+            begins: true,
+            ..Self::new(0, starts, direction)
         }
     }
 
@@ -42,6 +62,9 @@ impl Keys {
         waiting: &mut bool,
     ) -> io::Result<Progress> {
         let end = (!pages.is_live()).then(|| pages.end());
+        if std::mem::take(&mut self.begins) {
+            self.head = pages.resident_head();
+        }
         let mut budget = 4 * qat_source::pages::LIMIT;
         let progress = self.step(pages, key, file, end, &mut budget)?;
         if matches!(progress, Progress::Pending) && self.at == pages.end() {
@@ -73,7 +96,12 @@ impl Keys {
             if *budget == 0 {
                 return Ok(Progress::Pending);
             }
-            let part = pages.window(self.at)?;
+            // The reread is the validation read. It spends the same grant.
+            let part = if self.at < self.head {
+                pages.window_compared(self.at, &mut self.revised)?
+            } else {
+                pages.window(self.at)?
+            };
             let n = part
                 .len()
                 .min(*budget)
@@ -91,12 +119,16 @@ impl Keys {
     }
 
     fn finish(&mut self, file: usize) -> Progress {
-        match self.scan.take().expect("still active").finish() {
-            Ok(Some(range)) => Progress::Found(Hit {
-                file,
-                start: self.base + range.start,
-                end: self.base + range.end,
-            }),
+        let absolute = |range: Range<u64>| Hit {
+            file,
+            start: self.base + range.start,
+            end: self.base + range.end,
+        };
+        match self.scan.take().expect("still active").finish_member() {
+            Ok(Some(hit)) => Progress::Member {
+                key: absolute(hit.key),
+                value: absolute(hit.value),
+            },
             Ok(None) => Progress::Exhausted,
             Err(error) => invalid(error),
         }

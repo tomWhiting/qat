@@ -220,3 +220,135 @@ labels. Both use the explicit dialect in the table trace.
   preservation. The [Linux run for 4d86558](https://github.com/tomWhiting/qat/actions/runs/49008485639)
   passed both native architectures, superseding the earlier cross-link-only
   evidence for that revision.
+
+## Experiment R65
+
+[Wide-cell driver](../../research/wide_cells.py). When does keeping
+visible spans save a file read? Extend [R22](#experiment-r22) across
+three viewport boundaries each way. Use a 35 × 80 controlling PTY, a
+single 13-field CSV row, no pinned header row and the first column
+either pinned or free. Field two contains a doubled quote, comma and
+embedded CRLF. Move right 12 times and left 12 times. Of the 24 moves,
+18 stay in the visible group and six need a new group in either layout.
+
+On 2026-12-14, macOS 26.6.2 arm64, rustc 1.100.1, shared host.
+A scratch Git archive at `f32e086053c8` built with `cargo build --offline
+--locked -j1 --bin qat` (debug SHA-256 prefix `c6463ac5f5e61155`).
+Run from the repository root with ordinary terminal access.
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/wide_cells.py --build "$work/probe" f32e086
+python3 -IB research/wide_cells.py "$work/probe/target/debug/qat"
+```
+
+The control forces framing on every horizontal move in the same binary.
+It keeps the viewport placement and file cache unchanged. All 12 runs
+matched the expected visible cells, highlight and raw source spans at
+open and after each key. Python CSV checked the decoded fixture. Check
+each contiguous scanner advance and each successful file fill against
+the expected 16 KiB windows and 64 KiB cache. Opening covers the entire
+row, so all movement reads revisit bytes. Exclude opening from totals.
+
+| Row bytes | Scanner bytes, 18 hits reuse / control | Scan fill bytes, 18 hits reuse / control | Scanner bytes, 6 misses each | Scan fill bytes, 6 misses each |
+|---:|---:|---:|---:|---:|
+| 65,536 | 0 / 1,179,648 | 0 / 0 | 393,216 | 0 |
+| 65,537 | 0 / 1,179,666 | 0 / 1,179,666 | 393,222 | 393,222 |
+| 262,147 | 0 / 4,718,646 | 0 / 4,718,646 | 1,572,882 | 1,572,882 |
+
+**Painting adds reads even on a hit.** At 65,536 bytes the row fits
+and paint needs no further fills. For either larger size the following
+additional bytes went through `read_exact_at` during paint. Pinning
+column one repeatedly brings the beginning of the file back into view
+alongside fields near the end.
+
+| Column one | Paint fills, 18 hits reuse / control | Paint fills, 6 misses each |
+|---|---:|---:|
+| Pinned | 1,180,218 / 1,180,218 | 393,398 |
+| Free | 393,486 / 1,179,918 | 393,261 |
+
+An initial probe charged the next batch's one-byte tail to an interim
+paint. Marking each batch start fixed that attribution. The checks
+rejected forced scans labelled as reuse, a dropped crossing and shifted
+fill offsets at unchanged lengths. A thirteenth run extended column five
+to `262110..262114` while keeping its highlight. The span check required
+`262110..262113` and rejected it.
+
+These are logical file transfers. Scanner consumption includes cache
+hits and cannot be added to the read totals. The trace excludes physical
+disk traffic, terminal bytes, latency and memory costs. This one
+immutable regular file says little about multiple rows, edits or live
+input. Before retaining more spans, compare an equally bounded set of
+visible previews and separate hit latency from crossing latency.
+
+### Four visible previews
+
+Keep at most four decoded 128-byte prefixes of the first visible row,
+with exact field descriptors. Discard them on every reframe. Paint the
+prefix again at the current width. Check the file generation at each
+paint and refuse an observed change. The candidate includes that extra
+metadata check. This scratch change keeps the same number of spans and
+adds no row index.
+
+```sh
+python3 -IB research/wide_cells.py --build "$work/prototype" --preview f32e086
+python3 -IB research/wide_cells.py --preview "$work/prototype/target/debug/qat"
+python3 -IB research/wide_cells.py --build "$work/control" --release f32e086
+python3 -IB research/wide_cells.py --build "$work/candidate" --release --preview f32e086
+python3 -IB research/wide_cells.py "$work/control/target/release/qat" \
+  --time "$work/candidate/target/release/qat" > "$work/wide.jsonl"
+```
+
+The debug candidate (`ce3119f3b78bacfa`) repeated the 13 checks. With
+span reuse, all 18 hits in each run now had zero paint fills. The six
+misses cost exactly as before. Three additional PTYs checked moving
+column eight from slot two to slot four and back by unpinning and
+repinning the first column, narrowing a selected value with a wide
+character and combining mark from 80 to 36 columns and back, and
+overwriting a delimiter with unchanged length and restored mtime. On
+a confirmed ctime change the candidate exited 1 before publishing
+column two. Equal metadata can still hide a rewrite. This refusal
+does not establish transparent recovery.
+
+The two release builds omit all trace writes. Compare the archive
+unchanged (`5d265ff9bef9a1e6`) with previews (`71138bea49b60791`).
+After the same three transition checks on the release candidate, run
+six alternating pairs per case, 72 fresh sessions. All answers matched.
+Measure each key through the first fresh cell status containing the
+source hint. Report the median of the six session means within each
+class. For paired changes subtract the control mean within each pair.
+CPU sums owner and renderer across the 24 moves, excluding opening
+and shutdown. One-minute load went from 19.41 to 17.26. No cache
+flush, affinity control or adjustment for host load.
+
+| Bytes | Column one | Hit µs | Paired hit change µs, median (range) | Crossing µs | Trace CPU ms |
+|---:|---|---:|---:|---:|---:|
+| 65,536 | Pinned | 130.26 → 130.91 | +23.86 (−40.40 to +49.06) | 156.13 → 172.97 | 2.29 → 2.37 |
+| 65,536 | Free | 98.91 → 92.53 | −4.92 (−28.67 to +29.30) | 123.06 → 132.39 | 2.03 → 2.09 |
+| 65,537 | Pinned | 103.00 → 76.82 | −24.71 (−54.03 to +28.93) | 169.57 → 149.50 | 2.44 → 1.95 |
+| 65,537 | Free | 80.07 → 92.03 | −4.02 (−52.03 to +52.82) | 148.72 → 149.99 | 2.01 → 2.23 |
+| 262,147 | Pinned | 83.44 → 69.02 | −11.49 (−45.67 to +0.14) | 273.49 → 243.44 | 2.67 → 2.29 |
+| 262,147 | Free | 68.98 → 87.28 | +10.23 (−19.52 to +33.01) | 221.62 → 272.03 | 2.19 → 2.53 |
+
+For the largest pinned row, five of six hit means improved, with a
+paired renderer CPU change of −0.212 ms (−0.370 to +0.106) and owner
+change of −0.122 ms (−0.488 to +0.107). Unpinning left only two of
+six hit means better. Paired total CPU changes spanned both signs in
+every case. Combined end RSS ranged from 3,424,256 to 3,473,408 bytes
+for the control and 3,391,488 to 3,440,640 with previews. Footprint
+ranged from 2,228,728 to 2,277,880 and 2,212,344 to 2,261,496 bytes.
+These end samples cannot resolve allocation peaks or the small fixed
+storage change.
+
+For the two larger files the 24 answer waits read 5,117 and 5,161 PTY
+bytes pinned, 4,466 and 4,510 free, in both arms. At exactly 65,536
+they varied between 5,215 and 5,279 pinned and 4,564 and 4,628 free.
+[Job::step](../../src/pager/table/scan.rs) can yield after four windows
+with the row visible and the EOF check still outstanding. These waits
+establish first answer only. The traces do not explain the variation.
+
+Keep the existing span cache. The prototype removed repeat reads on
+hits but left the crossings intact. Before adopting it, measure repeated
+pinned hits away from crossings and separate first answer from completed
+EOF handling at 65,535, 65,536 and 65,537 bytes. Check source changes
+and live expiry independently before reusing previews outside this case.

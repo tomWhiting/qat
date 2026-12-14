@@ -1,7 +1,9 @@
 //! Ordered Thompson execution. First visit wins for each instruction,
 //! boundary and empty-loop depth. A provisional accept discards only lower-priority paths.
-use super::{Op, Regex, stream::Input};
+use super::{GROUP_LIMIT, Op, Regex, stream::Input};
 use std::ops::Range;
+
+pub mod matches;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Order {
@@ -21,8 +23,35 @@ pub enum Progress {
     Miss,
 }
 
+// A reversed pair alone means unmatched. No integer sentinel would be
+// safe because an empty stream match can be at usize::MAX.
 #[derive(Clone, Copy)]
-struct Thread {
+struct Registers<const N: usize>([(usize, usize); N]);
+
+impl<const N: usize> Default for Registers<N> {
+    fn default() -> Self {
+        Self([(1, 0); N])
+    }
+}
+
+impl<const N: usize> Registers<N> {
+    const fn mark(&mut self, slot: usize, close: bool, pos: usize) {
+        if close {
+            self.0[slot].1 = pos;
+        } else {
+            self.0[slot] = (pos, pos);
+        }
+    }
+
+    fn span(&self, slot: usize) -> Option<Range<usize>> {
+        let &(start, end) = self.0.get(slot)?;
+        (start <= end).then_some(start..end)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Thread<const N: usize> {
+    groups: Registers<N>,
     pc: usize,
     start: usize,
     // Active unbounded iterations entered since the last consume form
@@ -37,33 +66,34 @@ const _: () = assert!(super::parse::DEPTH + 1 < u64::BITS as usize);
     clippy::disallowed_types,
     reason = "one tag and byte thread per PC, pending edges bounded by program size times nesting depth"
 )]
-struct Machine {
-    current: Vec<Thread>,
-    next: Vec<Thread>,
-    stack: Vec<Thread>,
+struct Machine<const N: usize> {
+    current: Vec<Thread<N>>,
+    next: Vec<Thread<N>>,
+    stack: Vec<Thread<N>>,
     seen: Vec<(usize, u64)>,
     epoch: usize,
     head: usize,
     pos: usize,
-    inject: Option<Thread>,
+    inject: Option<Thread<N>>,
     hit: Option<Range<usize>>,
+    winner: Registers<N>,
 }
 
-struct Assertion {
+struct Assertion<const N: usize> {
     entry: usize,
     start: usize,
     negative: bool,
-    then: Thread,
+    then: Thread<N>,
 }
 
-enum Step {
+enum Step<const N: usize> {
     Need,
     Continue,
-    Check(Assertion),
+    Check(Assertion<N>),
     Done,
 }
 
-impl Machine {
+impl<const N: usize> Machine<N> {
     fn reset(&mut self, size: usize, entry: usize, start: usize) {
         self.current.clear();
         self.next.clear();
@@ -73,11 +103,13 @@ impl Machine {
         self.head = 0;
         self.pos = start;
         self.inject = Some(Thread {
+            groups: Registers::default(),
             pc: entry,
             start,
             fresh: 0,
         });
         self.hit = None;
+        self.winner = Registers::default();
     }
 
     fn advance_epoch(&mut self) {
@@ -88,7 +120,7 @@ impl Machine {
         }
     }
 
-    fn pop(&mut self, order: Order) -> Option<Thread> {
+    fn pop(&mut self, order: Order) -> Option<Thread<N>> {
         if let Some(t) = self.stack.pop() {
             return Some(t);
         }
@@ -102,11 +134,11 @@ impl Machine {
         self.inject.take()
     }
 
-    fn push(&mut self, thread: Thread) {
+    fn push(&mut self, thread: Thread<N>) {
         self.stack.push(thread);
     }
 
-    fn first_visit(&mut self, t: Thread, op: &Op) -> bool {
+    fn first_visit(&mut self, t: &Thread<N>, op: &Op) -> bool {
         // A consuming edge resets every active iteration. An accept
         // cannot distinguish incoming depths either.
         let bit = match op {
@@ -125,7 +157,7 @@ impl Machine {
         true
     }
 
-    fn advance(&mut self, re: &Regex, data: &Input, order: Order, last: usize) -> Step {
+    fn advance(&mut self, re: &Regex, data: &Input, order: Order, last: usize) -> Step<N> {
         // A later start cannot beat a provisional forward match.
         let inject = self.pos < last
             && match order {
@@ -145,6 +177,7 @@ impl Machine {
         self.next.clear();
         self.head = 0;
         self.inject = inject.then_some(Thread {
+            groups: Registers::default(),
             pc: re.entry,
             start: self.pos,
             fresh: 0,
@@ -152,7 +185,7 @@ impl Machine {
         Step::Continue
     }
 
-    fn step(&mut self, re: &Regex, data: &mut Input, order: Order, last: usize) -> Step {
+    fn step(&mut self, re: &Regex, data: &mut Input, order: Order, last: usize) -> Step<N> {
         if self.pos > data.end() {
             return if data.eof { Step::Done } else { Step::Need };
         }
@@ -168,16 +201,22 @@ impl Machine {
             self.push(t);
             return Step::Need;
         }
-        if !self.first_visit(t, &re.code[t.pc]) {
+        if !self.first_visit(&t, &re.code[t.pc]) {
             return Step::Continue;
         }
         let goto = |pc| Thread { pc, ..t };
         match re.code[t.pc] {
             Op::Accept => {
                 self.hit = Some(t.start..self.pos);
+                self.winner = t.groups;
                 self.stack.clear();
                 self.head = self.current.len();
                 self.inject = None;
+            }
+            Op::Tag { slot, close, next } => {
+                let mut tagged = goto(next);
+                tagged.groups.mark(slot, close, self.pos);
+                self.push(tagged);
             }
             Op::Enter(pc) => self.push(Thread {
                 pc,
@@ -247,13 +286,16 @@ impl Machine {
 
 /// Private scratch for a single search. Drop it to cancel without
 /// executing another instruction. No input bytes are copied.
-pub struct Cursor<'a> {
+///
+/// The compiler selects the register count `N`, zero for [`Regex`] or
+/// [`GROUP_LIMIT`] for [`crate::CaptureRegex`].
+pub struct Cursor<'a, const N: usize = 0> {
     re: &'a Regex,
     input: &'a [u8],
-    state: State,
+    state: State<N>,
 }
 
-impl<'a> Cursor<'a> {
+impl<'a, const N: usize> Cursor<'a, N> {
     pub(super) fn new(re: &'a Regex, input: &'a [u8], order: Order) -> Self {
         Self {
             re,
@@ -290,17 +332,38 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub struct State {
+impl Cursor<'_, GROUP_LIMIT> {
+    /// Read the last participating span of a group after a settled hit.
+    /// Zero is the entire match. Unmatched, out-of-range and unsettled
+    /// groups return `None`. An empty capture at `i` returns `Some(i..i)`.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<Range<usize>> {
+        self.state.get(index)
+    }
+}
+
+pub struct State<const N: usize> {
     order: Order,
     last: usize,
-    main: Machine,
-    sub: Machine,
-    check: Option<Assertion>,
+    main: Machine<N>,
+    // Captures and nested assertions are rejected inside lookaround.
+    sub: Machine<0>,
+    check: Option<Assertion<N>>,
     remaining: Option<usize>,
     done: Option<Progress>,
 }
 
-impl State {
+impl<const N: usize> State<N> {
+    pub(super) fn get(&self, index: usize) -> Option<Range<usize>> {
+        let Progress::Hit(span) = self.done.as_ref()? else {
+            return None;
+        };
+        if index == 0 {
+            return Some(span.clone());
+        }
+        self.main.winner.span(index - 1)
+    }
+
     pub(super) fn new(re: &Regex, order: Order, starts: &std::ops::RangeInclusive<usize>) -> Self {
         let mut state = Self {
             order,
@@ -364,7 +427,12 @@ impl State {
                 break;
             }
             let step = if let Some(check) = &self.check {
-                self.sub.step(re, data, Order::At(check.start), check.start)
+                match self.sub.step(re, data, Order::At(check.start), check.start) {
+                    Step::Continue => Step::Continue,
+                    Step::Need => Step::Need,
+                    Step::Done => Step::Done,
+                    Step::Check(_) => unreachable!("no nested lookaround"),
+                }
             } else {
                 self.main.step(re, data, self.order, self.last)
             };

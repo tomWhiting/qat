@@ -3,6 +3,7 @@
 
 mod detail;
 mod document;
+mod expand;
 mod filter;
 mod interaction;
 mod rank;
@@ -265,7 +266,11 @@ impl Pager {
         while steps > 0 {
             let pos = self.top;
             let doc = &mut self.inputs.docs[pos.file];
-            if !from_end && pos.anchor > 0 && !pos.header && doc.recover(pos.byte, &mut budget)? {
+            if !from_end
+                && pos.anchor > 0
+                && !pos.header
+                && doc.prepare(pos.file, pos.byte, &mut budget, &mut self.scratch)?
+            {
                 return Ok(steps);
             }
             if pos.anchor > 0
@@ -290,7 +295,10 @@ impl Pager {
                 // A wrapped row anchor includes style bytes. Settle the
                 // final step before painting it, just as for earlier steps.
                 // An explicit end jump may still show provisional text.
-                if !from_end && steps == 1 && doc.recover(previous, &mut budget)? {
+                if !from_end
+                    && (steps == 1 || self.scratch.expansion.is_some())
+                    && doc.prepare(pos.file, previous, &mut budget, &mut self.scratch)?
+                {
                     return Ok(steps);
                 }
                 let mut number = pos.number;
@@ -405,6 +413,11 @@ impl Pager {
         let mut buffer = [0; 256];
         let mut label = &mut buffer[..];
         label.write_all(b"q quit  ")?;
+        if self.inspecting() {
+            self.inspection_status(&mut label)?;
+            let len = 256 - label.len();
+            return output.write_all(&buffer[..len.min(self.size.cols)]);
+        }
         if doc.records() && self.search.message.is_empty() {
             let target = if self.scratch.pretty {
                 "source"
@@ -428,7 +441,11 @@ impl Pager {
         } else if self.search.message.is_empty() {
             write!(label, "{} find  ", char::from(keys.forward))?;
         } else {
-            write!(label, "{}", self.search.message)?;
+            if self.scratch.expansion.is_some() {
+                write!(label, "expanded  {} source", char::from(keys.pretty))?;
+            } else {
+                write!(label, "{}", self.search.message)?;
+            }
             if self.search.message == "malformed row"
                 && let Some(at) = self.search.table_error
             {
@@ -443,6 +460,16 @@ impl Pager {
                     char::from(keys.next),
                     hit.start
                 )?;
+                if let Some(member) = self.search.member(hit) {
+                    label.write_all(if hit == member.key {
+                        b"  ^K value"
+                    } else {
+                        b"  ^K key"
+                    })?;
+                    if member.expandable && self.scratch.expansion.is_none() {
+                        write!(label, "  {} expand", char::from(keys.pretty))?;
+                    }
+                }
             }
             if revealed {
                 label.write_all(b"  raw source")?;

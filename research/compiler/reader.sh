@@ -10,6 +10,12 @@ out=$1
 mkdir "$out"
 out=$(cd "$out" && pwd)
 cp -R Cargo.toml Cargo.lock .cargo src crates lodestone "$out/"
+# Cargo resolves every workspace member, including the unused bench. Keep
+# the scratch workspace independent of review archives and service data.
+if [ -f ops-bench/Cargo.toml ]; then
+    mkdir "$out/ops-bench"
+    cp -R ops-bench/Cargo.toml ops-bench/src "$out/ops-bench/"
+fi
 here=research/compiler
 cp "$here/keys.rs" "$here/fused.rs" "$here/flat.rs" "$here/native.rs" "$out/src/"
 cp "$here/lower.rs" "$out/lodestone/crates/lodestone-jq/src/"
@@ -17,7 +23,8 @@ cat "$here/window.rs" >> "$out/lodestone/crates/lodestone-json/src/value.rs"
 cc -c "$here/element.S" -o "$out/element.o"
 ar rcs "$out/libelement.a" "$out/element.o"
 cd "$out"
-printf '\nmod lower;\npub use lower::Plan;\n' >> lodestone/crates/lodestone-jq/src/lib.rs
+printf '\n#[path = "lower.rs"] mod lower;\npub use lower::Plan;\n' >> lodestone/crates/lodestone-jq/src/run.rs
+printf '\npub use run::Plan;\n' >> lodestone/crates/lodestone-jq/src/lib.rs
 cat >> src/main.rs <<'RS'
 
 pub mod keys;

@@ -12,7 +12,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 | [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
 | `lodestone-jq` | Compile a filter and generate ordered values from one input | [Selection subset](../lodestone/README.md#try-a-filter) |
 | [`lodestone-pipeline`](../lodestone/crates/lodestone-pipeline/src/lib.rs) | Compose typed stages, explain order and account for work | [Live serial cursor](../lodestone/README.md#try-a-pipeline) |
-| `lodestone-query` | Optional expression frontend lowering to the same typed plan as a direct Rust caller | Proposed after builder parity |
+| [Expression binding](../examples/pipeline/binding.rs) | Lower a closed stage vocabulary into the same typed plan as a direct Rust caller | [Example parity](../tests/binding.rs), no general query crate |
 | Host | Choose sources, stage catalogue, authority, budgets and presentation | [Example adapters](../examples/pipeline/host.rs), reader integration open |
 
 Each library must work in a small Rust program without the pager, a worker
@@ -36,7 +36,10 @@ error carries a pattern byte range and leaves the accepted search intact.
   excluding LF, grouping, alternation, absolute boundaries, greedy and
   lazy repetition, and positive and negative fixed-width lookaround.
   Measure width in bytes. Reject unknown constructs, variable-width
-  assertions, backreferences and capture extraction precisely. Treat
+  assertions and backreferences precisely. Capture extraction belongs
+  to the separate [CaptureRegex](../lodestone/crates/lodestone-regex/tests/capture.rs)
+  slice and stream API. It numbers up to eight groups in opening order and rejects
+  captures within assertions. Only a settled winning path exposes groups. Treat
   Unicode text as a separate future mode with scalar boundaries.
 - Compile once into an immutable program. Bound parser depth, expanded
   repetitions, instructions and assertion context before allocation.
@@ -45,8 +48,10 @@ error carries a pattern byte range and leaves the accepted search intact.
   and report hard budget exhaustion distinctly.
 - For each permitted start take the first successful path by branch
   priority. Forward chooses the lowest start, backward the highest, with
-  the same end at a given start. A second request advances by one start,
-  including after an empty hit. Visit the final boundary once. Search
+  the same end at a given start. The pager and `Overlap::Allow` advance
+  by one start, including after an empty hit. Slice callers can also
+  [request disjoint matches](queries/regex.md#iterate-over-a-slice).
+  Visit the final boundary once. Search
   limits constrain starts. Anchors and assertions see the full domain.
 - [R34](research/search.md#experiment-r34) compares the ordered machine
   with a bounded interpreter. Retain that comparison for bitsets or
@@ -115,6 +120,13 @@ Choose the access pattern before deciding what to retain.
   Finish validates the entire record and releases the first or last
   eligible interior span in its original spelling. [Cut tests](../lodestone/crates/lodestone-json/tests/keys.rs)
   distinguish duplicate names, a surrogate pair and malformed tails.
+  [`finish_member()`](../lodestone/crates/lodestone-json/tests/members.rs)
+  releases the same occurrence and its complete value range. The key
+  excludes its quotes. The value includes string quotes or container
+  delimiters and excludes adjacent whitespace.
+- [`Value::same_name_with`](../lodestone/crates/lodestone-json/tests/names.rs)
+  compares two validated string tokens with bounded cancellation intervals.
+  Compare UTF-16 units so an isolated surrogate cannot alias U+FFFD.
 - `Selector::new(steps, limit)` accepts up to 1,024 typed steps. `Key`
   matches decoded object names, `Index` a zero-based array position and
   `Each` every immediate value. Preserve duplicate occurrences. Missing
@@ -135,9 +147,9 @@ Choose the access pattern before deciding what to retain.
   source or sufficient retained input.
 
 **Available independently.** The [selection interpreter](queries/jq.md)
-runs identity, field lookup, array iteration, a string equality predicate
-and pipe on a validated value. Numeric indexing, object iteration,
-optional access, general literals, equality, `has` and comma remain open.
+runs identity, field lookup, object and array iteration, constant indexing from
+either end, optional access, a string equality predicate and pipe on a
+validated value. General literals, equality, `has` and comma remain open.
 Keep jq's own pipe operator inside jq. Accept parsed values so another
 host need not serialise and reparse every record. Compare borrowed traversal
 against a simple owned tree. Make retention beyond the input lifetime

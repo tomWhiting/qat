@@ -33,6 +33,12 @@ covers ordering, rejection and open input. Start a stream with
 `re.stream(Order::Forward, 0..=usize::MAX)`. Feed each read at
 `stream.next_offset()`, reoffering any unconsumed suffix on yield.
 
+For submatches on a complete slice, compile `CaptureRegex` instead.
+For example `(?<number>[0-9]+)` on `id=9021;` gives `3..7` for both
+group zero and group one. Use `scan`, resume to a hit and then call
+`get(1)`. An empty capture has a zero-length span. A skipped group has
+none. See the [branch and yield cases](crates/lodestone-regex/tests/capture.rs).
+
 ## Try nested selection
 
 This [example](crates/lodestone-json/examples/select.rs) reads one JSON
@@ -60,6 +66,8 @@ returns the first or last eligible **name** at [2,4) or [12,19), keeping
 its source spelling. The [jq filter](#try-a-filter) `.id` returns only
 the **last value**, `2`. The [key tests](crates/lodestone-json/tests/keys.rs)
 also cover an invalid tail that prevents a provisional match from escaping.
+Call `KeyScan::finish_member` instead of `finish` when the selected
+name and its original value must stay together through navigation.
 
 Replace `-` with the path of an immutable regular file to validate in
 16 KiB reads and seek back for the original bytes. The example checks
@@ -88,6 +96,12 @@ The [subset and budgets](../docs/queries/jq.md) apply. The example prints
 source tokens verbatim with a newline after each. A selected object can
 itself contain newlines. The [pager](../README.md#filter-json-lines) consumes results until the first truthy value per record.
 
+Use `.messages[0]` for the first item, `.messages[-1]` for the last.
+A missing position yields null. A misplaced type such as a number
+at `.[0]` is an error. `.[0]?` emits nothing for that number. The
+[optional cases](crates/lodestone-jq/tests/optional.rs) check that a
+later error, cancellation or exhausted budget still reaches the caller.
+
 An optional third argument sets the work cap. Try `filter '.[]' '[]' 3`
 and `filter '.[]' '[ ]' 3`. Both print nothing. The first succeeds, the
 second exits 6 because the extra byte exhausts the budget. Exit 5 signals
@@ -115,6 +129,38 @@ must pass its own tests and the workspace checks without the reader
 acquiring a dependency through a default feature.
 
 ## Try a pipeline
+
+The example accepts a closed expression or separate stage arguments.
+Both use the same [plan](../examples/pipeline/host.rs). For example
+
+```sh
+cargo run --locked -q --example pipeline -- --expr \
+  "events | jq('.matches[] | .text') | matches('R52') | limit(2)" \
+  '{"matches":[{"text":"See R52"}]}'
+```
+
+The expression allows ASCII whitespace and single-quoted jq and regex
+operands. Escape a quote as `\'` and a backslash as `\\`. Use a decimal
+limit. The host caps the whole expression at 16,512 bytes. A binding
+error reports a half-open byte range in the original argument before
+reading input, even for a limit of zero. [Caller checks](../tests/binding.rs)
+compare positional and expression forms.
+
+Use `--jsonl` before either form to read one record per line from stdin.
+This lets a long-running caller such as [station pipe](../ops-bench/liminal/test-exchange.md)
+hand over replies without a temporary file.
+
+```sh
+printf '%s\n' '{"matches":[]}' '{"matches":[{"text":"See R52"}]}' |
+  cargo run --locked -q --example pipeline -- --jsonl \
+    '.matches[] | .text' 'R52' 1
+```
+
+This prints `1.0 decoded=4..7 source=25..28`. The reader flushes completed
+records and exits at the limit even if the writer stays open. It accepts
+a final record without LF. An empty line is invalid JSON. Only the LF is
+excluded from the 1 MiB cap. Work and output caps span the whole input.
+Supply record arguments or stdin, never both.
 
 Run the [example host](../examples/pipeline/main.rs) from the workspace root.
 The arguments are a jq filter, byte regex, query limit and JSON records.

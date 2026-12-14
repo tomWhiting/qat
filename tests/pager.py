@@ -173,14 +173,17 @@ class Run:
         assert self.screen.active and not termios.tcgetattr(1)[3] & termios.ICANON
         return self.screen.body
 
-    def suspend(self):
+    def wait_stopped(self):
         def observed_stop():
             pid, status = os.waitpid(self.child.pid, os.WUNTRACED | os.WNOHANG)
             return pid and os.WIFSTOPPED(status)
 
+        self.observe(observed_stop)
+
+    def suspend(self):
         os.write(master, b"\x1a")
         self.observe(lambda: LEAVE in self.trace)
-        self.observe(observed_stop)
+        self.wait_stopped()
         os.tcsetpgrp(1, os.getpgrp())
         check_restored(self.original)
         self.original[3] ^= termios.ECHO
@@ -196,6 +199,16 @@ class Run:
             self.child.send_signal(key)
         elif key:
             os.write(master, key)
+        errors = self.collect(expected)
+        if key:
+            assert self.trace.count(ENTER) == self.trace.count(LEAVE) > 0
+            assert self.trace.rfind(LEAVE) > self.trace.rfind(ENTER)
+        else:
+            assert ENTER not in self.trace and LEAVE not in self.trace
+        return errors
+
+    def collect(self, expected):
+        """Collect exit and diagnostics independently of screen recovery."""
         self.observe(lambda: self.child.poll() is not None)
         while select.select([self.output], [], [], 0)[0]:
             self.trace.extend(os.read(self.output, 8192))
@@ -206,11 +219,6 @@ class Run:
         assert code == expected, (code, errors, self.trace[-512:])
         if expected == 0:
             assert not errors, errors
-        if key:
-            assert self.trace.count(ENTER) == self.trace.count(LEAVE) > 0
-            assert self.trace.rfind(LEAVE) > self.trace.rfind(ENTER)
-        else:
-            assert ENTER not in self.trace and LEAVE not in self.trace
         return errors
 
 
@@ -388,9 +396,11 @@ def exercise():
     syntax_on_return()
     configuration(short, long)
     recovery(long)
+    foreground_lost()
     streams()
     stalled_output()
     if sys.argv[2:] == ["--require-device"]:
+        renderer_lost()
         stalled_output(permanent=True)
 
 
@@ -736,6 +746,66 @@ def recovery(long):
         trial.finish(b"\x03", expected=1)
 
 
+def active_pipe(trial):
+    trial.frame()
+    trial.child.stdin.write(b"visible\n")
+    check_body(trial.frame(), [b"visible", b"", b"", b""])
+    assert os.tcgetpgrp(1) == trial.child.pid
+
+
+def reader_closed(trial):
+    try:
+        os.write(trial.child.stdin.fileno(), b"closed")
+    except BrokenPipeError:
+        return
+    raise AssertionError("surviving document reader")
+
+
+def renderer_lost():
+    # Listing the private owner's children requires ordinary process access.
+    with run("--paging=always", pipe=True, mono=True) as trial:
+        active_pipe(trial)
+        owner = trial.child.pid
+        child, = subprocess.check_output(["pgrep", "-P", str(owner)], timeout=2).split()
+        pid = int(child)
+        assert pid > 0 and os.getpgid(pid) == owner
+        os.kill(pid, signal.SIGKILL)
+        errors = trial.collect(1)
+        assert trial.trace.count(ENTER) == trial.trace.count(LEAVE) == 1
+        assert b"pager renderer failed" in errors, errors
+        reader_closed(trial)
+
+
+def foreground_lost():
+    with run("--paging=always", pipe=True, mono=True, typeahead=b"kept\n") as trial:
+        active_pipe(trial)
+        owner = trial.child.pid
+        os.kill(owner, signal.SIGSTOP)
+        trial.wait_stopped()
+        os.tcsetpgrp(1, os.getpgrp())
+        os.write(master, b"kept\n")
+        os.kill(owner, signal.SIGCONT)
+
+        def terminated():
+            if trial.child.poll() is not None:
+                return True
+            # An attempted background read can stop the group with SIGTTIN.
+            event = os.waitid(os.P_PID, owner, os.WSTOPPED | os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            assert not event or event.si_code != os.CLD_STOPPED, event
+            return event is not None
+
+        trial.observe(terminated)
+        errors = trial.collect(1)
+        assert trial.trace.count(ENTER) == 1 and LEAVE not in trial.trace
+        assert errors.count(b"lost terminal foreground") == 2, errors
+        assert b"before restoration" in errors, errors
+        reader_closed(trial)
+        # The background owner must leave our terminal alone. Repair it
+        # here and require every queued byte back in run's sentinel check.
+        assert not termios.tcgetattr(1)[3] & termios.ICANON
+        termios.tcsetattr(1, termios.TCSANOW, trial.original)
+
+
 def streams():
     with run("--paging=always", pipe=True) as trial:
         trial.frame()
@@ -791,12 +861,7 @@ def streams():
         normal, _, screen = trial.trace.partition(ENTER)
         assert normal.replace(b"\r\n", b"\n") == FOUR
         assert b"four" not in screen.partition(LEAVE)[2]
-        try:
-            os.write(writer, b"closed")
-        except BrokenPipeError:
-            pass
-        else:
-            raise AssertionError("document pipe still open")
+        reader_closed(trial)
 
 
 def stalled_output(permanent=False):

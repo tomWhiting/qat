@@ -48,6 +48,12 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   bound expansion in the same scratch buffer. Preserve source mapping
   across hidden whitespace. A hit entirely in hidden bytes reveals the raw
   piece. Malformed input gets best-effort layout, reset at the next LF.
+- On regular JSON, [expand only the selected value](../src/pager/expand.rs)
+  between its validated source bounds. Keep eight recent layout points,
+  the current top and a pending replay point. The prompt retains its
+  own top. Cold reverse may replay from the opening delimiter, sharing
+  the 64 KiB and 256-piece recovery allowance with lexical work.
+  Keep the existing piece, indentation and styled buffer caps.
 - While a table scans or reverse navigation waits for a restart, defer
   Escape for up to 50 ms to distinguish a lone cancel from the CSI or SS3
   prefix of a cursor key. Pause that work while waiting. Other idle input
@@ -101,6 +107,13 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   value length applies on disk. A live row commits at LF or EOF.
   If it fills history, Space can release its prefix. Report that prefix
   as expired until the next LF. No suffix can introduce a new column.
+- A [cell visit](../src/pager/records/inspect.rs) suspends a settled
+  JSONL file table with its schema and accepted hit intact. Ctrl-K opens
+  the selected container using the source expansion budget. Keep the
+  cell range through wrapping, including after a long sibling string.
+  Recheck the source generation on entry, while visiting and on return.
+  A change drops the old selection and recomputes membership from a
+  physical row boundary. Pipe visits remain open.
 - [JSONL filtering](../src/pager/records/filtered.rs) binds one validated
   [jq expression](queries/jq.md) per batch. Keep one draft and one active
   query, each capped at the smaller of 4,096 bytes and `max_query_bytes`.
@@ -141,7 +154,8 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   capacity for edits. Keep one accepted pattern and one draft. Protect
   both the starting position and preview against pipe eviction. Escape
   restores the previous selection while the saved file's observed replay
-  generation holds. On a change, restore the position and accepted query
+  generation holds and the saved member still stands. On a change or
+  [refutation](decisions.md#2026-12-14--d61--drop-a-refuted-key), restore the position and accepted query
   but clear the hit and its notice, even for a permission change. Escape
   does not start another search. Enter keeps the current scan, including
   a pending partial match. A live forward scan blocks at
@@ -213,6 +227,12 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   report a pending record that fills history. Up to 64 queued repeats
   retain their order across turns. Overflow cancels the burst explicitly.
   [PTY cases](../tests/table.py) cover reversal, cancellation and pressure.
+- Whole-document key search in a regular strict JSON file compares the
+  cached head during validation. A difference restarts the scan. Even
+  with unchanged stamps and head, invalid JSON clears that document's
+  validated key and value. Neither Ctrl-K nor Escape can bring them back.
+  Ordinary misses and errors in another file preserve them. A valid edit
+  beyond the head can still escape detection when stamps coincide.
 - Before each grant for whole-document or JSONL key search, filtered
   search and column search, check the same open file. A change of inode
   metadata [invalidates cached bytes and pending results](decisions.md#2026-12-14--d52--invalidate-structural-replay).
@@ -256,7 +276,11 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   change in idle work. [R13](research/runtime.md#experiment-r13) covers both processes.
   Each key needs acknowledgement before another read. Renderer failure can
   be recovered while the owner and foreground terminal remain available.
-  Forced loss of the owner can strand the terminal.
+  After a wait, check the foreground group again before acting on ready
+  terminal input or output. On interrupted mode restoration, check the
+  group again and retry once. Keep both errors when setup and rollback
+  fail. [R66](research/terminal.md#experiment-r66) exercises failure
+  paths. Forced loss of the owner can strand the terminal.
 
 The [executable fixture](../tests/pager.py) exercises real PTYs, terminal
 settings, output, process groups and exit status. It includes short and long

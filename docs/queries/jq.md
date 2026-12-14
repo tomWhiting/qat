@@ -4,11 +4,84 @@
 
 **Available.** [Try a filter](../../lodestone/README.md#try-a-filter).
 The [compiler](../../lodestone/crates/lodestone-jq/src/compile.rs) accepts
-identity, ASCII identifier fields, array iteration, paths, pipes and
-`select(.key == "text")` with an unescaped UTF-8 constant. A query borrows
+identity, ASCII identifier fields, quoted names such as `.["a b"]`,
+array iteration, constant array
+indices such as `.[0]`, `.a[2]` or `.[-1]`, a trailing `?` on one field,
+index or array iteration, paths, pipes and
+`select(KEY == CONSTANT)` or `select(KEY != CONSTANT)`, where the constant is
+a JSON string, number, `null`, `true` or `false`. A query borrows
 at most 4,096 bytes and has at most 64 operations. Invalid syntax rejects
-the query before execution. Object iteration returns a distinct runtime
-error. Further rows below describe planned work.
+the query before execution. Further rows below describe planned work.
+
+A quoted name is a JSON string token, validated by the JSON grammar when
+the query compiles and borrowed from the query. It matches an input name
+when both decode to the same text, so escaped and literal spellings agree
+and the last decoded duplicate wins. Its charge is that of an identifier.
+Unknown escapes, control bytes, interpolation and isolated surrogate
+escapes reject the query at the offending byte, as jq rejects them in a
+string literal. As in jq 1.7, a string may follow a dot, as in `."a b"` or
+`.a."b"`, and a bracket may follow a dot, as in `.a.[0]`, `.a.[]` or
+`.a.["b"]`. Each compiles to the same instruction as its bracket
+spelling. A space between the dot and the string is not accepted.
+
+A selection compares decoded text, so `"\u0061"`, `"a"` and an escaped
+input spelling agree. Only a string can equal the text. A name and text
+without escapes compile to the same instruction as before and keep the
+paired walk. A selection that needs decoding falls back to the general
+path, with the same charge, provenance and errors.
+
+Numbers compare as exact decimals, as jq 1.7.1 compares literals. Signs,
+every significant digit and the position of the first one must agree, so
+`1.0 == 1` and `1e2 == 100` hold while `1.000000000000000000001 == 1`
+does not. All zeros are equal. Exponents of any length are compared
+digit by digit from the right with a signed carry. No value passes
+through binary floating point. Beyond jq's own exponent range jq treats
+such numbers as equal, so `1e1000000000000000000 == 1e999999999999999999`
+is a known difference: this library answers exactly. A missing field
+equals `null`. Only a string equals text, only a number equals a number,
+and `!=` is the negation. A number constant charges its spelling length
+on each comparison, which bounds the query side. The record side lies
+within the opened object. Every pass checks for cancellation at least
+every 4,096 bytes. The constant is located once when the query compiles.
+
+Object iteration follows jq. Values appear in the order each decoded
+name first occurs, holding the value and source span of its last
+occurrence. Escaped and literal spellings of one name are the same
+member. The object's opening is charged in full, then each member costs
+one full rescan, charged before it starts, whether it produces a value
+or is a later duplicate. A name comparison scans at most the shorter
+spelling and its quotes, so a rescan stays within the object's bytes.
+Work is quadratic in the member count but known from the object, and a
+large object reports exhausted work rather than a partial answer. The
+frame holds the object and a member position only, uses no heap and
+checks for cancellation during every scan and comparison.
+
+An index past the end, or into null, produces a computed null. Indexing
+any other kind is a type error. A source null remains distinct from a
+missing element. Each index opens its array once, charged in full before
+the scan, and stops at the element. Positions beyond `usize` find no
+element. `.[-0]` is the first element.
+
+Up to 64 from the end, one pass keeps the latest elements in fixed
+storage and costs one opening. Further back, the query compiles to a
+count followed by a fetch, charged two openings before the first scan,
+found or not. The charge is therefore known from the query and the array
+size. An overflowing charge reports exhausted work. Each lookup uses
+bounded stack storage and no heap, and checks for cancellation as it
+scans.
+
+A `?` applies only to the field, index or iteration it follows. When that step
+meets the wrong kind, its branch ends with no output and iteration
+continues. The instruction is still charged. Budgets, cancellation, an
+earlier step and a later step are never suppressed, so `.a.b?` still
+fails on a number. Null remains a null result for a field or index.
+`.[]?` produces nothing for null, a number, a string or a Boolean, and
+iterates arrays and objects as `.[]` does.
+
+Fractional positions, slices, expressions, the `.a.[0]` spelling, `?` on
+identity or a selection, and a repeated or separated `?` are
+rejected at compile time pending design. jq accepts them, so a rejection
+is a known difference, never a silent change of result.
 
 The [cursor](../../lodestone/crates/lodestone-jq/src/run.rs) traverses
 one validated value in array order with fixed storage. Last decoded key

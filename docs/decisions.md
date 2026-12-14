@@ -7,10 +7,10 @@ Find a decision by subject. The numbers are stable search terms.
 
 | Subject | Decisions |
 |---|---|
-| Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
-| Crates, input and terminal | D6–D10, D13, D18, D34 |
+| Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D54 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -535,7 +535,8 @@ Adopt [ordered replay](queries/pipeline.md#determinism-and-identity) as
 a design constraint. A parallel implementation must reproduce the
 serial prefix and first error. Revisit reuse across distinct source
 spellings only for an explicit output contract with demonstrated
-equivalence. Object iteration and persistent addressing remain open.
+equivalence. [D56](#2026-12-14--d56--object-iteration-in-jq) settles
+object iteration. Persistent addressing remains open.
 [D36](#2026-12-13--d36--complete-answers-and-interrupted-attempts) refines completion and reuse.
 
 ## 2026-12-13 · D36 · Complete answers and interrupted attempts
@@ -883,3 +884,96 @@ another scan on a result the user is leaving.
 This adds no polling or file stamp checks. The same limits on timestamp
 resolution and concurrent writes apply. Reopen before skipping a grant
 on reversal, or if input during a long rewind reveals a stale row.
+[D61](#2026-12-14--d61--drop-a-refuted-key) extends this rule when the
+file stamps agree.
+
+## 2026-12-14 · D55 · Keep a key and its value together
+
+Resolve the value of the exact decoded-key occurrence in the same
+validated walk. A second lookup by name would jump to the last duplicate.
+[Cut and malformed-tail cases](../lodestone/crates/lodestone-json/tests/members.rs)
+check both spans. In source, Ctrl-K after acceptance switches between
+them. Repeat from the key even inside a nested value. Keep the containing
+piece available for the return while history permits it. The [reader
+cases](../tests/search.py) cover a decimal spelling, history pressure and
+observed rewrites. Revisit the retention policy before supporting a value
+whose start and end cannot coexist in live history.
+
+## 2026-12-14 · D56 · Object iteration in jq
+
+Follow the [R42 observations](research/search.md#experiment-r42).
+For each distinct decoded name in first occurrence order, emit the
+last value at its original span. Sorting keys changes the answer.
+Emitting every occurrence remains useful for inspection in the reader.
+Use bounded rescans for the [filter](queries/jq.md) to avoid retaining
+a table of all keys. Charge the opening and each rescan, even when a
+duplicate produces nothing. A trailing question mark can skip a type
+error at that instruction. It cannot hide a limit or cancellation.
+[Object cases](../lodestone/crates/lodestone-jq/tests/object.rs) and
+[record membership](../tests/records.py) cover the distinction. Reopen
+the storage choice with a workload that regularly exhausts work and a
+bounded alternative preserving source, order, charges and interruption.
+
+## 2026-12-14 · D57 · Serve a pinned public projection
+
+Use an isolated Ops Bench adapter with a fixed public account catalogue
+and the Liminal SDK. Keep both the reader and the query crates independent
+of the exchange and storage implementation. Export at a Haematite root
+selected by the operator. Accept only named reads. The [exchange
+caller](../ops-bench/liminal/check.py) resolves an absent passage, a
+missing revision and a positive read from an earlier checkout. The
+[replay viewer](../ops-bench/ui/trace.ts) can revisit the recorded steps
+without opening an exchange or sending a fresh request. The trial
+assumes one operator-controlled audience and synthetic history. Reopen
+for independent caller identity, permission-change delivery and renewal
+of a shared catalogue. Keep review drafts out of this projection.
+
+## 2026-12-14 · D58 · Keep demand across line boundaries
+
+For finite input, a single serial run borrows the record slice.
+A live evidence exchange may remain open after a useful answer.
+Use the same compiled jq and regex programs on each demanded JSON
+line. Carry the remaining work, output cap, record offset and final
+limit across lines. Resetting the budget per line admits arbitrarily
+many hits. Collecting the whole stream first prevents a caller from
+seeing a response before EOF.
+
+The [binding cases](../tests/binding.rs) cover exhaustion and read
+failure. The [exchange caller](../ops-bench/liminal/check.py) withholds
+the next line and EOF. This decomposition requires record-local stages
+and one limit at the tail. Revisit with the first cross-record stage
+or any limit between host stages.
+
+## 2026-12-14 · D59 · Keep decimal equality exact
+
+Use the validated JSON spelling for both operands. Floating point
+merges adjacent integers, and bounding the exponent by machine width
+loses comparisons at a carry. [R67](research/search.md#experiment-r67)
+compares signed carries with independent integer arithmetic. Charge
+the number literal on each comparison and retain its borrowed spelling.
+Revisit when introducing computed numbers or a measured need to cache
+normalised constants. Keep cancellation and a one-unit-short case.
+
+## 2026-12-14 · D60 · Recheck the terminal after a wait
+
+Checking the foreground group once before blocking allowed a pending
+read to reach another owner's input. [R66](research/terminal.md#experiment-r66)
+reproduces the stop. Check again after the wait, before ordinary terminal
+I/O. Retry an interrupted restoration once after checking ownership.
+Preserve both failures on unsuccessful rollback. Do not repeat screen
+sequences or retry from the destructor. Reopen on a handoff between
+the check and syscall, or evidence of a stranded terminal after retry.
+
+## 2026-12-14 · D61 · Drop a refuted key
+
+Keep full validation on reversal. The [R63 hint](research/navigation.md#experiment-r63)
+doubled validation work on a lost predecessor without a consistent
+benefit on unchanged input. Compare the cached head during regular JSON
+key validation. Simply discarding it can leave a stale selection.
+
+An [invalid suffix beyond that head](research/navigation.md#invalid-json-beyond-the-compared-head)
+refutes a previously validated member of the same document even if the
+generation stays unchanged. Drop the key and value, including the saved
+selection behind a prompt. Preserve position and query. An ordinary miss
+or a failure in another file gives no such evidence. Revisit on a valid
+rewrite beyond the head, a stale expansion or a concurrent edit.

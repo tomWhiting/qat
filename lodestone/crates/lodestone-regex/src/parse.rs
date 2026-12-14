@@ -1,7 +1,7 @@
-//! Byte grammar for the bounded compiler. The caller caps pattern length.
+//! Byte grammar for the bounded compiler. Check pattern length before descent.
 //! No counted repetition expands while parsing. Only groups recurse.
 
-use super::{Error, ErrorKind};
+use super::{Error, ErrorKind, LIMIT, capture::Groups};
 use std::ops::Range;
 
 mod class;
@@ -18,7 +18,7 @@ const COUNT: usize = 4096;
 type Terms = Vec<Expr>;
 #[expect(
     clippy::disallowed_types,
-    reason = "one child per assertion or quantifier, no count expansion"
+    reason = "one child per assertion, capture or quantifier, no count expansion"
 )]
 type Child = Box<Expr>;
 
@@ -29,6 +29,10 @@ pub enum Expr {
     End,
     Seq(Terms),
     Alt(Terms),
+    Group {
+        slot: usize,
+        expr: Child,
+    },
     Repeat {
         expr: Child,
         min: usize,
@@ -44,7 +48,21 @@ pub enum Expr {
 }
 
 pub fn parse(pattern: &[u8]) -> Result<Expr, Error> {
-    let mut parser = Parser { pattern, pos: 0 };
+    with_groups(pattern, None)
+}
+
+pub fn with_groups(pattern: &[u8], groups: Option<&mut Groups>) -> Result<Expr, Error> {
+    if pattern.len() > LIMIT {
+        return Err(Error {
+            span: LIMIT..pattern.len(),
+            kind: ErrorKind::Limit,
+        });
+    }
+    let mut parser = Parser {
+        pattern,
+        pos: 0,
+        groups,
+    };
     let expr = parser.branches(0, false)?;
     if parser.pos < pattern.len() {
         return Err(parser.error(parser.pos, ErrorKind::Syntax));
@@ -55,6 +73,13 @@ pub fn parse(pattern: &[u8]) -> Result<Expr, Error> {
 struct Parser<'a> {
     pattern: &'a [u8],
     pos: usize,
+    groups: Option<&'a mut Groups>,
+}
+
+enum Opening {
+    Plain,
+    Capture(usize),
+    Look { behind: bool, negative: bool },
 }
 
 impl Parser<'_> {
@@ -127,33 +152,90 @@ impl Parser<'_> {
         if depth == DEPTH {
             return Err(self.error(start, ErrorKind::Limit));
         }
-        let assertion = self.eat(b'?') && !self.eat(b':');
-        let behind = assertion && self.eat(b'<');
-        let negative = assertion && self.eat(b'!');
-        if assertion && !negative && !self.eat(b'=') {
+        let opening = self.opening(start, in_look)?;
+        let body = self.branches(
+            depth + 1,
+            in_look || matches!(opening, Opening::Look { .. }),
+        )?;
+        if !self.eat(b')') {
+            return Err(self.error(start, ErrorKind::Syntax));
+        }
+        Ok(match opening {
+            Opening::Plain => body,
+            Opening::Capture(slot) => Expr::Group {
+                slot,
+                expr: Child::new(body),
+            },
+            Opening::Look { behind, negative } => Expr::Look {
+                expr: Child::new(body),
+                behind,
+                negative,
+                span: start..self.pos,
+            },
+        })
+    }
+
+    fn opening(&mut self, start: usize, in_look: bool) -> Result<Opening, Error> {
+        if !self.eat(b'?') {
+            return self.capture(start, false, in_look);
+        }
+        if self.eat(b':') {
+            return Ok(Opening::Plain);
+        }
+        let behind = self.eat(b'<');
+        if behind && self.groups.is_some() && !matches!(self.peek(), Some(b'!' | b'=')) {
+            return self.capture(start, true, in_look);
+        }
+        let negative = self.eat(b'!');
+        if !negative && !self.eat(b'=') {
             let kind = match self.take() {
                 None | Some(b')') => ErrorKind::Syntax,
                 Some(_) => ErrorKind::Unsupported,
             };
             return Err(self.error(start, kind));
         }
-        if assertion && in_look {
+        if in_look {
             return Err(self.error(start, ErrorKind::Unsupported));
         }
-        let body = self.branches(depth + 1, in_look || assertion)?;
-        if !self.eat(b')') {
-            return Err(self.error(start, ErrorKind::Syntax));
+        Ok(Opening::Look { behind, negative })
+    }
+
+    fn capture(&mut self, start: usize, named: bool, in_look: bool) -> Result<Opening, Error> {
+        if self.groups.is_none() {
+            return Ok(Opening::Plain);
         }
-        if assertion {
-            Ok(Expr::Look {
-                expr: Child::new(body),
-                behind,
-                negative,
-                span: start..self.pos,
-            })
+        let name = if named {
+            let first = self.pos;
+            if !self
+                .take()
+                .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
+            {
+                return Err(self.error(start, ErrorKind::Syntax));
+            }
+            while self
+                .peek()
+                .is_some_and(|b| b == b'_' || b.is_ascii_alphanumeric())
+            {
+                self.pos += 1;
+            }
+            let bytes = &self.pattern[first..self.pos];
+            if !self.eat(b'>') {
+                self.take();
+                return Err(self.error(start, ErrorKind::Syntax));
+            }
+            Some(std::str::from_utf8(bytes).expect("ASCII name"))
         } else {
-            Ok(body)
+            None
+        };
+        if in_look {
+            return Err(self.error(start, ErrorKind::Unsupported));
         }
+        self.groups
+            .as_mut()
+            .expect("capture profile")
+            .add(name)
+            .map(Opening::Capture)
+            .map_err(|kind| self.error(start, kind))
     }
 
     fn repeat(&mut self, expr: Expr) -> Result<Expr, Error> {

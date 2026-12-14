@@ -120,6 +120,28 @@ mod tests {
     use crate::style::{Depth, Style};
 
     #[test]
+    fn only_the_selected_subtree_changes_after_lexer_clipping() {
+        let replay = br#"skip{"k":1,"k":{"k":2.0},"tail":[3]}skip"#;
+        let piece = &replay[4..replay.len() - 4];
+        let expected = b"{\"k\":1,\"k\":{\n  \"k\": 2.0\n},\"tail\":[3]}";
+        assert_eq!(&piece[11..20], br#"{"k":2.0}"#);
+        for cut in 0..=replay.len() {
+            let mut actual = Vec::new();
+            let mut out = Out::terminal(&mut actual, Depth::None);
+            out.clip(4, piece.len());
+            out.expand(11..20, Layout::default());
+            out.track(piece, 11..20);
+            for chunk in [&replay[..cut], &replay[cut..]] {
+                out.paint(Style::PLAIN, chunk).expect("paint fragment");
+            }
+            out.flush().expect("write output");
+            let span = out.mapped().expect("subtree mapped");
+            assert_eq!(actual, expected, "cut {cut}");
+            assert_eq!(&actual[span], b"{\n  \"k\": 2.0\n}");
+        }
+    }
+
+    #[test]
     fn every_token_partition_preserves_spelling_and_maps_the_value() {
         let data = br#" { "x": [ 0 , { "x" : "a\", }" }, [ ] ], "x": 1.00e-5 } "#;
         let expected = br#"{

@@ -240,3 +240,39 @@ also caught a fixture race. The slave could lose writability before any
 frame was readable on the master. Require both observations in the same
 `select` result. For permanent pressure continue offering document input
 until closure, then check the diagnostic and restored attributes.
+
+## Experiment R66
+
+Can an idle terminal owner consume a key intended for the shell after
+foreground ownership changes? Can the caller tell whether rollback
+itself failed?
+
+The [driver](../../research/session_failures.py) builds a private snapshot.
+Each case owns its controlling PTY. On macOS, compare the debug baseline
+at `f32e086` and the same snapshot with the updated terminal owner.
+
+```sh
+python3 -IB research/session_failures.py f32e086
+python3 -IB research/session_failures.py f32e086 --working-terminal
+python3 -IB tests/pager.py target/release/qat --require-device
+```
+
+After the first frame, suspend the owner, give the shell foreground
+access, queue input, then request termination and continue the owner.
+The original reader stopped with SIGTTIN. The pre-wait foreground
+check had already passed. Seven of eleven initial cases failed, also
+including lost setup and rollback diagnostics and interrupted mode
+restoration. The working owner passed fourteen cases, including
+partial screen entry and loss of ownership during a retry. The stock
+release built with this owner also passed the public pager suite.
+
+Three deliberately broken copies failed separately. An unconditional
+retry attempted a third set, ignoring rollback returned success and
+printed a fifth row, and losing the renderer returned success despite
+a balanced screen leave. The last check shows why screen bytes alone
+cannot establish clean shutdown.
+
+A foreground check and a system call remain separate operations. These
+runs cover controlled handoffs and injected results on one OS. They
+cannot establish recovery after the sole owner dies or rule out all
+races with a real terminal emulator.

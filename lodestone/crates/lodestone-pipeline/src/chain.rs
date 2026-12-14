@@ -14,6 +14,8 @@ pub struct Turn<'a> {
     pub(super) account: &'a mut Account,
     pub(super) grant: usize,
     pub(super) cancelled: &'a mut dyn FnMut() -> bool,
+    /// Logical stage of the most recent unit this turn paid for.
+    pub(super) charged: Option<usize>,
 }
 
 impl Turn<'_> {
@@ -39,6 +41,7 @@ impl Turn<'_> {
         }
         self.grant -= 1;
         self.account.remaining.work -= 1;
+        self.charged = Some(stage);
         Ok(true)
     }
 }

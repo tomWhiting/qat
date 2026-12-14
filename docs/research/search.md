@@ -446,7 +446,8 @@ a third hit precede the same type error. Nothing after that error appears.
 | Iterate `[1,1.0,1e0,-0]` | jq emits `1, 1.0, 1, -0`. jaq emits `1, 1.0, 1e0, 0`. Lodestone preserves all four source tokens. |
 
 The external object and sort observations are candidates for future
-compatibility. The library explicitly rejects object iteration. These
+compatibility. The library rejected object iteration at this revision.
+[D56](../decisions.md#2026-12-14--d56--object-iteration-in-jq) records the later implementation. These
 cases establish neither broad jq compatibility nor a cross-platform
 [cache or replay protocol](../queries/pipeline.md#determinism-and-identity).
 
@@ -631,3 +632,72 @@ LF produces [11,11). Appending `!\n` produces [11,12). A longer ambiguous
 line can exhaust live history. Outside an open comment, holding the same
 marker prefix needlessly prevented reaching a later `/*ok*/`. The scanner
 now advances there. These are correctness checks, with no timing claim.
+
+## Experiment R61
+
+**Can an abandoned alternative leave a capture in the winning match?**
+On 2026-12-14 at `f32e086` plus the [capture profile](../queries/regex.md#capture-byte-spans)
+and [driver](../../research/regex.rs), macOS arm64, Python 3.14.10 and
+rustc 1.100.1 (`-O`, edition 2024), run from the repository root.
+
+```sh
+python3 -IB research/regex.py
+python3 -IB research/regex.py --captures
+cargo test --locked -p lodestone-regex --test capture --test groups
+```
+
+The [comparison](../../research/regex.py) turns each `(?:` in
+[R34](#experiment-r34) into `(` and checks all spans at every anchored
+start, then forward and reverse. Each capture cursor gets 10,000 steps.
+Of 530,968 pattern and input pairs, 208 differed in group two only.
+All whole matches agreed. Finite multi-iteration counts, named syntax,
+streaming and speed are outside this comparison.
+
+Take [`(((?<=b)|ab)*|a)+b`](../../lodestone/crates/lodestone-regex/tests/capture.rs)
+on `bab` at 1. The lookbehind succeeds at 1. That empty iteration exits
+and the suffix needs `b` where the input has `a`. Trying `ab` leaves
+nothing for the suffix. The winning branch consumes `a`, then the outer
+group takes an empty turn at 2. Both matchers return `1..3` with group
+one at `2..2`. Python reports group two at `1..1`. Lodestone discards it.
+
+In every difference the outer repetitions consumed only `a` bytes,
+at least one. The inner `ab` could never participate. The lookbehind
+could succeed only before the first `a`, where the empty turn would
+exit too soon. Keep the winning path's registers. The driver checks this
+condition and pins the exact differing inputs and outputs by digest.
+Revisit on any change to those rows or a contrary winning path.
+
+## Experiment R67
+
+Can a JSON filter distinguish neighbouring integers after shifting the
+decimal point, even when the exponent cannot fit in a machine integer?
+
+Run from the repository root with Python 3.11+ and the debug example.
+On macOS arm64 at `f32e086` plus the working comparison implementation,
+the following checked 11,282 comparisons in 270 successful invocations.
+
+```sh
+cargo build --locked --offline -j1 -p lodestone-jq --example filter
+python3 -IB research/decimal_filter.py target/debug/examples/filter
+```
+
+The [reference](../../research/decimal_filter.py) compares integer
+coefficients aligned to a common scale with arbitrary precision
+integers. It bounds multiplication by the width of the two spellings.
+The [implementation](../../lodestone/crates/lodestone-jq/src/number.rs)
+instead subtracts exponent digits with a signed carry. The reference
+requires exactly the expected row numbers in order for both equality
+and inequality. It retains signed zero, neighbours of 2^53, negative
+scales, changes to the last digit and carries across powers of ten
+through 10^1000.
+
+A proposed split at the last 18 exponent digits would reject
+`1e1000000000000000000` against `10e999999999999999999` even though they
+denote the same number. Carry can also change the high part while
+preserving the digit count. Keep both cases in the [comparison
+tests](../../lodestone/crates/lodestone-jq/tests/compare.rs).
+
+The [jq subset](../queries/jq.md) records where another engine loses
+this distinction. This checks literal comparison only. Arithmetic,
+ordering, throughput and compatibility outside the tested subset
+remain separate questions.

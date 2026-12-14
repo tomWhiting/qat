@@ -115,10 +115,8 @@ fn reads_stop_at_an_inaccessible_page() {
     unsafe extern "C" {
         fn check_window(probe: Probe, words: *const u64, data: *const u8, len: usize);
     }
-    let plan = lodestone_jq::Query::compile(super::FILTER)
-        .unwrap()
-        .lower()
-        .unwrap();
+    let query = lodestone_jq::Query::compile(super::FILTER).unwrap();
+    let plan = query.lower().unwrap();
     let words = Direct::new(&plan).unwrap();
     let compiled = Element::new(&plan).unwrap();
     let data =
