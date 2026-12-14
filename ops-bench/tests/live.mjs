@@ -39,14 +39,34 @@ const read = (expression) => client.read(dom(expression))
 const until = (expression) => client.until(dom(expression))
 // Measure the actual captions and outlines, independently of coordinates
 // posted to the host. CDP can inspect the bridge's closed shadow tree.
-async function selectionBounds() {
+async function selectionBounds(room) {
   const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
   const { nodeId } = await send('DOM.querySelector', {
     nodeId: root.nodeId,
     selector: 'iframe.current',
   })
   const { node } = await send('DOM.describeNode', { nodeId, depth: 1, pierce: true })
-  const doc = node.contentDocument.nodeId
+  if (node.contentDocument) return measureSelection(node.contentDocument.nodeId)
+  // Site isolation can put the sandbox in a separate renderer. Measure
+  // the same DOM in that frame's session and restore the parent session.
+  use(undefined)
+  const { targetInfos } = await send('Target.getTargets')
+  assert(targetInfos.some((t) => t.type === 'iframe' && t.targetId === node.frameId))
+  const { sessionId } = await send('Target.attachToTarget', {
+    targetId: node.frameId,
+    flatten: true,
+  })
+  use(sessionId)
+  try {
+    const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
+    return await measureSelection(root.nodeId)
+  } finally {
+    use(undefined)
+    await send('Target.detachFromTarget', { sessionId })
+    use(room)
+  }
+}
+async function measureSelection(doc) {
   const { nodeId: cover } = await send('DOM.querySelector', {
     nodeId: doc,
     selector: 'body > div[aria-hidden=true]',
@@ -56,6 +76,16 @@ async function selectionBounds() {
   async function boxes(nodeId, selector) {
     const { nodeIds } = await send('DOM.querySelectorAll', { nodeId, selector })
     return Promise.all(nodeIds.map(async (nodeId) => {
+      if (selector === '.group') {
+        const { object } = await send('DOM.resolveNode', { nodeId })
+        const result = await send('Runtime.callFunctionOn', {
+          objectId: object.objectId,
+          functionDeclaration:
+            'function(){return Promise.allSettled(this.getAnimations().map(a=>a.finished))}',
+          awaitPromise: true,
+        })
+        assert(!result.exceptionDetails)
+      }
       const { model } = await send('DOM.getBoxModel', { nodeId })
       const [left, top, right, , , bottom] = model.border
       return { left, top, right, bottom }
@@ -228,11 +258,17 @@ try {
     ),
     'Selection filled or numbered the launcher',
   )
-  const group = await selectionBounds()
+  assert(
+    await read(
+      '!$("selectionTray").hidden && $("selectionTray").querySelectorAll("li").length===2',
+    ),
+    'Two marks should be available in the selection tray',
+  )
+  const group = await selectionBounds(first)
   const pen = await read('$("quick").getBoundingClientRect().toJSON()')
   assert(
-    Math.abs(group.right - pen.right) <= 1 && Math.abs(pen.top - group.bottom - 8) <= 1,
-    'Pen must follow the lower right of the combined selection',
+    Math.abs(pen.left - group.right - 8) <= 1 && Math.abs(pen.top - group.bottom - 8) <= 1,
+    'Pen must sit diagonally beyond the combined selection',
   )
   await key('KeyC')
   await until('$("quick").contains(text) && document.activeElement===text')
@@ -324,7 +360,11 @@ try {
   await click('#tour')
   assert(await read('$("float").hasAttribute("data-ob-guide")'))
   await key('Escape')
-  assert(await read('!$("float").hasAttribute("data-ob-guide") && !$("drawer").inert'))
+  assert(
+    await read(
+      '!$("float").hasAttribute("data-ob-guide") && !$("drawer").inert && $("tour").ariaPressed==="false" && !$("side").hasAttribute("aria-describedby")',
+    ),
+  )
   await click('[data-suggest="mark-flat"]')
   await until('!$("proposal").hidden')
   await read('document.querySelector("#proposal [tabindex]").focus()')
@@ -357,10 +397,29 @@ try {
   assert.deepEqual(await read('marks().map(t=>t.id)'), ['mark-flat', 'mark-nested'])
   assert.equal(await read('marks().length'), 2)
   await click('#side')
+  assert(await read('!$("surfaceEdges").hidden && $("float").dataset.edge==="right"'))
+  assert(
+    await read(
+      '$("surfaceEdges").getBoundingClientRect().bottom<=$("composer").getBoundingClientRect().top',
+    ),
+    'The edge picker must leave the draft and Send visible',
+  )
+  await key('ArrowLeft')
+  assert.equal(await read('document.activeElement.dataset.dockEdge'), 'left')
+  await key('Escape')
+  assert(
+    await read(
+      '$("surfaceEdges").hidden && document.activeElement===$("side") && $("float").dataset.edge==="right"',
+    ),
+  )
+  await key('Enter')
+  await key('ArrowLeft')
+  await key('Enter')
   await settle()
   assert(await read(full + ' && $("float").getBoundingClientRect().left<25'))
   for (const edge of ['bottom', 'top', 'right']) {
     await click('#side')
+    await click('#surfaceEdges [data-dock-edge=' + edge + ']')
     assert.equal(await read('$("float").dataset.edge'), edge)
   }
   await settle()
@@ -405,9 +464,21 @@ try {
   await until('frame.title==="A · Revised"')
   assert.notEqual(revised, original)
   assert(await read('document.activeElement===frame'), 'Refresh lost design keyboard focus')
+  assert(
+    await read(
+      '!picking && $("tools").inert && !$("float").hasAttribute("data-tucked") && $("float").dataset.mode==="closed"',
+    ),
+    'Unexpected tool state before the revision shortcut',
+  )
   await key('Space', 10)
   await until("document.activeElement===$('pages')")
   await settle()
+  assert(
+    await read(
+      'document.activeElement===$("pages") && !$("tools").inert && $("float").dataset.mode==="quick"',
+    ),
+    'Quick lost focus after the revision shortcut',
+  )
   await key('ArrowLeft')
   assert(await read('$("variants").contains(document.activeElement)'))
   // The same flyout trades proposals for the selected design's saves.
@@ -523,8 +594,8 @@ try {
   await pointer(edgeX, edgeY)
   await settle()
   assert(await read('$("float").hasAttribute("data-tucked") && $("drawer").inert'))
-  await move(1437, edgeY + 1)
-  assert(await read('$("drawer").inert'), 'A small nudge on the same edge reopened the workspace')
+  await move(edgeX, edgeY + 1)
+  assert(await read('$("drawer").inert'), 'A small nudge at the grip reopened the workspace')
   await move(500, 100)
   await move(1437, edgeY)
   await until('!$("drawer").inert')
@@ -604,6 +675,7 @@ try {
   await read('text.setSelectionRange(9,12)')
   await click('#targets .row:first-child .cite')
   await type(' for ')
+  await click('#insertMark')
   await click('#topic')
   await type('reading order')
   await click('#send')
@@ -615,10 +687,17 @@ try {
   await click('#discussion .concept')
   assert.equal(await read('$("find").value'), '[[reading order]]')
   assert.equal(await read('$("threads").querySelectorAll("button").length'), 1)
-  await click('#restore')
+  await click('#expand')
   await click('#guide')
-  await click('#theme')
-  await click('#theme')
+  assert(await read('!$("preferences").inert && $("drawer").inert'))
+  await click('#appearance')
+  await click('#appearance')
+  await click('#motion')
+  assert.equal(await read('document.documentElement.dataset.motion'), 'off')
+  await click('#motion')
+  assert.equal(await read('document.documentElement.dataset.motion'), 'system')
+  await click('#allSettings')
+  assert(await read('!$("guideView").hidden && !$("drawer").inert'))
   assert.equal(await read('document.documentElement.dataset.theme'), 'light')
   await click('#restore')
   await send('Emulation.setEmulatedMedia', {
@@ -630,7 +709,9 @@ try {
     mobile: true,
     deviceScaleFactor: 1,
   })
+  await click('#restore')
   await click('#inbox')
+  await click('#allThreads')
   await settle()
   await capture('narrow')
   assert(
@@ -664,7 +745,12 @@ try {
   assert(await read(full + ' && $("drawer").inert'))
   use(first)
   await key('Space', 10)
+  await until('!$("drawer").inert')
+  await click('#expand')
+  await until('$("unread").hidden===false')
   await click('#inbox')
+  assert(await read('!$("recent").inert && $("drawer").inert'))
+  await click('#allThreads')
   await until('$("threads").textContent.includes("Inline from the narrow screen")')
   const beforeStaging = await posted()
   const received = beforeStaging.at(-1)
@@ -786,7 +872,10 @@ try {
   }])
   use(second)
   await key('Space', 10)
+  await until('!$("tools").inert')
   await click('#inbox')
+  assert(await read('!$("recent").inert && $("drawer").inert'))
+  await click('#allThreads')
   await read('$("find").focus(),$("find").select()')
   await send('Input.insertText', { text: 'Keep both?' })
   await until('$("threads").textContent.includes("First")')
@@ -820,11 +909,27 @@ try {
   assert(declaration > 0)
   assert(
     await read(
-      '$("source").querySelector("pre").textContent.startsWith("L' + (declaration + 1) + '  ")',
+      '$("source").querySelector("pre[data-source-hit]").textContent.startsWith("L' +
+        (declaration + 1) + '  ")',
     ),
   )
   assert.equal(await read('$("source").querySelector("mark").textContent'), "tag('tools',")
+  assert.deepEqual(
+    await read('Array.from($("source").querySelectorAll("pre code"),el=>el.textContent)'),
+    pinned.split('\n').slice(declaration - 2, declaration + 3).map((line) =>
+      line.length > 160 ? line.slice(0, 160) + '…' : line
+    ),
+  )
+  assert(await read('$("source").querySelector("[data-syntax=keyword]")'))
+  await click('#source .ob-source-bar:last-child button')
+  assert.equal(await read('$("source").querySelectorAll("pre").length'), 17)
+  assert(
+    await read(
+      '(()=>{const a=$("source").querySelector("mark").getBoundingClientRect(), b=$("source").querySelector(".ob-code").getBoundingClientRect();return a.top>=b.top && a.bottom<=b.bottom})()',
+    ),
+  )
   await click('#source button')
+  assert(await read('$("source").hidden && document.activeElement.dataset.source==="tools"'))
   // The return walk gets its own marks and question. Going back to the
   // previous walk must never create a second response or a new task.
   await click('#returnWalk')

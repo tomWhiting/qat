@@ -5,6 +5,7 @@
 <title>Review · Ops Bench</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/glyph.css">
+<link rel="stylesheet" href="/ui/mist.css">
 <link rel="stylesheet" href="/room.css">
 <link rel="stylesheet" href="/ui/surface.css">
 <link rel="stylesheet" href="/ui/split.css">
@@ -13,28 +14,50 @@
 <link rel="stylesheet" href="/ui/field.css">
 <link rel="stylesheet" href="/ui/shortcuts.css">
 <link rel="stylesheet" href="/ui/suggest.css">
+<link rel="stylesheet" href="/ui/history.css">
+<link rel="stylesheet" href="/ui/code.css">
+<link rel="stylesheet" href="/ui/feedback.css">
+<link rel="stylesheet" href="/ui/selection.css">
+<link rel="stylesheet" href="/ui/palette.css">
 <body>
 <main id="canvas" aria-label="Design"></main>
 <div id="cursor" role="status" class="sr"></div>
+<div id="selectionTray" hidden></div>
+<dialog id="clearPrompt" class="ob-mist" aria-labelledby="clearReason">
+  <form method="dialog">
+    <p id="clearReason">Deselect all and keep the words as a whole-design draft? Links to marks, step captions and questions will become plain text.</p>
+    <div class="row"><button value="cancel" autofocus>Keep selection</button><button value="clear" data-icon="clearSelection">Deselect all</button></div>
+  </form>
+</dialog>
 <div id="quick" hidden>
   <button id="commentHere" data-icon="write" title="Comment here · C" aria-label="Comment here" aria-keyshortcuts="C"></button>
   <span id="noteScope" class="sr"></span>
 </div>
-<div id="float" class="palette" data-mode="closed">
+<div id="float" class="palette ob-mist" data-mode="closed">
 <button id="restore" aria-label="Review tools" aria-controls="tools" aria-expanded="false" aria-keyshortcuts="Control+Shift+Space" data-icon="review"></button>
 <nav id="tools" aria-label="Review" inert>
-  <button id="pages" aria-label="Designs" aria-controls="variants"><b id="letter">A</b><i></i></button>
+  <button id="pages" aria-label="Designs" aria-controls="variants" data-icon="designs"></button>
   <button id="versions" aria-label="Revisions" aria-controls="steps" data-pair data-icon="time"></button>
-  <button id="inbox" aria-label="Conversations" data-icon="inbox"><b id="unread" hidden></b></button>
-  <button id="write" aria-label="Comment" aria-keyshortcuts="Control+Shift+M" data-icon="write"><b id="count" hidden></b></button>
-  <button id="guide" aria-label="Settings" data-icon="settings"></button>
+  <button id="inbox" aria-controls="recent" aria-label="Conversations" data-icon="inbox"><b id="unread" class="ob-badge" aria-hidden="true" hidden></b></button>
+  <button id="write" aria-expanded="false" aria-label="Comment" aria-keyshortcuts="Control+Shift+M" data-icon="write"><b id="count" class="ob-badge" aria-hidden="true" hidden></b></button>
+  <button id="guide" aria-controls="preferences" aria-label="Settings" data-icon="settings"></button>
   <button id="pick" aria-label="Select elements" aria-keyshortcuts="Control+Shift+Enter" data-icon="select"></button>
   <button id="expand" aria-label="Open workspace" data-icon="expand"></button>
 </nav>
 <button id="hide" aria-label="Tuck review tools" title="Tuck review tools · Ctrl Shift Space" aria-keyshortcuts="Control+Shift+Space"></button>
-<div id="variants" class="flyout" role="group" aria-label="Switch design" inert></div>
-<div id="steps" class="flyout" data-horizontal role="group" aria-label="Step through revisions" inert>
+<div id="variants" class="ob-mist flyout" role="group" aria-label="Switch design" inert></div>
+<div id="steps" class="ob-mist flyout" data-horizontal role="group" aria-label="Step through revisions" inert>
   <button id="older" data-icon="timeBack" aria-label="Previous revision"></button>
+  <span class="ob-mist" aria-hidden="true">Revisions</span>
+</div>
+<div id="recent" class="ob-mist flyout choices" role="group" aria-label="Recent conversations" inert>
+  <button id="allThreads">All conversations</button>
+</div>
+<div id="preferences" class="ob-mist flyout choices" role="group" aria-label="Quick settings" inert>
+  <button id="appearance"></button>
+  <button id="motion"></button>
+  <button id="quickHelp" aria-keyshortcuts="?">Help</button>
+  <button id="allSettings">All settings</button>
 </div>
 <div class="passage" hidden></div>
 <div class="clip">
@@ -55,39 +78,43 @@
     <div id="threads"></div>
   </div>
   <div id="writeView" class="scroll" hidden>
-    <div class="row"><button id="back" data-icon="back" aria-label="All conversations" hidden></button><strong id="scope"></strong><button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
-    <div id="chooser" hidden><input type="search" id="filter" aria-label="Find an element" placeholder="Find on this page"><small id="reason"></small><div id="matches"></div></div>
+    <div class="row"><button id="back" data-icon="back" aria-label="All conversations" hidden></button><strong id="scope"></strong><button id="clearMarks" data-icon="clearSelection" hidden>Deselect all</button><button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
+    <div id="chooser" hidden><input type="search" id="filter" aria-label="Find an element" maxlength="120" placeholder="Find on this page"><small id="reason"></small><div id="matches"></div></div>
     <div id="walkView" hidden></div>
     <div id="targets"></div>
-    <section id="proposal" hidden></section><div id="related"></div><section id="source" aria-label="Archived source" hidden></section>
+    <section id="proposal" hidden></section><div id="related"></div><section id="source" class="ob-source" aria-label="Archived source" hidden></section>
     <div class="row" id="options"><button id="autoSteps" data-icon="append" aria-pressed="false" aria-label="Auto-caption new marks" title="Auto-caption new marks"></button><button id="walk" hidden>Walkthrough</button><button id="more" data-icon="select">Select elements</button><button id="precise" aria-pressed="false" title="Select the smallest shape or text under the pointer">Fine detail</button></div>
     <div id="collection" tabindex="-1"></div>
     <div id="discussion"></div>
   </div>
-  <form id="composer" hidden>
+  <form id="composer" data-keep-visible hidden>
     <button type="button" id="detachAnswer" title="Reply to the whole conversation instead" hidden></button>
     <textarea id="text" rows="2" maxlength="12000" aria-label="Comment" placeholder="Leave a comment…"></textarea>
     <div id="voice" hidden><p></p><button type="button" id="startVoice">Start dictation</button><button type="button" id="dismissVoice">Close</button></div>
     <div id="interim" hidden role="status"></div>
     <div class="row" id="composeTools">
-      <button type="button" id="returnToMarks" data-icon="collapse" title="Fold note · Escape" aria-label="Fold note"></button>
-      <button type="button" id="expandNote" data-icon="side" title="Open in panel" aria-label="Open in panel"></button>
-      <button type="button" id="extras" data-icon="expand" aria-label="Show reading and concept tools" aria-expanded="false"></button><span class="speechTools"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
+      <button type="button" id="returnToMarks" data-icon="foldNote" title="Fold note · Escape" aria-label="Fold note"></button>
+      <button type="button" id="expandNote" data-icon="expand" title="Open in panel" aria-label="Open in panel"></button>
+      <button type="button" id="extras" data-icon="more" title="More tools" aria-label="Reading tools" aria-expanded="false"></button><span class="speechTools"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
       <button type="button" id="speechMode" data-icon="caret" aria-label="Dictation position"></button></span>
       <button type="button" data-listen="draft" data-icon="listen" aria-label="Read draft aloud" title="Read draft aloud"></button>
-      <button type="button" id="insertMark" data-icon="link" aria-label="Cite an element" title="Cite an element"></button>
-      <button type="button" id="topic" data-icon="topic" aria-label="Tag concept" title="Tag concept"></button>
+      <button type="button" id="insertMark" data-icon="link" aria-label="Link words" title="Link words" aria-expanded="false" aria-controls="citations"></button>
       <span class="stretch"></span>
       <button type="button" id="delivery" aria-pressed="false">Live</button>
       <button type="submit" id="send" data-icon="send" title="Post to room" aria-label="Post to room"></button></div>
-    <div id="citations" hidden></div>
+    <div id="citations" role="group" aria-label="Link words" hidden>
+      <input id="linkFilter" type="search" aria-label="Find a selected element" placeholder="Find a selected element">
+      <div id="linkResults"></div>
+      <button type="button" id="topic" data-icon="topic">Tag a topic</button>
+    </div>
     <small id="saving" role="status"></small>
   </form>
   <div id="guideView" class="scroll" hidden>
     <div id="profile"><div id="identity" class="row"><label for="author">Display name</label><input id="author" maxlength="48" placeholder="Your name" autocomplete="nickname"></div></div>
     <label class="row" for="modifier">Review keys <select id="modifier"></select></label>
-    <div class="row"><strong>Appearance</strong><button id="theme"></button></div>
-    <label class="row">Accent <input type="color" id="accent"></label><button id="resetAccent">Use theme colour</button>
+    <div class="row"><strong>Theme</strong><button id="theme"></button></div>
+    <div class="row"><strong>Animation</strong><button id="animation"></button></div>
+    <div class="row"><label for="accent">Accent</label><button id="resetAccent">Use theme colour</button><input type="color" id="accent"></div>
     <button id="help" data-icon="keys" aria-expanded="false" aria-controls="instructions">Help &amp; shortcuts</button>
     <section id="instructions" hidden>
     <h2>Shortcuts</h2><p>Press ? for help at each control. Shift-drag on a mark while selecting to record a gesture. Drag a tab into the panel or Shift-click to split. Move the panel with the side handle or its arrow keys.</p>
@@ -95,12 +122,15 @@
     <dt>Browse quick actions</dt><dd>↑ ↓</dd><dt>Open choices / return</dt><dd>← / →</dd>
     <dt>Browse while selecting</dt><dd>← → or ↑ ↓</dd><dt>Add or remove</dt><dd>Space / Enter</dd>
     <dt>Comment at the mark</dt><dd>C</dd>
+    <dt>Remove a tray mark</dt><dd>Delete</dd>
+    <dt>Dock the selection tray</dt><dd>Alt ↑ / ↓</dd>
+    <dt>Pick a panel edge</dt><dd>Enter, arrow, Enter</dd>
     <dt>Comment</dt><dd><span class="modifier">Ctrl</span> ⇧ M</dd><dt>Show or hide tools</dt><dd><span class="modifier">Ctrl</span> ⇧ Space</dd>
     <dt>Post or stage</dt><dd>⌘ / Ctrl Enter</dd><dt>Step back</dt><dd>Esc</dd></dl>
     <h2>Review together</h2>
-    <p>Select several marks, even on different designs. Choose the pen to comment. With nothing selected, your comment covers the whole design.</p>
+    <p>Choose the pen next to the selection. When marks span designs or revisions it moves to the tray. Deselect all keeps your words as a comment on the current design.</p>
     <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
-    <p>Select words in a draft and use the link beside a mark to cite it. Type [[a concept]] to connect conversations about the same subject.</p>
+    <p>Select text and choose Link words to cite a mark or tag a topic. You can also type [[a topic]] to connect conversations.</p>
     <p>Mark elements in order and choose Walkthrough. Give each step a caption and an optional question, then write a summary and post. Open the conversation to play or answer a step.</p>
     <p>Choose Live to post or Staged to collect notes privately and combine them in Comment. Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
     </section>
@@ -113,7 +143,7 @@
     <button id="integrate" data-icon="time" aria-label="Show history inside Designs" title="Show history inside Designs" hidden></button>
     <button id="divide" data-icon="split" title="Show designs and revisions together" aria-label="Show designs and revisions together" hidden></button>
     <button id="inspect" data-icon="select" title="Select elements" aria-label="Select elements"></button>
-    <button id="tour" data-icon="help" aria-label="Show control guide" aria-keyshortcuts="?" title="Control guide · ?"></button>
+    <button id="tour" data-icon="help" aria-pressed="false" aria-label="Show control guide" aria-keyshortcuts="?" title="Control guide · ?"></button>
     <button id="link" data-icon="link" aria-label="Copy link" title="Copy link"></button>
     <button id="side" data-icon="side" aria-label="Move panel"></button>
     <button id="dock" data-icon="dock" aria-label="Dock panel"></button>

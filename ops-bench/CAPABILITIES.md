@@ -6,6 +6,7 @@
 
 First reconciliation on 14 December 2026 against the discussion, an independent
 reading of 47 entries including repeats, and the work integrated through `5626677`.
+The UI rows also cover the working tree on `f497609` as of 14 December 2026.
 The latest explicit correction takes precedence. Requests are grouped by behaviour.
 The private transcript stays out of the repository.
 
@@ -19,8 +20,12 @@ The private transcript stays out of the repository.
 | Practice | A convention for contributors. |
 
 **Availability and acceptance are different.** A Room entry does not mean
-the design has been accepted or every device tested. The [browser checks](tests/live.mjs)
-and [service checks](tests/review-server.mjs) show the precise automated coverage.
+the design has been accepted or every device tested. Run `just ui` for the
+component checks. Run `just review "$CHROMIUM"` for those checks plus the
+[toolbar](tests/toolbar.mjs), [simulated private dictation](tests/private-voice.mjs),
+[two browser contexts](tests/live.mjs) and [service](tests/review-server.mjs)
+against disposable copies. The [offline Studio check](tests/studio.mjs)
+and [deliberate stalls](tests/browser-stall.mjs) run separately.
 The [outcome table](README.md#current-progress) owns the next checks for B1–B5.
 [qat and Lodestone](../docs/design.md#current-progress) have their own product outcomes.
 
@@ -34,36 +39,37 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
-| T01 | One small launcher at the lower right. Hover reveals one column. Click or tap holds it. | Room | The work gets the full window while the tools are dismissed. |
-| T02 | The nearest action above the launcher opens the full panel. The nearest action beside it returns to quick tools. | Room | Follow both directions. The launcher centre stays fixed and clicking it closes the open panel. |
-| T03 | Quick actions become destinations along the perpendicular axis through the launcher. Only the active tab gains a name. | Room | Look for a vertical jump, clipping or a duplicate toolbar as the panel expands. |
-| T04 | Keep operations separate from navigation. Put workspace controls along the edge and local tools by their subject. | Partial | Selection moves out of the tab row. Review the remaining footer controls and contextual choices together. |
-| T05 | Clock becomes Forward in place. Only Back slides out. Mirror on the left. Keep full history in the panel. | Partial | The settled pair is checked. Interrupt opening, reverse midway and check the two centres on every edge. |
-| T06 | Individual design choices slide into their own save choices and back in the same space. | Room | Reach an earlier save without opening the full panel or changing design by mistake. |
-| T07 | Protect diagonal movement into a flyout without trapping direct movement along the rail. | Room | Aim at the last choice, then move straight to an adjacent action. |
-| T08 | Tuck the button, quick column or whole panel towards the nearest edge. Recover the same arrangement. | Partial | Panel nudge and return have a regression. Check quick and closed modes, inline editing, touch and all edges. |
+| T01 | One small launcher at the lower right. Hover reveals one column. Click or tap holds it. | Room | The [toolbar check](tests/toolbar.mjs) measures equal spacing during the rise and at rest. Move away to dismiss a preview. Click to hold the column. Try a physical tap and a short viewport. |
+| T02 | The nearest action above the launcher opens the full panel. The nearest action beside it returns to quick tools. | Room | The [round trip](tests/toolbar.mjs) checks a fixed centre, focus and reversal. Ask a new reader to predict what each arrow closes. The launcher closes the panel, while the adjacent action returns to Quick. |
+| T03 | Quick actions become destinations along the perpendicular axis through the launcher. Only the active tab gains a name. | Room | [Float moves together](ui/palette.css). In push mode the nearest action arrives first. The [caller](tests/toolbar.mjs) checks alignment. Verify that only the active tab gains a label. Inspect the push sequence on all edges. |
+| T04 | Keep operations separate from navigation. Put workspace controls along the edge and local tools by their subject. | Partial | Select remains in the quick column. The panel has its own footer. Try navigation rising vertically with contextual controls moving horizontally from either side. Keep the active draft in place. |
+| T05 | Keep the revision clock in place. On the left it becomes Previous and Next slides right. On the other edges Next stays put and Previous slides left. | Room | The [toolbar check](tests/toolbar.mjs) reverses the slide, checks alignment and steps both ways across all four edges. With the left panel pushed, focus Next at save 1 and narrow to 420 px. Focus returns to the clock and Enter reaches save 2. Try a physical touchscreen. |
+| T06 | Individual design choices slide into their own save choices and back in the same space. | Room | The [deck](ui/history.ts) retains one return card, four recent saves and a path to full history. Escape returns one level. Clicking held Designs releases only the deck. Try a deeper breadcrumb across branches. |
+| T07 | Protect diagonal movement into a flyout without trapping direct movement along the rail. | Room | [Quick actions](ui/palette.ts) allow 200 ms after overshooting a preview. Click to hold while browsing. The [pointer check](tests/toolbar.mjs) crosses to the last design then moves directly to the clock. |
+| T08 | Tuck the launcher, quick column or panel towards its edge. Recover the same arrangement. | Room | The [toolbar check](tests/toolbar.mjs) delivers the frame's departure before and after the return move on all four edges. A nudge stays tucked. The first move back restores Quick. Chrome touch emulation covers one-tap reopening, a held save list, selected draft text and the panel. Check the software keyboard and system edge gestures on a phone. |
 | T09 | Counts never shift a glyph. Show a small round badge once for each distinct signal. | Room | Compare zero, one and two digits. Unread activity and selected marks have different meanings. |
-| T10 | Float over the design or push it aside. Snap to left, right, top or bottom. Drag freely and resize both axes. | Room | Move with the side control or arrows. Try a narrow screen, cancel a drag and reload. |
-| T11 | Keep two destinations together by dragging a tab or using Shift with click or Enter. Resize the split. | Room | Compare a reply with Revisions. Retain the selected words and both views. |
+| T10 | Float over the design or push it aside. Choose an edge directly, drag freely and resize both axes. | Room | [Choose an edge](ui/surface.ts) by pointer or keyboard. Escape should leave the edge unchanged. Check a wrapped footer and a long draft on a short display. |
+| T11 | Drag another tab into the panel to split. Shift-click or Shift-Enter toggles a companion. Drag the divider or use its arrow keys. | Room | The [toolbar check](tests/toolbar.mjs) commits a resize on release and rolls it back on Escape or emulated touch cancellation. Repeat on a touchscreen. The [room check](tests/live.mjs) pairs a reply with Revisions. |
 | T12 | Embed history directly in Designs or give it a pane. | Room | Toggle the clock in the panel tools, then compare with Split. |
-| T13 | Offer contextual tab actions for combining, splitting or opening a neighbouring window. | Wanted | Hover or focus Revisions beside Designs. Keep ordinary activation available. Allow side-by-side and independently pinned views. |
-| T14 | Preserve draft, focus, caret, scroll, selection and playback when moving between layouts. | Partial | A reply survives Quick and back. Check an interrupted spoken step, offscreen selection and independently scrolled panes. |
-| T15 | Preview conversations or other contextual choices from a quick action. | Explore | Compare a small scrollable preview with opening Conversations directly. |
+| T13 | Hover or focus an inactive tab to split into rows or keep just the active pane. A plain click still switches views. | Partial | The [toolbar check](tests/toolbar.mjs) follows the arrow toward the panel from the bottom and top, then returns with Escape or the opposite arrow. Side-by-side panes and independently pinned windows remain open. |
+| T14 | Preserve draft, focus, caret, scroll, selection and playback when moving between layouts. | Partial | The [toolbar check](tests/toolbar.mjs) keeps both scroll offsets at a 20% split. Quick and Resume reply preserve the paused walkthrough step, starting save and selected answer text. A late frame cannot change the design while folded. A deliberate design change survives reopening. Check spoken playback with a real voice. The [room check](tests/live.mjs) covers focus around a revised frame shortcut. The earlier [B5 stall](README.md#current-progress) remains unexplained. |
+| T15 | Preview conversations or other contextual choices from a quick action. | Room | Open a recent thread or search all conversations. New replies must leave the preview order still until reopened. |
+| T16 | Click the inward grip to hide or drag it to resize. | Room | The [toolbar check](tests/toolbar.mjs) cancels a mouse drag with Escape and interrupts a press by resizing the window. Neither may hide the panel. Emulated touch cancels and commits a drag on each edge, then restores the chosen size. Check physical touch near the screen edge. The [separators](ui/surface.ts) retain keyboard sizing. |
 
 ## Selection and writing
 
-[Composer and marks](review/live.ts) · [Similar elements](ui/peers.ts) · [Staging](ui/collection.ts)
+[Composer and marks](review/live.ts) · [Selection tray](ui/selection.ts) · [Search](ui/choices.ts) · [Similar elements](ui/peers.ts) · [Staging](ui/collection.ts)
 
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
 | S01 | Comment on a whole design, one element, or a set spanning pages and revisions. | Room | Switch designs and check the original marks still cite the original bytes. |
-| S02 | Show selectable elements on demand. Browse, search, add and remove by keyboard or pointer. | Room | Try fine detail inside a group. Hover alone must never add a mark. |
-| S03 | Show individual pins and one common boundary. Place the pen just below the lower right of the visible group. | Room | Select the upper-left mark last. Keep the pen clear of the launcher and viewport edge. |
-| S04 | Expand the pen into a quiet, blurred writing surface with a baseline, no header or close box. | Room | Write and submit beside the marks, fold with Escape, or carry selected text into the panel. |
-| S05 | Offer more actions at the selection itself. | Partial | Writing, speech and citation tools are local. Similarity, inspection and visual proposals still need the panel. |
+| S02 | Show selectable elements on demand. Browse, search, add and remove by keyboard or pointer. | Room | The [keyboard journey](tests/toolbar.mjs) finds a named element by nonadjacent letters, adds another design and clears both marks without staging the words. Check fine detail inside a group. |
+| S03 | Show individual pins and one common boundary. Place the pen diagonally beyond the lower right or on the tray for more than one design or save. | Room | The [group case](tests/live.mjs) selects the upper-left mark last. Check interrupted outline changes near the viewport edge. |
+| S04 | Expand the pen into a quiet, blurred writing surface with a baseline, no header or close box. | Room | Start from Comment in the column or the pen by the marks. Fold with Escape or carry the selected words into the panel. |
+| S05 | Offer more actions at the selection itself. | Partial | The [tray](ui/selection.ts) docks above or below. A clipped label reveals its full name and origin. [Delete on a cited mark](tests/toolbar.mjs) keeps the mark and focus. Test 32 marks by touch. Element previews, questions and metrics remain open. |
 | S06 | Set a display name once in Settings. Ask unobtrusively on the first live submission if missing. | Room | Asking must preserve the words and leave the post unsent. |
 | S07 | Cite another mark at the caret or attach it to selected words. Distinguish evolving concept tags. | Room | Follow two phrases to different proposals. Removing an earlier mark must preserve both references. |
-| S08 | Link prose to arbitrary items, terms, rules, studies and external references. | Partial | Mark citations and searchable concept tags work. Add typed targets beyond this room. |
+| S08 | Link prose to arbitrary items, terms, rules, studies and external references. | Partial | The [picker](ui/choices.ts) ranks visible element names and, separately, selected marks for links. [Ranking](tests/match.ts) keeps original indices. Add filters for project items, concepts, principles, values, rules and tags. Test two types sharing one name. |
 | S09 | Find similar elements and accept or exclude individual matches. | Partial | Visible named peers on this page use appearance and role. Compare across versions, components and behaviour. |
 | S10 | Collect small notes, group related or contrasting feedback and retain the originals and citations. | Partial | Ordinary staged notes combine. Preserve explicit membership and audience when regrouping submitted discussions. |
 | S11 | Edit rich Markdown with reversible source and addressable spans. | Wanted | Round-trip formatting and references through keyboard and speech. Compare tagged interchange only if relationships are lost. |
@@ -77,11 +83,11 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 |---|---|---|---|
 | V01 | Dictate into editable text. Replace a selection, insert at a fixed point or append while editing elsewhere. | Room | Synthetic results cover corrections to provisional wording. Real device behaviour remains to be checked. |
 | V02 | Dictate anywhere text can be entered. | Partial | Other panel text fields accept final phrases. Extend the same editing modes and disclosure to each host. |
-| V03 | Read any passage, selection, comment, draft or step aloud. | Partial | Local voices serve selected review surfaces. Check real voices, arbitrary document passages and missing voices. |
+| V03 | Read any passage, selection, comment, draft or step aloud. | Partial | More tools reveals reading in Quick. Local voices serve drafts and selected review surfaces. Try an optional draft control and a Speak action on selected text. Check missing voices and arbitrary passages with a real reader. |
 | V04 | Pair a skimmable written summary with spoken wording that keeps the units, qualifications and exceptions. | Study | Compare the flat gain and nested loss. Reverse the comparison and check the words change too. |
-| V05 | Highlight words, table cells and graph marks together. Pause, seek, repeat and resume at a section. | Partial | Browser word boundaries and simulated marks exist separately. Test a real voice through a pane change and late callbacks. |
+| V05 | Highlight words, table cells and graph marks together. Pause, seek, repeat and resume at a section. | Partial | The [native trial](../research/voicecore/run.py) feeds generated Voicecore timings to pinned steps. The [playback study](tests/walk-voice.ts) checks fractional sample boundaries and stale responses. Connect a real playback clock and check a pane change with delayed callbacks. |
 | V06 | Keep original words, optional cleanup, corrections and proposed rewrites separately recoverable. | Wanted | Change 2026 to 2027. Reject a stale rewrite and keep the correction through the next phrase. |
-| V07 | Disclose where audio goes. Support private transcription independently of posting. | Partial | Browser recognition may use a provider. Prove a nonpublishing Voicecore path before offering it for private capture. |
+| V07 | Disclose where audio goes. Support private transcription independently of posting. | Partial | [Local walkthrough dictation](tests/private-voice.mjs) checks privacy acknowledgement, cancellation and draft recovery in Chrome with synthetic audio and a simulated peer. Verify the deployed service including its journal. Other fields may use a browser provider. |
 | V08 | Retain word times, pauses, sound cues and prosody where authorised. Let the speaker reject a tentative tone label. | Explore | Try quiet, labelled, removable badges. No inferred emotion may decide routing or become an outcome label. |
 
 ## Walkthroughs and gestures
@@ -91,12 +97,13 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
 | W01 | Both submitter and reviewer can author an ordered walkthrough. Preserve structured steps, targets, captions and questions. | Room | Remove every optional media rendition. The account must remain intelligible. |
-| W02 | Navigate manually or autoplay, pause at questions, answer, step back and send a linked return walk. | Room | Answer the second question after moving back to the first. Replay must perform no external action. |
-| W03 | Keep manual capture, assisted capture, playback and delivery independent. | Partial | Auto-caption seeds labels only. Add opt-in action and speech capture with pause, manual correction, resume, discard and redaction. |
+| W02 | Navigate manually or autoplay, pause at questions, answer, step back and send a linked return walk. | Room | The [toolbar check](tests/toolbar.mjs) keeps an unsent answer attached to step two across Quick, another design and a split. The [exchange](tests/live.mjs) checks linked return walks. Replay must never submit an answer. |
+| W03 | Keep manual capture, assisted capture, playback and delivery independent. | Partial | Auto-caption seeds labels. A group comment needs no walk. Add opt-in capture as the reviewer moves, with pause, correction and discard. Keep recording separate from posting. |
 | W04 | Mark points, draw a region or demonstrate a path with a hotkey. | Partial | Shift-drag stores a timed viewport path. Add several strokes, point sequences and anchoring through scroll and resize. |
 | W05 | Show the actual sequence beside a proposed shorter route with source, speech and optional sampled frames. | Wanted | Preserve timing and gaps. Let agents inspect the events without decoding a movie. |
 | W06 | Drag principles, requirements, rules or metrics onto steps and question their applicability. | Wanted | Keep the exact version of the criterion and a keyboard alternative to dragging. |
 | W07 | Walk through a service, function or trace without a visible page. | Wanted | Follow input, branch, result and retry. Replaying must never repeat the call. |
+| W08 | Group and reorder steps alongside general comments in the same submission. | Partial | A summary can accompany an ordered walk. Each cue still corresponds to one mark by position. Before reordering, keep replies, citations and questions attached to the original step across a move. |
 
 ## Versions and source
 
@@ -104,12 +111,12 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
-| R01 | Load multiple proposals, watch saves, follow latest or pin one revision and step through observed history. | Room | Revert to identical bytes. Keep each observed stop and one copy of its conversation. Intermediate writes can be missed. |
+| R01 | Load multiple proposals, watch saves, follow latest or pin one revision and step through observed history. | Room | The [toolbar check](tests/toolbar.mjs) opens a thread from save 1 after save 3 restores the same bytes. Back restores the focused row in the split, Forward reaches 2 and reloading the thread keeps save 1. Walkthroughs retain the starting save through a reload on another design and a step back. A shared URL resolves to the newest matching save. Intermediate writes can be missed. |
 | R02 | Show a branching family of alternatives and borrow elements across its breadth and depth. | Partial | The tree shows design groups, saves and local child requests. Establish actual ancestry separately from order, influence and requests. |
 | R03 | Attach submitter, rationale, questions, requirements and requested measurements to a version. | Partial | Authored descriptions and local notes exist. Share structured criteria, results and outstanding answers with provenance. |
 | R04 | Select a component to see its documents, feedback, prior versions and related conversations. | Partial | Same-ID threads are leads. Verify continuity across moves, renames, duplicates and splits before rebinding. |
 | R05 | Try an old component inside a newer page. | Study | A compatibility example checks inputs, state and host. Render only compatible substitutions and label the experiment. |
-| R06 | Follow the selection to source and suggest an edit. | Partial | The archive shows possible literal declarations. Add exact revision, path, blob, range and syntax-aware mapping. Check ambiguity with Mantle. |
+| R06 | Follow the selection to source and suggest an edit. | Partial | The [viewer](ui/code.ts) highlights one of up to six possible declarations. The [navigation check](tests/toolbar.mjs) visits a second match in a comment and returns. The [room check](tests/live.mjs) compares the line and surrounding text with the cited revision while another design is visible. [Literal matches](tests/source.ts) cannot establish a runtime binding. Repository mapping and patches remain open. |
 | R07 | Preview width, height and border changes, undo and attach the values to a mark. | Room | A suggestion must leave the archived page unchanged. Test the proposed dimensions under layout constraints. |
 | R08 | Propose direct manipulation on the page and return a reviewable source patch. | Wanted | Move the actual edge, inspect properties and reject a stale patch after a source change. |
 
@@ -133,13 +140,14 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
 | D01 | Give the work the screen. Preserve vertical space, dismiss chrome, reveal labels on demand and avoid permanent help text. | Partial | Judge each new surface with tools hidden, a short viewport and enlarged text. Every remaining control needs a reason to stay. |
-| D02 | Use fine lines, restrained corners, quiet glass, meaningful colour and legible light, dark and monochrome alternatives. | Partial | The room has theme and accent settings. Check contrast over busy content, forced colours and reduced transparency. |
-| D03 | Use original glyphs with a recognisable root and related variants for extra actions. | Partial | Group the full history clock and both navigation variants at 19 px without motion or colour. Repeat the blind reading with people. |
-| D04 | Animate the meaning of a change. Keep the stationary landmark still, support interruption and honour reduced motion. | Partial | Try the opposite rotation of Planes, the book leaving Library and the mark rising on Cite in the study. Assess them in use. |
-| D05 | Provide keyboard navigation, discoverable actions, anchored help and separate configuration. | Room | Toggle help at a control. Rebind an action, resolve a clash and try the binding inside a design. |
+| D02 | Use fine lines, restrained corners, quiet glass, meaningful colour and legible light, dark and monochrome alternatives. | Partial | The [shared backdrop](ui/mist.css) follows content. The toolbar test limits unused label width. Check contrast over busy content, forced colours and reduced transparency. |
+| D03 | Use original glyphs with a recognisable root and related variants for extra actions. | Partial | The [glyph and button checks](tests/glyph.ts) cover edge arrows, clock variants, Split and Join, source navigation, Fold note and badges. Ask new readers to identify these without labels, motion or colour at 16 and 19 px. |
+| D04 | Animate the meaning of a change. Keep the stationary landmark still, support interruption and honour reduced motion. | Partial | The [toolbar check](tests/toolbar.mjs) reverses mid-slide and compares settled geometry with reduced motion and animation off. Inspect return paths on other edges and interrupted selection and Help transitions. |
+| D05 | Provide keyboard navigation, discoverable actions, anchored help and separate configuration. | Room | [Help](ui/guide.ts) opens on groups. Focus Settings and press Tab for topic links. The [390 px check](tests/toolbar.mjs) opens Display name without losing the draft. Check screen reader announcements and enlarged text. Longer topic guides remain open. |
 | D06 | Make detailed content approachable through adjustable type, spacing, density, reflow, symbols and a nonvisual route. | Partial | Individual studies vary. Check the same investigation with keyboard, screen reader, speech and no chart. |
 | D07 | Give human and programmatic audiences equal care. Expose the same identities, context, actions, limits and errors. | Wanted | An agent should answer the same question from structured evidence with the same access restrictions. |
 | D08 | Keep the workspace responsive, predictable and quiet when idle. | Partial | Push and size limits exist. Measure first useful action, input latency, memory through repeated splits, burst recovery and idle wakeups. |
+| D09 | Keep settings aligned and group related controls. | Partial | The [narrow check](tests/toolbar.mjs) changes themes and compares the accent swatch with the active theme. Try category navigation above the tabs with enlarged text and a short split pane. |
 
 ## Five connected views
 
@@ -150,9 +158,9 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | A01 | Move between Atlas, Content, Project, Analytics and Chronicle with the same subject selected. | Study | Follow a chart mark into prose, a task and a dated decision, then return. The workspace uses a bounded example. |
 | A02 | Zoom through nested wholes from a universe of projects to a person’s contribution, paragraph or measurement. | Study | The Atlas has authored scales. Add arbitrary depth, stable landmarks and useful detail at each level. |
 | A03 | Explore overlapping regions, a graph and orthogonal planes through the same record. | Study | Count a shared observation once. Turn between workload and history with independent filters, dates and scales. |
-| A04 | Browse documents and code with familiar navigation, citations, rich figures, tables and linked spoken sections. | Partial | Fixed excerpts work. Add a general explorer with syntax, references, source history and an accessible outline. |
+| A04 | Browse documents and code with familiar navigation, citations, rich figures, tables and linked spoken sections. | Partial | Fixed excerpts and [highlighted room source](ui/source.ts) work separately. Add cross-file references, source history and an accessible outline to the general explorer. |
 | A05 | Edit one project through nested plans, list, drag-and-drop board and Gantt views. | Study | Five sample tasks support moves, durations and dependencies. Preserve identity in real shared plans and reject cycles. |
-| A06 | Explore performance and other metrics with dimensions, filters, distributions, baselines and outliers. | Study | Fixed R52 comparisons demonstrate reversals and missing values. Support new datasets, environments and measurements interactively. |
+| A06 | Explore performance and other metrics with dimensions, filters, distributions, baselines and outliers. | Study | [Hinge](review/designs/c.html) compares eight R52 rows. The [browser check](tests/toolbar.mjs) follows the largest reversal in milliseconds from Flat to Unrelated field query (+1.32 ms), scrolls to row eight and checks Nested separately (+1.28 ms). Try other datasets and baselines. |
 | A07 | Follow a Chronicle of decisions, events, experiments, communications and lessons. | Study | Two pinned histories exercise rewind. Distinguish authored accounts, generated summaries and what was knowable at each point. |
 | A08 | Search across records, code, discussions, terms, references and commands from any pane. | Partial | Local searches exist separately. Join permitted results without leaking private items or counts. |
 | A09 | Open a link here, preview it or place it beside the current view. Float, dock, maximise and restore independent views. | Study | The workspace links two panes. Recover pinned context, search, scroll and zoom after a detour or a shared deep link. |
@@ -165,11 +173,11 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 |---|---|---|---|
 | E01 | Use a small set of versioned items and relationships with flexible, scoped vocabularies and nested work. | Study | Keep identity through moves. Permit multiple collections. Reject containment cycles without forbidding cycles of inquiry. |
 | E02 | View values, intentions, hypotheses, observations and work through different frames. | Study | Direction, Inquiry, Observation and Work may overlap. Closing a task must never prove its hypothesis. |
-| E03 | Give a relationship named participants, direction, evidence, scope and its own review history. | Study | Reversing a comparison changes its meaning. Retain two interpretations and their exact inputs after a correction. |
-| E04 | Track decisions, dependencies, contrary evidence, uncertainty and reopening conditions. | Study | Follow a losing case to the decision and smallest relevant check. Distinguish an assertion in source from an observed run. |
+| E03 | Give a relationship named participants, direction, evidence, scope and its own review history. | Study | Reversing a comparison changes its meaning. The [ruling example](examples/claims/conflict.rs) preserves the earlier disagreement after an amendment and distinguishes conflicting deliveries from missing ones. |
+| E04 | Track decisions, dependencies, contrary evidence, uncertainty and reopening conditions. | Study | The [D42 handoff](../docs/research/collaboration.md#following-d42) traces a loss to the caller. The report separates registered assertions, reported checks and missing run receipts. |
 | E05 | Keep cited, available, later and corrected evidence distinct across branches and multiple origins. | Study | Rewind text and relationships together. A late arrival must not appear in an earlier account. |
-| E06 | Collect repository documents, code and history automatically. Support optional templates, front matter, aliases and corrections. | Partial | Pinned imports read selected passages. Detect stale indexes, propose ambiguous matches and reconcile accepted edits at their source. |
-| E07 | Rebuild the same permitted view after missed, repeated or reordered notices. | Study | Reopen from durable inputs after restart. Reject missing history and respect revocation before publishing. |
+| E06 | Collect repository documents, code and history automatically. Support optional templates, front matter, aliases and corrections. | Partial | Pinned imports read selected passages. The [decision index check](../tests/progress.py) in `just gaps` rejects missing and unknown decisions. Detect other stale indexes and reconcile accepted edits at their source. |
+| E07 | Rebuild the same permitted view after missed, repeated or reordered notices. | Study | The [restart caller](tests/restart.py) excludes a later public review after revocation. The [private receipt](MODEL.md#reopen-a-saved-selection) still relies on trusted inputs and simulated access. |
 | E08 | Trace philosophy and goals through capabilities, requirements, tasks and evidence. | Partial | This index links the records. A queryable matrix across revisions, platforms, builds and verification methods remains open. |
 | E09 | Record build, test and experiment outcomes and change history. | Wanted | Separate attempts, retries, failures, skipped checks, stale results and infrastructure blocks. Track feedback time and cache invalidation. |
 | E10 | Connect terminology and lessons to research, worked examples, code and counterexamples across projects. | Wanted | Show where a result transfers, how it could fail and what the receiving project still needs to measure. |
@@ -180,8 +188,8 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
-| X01 | Offer the review room as an embeddable module with reusable glyph, toolbar, panel, speech and annotation primitives. | Partial | Strict TypeScript modules share one host. Try a second host without importing room policy, storage or delivery assumptions. |
-| X02 | Compose generative interfaces from LuaD and Liminal with typed properties, actions, events and permissions. | Explore | Render one described comparison locally and remotely. Handle unknown controls, stale versions and revoked actions safely. |
+| X01 | Offer the review room as an embeddable module with reusable glyph, toolbar, panel, speech and annotation primitives. | Partial | The [component contracts](ui/README.md) cover glyphs, actions, state, glass, inputs, source and selection. Run [strict checks](../justfile) and try a second host without room storage, routing or delivery policy. |
+| X02 | Compose generative interfaces from LuaD and Liminal with typed properties, actions, events and permissions. | Explore | Bind a glyph and its variants to a typed action. Drive an accent from a bounded data stream with a non-colour alternative. Reject stale events, unknown actions and revoked permissions in a second host. |
 | X03 | Build composable visual scenes whose size, colour or motion carries a declared measure. | Explore | Compare the accessible reference with Canvas and WebGPU drawing, and WebAssembly layout independently. Use Graphmother as prior art. |
 | X04 | Use the bench to compare infrastructure without imposing it on the reader. | Explore | Evaluate Haematite storage, Lodestone search, durable workflows and deterministic LuaD measures against identical inputs. |
 | X05 | Collaborate on rich text with concurrent people and assistants. | Explore | Compare a versioned edit log and a CRDT under offline edits. Keep conflicting intent recoverable. |

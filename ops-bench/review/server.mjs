@@ -23,12 +23,17 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 const { values } = parseArgs({
   options: {
     port: { type: 'string', default: '4317' },
+    'voicecore-port': { type: 'string' },
     designs: { type: 'string', default: join(import.meta.dirname, 'designs') },
     data: { type: 'string', default: join(homedir(), '.local', 'share', 'qat', 'review') },
   },
 })
 const port = Number(values.port)
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Invalid port')
+const ears = values['voicecore-port']
+if (ears !== undefined && (!/^[1-9][0-9]{0,4}$/.test(ears) || Number(ears) > 65535)) {
+  throw Error('Invalid Voicecore port')
+}
 process.umask(0o077)
 mkdirSync(values.data, { recursive: true })
 const db = new DatabaseSync(join(values.data, 'review.sqlite'))
@@ -248,38 +253,15 @@ async function message(req) {
     throw Object.assign(Error('Invalid JSON'), { status: 400 })
   }
 }
-// Keep the module graph explicit. The development room strips only erasable
-// types at the browser boundary. Type checking runs separately from serving.
-const assets = new Set([
-  '/room.css',
-  '/room.ts',
-  '/bridge.js',
-  '/ui/glyph.css',
-  '/ui/surface.css',
-  '/ui/split.css',
-  '/ui/guide.css',
-  '/ui/tree.css',
-  '/ui/field.css',
-  '/ui/shortcuts.css',
-  '/ui/suggest.css',
-  '/ui/guide.ts',
-  '/ui/tree.ts',
-  '/ui/field.ts',
-  '/ui/suggest.ts',
-  '/ui/ink.ts',
-  '/ui/glyph.ts',
-  '/ui/surface.ts',
-  '/ui/split.ts',
-  '/ui/palette.ts',
-  '/ui/dictation.ts',
-  '/ui/source.ts',
-  '/ui/steps.ts',
-  '/ui/walkthrough.ts',
-  '/ui/shortcuts.ts',
-  '/ui/peers.ts',
-  '/ui/listen.ts',
-  '/ui/collection.ts',
-])
+// Read the small explicit list alongside each UI request. A running
+// development room sees new modules at the same time as the HTML that
+// imports them. Limit entries to direct children of the shared UI folder.
+const assets = new Set(['/', '/room.css', '/room.ts', '/bridge.js'])
+function publicAsset(path) {
+  if (assets.has(path)) return true
+  if (!/^\/ui\/[a-zA-Z0-9_-]+\.(css|ts)$/.test(path)) return false
+  return readFileSync(join(import.meta.dirname, 'assets.txt'), 'utf8').split(/\r?\n/).includes(path)
+}
 const server = createServer(async (req, res) => {
   const send = (status, bytes, type = 'application/json') => {
     res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' })
@@ -319,9 +301,16 @@ const server = createServer(async (req, res) => {
       demand(row, 'Unknown design revision', 404)
       return send(200, row.html, 'text/plain')
     }
-    demand(path === '/' || assets.has(path), 'Unknown route', 404)
+    demand(publicAsset(path), 'Unknown route', 404)
     const base = path.startsWith('/ui/') ? join(import.meta.dirname, '..') : import.meta.dirname
     const file = join(base, path === '/' ? 'room.html' : path === '/room.ts' ? 'live.ts' : path)
+    // Only a local launch option can select the ears port. Shared links,
+    // imported proposals and saved settings cannot change the destination.
+    if (path === '/' && ears) {
+      const html = readFileSync(file, 'utf8')
+      demand(html.includes('<html '), 'Voicecore configuration unavailable', 500)
+      return send(200, html.replace('<html ', '<html data-voicecore-port="' + ears + '" '), 'text/html')
+    }
     return send(
       200,
       path.endsWith('.ts') ? stripTypeScriptTypes(readFileSync(file, 'utf8')) : readFileSync(file),

@@ -1,0 +1,50 @@
+/* One reading surface. The gutter follows wrapped lines and the rule at
+   the match remains legible without syntax colours. */
+.ob-source {
+  margin-block:12px;
+  border-block:var(--ob-rule);
+  padding-block:6px;
+  --token-string: #156655;
+  --token-key: #6842a0;
+  --token-number: #93430f;
+  --token-name: #235a91;
+}
+:root[data-theme=dark] .ob-source {
+  --token-string: #8ddac9;
+  --token-key: #c6aeff;
+  --token-number: #ffba89;
+  --token-name: #9bcafa;
+}
+.ob-source-bar {display:flex;align-items:center;gap:var(--ob-gap);font-size:12px}
+.ob-source-bar span {color:var(--soft);font-variant-numeric:tabular-nums}
+.ob-source-bar strong,.ob-source-bar strong + span {font:500 12px ui-monospace,monospace}
+.ob-source-bar strong {color:var(--ink);font-weight:650}
+.ob-source-bar button {font-size:12px;min-height:30px;padding:0 6px;color:var(--accent)}
+.ob-source-bar button:first-of-type {margin-inline-start:auto}
+.ob-source-bar button:first-child {margin:0 auto 0 0}
+.ob-source-bar button[data-action] {width:30px;--glyph-size:18px}
+.ob-source small {display:block;overflow-wrap:anywhere;color:var(--soft);font-size:12px}
+.ob-code {
+  max-height:clamp(112px,29dvh,370px);overflow:auto;overscroll-behavior:contain;
+  margin:7px 0 3px;scrollbar-width:thin;tab-size:2;
+}
+.ob-code-multiple {height:clamp(112px,29dvh,370px)}
+.ob-code pre {
+  margin:0;display:grid;grid-template-columns:minmax(6ch,max-content) minmax(0,1fr);
+  padding:2px 4px;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:12px/1.55 ui-monospace,"SFMono-Regular",Consolas,monospace;
+}
+.ob-code code {font:inherit}
+.ob-line {color:var(--soft);user-select:none;text-align:end;white-space:pre}
+.ob-code pre[data-source-hit] {box-shadow:inset 2px 0 var(--accent);background:var(--shade)}
+.ob-code pre[data-source-hit] .ob-line {color:var(--accent);font-weight:650}
+.ob-code mark {background:var(--wash);color:var(--ink);font-weight:650;text-decoration:underline var(--accent);text-underline-offset:3px}
+.ob-code [data-syntax=comment] {color:var(--soft);font-style:italic}
+.ob-code [data-syntax=number] {color:var(--token-number)}
+.ob-code [data-syntax=string] {color:var(--token-string)}
+.ob-code [data-syntax=name] {color:var(--token-name)}
+.ob-code :is([data-syntax=tag],[data-syntax=keyword]) {color:var(--token-key);font-weight:600}
+@media(forced-colors:active) {
+  .ob-code mark {outline:1px solid Highlight}
+  .ob-code pre[data-source-hit] {border-inline-start:2px solid Highlight}
+}

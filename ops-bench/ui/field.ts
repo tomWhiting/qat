@@ -3,6 +3,7 @@
 // Only final speech results are inserted, at the keyboard selection, so a
 // revised phrase can never overwrite an edit. Every change raises `input`.
 import { glyph } from './glyph.ts'
+import { privateVoice } from './private-voice.ts'
 
 interface Results {
   readonly length: number
@@ -79,8 +80,12 @@ export function fields(
   strip.append(note, begin, mic, read)
 
   let field: Field | undefined
-  let active: Recognizer | undefined
+  let active: Pick<Recognizer, 'stop' | 'abort'> | undefined
   let speaking: SpeechSynthesisUtterance | undefined
+  const ears = document.documentElement.dataset.voicecorePort
+  const endpoint = () => field?.closest('#walkView') ? ears : undefined
+  const disclosure = () =>
+    endpoint() === undefined ? audio : 'Audio to local Voicecore · port ' + ears
 
   function place() {
     if (!field || strip.hidden) return
@@ -100,7 +105,7 @@ export function fields(
     read.innerHTML = glyph(speaking ? 'stop' : 'listen')
     read.ariaPressed = String(!!speaking)
     read.ariaLabel = read.title = speaking ? 'Stop reading' : 'Read aloud on this device'
-    begin.hidden = text !== audio
+    begin.hidden = text !== disclosure()
     note.textContent = text
     place()
   }
@@ -122,16 +127,36 @@ export function fields(
     if (active) {
       note.textContent = 'Finishing…'
       active.stop()
-    } else if (!Recognition) paint('Browser speech is unavailable here. Use system dictation.')
-    else paint(begin.hidden ? audio : '')
+    } else if (!Recognition && endpoint() === undefined) {
+      paint('Browser speech is unavailable here. Use system dictation.')
+    } else paint(begin.hidden ? disclosure() : '')
   }
   begin.onclick = () => {
     const target = field
-    if (!Recognition || !target || active) return
+    const port = endpoint()
+    if (!target || active || begin.hidden || note.textContent !== disclosure()) return
     stop()
     halt()
     target.focus()
     try {
+      if (port !== undefined) {
+        const rec = privateVoice(port, (words) => {
+          if (active !== rec) return
+          if (field !== target || !target.isConnected || target.readOnly || target.disabled) {
+            return halt()
+          }
+          if (!insert(target, words)) return halt('Field limit reached · dictation stopped')
+          place()
+        }, () => {
+          if (active === rec) paint('Listening locally…')
+        }, (message) => {
+          if (active === rec) halt(message)
+        })
+        active = rec
+        paint('Connecting to Voicecore…')
+        return
+      }
+      if (!Recognition) return
       const rec = new Recognition()
       let settled = 0
       active = rec
@@ -200,6 +225,10 @@ export function fields(
 
   // Pointer use keeps the caret in the field. Tab reaches the strip next.
   strip.addEventListener('mousedown', (event) => event.preventDefault())
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && active) halt()
+  })
+  globalThis.addEventListener('pagehide', () => halt())
   root.addEventListener('focusin', (event) => {
     const next = eligible(event.target)
     if (next === field || (!next && event.target instanceof Node && strip.contains(event.target))) {

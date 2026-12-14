@@ -1,0 +1,102 @@
+/* Selection tray: one quiet row of labels along the bottom (or top) edge.
+   No heading and no per-item boxes. The host supplies the backdrop through
+   .ob-mist. Corners stay clear for the launcher. */
+
+.ob-tray {
+  --ob-tray-avoid:72px;--ob-tray-hit:28px;
+  position:fixed;z-index:2;left:50%;bottom:max(var(--margin,12px),env(safe-area-inset-bottom,0px));
+  translate:-50% var(--ob-tray-drag,0px);display:flex;align-items:center;gap:var(--ob-gap,5px);
+  max-width:calc(100vw - 2 * var(--ob-tray-avoid));padding:2px 4px 2px 0;
+  border-radius:var(--ob-radius,5px);font-size:12.5px;line-height:1.3;color:var(--soft);
+  user-select:none;-webkit-user-select:none
+}
+.ob-tray[data-dock=top] {bottom:auto;top:max(var(--margin,12px),env(safe-area-inset-top,0px))}
+.ob-tray[hidden] {display:none}
+
+/* Grip: two short strokes at the leading edge. Quiet at rest, clear on hover. */
+.ob-tray-grip {
+  flex:none;align-self:stretch;width:16px;min-height:var(--ob-tray-hit);cursor:grab;touch-action:none;
+  background:
+    linear-gradient(currentColor,currentColor) 6px 50% / 1px 12px no-repeat,
+    linear-gradient(currentColor,currentColor) 9px 50% / 1px 12px no-repeat;
+  opacity:.45;transition:opacity .15s
+}
+.ob-tray:hover .ob-tray-grip {opacity:.8}
+.ob-tray[data-dragging],.ob-tray[data-dragging] .ob-tray-grip {cursor:grabbing}
+
+.ob-tray-items {
+  display:flex;align-items:center;gap:2px;min-width:0;margin:0;padding:0;list-style:none;
+  overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x;-webkit-overflow-scrolling:touch;
+  scrollbar-width:none;scroll-padding-inline:8px;
+  /* Fade a clipped end so a hidden item reads as more, not as missing. */
+  mask-image:linear-gradient(to right,transparent,#000 8px,#000 calc(100% - 8px),transparent)
+}
+.ob-tray-items::-webkit-scrollbar {display:none}
+.ob-tray-items li {display:flex;align-items:center;flex:none}
+
+.ob-tray button {
+  min-height:var(--ob-tray-hit);height:var(--ob-tray-hit);padding:0 5px;gap:4px;border-radius:4px;
+  font-size:12.5px;font-weight:500;color:inherit;cursor:pointer;--glyph-size:14px
+}
+.ob-tray-item {max-width:18ch;color:var(--ink)}
+.ob-tray-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-tray-where {font-variant-numeric:tabular-nums;font-size:11px;color:var(--soft)}
+/* Remove appears with the item it belongs to, without shifting the row. */
+.ob-tray .ob-tray-remove {width:20px;padding:0;margin-inline-start:-3px;color:var(--soft);opacity:0}
+.ob-tray-items li:is(:hover,:focus-within) .ob-tray-remove,
+.ob-tray .ob-tray-remove:focus-visible {opacity:1}
+.ob-tray .ob-tray-remove:hover {color:var(--warn,currentColor)}
+.ob-tray .ob-tray-pen {width:30px;padding:0;color:var(--accent);--glyph-size:17px}
+.ob-tray .ob-tray-clear {flex:none;color:var(--soft);white-space:nowrap}
+.ob-tray .ob-tray-clear:hover {color:var(--ink)}
+.ob-tray button[aria-disabled=true] {opacity:.45;cursor:default}
+
+/* Full label and origin for a clipped item. Sized to its words, never
+   interactive, and outside the tray's row so it cannot shift it. */
+.ob-tray-caption {
+  position:absolute;left:0;bottom:calc(100% + 4px);z-index:1;
+  width:max-content;max-width:min(42ch,calc(100vw - 16px));padding:3px 8px 4px;
+  border-radius:var(--ob-radius,5px);pointer-events:none;
+  font-size:12.5px;line-height:1.35;color:var(--ink);overflow-wrap:anywhere;white-space:normal
+}
+:where(.ob-tray-caption) {background:color-mix(in srgb,var(--paper,Canvas) 82%,transparent)}
+.ob-tray[data-dock=top] .ob-tray-caption {bottom:auto;top:calc(100% + 4px)}
+.ob-tray-caption small {display:block;font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+.ob-tray-caption[hidden] {display:none}
+
+/* Touch: every control is a full target and removal is always visible. */
+@media (pointer:coarse) {
+  .ob-tray {--ob-tray-hit:32px}
+  .ob-tray .ob-tray-remove {width:28px;margin-inline-start:-4px;opacity:.7}
+  .ob-tray-grip {width:22px;background-position:9px 50%,12px 50%;opacity:.6}
+}
+@media (hover:none) {.ob-tray .ob-tray-remove {opacity:.7}}
+
+@media (prefers-reduced-motion:no-preference) {
+  .ob-tray-items li[data-new] {animation:ob-tray-in var(--ob-motion,180ms ease-out) both}
+  .ob-tray .ob-tray-remove {transition:opacity .15s,color .15s}
+  .ob-tray-caption:not([hidden]) {animation:ob-tray-in var(--ob-motion,180ms ease-out) both}
+}
+@media (prefers-reduced-motion:reduce) {.ob-tray-grip {transition:none}}
+@keyframes ob-tray-in {from {opacity:0;translate:0 3px}}
+:root[data-motion=off] .ob-tray,
+:root[data-motion=off] .ob-tray * {transition:none;animation:none}
+
+/* Narrow: use the width and lift above the lower corner launcher. */
+@media (max-width:520px) {
+  .ob-tray {left:8px;right:8px;translate:0 var(--ob-tray-drag,0px);max-width:none;
+    bottom:calc(max(var(--margin,12px),env(safe-area-inset-bottom,0px)) + 54px)}
+  .ob-tray[data-dock=top] {bottom:auto}
+}
+/* Below 340px the words give way to the glyph. The accessible name stays. */
+@media (max-width:339.98px) {
+  .ob-tray .ob-tray-clear {width:var(--ob-tray-hit);padding:0}
+  .ob-tray .ob-tray-words {display:none}
+}
+
+@media (forced-colors:active) {
+  .ob-tray,.ob-tray-caption {border:1px solid CanvasText}
+  .ob-tray-caption {background:Canvas;color:CanvasText}
+  .ob-tray .ob-tray-remove,.ob-tray-grip {opacity:1}
+  .ob-tray-grip {background:none;border-inline:1px solid CanvasText;width:4px;margin-inline:6px;align-self:center;height:12px;min-height:0}
+}

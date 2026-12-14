@@ -6,8 +6,8 @@ globalThis.reviewer = function (live, preview) {
   let picking = false, marks = [], layer, pointer, scheduled = false
   let fine = false, alt = false, emphasis = 0
   const outlines = new Map()
-  let candidates, cursor, announcement = '', palette = false
-  let lastAnchor
+  let candidates, cursor, announcement = '', palette = false, watching = false, edge = ''
+  let lastAnchor, previousGroup, still = false
   function anchor(el) {
     const child = live && el.querySelector('[data-review-anchor]')
     return child && child.closest('[data-review]') === el ? child : null
@@ -193,14 +193,27 @@ globalThis.reviewer = function (live, preview) {
         const group = outlines.get('group') || document.createElement('div')
         outlines.set('group', group)
         group.className = 'group'
-        const { left, top, right, bottom } = placement
-        Object.assign(group.style, {
+        const box = ({ left, top, right, bottom }) => ({
           left: left + 'px', top: top + 'px',
           width: right - left + 'px', height: bottom - top + 'px',
         })
+        // Animate a membership change, never chase a scrolling page.
+        const moved = !previousGroup || ['left', 'top', 'right', 'bottom'].some(
+          key => previousGroup[key] !== placement[key],
+        )
+        if (moved || still) {
+          const from = group.isConnected ? group.getBoundingClientRect() : previousGroup
+          for (const a of group.getAnimations()) a.cancel()
+          Object.assign(group.style, box(placement))
+          if (!still && from && previousGroup?.members !== placement.members &&
+            matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+            group.animate([box(from), box(placement)], { duration: 170, easing: 'cubic-bezier(.2,.8,.2,1)' })
+          }
+        }
         boxes.push(group)
       }
     }
+    previousGroup = placement
     if (live && (placement || lastAnchor)) {
       const current = placement && JSON.stringify(placement)
       if (current !== lastAnchor) post('placement', placement)
@@ -267,6 +280,8 @@ globalThis.reviewer = function (live, preview) {
         announcement = ''
         cursor = payload.pick ? targets()[0]?.mark.id : null
       }
+      still = !!payload.still
+      layer.classList.toggle('still', still)
       marks = payload.marks
       emphasis = 0
       picking = payload.pick
@@ -277,7 +292,9 @@ globalThis.reviewer = function (live, preview) {
       update()
     }
     if (live && picking && kind === 'browse') browse(payload)
-    if (live && kind === 'palette') palette = payload
+    if (live && kind === 'palette') watching = palette = payload
+    if (live && kind === 'watchTools') watching = true
+    if (live && kind === 'watchEdge') edge = payload
     if (kind === 'jump') revisit(payload)
     if (kind === 'emphasis') {
       emphasis = payload
@@ -364,7 +381,21 @@ globalThis.reviewer = function (live, preview) {
       }
     }, true)
   }
+  // Crossing into a sandbox can skip the parent document's pointerleave.
+  // Report only the first move after each visit to the toolbar.
   addEventListener('pointermove', (e) => {
+    if (edge && e.pointerType === 'mouse') {
+      const distance = edge === 'left' ? e.clientX : edge === 'right' ? innerWidth - e.clientX
+        : edge === 'top' ? e.clientY : innerHeight - e.clientY
+      if (distance > 24) {
+        edge = ''
+        post('leftEdge', performance.timeOrigin + e.timeStamp)
+      }
+    }
+    if (watching && e.pointerType === 'mouse') {
+      watching = false
+      post('leaveTools')
+    }
     if (picking) {
       pointer = [e.clientX, e.clientY]
       alt = e.altKey
@@ -414,6 +445,7 @@ globalThis.reviewer = function (live, preview) {
       .picking .focused{box-shadow:0 0 0 2px #5143ce,0 0 0 3px #ffffffe0}
       .picking .mark span{padding:0;width:15px;height:15px;font:600 10px/15px system-ui;
         border-radius:50%;box-shadow:0 0 0 1px #ffffffe0}
+      .still *{animation:none!important;transition:none!important}
       @media(prefers-reduced-motion:no-preference){
         button:hover{transform:translateY(-2px)}button{transition:transform .18s}
         .hover{transition:top .115s ease-out,left .115s ease-out,width .115s ease-out,height .115s ease-out}

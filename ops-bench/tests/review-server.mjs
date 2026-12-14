@@ -5,7 +5,15 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,7 +22,20 @@ import { fileURLToPath } from 'node:url'
 const dir = mkdtempSync(join(tmpdir(), 'ops-review-'))
 const designs = join(dir, 'designs')
 mkdirSync(designs)
-const executable = fileURLToPath(new URL('../review/server.mjs', import.meta.url))
+const bench = fileURLToPath(new URL('../', import.meta.url))
+mkdirSync(join(dir, 'review'))
+mkdirSync(join(dir, 'ui'))
+const executable = join(dir, 'review/server.mjs')
+const manifest = join(dir, 'review/assets.txt')
+for (const file of [
+  'review/server.mjs',
+  'review/room.html',
+  'review/assets.txt',
+  'ui/steps.ts',
+  'ui/walkthrough.ts',
+]) {
+  copyFileSync(join(bench, file), join(dir, file))
+}
 const deadline = AbortSignal.timeout(12000)
 let server, origin
 
@@ -88,6 +109,26 @@ try {
   const a = save('a', 'First')
   const b = save('b', 'Second')
   await start()
+  const linked = await get('/?voicecore-port=43219')
+  assert.equal(linked.status, 200)
+  assert.doesNotMatch(await linked.text(), /data-voicecore-port/)
+  // Refresh a running room after adding UI files. The same process must
+  // pick up the new list, respect removals and serve browser MIME types.
+  const original = readFileSync(manifest, 'utf8')
+  writeFileSync(join(dir, 'ui/new.css'), 'body {}')
+  writeFileSync(join(dir, 'ui/new.ts'), 'export const n: number = 1')
+  assert.equal((await get('/ui/new.ts')).status, 404)
+  writeFileSync(manifest, original + '/ui/new.ts\n/ui/new.css\n')
+  assert.equal((await get('/')).status, 200)
+  for (const [path, mime] of [['/ui/new.ts', 'text/javascript'], ['/ui/new.css', 'text/css']]) {
+    const asset = await get(path)
+    assert.equal(asset.status, 200, path)
+    assert.equal(asset.headers.get('content-type').split(';')[0], mime)
+    assert.doesNotMatch(await asset.text(), /: number/)
+  }
+  writeFileSync(manifest, original)
+  assert.equal((await get('/')).status, 200)
+  assert.equal((await get('/ui/new.ts')).status, 404)
   const first = await listen(), second = await listen()
   const opened = await first()
   assert.deepEqual(opened, await second())

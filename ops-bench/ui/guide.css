@@ -1,11 +1,13 @@
-/* The guide is a sibling of the transformed palette. Only its two actions
-   take pointer events, so the original hit areas and drag paths still work. */
+/* The guide is a sibling of the transformed palette. Only its actions take
+   pointer events, so the original hit areas and drag paths still work.
+   Notes are sized by their words and sit on a feathered blur, with no box. */
 .ob-guide {
-  --guide-glass: rgb(20 23 34 / .83);
-  --guide-ink: #fafbff;
-  --guide-muted: #daddf1;
-  --guide-accent: color-mix(in srgb, var(--accent, #c1bcff) 48%, #eeedff);
-  --guide-thread: #f3f4ff;
+  --guide-paper: var(--paper, #fbfbfd);
+  --guide-ink: var(--ink, #161821);
+  --guide-glass: color-mix(in srgb, var(--guide-paper) 74%, transparent);
+  --guide-muted: color-mix(in srgb, var(--guide-ink) 80%, var(--guide-paper));
+  --guide-accent: var(--accent, #5a51d8);
+  --guide-move: 180ms cubic-bezier(.2, .8, .2, 1);
   position: fixed;
   inset: 0;
   z-index: 4;
@@ -13,79 +15,137 @@
   pointer-events: none;
   user-select: none;
   color: var(--guide-ink);
-  font: 500 .94rem/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font: 500 .9rem/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   text-align: start;
 }
 
+/* One hairline per control, fanning from a single point on its note. */
 .ob-guide > svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   fill: none;
-  stroke: var(--guide-thread);
-  stroke-width: 1.25;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 0 1px #060718) drop-shadow(0 1px 1px #06071894);
+  stroke: var(--guide-ink);
+  stroke-width: 1;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 1px var(--guide-paper)) drop-shadow(0 0 1.5px var(--guide-paper));
 }
-.ob-guide > svg path { opacity: .74 }
-.ob-guide > svg path.ob-guide-current { opacity: 1; stroke-width: 1.6 }
-.ob-guide > svg circle { fill: var(--guide-glass) }
+.ob-guide > svg path { opacity: .5 }
+.ob-guide > svg circle { fill: var(--guide-ink); stroke: none; opacity: .6 }
+.ob-guide > svg .ob-guide-current { opacity: 1 }
+.ob-guide > svg path.ob-guide-current { stroke-width: 1.5 }
+.ob-guide > svg .ob-guide-away { opacity: .16 }
+.ob-guide > svg .ob-guide-current { stroke: var(--guide-accent) }
+.ob-guide > svg circle.ob-guide-current { fill: var(--guide-accent) }
+.ob-guide > svg :is(path,circle).ob-guide-merged { opacity: 0 }
+
 .ob-guide-note, .ob-guide-actions {
   position: absolute;
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  isolation: isolate;
+}
+/* The backing fades out on every side, so it never reads as a rectangle. */
+.ob-guide-note::before, .ob-guide-actions::before {
+  content: '';
+  position: absolute;
+  inset: -8px -13px;
+  z-index: -1;
+  border-radius: 14px;
   background: var(--guide-glass);
-  border-radius: 5px;
-  box-shadow: inset 0 1px #ffffff17, 0 3px 13px #00001e1c;
-  -webkit-backdrop-filter: blur(11px) saturate(115%);
-  backdrop-filter: blur(11px) saturate(115%);
+  -webkit-backdrop-filter: blur(9px) saturate(118%);
+  backdrop-filter: blur(9px) saturate(118%);
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 13px, #000 calc(100% - 13px), transparent),
+    linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  mask-image:
+    linear-gradient(to right, transparent, #000 13px, #000 calc(100% - 13px), transparent),
+    linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
 .ob-guide-note {
+  top: 0;
+  left: 0;
   width: max-content;
-  max-width: min(18rem, 100% - 20px);
+  max-width: min(16.5rem, 100% - 32px);
   flex-wrap: wrap;
-  gap: 3px .75rem;
-  padding: .38rem .72rem;
+  gap: 1px .7rem;
+  padding: .1rem .15rem;
   overflow-wrap: anywhere;
 }
-.ob-guide-note[hidden], .ob-guide [hidden] { display: none }
-.ob-guide-note.ob-guide-current { box-shadow: inset 2px 0 var(--guide-accent), 0 3px 13px #00001e20 }
-.ob-guide-note.ob-guide-current:has(small:not([hidden])) { width: min(18rem, 100% - 20px); padding-block: .62rem }
+.ob-guide [hidden] { display: none }
+.ob-guide-note span { font-weight: 560 }
+.ob-guide-note.ob-guide-current span {
+  font-weight: 680;
+  box-shadow: 0 1.5px var(--guide-accent);
+}
+.ob-guide-note.ob-guide-away { opacity: .5 }
 .ob-guide-note small {
   flex-basis: 100%;
-  font-size: .92em;
-  font-weight: 415;
-  line-height: 1.48;
+  font-size: .93em;
+  font-weight: 430;
+  line-height: 1.45;
   color: var(--guide-muted);
 }
+/* The settings reference is the one part of a note that takes the pointer.
+   Rows stay as narrow as the note. Brief mode keeps only the links. */
+.ob-guide-topics {
+  flex-basis: 100%;
+  display: grid;
+  gap: .3rem;
+  margin: .35rem 0 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: auto;
+}
+.ob-guide-topics li { display: grid; justify-items: start }
+.ob-guide-topics :is(button, b) { font: inherit; font-weight: 600; color: var(--guide-ink) }
+.ob-guide-topics button {
+  min-height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  color: var(--guide-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ob-guide-topics button:hover { text-decoration-thickness: 2px }
+.ob-guide-topics button:focus-visible { outline: 2px solid var(--guide-accent); outline-offset: 2px }
+.ob-guide-topics.ob-guide-brief { display: flex; flex-wrap: wrap; gap: .1rem .8rem }
+.ob-guide-topics.ob-guide-brief small { display: none }
 .ob-guide kbd {
   margin-inline-start: auto;
-  font: 500 .84rem/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font: 500 .82rem/1.4 ui-monospace, "SFMono-Regular", Consolas, monospace;
   color: var(--guide-accent);
   font-variant-numeric: tabular-nums;
 }
 .ob-guide-actions {
-  top: max(14px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
-  max-width: calc(100% - 28px);
+  align-items: center;
+  top: max(16px, env(safe-area-inset-top));
+  left: max(20px, env(safe-area-inset-left));
+  max-width: calc(100% - 40px);
   z-index: 1;
   pointer-events: auto;
   --glyph-size: 17px;
 }
-.ob-guide-actions.ob-guide-right { left: auto; right: max(14px, env(safe-area-inset-right)) }
-.ob-guide-actions.ob-guide-bottom { top: auto; bottom: max(14px, env(safe-area-inset-bottom)) }
+.ob-guide-actions.ob-guide-right { left: auto; right: max(20px, env(safe-area-inset-right)) }
+.ob-guide-actions.ob-guide-bottom { top: auto; bottom: max(16px, env(safe-area-inset-bottom)) }
 .ob-guide-actions button {
   display: inline-flex;
   align-items: center;
-  gap: .52rem;
-  min-height: 38px;
-  padding: .45rem .85rem;
+  gap: .45rem;
+  min-height: 34px;
+  padding: .3rem .65rem;
   background: transparent;
   color: inherit;
   font: inherit;
   border: 0;
-  border-radius: inherit;
+  border-radius: 5px;
   cursor: pointer;
 }
 .ob-guide-actions button[aria-pressed=true] {
@@ -94,31 +154,56 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.ob-guide-actions button:hover { background: #fff1 }
-.ob-guide-actions button:focus-visible { outline: 2px solid var(--guide-accent); outline-offset: -3px }
+.ob-guide-actions button:hover { background: color-mix(in srgb, var(--guide-ink) 8%, transparent) }
+.ob-guide-actions button:focus-visible { outline: 2px solid var(--guide-accent); outline-offset: -2px }
 [data-ob-guide].palette nav button[aria-label]::after { display: none }
 
+/* Notes and branches travel together when the subject changes. While the
+   tools themselves are moving, follow them exactly instead. */
 @media (prefers-reduced-motion: no-preference) {
+  .ob-guide-note { transition: translate var(--guide-move), opacity 150ms }
+  .ob-guide > svg path { transition: d var(--guide-move), opacity 150ms, stroke-width 150ms }
+  .ob-guide > svg circle { transition: transform var(--guide-move), opacity 150ms }
   .ob-guide-actions, .ob-guide-note { animation: ob-guide-reveal 150ms ease-out }
   @keyframes ob-guide-reveal { from { opacity: 0 } }
 }
+.ob-guide.ob-guide-follow :is(.ob-guide-note, path, circle),
+:root[data-motion=off] .ob-guide :is(.ob-guide-note, .ob-guide-actions, path, circle) {
+  transition: none;
+  animation: none;
+}
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .ob-guide { --guide-glass: #141722 }
-  .ob-guide-note, .ob-guide-actions { backdrop-filter: none; -webkit-backdrop-filter: none }
+  .ob-guide { --guide-glass: var(--guide-paper); --guide-muted: var(--guide-ink) }
+  .ob-guide-note::before, .ob-guide-actions::before {
+    inset: -5px -9px;
+    border-radius: 5px;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--guide-ink) 45%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .ob-guide > svg path { opacity: .85 }
 }
 @media (forced-colors: active) {
   .ob-guide {
+    --guide-paper: Canvas;
     --guide-glass: Canvas;
     --guide-ink: CanvasText;
     --guide-muted: CanvasText;
     --guide-accent: LinkText;
-    --guide-thread: CanvasText;
   }
-  .ob-guide-note, .ob-guide-actions {
+  .ob-guide-note::before, .ob-guide-actions::before {
+    inset: -5px -9px;
+    border-radius: 5px;
     outline: 1px solid CanvasText;
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
+  .ob-guide-note.ob-guide-current span { box-shadow: none; text-decoration: underline }
+  .ob-guide-topics button { color: LinkText }
   .ob-guide > svg { filter: none }
-  .ob-guide > svg path { opacity: 1 }
+  .ob-guide > svg path, .ob-guide > svg circle { opacity: 1 }
 }

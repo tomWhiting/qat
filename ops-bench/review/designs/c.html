@@ -183,15 +183,16 @@ const W = [
   {id:"dup", name:"Escaped duplicate key", b:81.19, bc:23.62, p:19.24, pc:11.79, s:20.09, r:20.26},
   {id:"mixed", name:"One escaped then 127 flat", b:111.25, bc:29.25, p:26.62, pc:13.77, s:23.73, r:23.71},
   {id:"string", name:"8 KiB string", b:7.87, bc:6.70, p:6.67, pc:5.97, s:6.69, r:6.58},
-  {id:"late", name:"Escape after 4,000 bytes", b:8.58, bc:7.11, p:6.75, pc:5.95, s:7.05, r:7.06}
+  {id:"late", name:"Escape after 4,000 bytes", b:8.58, bc:7.11, p:6.75, pc:5.95, s:7.05, r:7.06},
+  {id:"unrelated", name:"Unrelated field query", b:185.08, bc:49.15, p:177.08, pc:41.44, s:178.40, r:176.78}
 ];
 const byId = Object.fromEntries(W.map(w => [w.id, w]));
 // Fixed order, largest Shared win to largest Shared loss, so rows stay put when the question changes.
-const ORDER = ["mixed", "flat", "one", "string", "late", "dup", "nested"];
+const ORDER = ["mixed", "flat", "one", "string", "late", "dup", "nested", "unrelated"];
 const NAMES = {b:"Baseline", p:"Paired", s:"Shared", r:"Rust"};
 const T = [
   {id:"base", name:"b445a78", sub:"before R52", text:"Baseline revision. R52 and D42 do not exist yet."},
-  {id:"r52", name:"R52", sub:"13 December 2026", text:"Seven of eight terminal workloads shown. R52 and D42 first appear together at d961d9c."},
+  {id:"r52", name:"R52", sub:"13 December 2026", text:"All eight terminal workloads shown. R52 and D42 first appear together at d961d9c."},
   {id:"d42", name:"D42", sub:"13 December 2026", text:"Same revision as R52. Static probes stay in research."}
 ];
 const LENSES = ["source", "decision", "atlas", "work", "chronicle"];
@@ -282,8 +283,8 @@ function statement() {
     '<b class="' + (d < 0 ? "win" : d > 0 ? "loss" : "") + '">' + (d ? mark(d) : "") + phrase(d) + "</b>" + (d ? " than " : " against ") + NAMES[a] + ".</h1>" +
     '<p class="figs" data-review="figures" data-label="Exact figures">' + fmt(v.from) + " ms to " + fmt(v.to) + " ms</p>";
   const x = d ? strongestException(d) : null;
-  h += '<p class="exc" data-review="exception" data-label="Strongest exception">' + (x
-    ? "Strongest exception: " + link("sel", x.w.id, "exception-row", "Select the exception", x.w.name + ", " + phrase(x.c))
+  h += '<p class="exc" data-review="exception" data-label="Largest reversal in ms">' + (x
+    ? "Largest reversal in ms · " + link("sel", x.w.id, "exception-row", "Select the reversal", x.w.name + ", " + phrase(x.c))
     : "No workload reverses in this pair.") + "</p>";
   return h;
 }
@@ -335,7 +336,7 @@ const LENS = {
       }
       h += "</tr>";
     }
-    return h + "</tbody></table><small>Median ms from Enter to settled page. Parentheses give summed owner and renderer CPU ms. 13 December 2026, Apple M5 Pro, macOS 26.6.2 arm64, rustc 1.100.1. Fresh terminal per sample, six rounds rotating all six binaries, 288 sessions. Other machine load uncontrolled. This excerpt omits the unrelated field query and the Short and Rest columns.</small></section>";
+    return h + "</tbody></table><small>Median ms from Enter to settled page. Parentheses give summed owner and renderer CPU ms. 13 December 2026, Apple M5 Pro, macOS 26.6.2 arm64, rustc 1.100.1. Fresh terminal per sample, six rounds rotating all six binaries, 288 sessions. Other machine load uncontrolled. This excerpt omits the Short and Rest columns.</small></section>";
   },
   decision() {
     let h = head("decision", "D42 · Paired selection for membership", "What was decided, and on which rows does it rest?");

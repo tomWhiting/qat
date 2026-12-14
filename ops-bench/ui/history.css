@@ -1,0 +1,106 @@
+/* The rail owns the near edge and the mist. Let the longest visible
+   label size the whole column, including the hit areas of short names. */
+#variants {
+  --deck-pitch: 32px;
+  --deck-tab: var(--size);
+  --deck-row: min(var(--deck-pitch), (var(--surface-room) - var(--size)) / 5);
+  /* Designs is inset 4px from the end of the rail. Anchor its centre
+     even when the rail compresses or the deck folds to a single save. */
+  --deck-offset: calc(var(--size) - 4px - (min(38px, var(--step)) + var(--deck-row)) / 2
+    + var(--deck-start) * var(--deck-row));
+  top: var(--deck-offset);
+  width: max-content;
+  max-width: calc(var(--wide) - var(--size) - var(--ob-gap));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--deck-rows), var(--deck-row));
+  gap: 0;
+}
+@media (pointer: coarse) {
+  #variants { --deck-pitch: 44px }
+}
+[data-edge=top] #variants { top: auto; bottom: var(--deck-offset) }
+#variants button {
+  --deck-line: calc(var(--deck-index) - var(--deck-start));
+  grid-column: 1;
+  grid-row: calc(1 + var(--deck-line));
+  position: relative;
+  justify-content: flex-end;
+  text-align: right;
+  min-width: 0;
+  min-height: 0;
+  height: var(--deck-row);
+  gap: calc(var(--ob-gap) + 4px);
+  padding: 0 var(--ob-pad);
+  border-radius: var(--ob-radius);
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: translate var(--ob-motion), opacity var(--ob-motion), width var(--ob-motion);
+}
+[data-edge=top] #variants button {
+  --deck-line: calc(var(--deck-rows) - 1 - var(--deck-index) + var(--deck-start));
+}
+#variants span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#variants b {
+  color: var(--soft);
+  width: 1em;
+  flex: none;
+  text-align: center;
+  margin-right: auto;
+}
+#variants button:is(:hover, :focus-visible, [aria-pressed=true], [data-return]),
+#variants button[aria-pressed=true] b { color: var(--accent) }
+#variants [aria-pressed=true] { font-weight: 680 }
+#variants [data-key] { justify-self: end; width: 100%; overflow: hidden }
+#variants [data-key] span { transition: opacity var(--ob-motion) }
+/* Folded designs retain their position for reversal, without extending
+   the grid or the feathered surface beyond the visible saves. */
+#variants [data-key]:disabled {
+  position: absolute;
+  grid-row: auto;
+  top: calc(var(--deck-line) * var(--deck-row));
+  opacity: 0;
+  pointer-events: none;
+  translate: calc(var(--axis) * 14px) 0;
+}
+#variants [data-key] svg {
+  position: absolute;
+  right: 4px;
+  width: var(--ob-icon);
+  opacity: 0;
+  transition: opacity var(--ob-motion);
+}
+#variants [data-return] { width: var(--deck-tab); contain: inline-size }
+#variants [data-return] span { opacity: 0 }
+#variants [data-return] svg { opacity: 1 }
+#variants button:not([data-key]) {
+  justify-self: stretch;
+  margin-right: var(--deck-tab);
+}
+/* Keep the design letter in each save's name and show it once on the tab. */
+#variants [data-save] b { position: absolute; clip-path: inset(50%) }
+[data-edge=left] #variants button { flex-direction: row-reverse; text-align: left }
+[data-edge=left] #variants [data-key] { justify-self: start }
+[data-edge=left] #variants button:not([data-key]) { margin: 0 0 0 var(--deck-tab) }
+[data-edge=left] #variants b { margin-right: 0; margin-left: auto }
+[data-edge=left] #variants [data-key] svg { right: auto; left: 4px; scale: -1 1 }
+
+@starting-style {
+  #variants button:not([data-key]) {
+    translate: calc(var(--axis) * 28px) 0;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #variants, #variants * { transition: none }
+}
+:root[data-motion=off] #variants, :root[data-motion=off] #variants * { transition: none }

@@ -2,8 +2,19 @@ import { inspectSource } from '../ui/source.ts'
 import { peers } from '../ui/peers.ts'
 import { frameShortcuts, shortcuts } from '../ui/shortcuts.ts'
 import { type Cue, makeWalk, validAnswer, validWalk } from '../ui/steps.ts'
+import { placeFeedback } from '../ui/feedback.ts'
+import { designDeck } from '../ui/history.ts'
 import { quickActions } from '../ui/palette.ts'
-import { glyph, installGlyphs } from '../ui/glyph.ts'
+import { selectionTray } from '../ui/selection.ts'
+import { choices } from '../ui/choices.ts'
+import {
+  adoptIconButton,
+  glyph,
+  iconButton,
+  installGlyphs,
+  setIconAction,
+  setIconState,
+} from '../ui/glyph.ts'
 import { dictation } from '../ui/dictation.ts'
 
 import { surface } from '../ui/surface.ts'
@@ -126,10 +137,10 @@ function validPost(value: unknown): value is Post {
     validAttempt(value)
 }
 
-function $(id: 'author' | 'filter' | 'find'): HTMLInputElement
+function $(id: 'author' | 'filter' | 'find' | 'linkFilter'): HTMLInputElement
 function $(id: 'text'): HTMLTextAreaElement
 function $(
-  id: 'send' | 'insertMark' | 'mic' | 'topic' | 'older' | 'delivery',
+  id: 'expand' | 'write' | 'inbox' | 'send' | 'insertMark' | 'mic' | 'topic' | 'older' | 'delivery',
 ): HTMLButtonElement
 function $(id: string): HTMLElement
 function $(id: string): HTMLElement {
@@ -138,6 +149,14 @@ function $(id: string): HTMLElement {
   return el
 }
 const body = document.body
+adoptIconButton($('inbox'), { id: 'threads', icon: 'inbox', label: 'Conversations' })
+adoptIconButton($('write'), {
+  id: 'comment',
+  icon: 'write',
+  label: 'Comment',
+  shortcut: 'Control+Shift+M',
+})
+adoptIconButton($('expand'), { id: 'workspace', icon: 'expand', label: 'Open workspace' })
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) => {
   const el = document.createElement(tag)
   if (text !== undefined) el.textContent = text
@@ -145,6 +164,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) => {
 }
 function action(text: string, fn: () => void, title?: string) {
   const el = make('button', text)
+  el.type = 'button'
   el.onclick = fn
   if (title) el.ariaLabel = el.title = title
   return el
@@ -208,20 +228,35 @@ const preferred = stored('theme')
 let palette: keyof typeof themes = preferred === 'System' || preferred === 'Light'
   ? preferred
   : 'Dark'
+const accent = $('accent') as HTMLInputElement
 function paintTheme() {
   document.documentElement.dataset.theme = palette === 'System'
     ? (theme.matches ? 'dark' : 'light')
     : palette.toLowerCase()
+  accent.value = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
   $('theme').textContent = palette
+  $('theme').ariaLabel = 'Theme, ' + palette
+  $('appearance').textContent = 'Theme · ' + palette
 }
 theme.onchange = paintTheme
-$('theme').onclick = () => {
+$('appearance').onclick = $('theme').onclick = () => {
   palette = themes[palette]
   remember('theme', palette)
   paintTheme()
 }
 paintTheme()
-const accent = $('accent') as HTMLInputElement
+function motion(off: boolean) {
+  document.documentElement.dataset.motion = off ? 'off' : 'system'
+  $('animation').textContent = off ? 'Off' : 'System'
+  $('animation').ariaLabel = 'Animation, ' + $('animation').textContent
+  $('motion').textContent = 'Animation · ' + $('animation').textContent
+}
+motion(stored('motion') === 'off')
+$('animation').onclick = $('motion').onclick = () => {
+  motion(document.documentElement.dataset.motion !== 'off')
+  remember('motion', document.documentElement.dataset.motion)
+  highlight()
+}
 function tint(value: unknown) {
   const root = document.documentElement
   root.style.removeProperty('--accent')
@@ -326,6 +361,13 @@ function formStatus() {
     ? 'Session only'
     : ''
 
+  if (
+    quick.hasAttribute('data-toolbar') && d.whole && !same(d.whole, page) &&
+    !$('saving').textContent
+  ) {
+    const index = historyFor(d.whole.key).findLastIndex((r) => same(r, d.whole))
+    $('saving').textContent = 'Draft for ' + d.whole.key + (index < 0 ? '' : ' · v' + (index + 1))
+  }
   if (staged && form.contains($('identity'))) identity()
   const delivery = $('delivery')
   delivery.disabled = sending
@@ -353,8 +395,8 @@ function formStatus() {
     : reply
     ? 'Reply to room'
     : 'Post to room'
-  $('insertMark').disabled = sending || !targetList().length || voice.listening
-  $('citations').hidden = true
+  $('insertMark').disabled = sending || voice.listening
+  closeLinks()
   $('text').readOnly = sending
   $('mic').disabled = sending
   $('topic').disabled = sending || voice.listening
@@ -404,12 +446,23 @@ function pinned() {
 function locationFor(place: Pin, thread: string | null = null, i = 0) {
   return '#' + place.key + '/' + place.version + (thread ? '/' + thread + '/' + i : '')
 }
-function routeHere() {
+// A page can hold several marks in the same thread. A round trip
+// through Quick must keep the chosen one, even if the bytes are equal.
+let replyMark: { thread: string; index: number } | undefined
+function routeHere(mark = replyMark?.thread === reply ? replyMark.index : -1) {
   if (!page) return
   const targets = rootFor(reply)?.targets
-  const i = targets?.findIndex((t) => same(t, page)) ?? -1
+  const target = targets?.[mark]
+  const i = target && same(target, page) ? mark : targets?.findIndex((t) => same(t, page)) ?? -1
+  if (reply && i >= 0) replyMark = { thread: reply, index: i }
+  // Identical bytes can occur at more than one stop. Keep the local
+  // position with this history entry, outside the shared content URL.
+  const stop = revisions[occurrence]
+  const walk = player && reply && i >= 0 && walkOrigin
+    ? { thread: reply, ...walkOrigin }
+    : undefined
   history.replaceState(
-    null,
+    !following && stop && same(page, stop) ? { occurrence, at: stop.at, walk } : null,
     '',
     reply && i >= 0 ? locationFor(page, reply, i) : following ? '#' + page.key : locationFor(page),
   )
@@ -436,16 +489,19 @@ function mount(p: Page, html: string) {
   })
 }
 let occurrence = -1
+let loadingWalk: ReturnType<typeof makeWalk> | undefined
 async function show(
   r: Revision | undefined,
   follow = true,
   target: Target | null = null,
   restore: View | null = null,
+  walk?: ReturnType<typeof makeWalk>,
 ) {
   if (player && !target) pauseWalk()
   if (!r) return notify('That revision is unavailable')
   const savedIndex = revisions.indexOf(r)
   const ticket = ++request
+  loadingWalk = walk
   const key = r.key + r.version
   let p = frames.get(key)
   if (!p) {
@@ -463,10 +519,16 @@ async function show(
   } catch (e) {
     p.frame?.remove()
     frames.delete(key)
-    if (ticket === request) notify(e instanceof Error ? e.message : 'Page failed to load')
+    if (ticket === request && (!walk || player === walk)) {
+      notify(e instanceof Error ? e.message : 'Page failed to load')
+    }
     return
+  } finally {
+    if (ticket === request) loadingWalk = undefined
   }
-  if (ticket !== request) return
+  // A folded walk can finish warming a frame. Only the player that
+  // requested the step may publish it to the visible design.
+  if (ticket !== request || (walk && player !== walk)) return
   // A save can finish loading after the reviewer has begun a selection.
   if (restore && pinned()) {
     incoming()
@@ -533,15 +595,19 @@ function highlight() {
   const marks = body.classList.contains('quiet')
     ? []
     : targets.map((t, i) => ({ number: i + 1, ...t })).filter((t) => t.id && same(t, page))
-  tell('mode', { marks, pick: pick && !body.classList.contains('quiet'), fine: precise })
+  tell('mode', {
+    marks,
+    pick: pick && !body.classList.contains('quiet'),
+    fine: precise,
+    still: document.documentElement.dataset.motion === 'off',
+  })
 }
-function jump(target: Target, index = 0) {
-  if (player) return seekStep(index)
+function jump(target: Target, index = 0, stop = revisions[occurrence]) {
+  if (player) return seekStep(index, stop)
   lens = -1
-  show(revision(target), false, target).then(() => {
-    if (page && reply && same(target, page)) {
-      history.replaceState(null, '', locationFor(page, reply, index))
-    }
+  const owner = reply
+  show(stop && same(target, stop) ? stop : revision(target), false, target).then(() => {
+    if (reply && reply === owner && same(target, page)) routeHere(index)
   })
 }
 function choose(mark: Mark) {
@@ -602,6 +668,13 @@ addEventListener('message', (e: MessageEvent<unknown>) => {
     })
     box.scrollIntoView({ block: 'nearest' })
   }
+  if (kind === 'leftEdge' && typeof payload === 'number') paletteUI.leftEdge(payload)
+  if (kind === 'leaveTools') {
+    if (rail.dataset.mode === 'quick') {
+      paletteUI.depart()
+      rail.addEventListener('pointermove', resumeHover, { once: true })
+    } else panelSurface.depart()
+  }
   if (kind === 'editing') sender.edited = true
   if (kind === 'snapshot' && updateFrom === page && object(payload)) {
     updateFrom = null
@@ -645,7 +718,44 @@ const sections = {
 // so a mark, a multi-page comment and a dictated edit share one draft.
 const quick = $('quick'), form = $('composer')
 let anchor: Placement | null = null
+const tray = selectionTray($('selectionTray'), {
+  visit(index) {
+    const target = draft().targets[index]
+    if (target) jump(target, index)
+  },
+  remove(index) {
+    removeTarget(index)
+    if (!draft().targets.length) finishSelection()
+  },
+  clear: clearSelection,
+  write() {
+    if (panel) return shortcut('KeyM')
+    writeHere(false, true)
+  },
+  emphasis(index) {
+    const t = index === null ? undefined : draft().targets[index]
+    tell('emphasis', t && same(t, page) && index !== null ? index + 1 : 0)
+  },
+})
+function spansPages() {
+  const targets = draft().targets
+  return targets.some((t) => !same(t, targets[0]))
+}
+function updateSelection() {
+  const targets = draft().targets
+  const items = targets.map((t) => ({
+    id: t.id ?? null,
+    key: t.key,
+    version: t.version,
+    label: t.label,
+    revision: historyFor(t.key).findLastIndex((r) => same(r, t)) + 1,
+  }))
+  tray.update(items, !reply && panel !== 'write' && panel !== 'inbox', pending.has(null))
+  $('clearMarks').hidden = !!reply || !targets.length
+  $('clearMarks').toggleAttribute('disabled', pending.has(null))
+}
 function placeNote(rect: Placement | null) {
+  if (spansPages()) rect = null
   if (rect && rect.last !== draft().targets.findLastIndex((t) => t.id && same(t, page)) + 1) return
   anchor = rect
   quick.hidden = !rect && form.parentElement !== quick
@@ -653,7 +763,18 @@ function placeNote(rect: Placement | null) {
 }
 function positionNote() {
   if (quick.hidden) return
+  if (quick.hasAttribute('data-toolbar')) return placeFeedback(quick, rail, $('write'))
   const origin = $('canvas').getBoundingClientRect()
+  if (quick.hasAttribute('data-collection')) {
+    const box = $('selectionTray').getBoundingClientRect()
+    const pen = $('selectionTray').querySelector('.ob-tray-pen')?.getBoundingClientRect() ?? box
+    quick.style.left =
+      Math.max(8, Math.min(innerWidth - quick.offsetWidth - 8, pen.right - quick.offsetWidth)) +
+      'px'
+    const y = box.top > innerHeight / 2 ? box.top - quick.offsetHeight - 8 : box.bottom + 8
+    quick.style.top = Math.max(8, Math.min(innerHeight - quick.offsetHeight - 8, y)) + 'px'
+    return
+  }
   const r = anchor
     ? {
       left: anchor.left + origin.left,
@@ -665,7 +786,9 @@ function positionNote() {
   const w = quick.offsetWidth, h = quick.offsetHeight
   // Prefer the lower-right corner. Keep the outline and numbered pins
   // visible even as the writing surface grows or the viewport shrinks.
-  let left = r.right - w, top = r.bottom + 8
+  const pen = form.parentElement !== quick
+  let left = pen && r.right + w + 16 <= innerWidth ? r.right + 8 : r.right - w
+  let top = r.bottom + 8
   if (top + h > innerHeight - 8) {
     if (r.right + w + 16 <= innerWidth) {
       left = r.right + 8
@@ -694,60 +817,115 @@ function positionNote() {
 }
 const tracking = new ResizeObserver(positionNote)
 tracking.observe(quick)
+tracking.observe($('selectionTray'))
+new MutationObserver(positionNote).observe($('selectionTray'), { attributeFilter: ['data-dock'] })
 tracking.observe($('canvas'))
 function endNote() {
   anchor = null
   quick.hidden = true
   if (form.parentElement !== quick) return
+  rememberCaret()
+  quick.removeAttribute('data-toolbar')
+  quick.removeAttribute('data-collection')
+  delete quick.dataset.edge
+  $('write').ariaExpanded = 'false'
   voice.stop()
   playback.stop()
+  identity()
   form.hidden = true
   $('drawer').querySelector('footer')!.before(form)
   $('commentHere').hidden = false
 }
-function writeHere() {
-  if (!pick || panel || !draft().targets.length) return
+function rememberCaret() {
+  positions.set(reply, [
+    text.selectionStart,
+    text.selectionEnd,
+    text.selectionDirection,
+    $('writeView').scrollTop,
+  ])
+}
+function writeHere(toolbar = false, collection = false) {
+  if (panel || !page || (!toolbar && !collection && (!pick || !draft().targets.length))) return
+  if (form.parentElement === quick && !toolbar) return text.focus()
+  quick.toggleAttribute('data-collection', collection || (!toolbar && spansPages()))
+  if (toolbar) {
+    quick.dataset.edge = rail.dataset.edge ?? 'right'
+    paletteUI.holdOpen()
+    if (quick.hasAttribute('data-toolbar')) return foldNote()
+    quick.dataset.toolbar = ''
+    $('write').ariaExpanded = 'true'
+  }
   quick.hidden = false
   $('commentHere').hidden = true
   quick.append(form)
   identity()
   form.hidden = false
   text.value = draft().text
+  const previous = positions.get(null)
+  if (previous) text.setSelectionRange(previous[0], previous[1], previous[2])
   text.placeholder = 'Leave a comment…'
   formStatus()
   positionNote()
   text.focus({ preventScroll: true })
 }
-$('commentHere').onclick = writeHere
-$('returnToMarks').onclick = () => {
+$('commentHere').onclick = () => writeHere()
+function foldNote() {
+  const toolbar = quick.hasAttribute('data-toolbar')
+  const collection = quick.hasAttribute('data-collection')
   endNote()
   highlight()
-  page?.frame.focus()
+  if (toolbar) $('write').focus({ preventScroll: true })
+  else if (collection && draft().targets.length) {
+    $('selectionTray').querySelector<HTMLButtonElement>('.ob-tray-pen')?.focus()
+  } else page?.frame.focus()
 }
+$('returnToMarks').onclick = foldNote
 $('expandNote').onclick = () => shortcut('KeyM')
-function openPanel(which: Panel = '', thread: string | null = null) {
+// Only a companion can offer the way back. The thread owns its draft.
+// Never copy words into the separate whole-design comment.
+type ReplyReturn = { thread: string; mark: number; stop: number; at: number; view: Panel }
+let replyReturn: ReplyReturn | undefined
+function resumable() {
+  if (!replyReturn || !panel || panel !== replyReturn.view) return
+  const { thread, mark, stop, at } = replyReturn
+  const target = rootFor(thread)?.targets[mark]
+  if (
+    stop === occurrence && revisions[stop]?.at === at && target && same(target, page) &&
+    draft(thread).text && !pending.has(thread)
+  ) return replyReturn
+  return undefined
+}
+function openWritingTab() {
+  const saved = resumable()
+  openPanel('write', saved?.thread, 'resume')
+  if (saved && !player) routeHere(saved.mark)
+}
+function openPanel(which: Panel = '', thread: string | null = null, via?: 'tab' | 'resume') {
   stopProposal()
   fieldVoice.stop()
   stopWalk()
   source.close()
   similarId = null
   if (!page) return
-  const expanding = which === 'write' && !thread && form.parentElement === quick
-  if (panel === 'write' || form.parentElement === quick) {
-    positions.set(reply, [
-      text.selectionStart,
-      text.selectionEnd,
-      text.selectionDirection,
-      $('writeView').scrollTop,
-    ])
-  }
-  const previous = positions.get(thread)
-  const selection = expanding &&
-    [text.selectionStart, text.selectionEnd, text.selectionDirection] as const
+  if (panel === 'write') rememberCaret()
   endNote()
   untuck(false)
   playback.stop()
   voice.stop()
+  if (which && which !== replyReturn?.view) replyReturn = undefined
+  if (via === 'tab' && which && which !== panel && paired() && pair?.includes(which)) {
+    const stop = revisions[occurrence]
+    if (reply && replyMark?.thread === reply && stop && draft(reply).text && !pending.has(reply)) {
+      replyReturn = {
+        thread: reply,
+        mark: replyMark.index,
+        stop: occurrence,
+        at: stop.at,
+        view: which,
+      }
+    }
+    clearPair()
+  }
   panel = which
   reply = thread
   identity()
@@ -777,44 +955,66 @@ function openPanel(which: Panel = '', thread: string | null = null) {
   $('chooser').hidden = true
   $('discussion').replaceChildren()
   text.value = draft(reply).text
-  if (selection) text.setSelectionRange(...selection)
-  else if (which === 'write' && previous) {
+  const previous = positions.get(thread)
+  if (which === 'write' && previous) {
     text.setSelectionRange(previous[0], previous[1], previous[2])
   }
   text.placeholder = reply ? 'Reply…' : 'Leave a comment…'
   if (panel === 'inbox' || reply) unread = 0
   refresh()
+  if (panel === 'write') {
+    if (via === 'resume') restoreWalk()
+    pausedWalk = undefined
+  }
   if (panel === 'write') $('writeView').scrollTop = previous?.[3] ?? 0
   routeHere()
 }
 function refresh() {
   if (!page) return
   const count = draft().targets.length
-  if (!pick || !count) endNote()
-  else {$('noteScope').textContent = count === 1
+  updateSelection()
+  if (quick.hasAttribute('data-collection') && !spansPages()) endNote()
+  if (quick.hasAttribute('data-toolbar') || quick.hasAttribute('data-collection')) positionNote()
+  else if (!pick || !count || spansPages()) endNote()
+  else {
+    $('noteScope').textContent = count === 1
       ? 'Comment on mark 1'
-      : 'Comment on ' + count + ' marks'}
+      : 'Comment on ' + count + ' marks'
+  }
   body.classList.toggle('picking', pick)
   if (!pick) $('cursor').textContent = ''
   launcher()
-  quickChoices()
-  $('letter').textContent = page.key
   $('pages').ariaLabel = 'Designs · ' + page.name
   const isCurrent = revisions[occurrence] === latest(page.key)
-  const label = following && isCurrent ? 'Live' : isCurrent ? 'Pinned' : 'Newer available'
+  const label = following && isCurrent ? 'Latest' : isCurrent ? 'Pinned' : 'Newer available'
   const number = position() + 1
   $('basis').textContent = page.key + ' · v' + number + ' · ' + label
-  if ($('versions').ariaExpanded !== 'true') $('versions').ariaLabel = 'Revisions · ' + label
+  quickChoices()
   body.classList.toggle('live', connected && isCurrent && following)
   $('status').textContent = connected ? '' : 'Reconnecting…'
   $('status').hidden = connected
-  $('count').textContent = String(draft().targets.length)
-  $('count').hidden = !count || panel === 'write'
-  $('unread').textContent = String(unread)
-  $('unread').hidden = !unread
-  $('write').ariaLabel = draft().targets.length
-    ? 'Comment on ' + draft().targets.length + ' selected'
-    : 'Comment'
+  if (replyReturn && replyReturn.stop !== occurrence) replyReturn = undefined
+  const writingTab = $('write')
+  const resume = resumable()
+  if (resume && writingTab.dataset.action !== 'resumeReply') {
+    writingTab.dataset.commentKeys = writingTab.ariaKeyShortcuts || ''
+    setIconAction(writingTab, { id: 'resumeReply', icon: 'reply', label: 'Resume reply' })
+  } else if (!resume && writingTab.dataset.action === 'resumeReply') {
+    setIconAction(writingTab, {
+      id: 'comment',
+      icon: 'write',
+      label: 'Comment',
+      shortcut: writingTab.dataset.commentKeys || '',
+    })
+    delete writingTab.dataset.commentKeys
+  }
+  setIconState(writingTab, {
+    badge: panel === 'write' || resume ? 0 : count,
+    badgeLabel: 'selected',
+  })
+  updateUnread()
+  writingTab.dataset.hint = resume ? 'Resume reply' : 'Comment'
+  $('pick').dataset.hint = pick ? 'Finish selecting' : 'Select'
   $('pick').ariaLabel = pick ? 'Finish selecting' : 'Select elements'
   pressed($('pick'), pick)
   pressed($('more'), pick)
@@ -862,71 +1062,34 @@ function stepRevision(delta: number) {
   const next = historyFor(page.key)[position() + delta]
   if (next) show(next, false)
 }
-let browsing = ''
-function revisionChoices(key: string) {
-  const menu = $('variants')
-  const list = historyFor(key)
-  browsing = key
-  menu.replaceChildren()
-  const back = action('Designs', () => {
-    resetChoices()
-    menu.querySelector('button')?.focus()
-  })
-  back.insertAdjacentHTML('afterbegin', glyph('back'))
-  menu.append(back)
-  for (const r of list.slice(-4).reverse()) {
-    const b = action('', () => {
-      paletteUI.dismiss()
-      $('pages').focus()
-      show(r, false)
-    })
-    b.dataset.save = String(revisions.indexOf(r))
-    b.append(make('b', key), make('span', 'Revision ' + (list.indexOf(r) + 1)))
-    pressed(b, r === revisions[occurrence])
-    menu.append(b)
-  }
-  if (list.length > 4) menu.append(action('Full history', () => openPanel('versions')))
-  if (!menu.matches(':hover')) back.focus()
-}
-// Returning to the letter brings the proposal list back without
-// crossing the palette or leaving a stale set of saves behind.
-$('pages').addEventListener('pointerenter', (e) => {
-  if (e.pointerType === 'mouse') resetChoices()
+const deck = designDeck($('variants'), {
+  choose: (key) => void show(latest(key)),
+  save(index) {
+    paletteUI.dismiss()
+    $('pages').focus()
+    void show(revisions[index], false)
+  },
+  full() {
+    openPanel('versions')
+    $('versions').focus()
+  },
 })
-function resetChoices() {
-  if (!browsing) return
-  browsing = ''
-  $('variants').replaceChildren()
-  quickChoices()
-}
 function quickChoices() {
   if (!page) return
   directions()
-  if (browsing) {
-    for (const b of $('variants').querySelectorAll<HTMLElement>('[data-save]')) {
-      pressed(b, Number(b.dataset.save) === occurrence)
-    }
-    return
-  }
-  for (const key of 'ABCDE') {
-    const r = latest(key)
-    if (!r) continue
-    let b = $('variants').querySelector<HTMLButtonElement>('[data-key="' + key + '"]')
-    if (!b) {
-      b = action('', () => {
-        show(latest(key))
-        if (historyFor(key).length > 1) revisionChoices(key)
-      })
-      b.dataset.key = key
-      b.append(make('b', key), make('span'))
-      b.insertAdjacentHTML('beforeend', glyph('check'))
-      $('variants').append(b)
-    }
-    const label = b.querySelector('span'), check = b.querySelector('svg')
-    if (label) label.textContent = r.name
-    if (check) check.style.visibility = page.key === key ? 'visible' : 'hidden'
-    pressed(b, page.key === key)
-  }
+  const designs = new Map<string, { key: string; name: string; saves: number[] }>()
+  revisions.forEach(({ key, name }, index) => {
+    const item = designs.get(key)
+    if (item) {
+      item.name = name
+      item.saves.push(index)
+    } else designs.set(key, { key, name, saves: [index] })
+  })
+  deck.update(
+    [...designs.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    page.key,
+    occurrence,
+  )
 }
 $('older').onclick = () => stepRevision(-rootStep())
 function pageList() {
@@ -1000,7 +1163,7 @@ function versions() {
     } else {
       first.set(r.version, i)
       for (const { m, i: target } of threads.get(r.version)?.values() || []) {
-        const entry = action('', () => openThread(m, target))
+        const entry = action('', () => openThread(m, target, { row: entry.id, stop: r }))
         entry.id = 'thread-' + r.key + '-' + i + '-' + m.id
         entry.className = 'feedback'
         const n = replies.get(m.id) || 0
@@ -1031,6 +1194,52 @@ function invalidLink(value: string, count: number) {
   for (const m of value.matchAll(links)) if (Number(m[2]) > count) return m[2]
   return undefined
 }
+function finishSelection() {
+  notify('Selection cleared')
+  if (panel === 'write' || form.parentElement === quick) text.focus({ preventScroll: true })
+  else if (pick) page?.frame.focus()
+  else $('restore').focus({ preventScroll: true })
+}
+$('clearMarks').onclick = clearSelection
+function clearSelection() {
+  const d = draft()
+  if (!page || reply || pending.has(null) || !d.targets.length) return
+  if (voice.listening) return notify('Finish dictation before changing the selection')
+  const unlinked = d.text.replace(links, (token, words: string, id: string) => id ? words : token)
+  const cues = d.walk?.flatMap((c) => [c.text, c.question]).filter(Boolean) ?? []
+  const kept = [unlinked, ...cues].filter(Boolean).join('\n')
+  if (kept.length > text.maxLength) {
+    return notify('Stage the walkthrough first to keep all its words')
+  }
+  const snapshot = JSON.stringify(d)
+  const target = whole()
+  function clear() {
+    if (pending.has(null) || JSON.stringify(d) !== snapshot || !same(target, page)) {
+      return notify('Selection changed. Review the marks again.')
+    }
+    stopProposal()
+    fieldVoice.stop()
+    source.close()
+    d.targets = []
+    d.text = kept
+    d.whole = kept ? target : null
+    delete d.walk
+    delete d.responds
+    delete d.attempt
+    if (panel === 'write' || form.parentElement === quick) text.value = kept
+    persist(d)
+    refresh()
+    formStatus()
+    finishSelection()
+  }
+  if (kept === d.text && !d.responds) return clear()
+  const prompt = $('clearPrompt') as HTMLDialogElement
+  prompt.returnValue = ''
+  prompt.onclose = () => {
+    if (prompt.returnValue === 'clear') clear()
+  }
+  prompt.showModal()
+}
 function removeTarget(index: number) {
   stopProposal()
   fieldVoice.stop()
@@ -1040,6 +1249,7 @@ function removeTarget(index: number) {
     return notify('Clear that step’s caption and question before removing it')
   }
   if (pending.has(null)) return
+  if (voice.listening) return notify('Finish dictation before changing the selection')
   const d = draft()
   const n = index + 1
   if (Array.from(d.text.matchAll(links)).some((m) => Number(m[2]) === n)) {
@@ -1087,20 +1297,37 @@ function cite(t?: Target, i = 0) {
   text.focus()
   save()
 }
-$('topic').onclick = () => cite()
+function closeLinks() {
+  $('citations').hidden = true
+  $('insertMark').ariaExpanded = 'false'
+}
+$('topic').onclick = () => {
+  closeLinks()
+  cite()
+}
 $('insertMark').onclick = () => {
-  const list = $('citations')
-  list.hidden = !list.hidden
-  if (list.hidden) return
-  list.replaceChildren(
-    ...targetList().map((mark, i) =>
-      action(mark.key + ' · ' + (i + 1) + ' ' + mark.label, () => {
-        list.hidden = true
-        cite(mark, i)
-      })
-    ),
-  )
-  list.querySelector('button')?.focus()
+  if (!$('citations').hidden) {
+    closeLinks()
+    return text.focus()
+  }
+  const targets = targetList().slice()
+  $('citations').hidden = false
+  $('insertMark').ariaExpanded = 'true'
+  $('linkFilter').hidden = $('linkResults').hidden = !targets.length
+  if (!targets.length) return $('topic').focus()
+  choices($('linkFilter'), $('linkResults'), targets.map((t) => t.label), (i) => {
+    const mark = targets[i]!
+    const b = action(mark.key + ' · ' + (i + 1) + '  ' + mark.label, () => {
+      closeLinks()
+      if (targetList()[i] !== mark) {
+        text.focus()
+        return notify('Selection changed. Choose the mark again.')
+      }
+      cite(mark, i)
+    })
+    b.dataset.cite = String(i + 1)
+    return b
+  })
 }
 const stageNote = collect({
   root: $('collection'),
@@ -1140,7 +1367,7 @@ const stageNote = collect({
     if (parent !== reply) openPanel('write', parent)
     text.value = d.text
     refresh()
-    if (form.parentElement === quick) endNote()
+    if (form.parentElement === quick) foldNote()
     if (panel === 'write') text.focus()
   },
 })
@@ -1175,6 +1402,18 @@ function linkedText(value: string, targets: Target[]) {
 // A walkthrough is a projection over a thread's immutable mark order. Keep
 // partially authored steps private, including empty captions during editing.
 let player: ReturnType<typeof makeWalk> | undefined
+// A shared step addresses content. The local walk remembers which save
+// opened it, including across a detour to another design. Snapshots replace
+// revision objects, so validate the original index and time on each return.
+let walkOrigin: { index: number; at: number } | undefined
+// One local return point. No timer, audio or completion token survives
+// a layout change. The selected step may still be waiting for a frame.
+let pausedWalk: {
+  thread: string
+  step: number
+  origin: typeof walkOrigin
+  interruptedAt: number | undefined
+} | undefined
 let advanceTimer: number | undefined
 function pauseWalk() {
   clearTimeout(advanceTimer)
@@ -1183,18 +1422,38 @@ function pauseWalk() {
   if (button) button.textContent = 'Play'
 }
 function stopWalk() {
+  if (player && reply) {
+    pausedWalk = {
+      thread: reply,
+      step: Number(player.current.target.part),
+      origin: walkOrigin,
+      interruptedAt: loadingWalk === player ? occurrence : undefined,
+    }
+  }
   pauseWalk()
   player = undefined
+  walkOrigin = undefined
   $('walkView').replaceChildren()
+}
+function restoreWalk() {
+  if (!player || !pausedWalk || pausedWalk.thread !== reply) return
+  const { step, origin, interruptedAt } = pausedWalk
+  if (!targetList()[step]) return
+  walkOrigin = origin
+  player.seek(step)
+  // A settled step only needs its controls back. Replaying its jump
+  // would scroll the design even if the reader moved while in Quick.
+  if (interruptedAt === occurrence) projectStep()
+  else paintStep(player)
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pauseWalk()
 })
-function seekStep(i: number) {
+function seekStep(i: number, stop = revisions[occurrence]) {
   if (!player || !targetList()[i]) return
   pauseWalk()
   player.seek(i)
-  projectStep()
+  projectStep(stop)
 }
 function returnWalk() {
   if (!reply || !player?.current.question) return
@@ -1212,7 +1471,21 @@ function returnWalk() {
   openPanel('write')
   $('walkView').querySelector('textarea')?.focus()
 }
-function projectStep() {
+function paintStep(run: ReturnType<typeof makeWalk>) {
+  const step = run.current
+  const i = Number(step.target.part)
+  const targets = targetList()
+  const mark = targets[i]
+  if (!mark) return
+  $('caption').textContent = step.text
+  $('question').textContent = step.question || ''
+  $('answerStep').hidden = $('returnWalk').hidden = !step.question
+  $('stepNumber').textContent = (i + 1) + ' / ' + targets.length + ' · ' + mark.label
+  $('playWalk').textContent = run.pending ? 'Pause' : 'Play'
+  ;($('prevStep') as HTMLButtonElement).disabled = i === 0
+  ;($('nextStep') as HTMLButtonElement).disabled = i + 1 === targets.length
+}
+function projectStep(stop = revisions[occurrence]) {
   const run = player
   if (!run) return
   const step = run.current
@@ -1222,19 +1495,21 @@ function projectStep() {
   const value = run.pending
   const owner = reply
   const key = step.at.id
-  $('caption').textContent = step.text
-  $('question').textContent = step.question || ''
-  $('answerStep').hidden = $('returnWalk').hidden = !step.question
+  paintStep(run)
   playback.stop()
-  $('stepNumber').textContent = (i + 1) + ' / ' + targetList().length + ' · ' + mark.label
-  $('playWalk').textContent = value ? 'Pause' : 'Play'
-  ;($('prevStep') as HTMLButtonElement).disabled = i === 0
-  ;($('nextStep') as HTMLButtonElement).disabled = i + 1 === targetList().length
   lens = -1
-  show(revision(mark), false, mark).then(() => {
+  const origin = walkOrigin && revisions[walkOrigin.index]
+  const selected = origin && origin.at === walkOrigin?.at && same(mark, origin)
+    ? origin
+    : stop && same(mark, stop)
+    ? stop
+    : revision(mark)
+  if (!walkOrigin && selected) walkOrigin = { index: revisions.indexOf(selected), at: selected.at }
+  show(selected, false, mark, null, run).then(() => {
     if (player !== run || run.current.at.id !== key || reply !== owner) return
     if (!page || !same(mark, page)) return pauseWalk()
-    history.replaceState(null, '', locationFor(page, owner, i))
+    if (owner) routeHere(i)
+    else history.replaceState(null, '', locationFor(page))
     tell('emphasis', i + 1)
     if (value && run.pending === value) {
       advanceTimer = setTimeout(() => {
@@ -1304,12 +1579,7 @@ function walkthrough() {
       narrative.id = 'narrative'
       narrative.append(caption, document.createTextNode(' '), question)
       view.append(nav, narrative, answer, respond)
-      caption.textContent = player.current.text
-      question.textContent = player.current.question || ''
-      answer.hidden = respond.hidden = !player.current.question
-      counter.textContent = '1 / ' + cues.length + ' · ' + root.targets[0]?.label
-      prev.disabled = true
-      next.disabled = cues.length === 1
+      paintStep(player)
       play.hidden = cues.length === 1
     }
     return
@@ -1441,11 +1711,15 @@ function composer() {
         suggest.innerHTML = glyph('float')
         row.append(similar, suggest)
       }
-      const remove = action('', () => {
+      const remove = iconButton({
+        id: 'selection.remove',
+        icon: 'unmark',
+        label: 'Remove ' + t.label,
+      })
+      remove.onclick = () => {
         removeTarget(i)
         $('more').focus()
-      }, 'Remove ' + t.label)
-      remove.innerHTML = glyph('close')
+      }
       row.append(remove)
     }
     return row
@@ -1528,41 +1802,26 @@ function composer() {
 }
 let similarId: string | null = null
 function picker({ items, state }: { items: Mark[]; state: View }, reason = '') {
-  $('reason').textContent = reason
   $('chooser').hidden = false
-  const input = $('filter')
-  input.value = ''
-  const filter = () => {
-    const q = input.value.trim().toLowerCase()
-    $('matches').replaceChildren(
-      ...items.filter((t) => t.label.toLowerCase().includes(q)).map((t) => {
-        const b = action(t.label, () => {
-          // The list belongs to the view that produced it. Commit locally
-          // before a quick page switch can lose a second frame round trip.
-          if (reason) {
-            tell('select', t)
-            return
-          }
-          choose({ ...t, state })
-          $('chooser').hidden = true
-          $('search').focus()
-        })
-        b.dataset.mark = t.id
-        pressed(b, draft().targets.some((x) => same(x, page) && x.id === t.id))
-        return b
-      }),
-    )
-    if (!$('matches').children.length) $('matches').textContent = 'No matching elements'
-  }
-  input.onkeydown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      $('matches').querySelector('button')?.click()
-    }
-  }
-  input.oninput = filter
-  filter()
-  input.focus()
+  choices($('filter'), $('matches'), items.map((t) => t.label), (index) => {
+    const t = items[index]!
+    const b = action(t.label, () => {
+      // The list belongs to the view that produced it. Commit locally
+      // before a quick page switch can lose a second frame round trip.
+      if (reason) {
+        tell('select', t)
+        return
+      }
+      choose({ ...t, state })
+      $('chooser').hidden = true
+      $('search').focus()
+    })
+    b.dataset.mark = t.id
+    pressed(b, draft().targets.some((x) => same(x, page) && x.id === t.id))
+    return b
+  }, (summary) => {
+    $('reason').textContent = [reason, summary].filter(Boolean).join(' · ')
+  })
 }
 $('search').onclick = () => {
   if ($('chooser').hidden) tell('list')
@@ -1620,16 +1879,21 @@ function inbox() {
   }
   highlight()
 }
-let historyReturn: { key: string; id: string; scroll: number } | null = null
-function openThread(m: Post, index = 0) {
+let historyReturn: { key: string; id: string; scroll: number; view: ViewName } | null = null
+function openThread(m: Post, index = 0, origin?: { row: string; stop: Revision }) {
   const target = m.targets[index] || m.targets[0]
   if (!page || !target) return
-  historyReturn = panel === 'versions'
-    ? { key: page.key, id: document.activeElement?.id ?? '', scroll: $('versionsView').scrollTop }
+  historyReturn = origin
+    ? {
+      key: origin.stop.key,
+      id: origin.row,
+      scroll: $('versionsView').scrollTop,
+      view: panel && panel !== 'write' ? panel : 'versions',
+    }
     : null
   openPanel('write', m.id)
-  if (m.walk) seekStep(index)
-  else jump(target, index)
+  if (m.walk) seekStep(index, origin?.stop)
+  else jump(target, index, origin?.stop)
 }
 $('find').oninput = inbox
 $('here').onclick = () => {
@@ -1643,12 +1907,13 @@ $('all').onclick = () => {
 $('back').onclick = () => {
   if (!historyReturn || historyReturn.key !== page?.key) return openPanel('inbox')
   const saved = historyReturn
-  openPanel('versions')
+  openPanel(saved.view)
   $('versionsView').scrollTop = saved.scroll
   document.getElementById(saved.id)?.focus({ preventScroll: true })
 }
 $('composer').onsubmit = async (e) => {
   e.preventDefault()
+  if (fieldVoice.listening) return notify('Finish dictation before submitting')
   if ($('send').disabled) return
   if (staged) {
     await stageNote()
@@ -1675,6 +1940,7 @@ $('composer').onsubmit = async (e) => {
     responds: d.responds,
   }
   pending.add(parent)
+  updateSelection()
   persist(d)
   formStatus()
   try {
@@ -1703,8 +1969,7 @@ $('composer').onsubmit = async (e) => {
       }
     } else if (parent === null && form.parentElement === quick) {
       pick = false
-      endNote()
-      page?.frame.focus()
+      foldNote()
     }
     notify('Posted to local room')
   } catch (error) {
@@ -1737,7 +2002,18 @@ function close() {
   $('restore').focus({ preventScroll: true })
 }
 const rail = $('float')
-surface(rail, $('canvas'))
+const panelSurface = surface(rail, $('canvas'))
+// Crossing directly into a design can skip pointerleave. Arm the same
+// one-shot departure signal as Quick without enabling its shortcuts.
+rail.addEventListener('pointerover', (event) => {
+  if (event.target instanceof Element && event.target.closest('#side,#surfaceEdges')) {
+    tell('watchTools')
+  }
+})
+tracking.observe(rail)
+rail.addEventListener('transitionend', (e) => {
+  if (e.target === $('write') && quick.hasAttribute('data-toolbar')) positionNote()
+})
 const positions = new Map<
   string | null,
   [number, number, 'forward' | 'backward' | 'none', number]
@@ -1753,33 +2029,60 @@ const paired = () =>
   (panel === 'write' || !pair.includes('write'))
 const shown = (name: string) => panel === name || !!(paired() && pair?.some((n) => n === name))
 function layoutPanels() {
+  dismissSplit()
   if (panel) {
     lastPanel = panel
     lastReply = reply
   }
   const related = panel === 'pages' || panel === 'versions'
   $('divide').hidden = !related && !paired()
-  $('divide').title = $('divide').ariaLabel = paired()
-    ? 'Return to one pane'
-    : 'Show designs and revisions together'
+  $('divide').title = paired() ? 'Return to one pane' : 'Show designs and revisions together'
+  setIconAction($('divide') as HTMLButtonElement, {
+    id: paired() ? 'pane.join' : 'pane.split',
+    icon: paired() ? 'joinRows' : 'splitRows',
+    label: $('divide').title,
+  })
   pressed($('divide'), paired())
-  divider?.show(paired())
+  // Keep both panes at their reading heights behind Quick. Removing
+  // the divider here expands the shorter pane and clamps its scroll.
+  if (panel) divider?.show(paired())
+  else divider?.cancel()
   $('integrate').hidden = !related
   const inline = inlineHistory && shown('pages') && !shown('versions')
   pressed($('integrate'), inline)
   const host = inline ? $('inlineHistory') : $('savedTree')
   if ($('tree').parentElement !== host) host.append($('tree'))
-  $('expand').innerHTML = glyph(panel ? 'collapse' : 'expand')
-  $('expand').ariaLabel = panel ? 'Quick actions' : 'Open workspace'
+  setIconAction(
+    $('expand'),
+    panel
+      ? { id: 'quick', icon: 'collapse', label: 'Quick actions' }
+      : { id: 'workspace', icon: 'expand', label: 'Open workspace' },
+  )
+  if (panel) $('write').removeAttribute('aria-expanded')
+  else $('write').ariaExpanded = 'false'
+  $('expand').dataset.hint = $('expand').ariaLabel ?? ''
   for (const name of Object.keys(sections) as (keyof typeof sections)[]) {
-    $(name).dataset.label = panel === name ? (reply ? 'Reply' : sections[name]) : ''
+    $(name).dataset.label = panel === name
+      ? (reply ? 'Reply' : name === 'inbox' ? 'Threads' : sections[name])
+      : ''
+    if (panel && name !== panel) {
+      $(name).setAttribute(
+        'aria-description',
+        paired() && pair?.includes(name)
+          ? 'Shift Enter keeps only the active pane.'
+          : 'Shift Enter splits this view with the active pane.',
+      )
+    } else $(name).removeAttribute('aria-description')
   }
 }
-function pairWith(name: ViewName) {
-  if (!panel) return
+function clearPair() {
   divider?.show(false)
   divider = undefined
   pair = undefined
+}
+function pairWith(name: ViewName) {
+  if (!panel) return
+  clearPair()
   if (name !== panel) {
     const first = name === 'write' || (name === 'versions' && panel === 'pages') ? panel : name
     const second = first === name ? panel : name
@@ -1788,8 +2091,7 @@ function pairWith(name: ViewName) {
     bottom.before(top)
     divider = split(top, bottom)
   }
-  const next = name === 'write' ? name : panel
-  if (next !== panel) return openPanel(next)
+  if (name === 'write' && panel !== 'write') return openWritingTab()
   layoutPanels()
   for (const view of Object.keys(sections)) $(view + 'View').hidden = !shown(view)
   refresh()
@@ -1806,17 +2108,125 @@ $('divide').onclick = () => {
   if (paired()) return pairWith(current)
   pairWith(current === 'pages' ? 'versions' : 'pages')
 }
+// Keep the second action outside the row so Left and Right still visit
+// only destinations. Joining keeps the active view, including a reply.
+const tabSplit = iconButton({ id: 'tabs.split', icon: 'splitRows', label: 'Split panes' })
+const splitLabel = make('span')
+tabSplit.id = 'tabSplit'
+tabSplit.classList.add('ob-mist')
+tabSplit.tabIndex = -1
+tabSplit.hidden = true
+tabSplit.append(splitLabel)
+rail.append(tabSplit)
+let offered: ViewName | undefined
+let splitPreview = 0
+function dismissSplit() {
+  clearTimeout(splitPreview)
+  offered = undefined
+  tabSplit.hidden = true
+}
+function returnToTab() {
+  if (offered && document.activeElement === tabSplit) $(offered).focus({ preventScroll: true })
+  dismissSplit()
+}
+function placeSplit() {
+  if (!offered) return
+  const tab = $(offered).getBoundingClientRect()
+  const box = rail.getBoundingClientRect()
+  const left = tab.left - box.left + (tab.width - tabSplit.offsetWidth) / 2
+  tabSplit.style.left =
+    Math.round(Math.max(6, Math.min(left, box.width - tabSplit.offsetWidth - 6))) + 'px'
+}
+function offerSplit(name: ViewName) {
+  clearTimeout(splitPreview)
+  if (!panel || name === panel || rail.matches('[data-ob-guide],[data-tucked],[data-drag]')) {
+    return false
+  }
+  offered = name
+  const join = paired() && pair?.includes(name)
+  const label = join
+    ? 'Keep ' + (reply ? 'Reply' : sections[panel]) + ' only'
+    : 'Split with ' + (name === 'write' && resumable() ? 'Reply' : sections[name])
+  setIconAction(tabSplit, {
+    id: join ? 'tabs.join' : 'tabs.split',
+    icon: join ? 'joinRows' : 'splitRows',
+    label,
+  })
+  splitLabel.textContent = label
+  tabSplit.hidden = false
+  placeSplit()
+  return true
+}
+function togglePane(name: ViewName) {
+  if (panel) pairWith(paired() && pair?.includes(name) ? panel : name)
+}
+function leaveSplit(e: FocusEvent | PointerEvent) {
+  clearTimeout(splitPreview)
+  if (!offered) return
+  if (e.currentTarget !== tabSplit && e.currentTarget !== $(offered)) return
+  const tab = $(offered)
+  const next = e.relatedTarget
+  if (next instanceof Node && (tab.contains(next) || tabSplit.contains(next))) return
+  if (e.type === 'pointerleave' && document.activeElement === tabSplit) return
+  dismissSplit()
+}
+tabSplit.onpointerleave = leaveSplit
+tabSplit.onblur = leaveSplit
+tabSplit.onkeydown = (event) => {
+  if (
+    !offered ||
+    (event.key !== 'Escape' &&
+      event.key !== (rail.dataset.edge === 'top' ? 'ArrowUp' : 'ArrowDown'))
+  ) return
+  event.preventDefault()
+  event.stopPropagation()
+  returnToTab()
+}
+tabSplit.onclick = () => {
+  if (!offered) return
+  const name = offered
+  togglePane(name)
+  $(name).focus({ preventScroll: true })
+  dismissSplit()
+}
+new ResizeObserver(placeSplit).observe(rail)
+rail.addEventListener('transitionend', placeSplit)
 for (const name of Object.keys(sections) as ViewName[]) {
   const tab = $(name)
   tab.draggable = true
+  tab.addEventListener('pointerenter', (event) => {
+    // A crossing pointer must be able to reach the footer. Keyboard
+    // focus opens the action directly, without the hover delay.
+    if (
+      !panel || event.pointerType !== 'mouse' || event.buttons ||
+      document.activeElement === tabSplit
+    ) return
+    clearTimeout(splitPreview)
+    splitPreview = setTimeout(() => offerSplit(name), 200)
+  })
+  tab.addEventListener('pointerleave', leaveSplit)
+  tab.addEventListener('focus', () => {
+    if (tab.matches(':focus-visible')) offerSplit(name)
+  })
+  tab.addEventListener('blur', leaveSplit)
   tab.addEventListener('keydown', (event) => {
-    if (panel && event.shiftKey && event.key === 'Enter') {
+    if (
+      panel && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      event.key === 'Enter'
+    ) {
       event.preventDefault()
-      pairWith(name)
+      togglePane(name)
+    } else if (
+      event.key === (rail.dataset.edge === 'top' ? 'ArrowDown' : 'ArrowUp') && offerSplit(name)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      tabSplit.focus({ preventScroll: true })
     }
   })
   tab.ondragstart = (e) => {
     if (!e.dataTransfer || !panel) return e.preventDefault()
+    dismissSplit()
     e.dataTransfer.setData('text/plain', name)
     rail.dataset.drag = name
   }
@@ -1834,35 +2244,78 @@ $('drawer').ondrop = (e) => {
   delete rail.dataset.drag
   if (Object.hasOwn(sections, name)) pairWith(name as ViewName)
 }
+$('expand').dataset.hint = 'Open workspace'
 $('expand').onclick = () => {
   if (panel) {
-    close()
-    reveal(true)
+    openPanel()
+    reveal(false)
+  } else if (form.parentElement === quick) {
+    return shortcut('KeyM')
   } else {
-    openPanel(lastPanel, lastReply)
-    if (lastPanel === 'write') text.focus({ preventScroll: true })
-    else $(lastPanel).focus({ preventScroll: true })
+    openPanel(lastPanel, lastReply, 'resume')
+    if (lastPanel === 'write') return text.focus({ preventScroll: true })
+  }
+  $('expand').focus({ preventScroll: true })
+}
+// Take a snapshot when the menu opens. Incoming replies must not
+// move a thread out from under the pointer or replace a focused row.
+function recentThreads() {
+  const all = $('allThreads')
+  const recent = $('recent')
+  recent.replaceChildren(all)
+  const shown = new Set<string>()
+  for (let i = messages.length - 1; i >= 0 && shown.size < 3; i--) {
+    const m = messages[i]
+    if (!m) continue
+    const id = m.parent || m.id
+    if (shown.has(id)) continue
+    const root = rootFor(id)
+    if (!root) continue
+    shown.add(id)
+    const button = action('', () => {
+      openThread(root)
+      text.focus({ preventScroll: true })
+    })
+    button.append(make('strong', m.author), document.createTextNode(preview(m)))
+    all.before(button)
   }
 }
+$('allThreads').onclick = () => {
+  openPanel('inbox')
+  $('find').focus()
+}
+$('allSettings').onclick = () => {
+  openPanel('guide')
+  $('guide').focus()
+}
+$('quickHelp').onclick = () => {
+  paletteUI.dismiss()
+  $('guide').focus()
+  tour.toggle()
+}
 for (const key of Object.keys(sections) as (keyof typeof sections)[]) {
+  $(key).dataset.hint = key === 'inbox' ? 'Threads' : sections[key]
   $(key).onclick = (event) => {
-    if (panel && event.shiftKey) return pairWith(key)
-    if (paired() && key !== panel && pair?.includes(key)) {
-      pairWith(panel as ViewName)
+    if (panel && event.shiftKey) return togglePane(key)
+    if (rail.dataset.mode === 'quick') {
+      if (key === 'write') return writeHere(true)
+      if (quick.hasAttribute('data-toolbar')) endNote()
+      const button = $(key) as HTMLButtonElement
+      if (key === 'versions') {
+        if (button.ariaExpanded !== 'true') paletteUI.fly(button, false)
+        else stepRevision(rootStep())
+        return
+      }
+      return paletteUI.hold(button, event.detail === 0)
     }
-    if (rail.dataset.mode === 'quick' && key === 'versions') {
-      if ($(key).ariaExpanded !== 'true') paletteUI.fly($(key) as HTMLButtonElement, false)
-      else stepRevision(rootStep())
-      return
+    if (panel === key && !reply) return
+    if (key === 'write') {
+      openWritingTab()
+      text.focus({ preventScroll: true })
+    } else {
+      openPanel(key, null, 'tab')
+      if (key === 'inbox') $('find').focus()
     }
-    if (rail.dataset.mode === 'quick' && key === 'pages') {
-      if (browsing) return resetChoices()
-      if ($(key).ariaExpanded !== 'true') return paletteUI.fly($(key) as HTMLButtonElement, false)
-    }
-    if (panel === key && !reply) return close()
-    openPanel(key)
-    if (key === 'write') text.focus({ preventScroll: true })
-    else if (key === 'inbox') $('find').focus()
   }
 }
 $('basis').onclick = () => openPanel('versions')
@@ -1873,12 +2326,24 @@ let parked: HTMLElement | null = null
 const paletteUI = quickActions(rail, {
   choices(id, open) {
     if (id === 'versions') directions()
-    if (id === 'pages' && !open) resetChoices()
+    if (id === 'pages' && !open) deck.reset()
+    if (id === 'inbox' && open) recentThreads()
   },
   activate: reveal,
   close,
-  changed: (mode) => tell('palette', mode === 'quick' && !rail.hasAttribute('data-tucked')),
+  changed(mode) {
+    if (mode === 'closed' && quick.hasAttribute('data-toolbar')) endNote()
+    tell('palette', mode === 'quick' && !rail.hasAttribute('data-tucked'))
+  },
 })
+function resumeHover() {
+  if (rail.dataset.mode !== 'quick' || rail.hasAttribute('data-tucked')) return
+  paletteUI.resume()
+  tell('palette', true)
+}
+function updateUnread() {
+  setIconState($('inbox'), { badge: unread, badgeLabel: 'unread' })
+}
 function launcher() {
   const n = draft().targets.length
   if (!page) return
@@ -1897,6 +2362,7 @@ function untuck(focus: boolean) {
   quick.inert = false
   quick.style.visibility = ''
   rail.removeAttribute('data-tucked')
+  tell('watchEdge', '')
   body.classList.remove('quiet')
   $('drawer').inert = !panel
   handle.inert = false
@@ -1917,18 +2383,24 @@ function quiet() {
   fieldVoice.stop()
   pauseWalk()
   if (rail.hasAttribute('data-tucked')) return untuck(true)
+  returnToTab()
   tour.close()
+  // A tap focuses the grip before its click arrives. Return an open
+  // editor to its field, keeping the browser's selection and direction.
+  const focus = document.activeElement
+  parked = focus === $('hide') && (panel === 'write' || quick.contains(text))
+    ? text
+    : focus instanceof HTMLElement && (rail.contains(focus) || quick.contains(focus))
+    ? focus
+    : panel === 'write' || quick.contains(text)
+    ? text
+    : handle
   quick.inert = true
   quick.style.visibility = 'hidden'
   playback.stop()
   voice.stop()
-  parked = document.activeElement instanceof HTMLElement &&
-      (rail.contains(document.activeElement) || quick.contains(document.activeElement))
-    ? document.activeElement
-    : panel === 'write'
-    ? text
-    : handle
   rail.setAttribute('data-tucked', '')
+  tell('watchEdge', rail.dataset.edge)
   body.classList.add('quiet')
   $('drawer').inert = handle.inert = true
   $('hide').ariaLabel = 'Restore review tools'
@@ -1961,7 +2433,13 @@ $('download').onclick = () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
-const tour = guide(rail)
+const tour = guide(rail, (topic) => {
+  tour.close()
+  if (panel !== 'guide') openPanel('guide')
+  if (topic === 'help' && $('instructions').hidden) $('help').click()
+  $(topic).focus()
+  $(topic).scrollIntoView({ block: 'nearest' })
+})
 $('tour').onclick = () => shortcut('Guide')
 function shortcut(code: string) {
   if (code === 'Escape' && tour.close()) return
@@ -1971,6 +2449,7 @@ function shortcut(code: string) {
   }
   if (code === 'Guide') {
     untuck(false)
+    returnToTab()
     if (!panel) reveal(true)
     tour.toggle()
     return
@@ -1985,12 +2464,12 @@ function shortcut(code: string) {
   if (code === 'Escape') {
     if (voice.listening) voice.stop()
     else if (!$('source').hidden) {
-      source.close()
-      $('write').focus()
+      source.close(true)
+      if (document.activeElement === body) $('write').focus()
     } else if (!$('citations').hidden) {
-      $('citations').hidden = true
+      closeLinks()
       text.focus()
-    } else if (form.parentElement === quick) $('returnToMarks').click()
+    } else if (form.parentElement === quick) foldNote()
     else if (paletteUI.dismiss()) return
     else if (!panel && !tools.inert) {
       paletteOpen(false)
@@ -2012,7 +2491,7 @@ function shortcut(code: string) {
   if (/^Digit[1-5]$/.test(code)) show(latest('ABCDE'.charAt(Number(code.at(-1)) - 1)))
 }
 addEventListener('keydown', (e) => {
-  if (e.isComposing) return
+  if (e.isComposing || $('clearPrompt').hasAttribute('open')) return
   if (
     e.key === '?' &&
     !(e.target instanceof Element && e.target.closest('input,textarea,[contenteditable]'))
@@ -2039,7 +2518,16 @@ addEventListener('keydown', (e) => {
 })
 async function route() {
   const [key = '', version, thread, n] = location.hash.slice(1).split('/')
-  const r = version ? revision({ key, version }) : latest(key)
+  const local: unknown = history.state
+  const stop = object(local) && typeof local.occurrence === 'number' &&
+      Number.isSafeInteger(local.occurrence)
+    ? revisions[local.occurrence]
+    : undefined
+  const r = !version
+    ? latest(key)
+    : stop && object(local) && local.at === stop.at && same({ key, version }, stop)
+    ? stop
+    : revision({ key, version })
   const m = rootFor(thread)
   const i = Number(n)
   const target = m?.targets[i]
@@ -2048,8 +2536,20 @@ async function route() {
   await show(r || latest('A') || revisions.at(-1), !version, matched ? target : null)
   if (matched && target) {
     openPanel('write', thread)
-    if (m?.walk) seekStep(i)
-    history.replaceState(null, '', locationFor(target, thread, i))
+    if (m?.walk) {
+      const saved = object(local) && local.at === stop?.at && stop === r ? local.walk : null
+      if (
+        object(saved) && saved.thread === thread && typeof saved.index === 'number' &&
+        Number.isSafeInteger(saved.index)
+      ) {
+        const start = revisions[saved.index]
+        if (start && start.at === saved.at && m.targets.some((t) => same(t, start))) {
+          walkOrigin = { index: saved.index, at: start.at }
+        }
+      }
+      seekStep(i, r)
+    }
+    routeHere(i)
   } else if (panel) openPanel()
   if (invalid) notify('Link unavailable in this room')
 }
@@ -2105,8 +2605,7 @@ events.onmessage = (e) => {
   }
   if (shown('inbox')) inbox()
   launcher()
-  $('unread').textContent = String(unread)
-  $('unread').hidden = !unread
+  updateUnread()
   if (
     !before || !same(before, latest(page.key)) || !$('status').hidden ||
     panel === 'versions' || panel === 'pages'

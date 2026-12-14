@@ -19,16 +19,24 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   const passage = need<HTMLElement>('.passage')
   const active = () => root.dataset.mode
   const tucked = () => root.hasAttribute('data-tucked')
-  let held = false, trigger: HTMLButtonElement | null = null, menu: HTMLElement | null = null
-  let timer: number | undefined
+  const composing = () => document.querySelector('#quick[data-toolbar]') !== null
+  let held = false, pinned = false
+  let suppressedAt = 0, returnAt = 0
+  let trigger: HTMLButtonElement | null = null, menu: HTMLElement | null = null
+  let transit: number | undefined, departure: number | undefined
   root.style.setProperty('--actions', String(buttons.length))
   function clearPath() {
-    clearTimeout(timer)
+    clearTimeout(transit)
     passage.hidden = true
+  }
+  function keyboardChoice() {
+    const focus = document.activeElement
+    return focus?.matches(':focus-visible') && (menu?.contains(focus) || focus === trigger)
   }
   function dismiss() {
     if (!menu) return false
     clearPath()
+    pinned = false
     menu.inert = true
     trigger?.setAttribute('aria-expanded', 'false')
     if (trigger) actions.choices?.(trigger.id, false)
@@ -36,8 +44,16 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     return true
   }
   function set(mode: Mode, pin = false) {
-    dismiss()
-    held = pin
+    clearTimeout(departure)
+    if (!tucked()) suppressedAt = 0
+    // Tucking suspends the same choices, including the host's current
+    // level and parked focus. Do not reset the stack on restoration.
+    if (pinned && menu && mode === 'quick') {
+      clearPath()
+      menu.inert = tucked()
+      trigger?.setAttribute('aria-expanded', String(!tucked()))
+    } else dismiss()
+    held = mode === 'quick' && (pin || pinned)
     root.dataset.mode = mode
     tools.inert = tucked() || mode === 'closed'
     handle.ariaExpanded = String(!tools.inert)
@@ -55,11 +71,32 @@ export function quickActions(root: HTMLElement, actions: Actions) {
       menu.inert = false
       actions.choices?.(button.id, true)
     }
-    if (keyboard) menu?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+    if (keyboard) {
+      clearPath()
+      menu?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+    }
+  }
+  function holdOpen() {
+    if (active() !== 'quick' || tucked()) return
+    clearTimeout(departure)
+    held = true
+  }
+  function hold(button: HTMLButtonElement, keyboard: boolean) {
+    if (active() !== 'quick' || tucked()) return
+    holdOpen()
+    if (pinned && trigger === button) {
+      dismiss()
+      if (keyboard) button.focus()
+      return
+    }
+    fly(button, keyboard)
+    pinned = trigger === button
+    clearPath()
   }
   function aim(e: PointerEvent) {
-    if (!menu || e.currentTarget !== trigger || e.pointerType !== 'mouse') return
-    clearTimeout(timer)
+    if (pinned || !menu || e.currentTarget !== trigger || e.pointerType !== 'mouse') return
+    if (keyboardChoice()) return
+    clearTimeout(transit)
     passage.hidden = false
     const edge = passage.getBoundingClientRect()
     const target = menu.getBoundingClientRect()
@@ -75,8 +112,8 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     if (!held && active() === 'quick' && !tucked()) set('closed')
   }
   passage.onpointerenter = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
+    clearTimeout(transit)
+    transit = setTimeout(() => {
       dismiss()
       if (!root.matches(':hover')) leave()
     }, 400)
@@ -84,7 +121,9 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   buttons.forEach((button, i) => {
     button.style.setProperty('--index', String(i))
     button.onpointerenter = (e) => {
-      if (e.pointerType !== 'mouse') return
+      // Hover is only a preview. A held menu, keyboard choice or inline
+      // composer yields to an explicit command, never a crossing pointer.
+      if (e.pointerType !== 'mouse' || pinned || keyboardChoice() || composing()) return
       fly(button, false)
       aim(e)
     }
@@ -99,18 +138,16 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   for (const item of root.querySelectorAll<HTMLElement>('.flyout')) {
     item.onpointerenter = clearPath
     item.onkeydown = (e) => {
+      const available = Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled'))
+      const nearest = forward() === 'ArrowLeft' ? available.at(-1) : available[0]
       if (
         e.key === 'Escape' || (e.key === (forward() === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft') &&
-          (!item.hasAttribute('data-horizontal') ||
-            (forward() === 'ArrowLeft' ? item.lastElementChild : item.firstElementChild) ===
-              e.target))
+          (!item.hasAttribute('data-horizontal') || nearest === e.target))
       ) {
         const from = trigger
         from?.focus()
         if (e.key === 'Escape' || !from?.hasAttribute('data-pair')) dismiss()
-      } else if (
-        !navigate(e, Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled')))
-      ) {
+      } else if (!navigate(e, available)) {
         return
       }
       e.stopPropagation()
@@ -157,12 +194,26 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   // crossings. Only an actual pointer move over the edge reveals it.
   // A click remains over the moving edge. Rearm hover only after a
   // departure, including crossing into a design's independent document.
-  let suppressEdge = false
   root.addEventListener('click', (e) => {
-    if (e.detail && !tucked() && (e.target as Element).closest('#hide')) suppressEdge = true
+    if (e.detail && !tucked() && (e.target as Element).closest('#hide')) {
+      suppressedAt = performance.timeOrigin + e.timeStamp
+      returnAt = 0
+    }
+    // A tap need not focus its button. Release before the next command
+    // runs, without stealing a repeat activation from hold().
+    if (e.target instanceof Node && tools.contains(e.target) && !trigger?.contains(e.target)) {
+      dismiss()
+    }
   }, true)
+  function leftEdge(departedAt: number) {
+    // The frame and host have different time origins. Order their actual
+    // moves, not the arrival of the frame's asynchronous notification.
+    if (!suppressedAt || !Number.isFinite(departedAt) || departedAt < suppressedAt) return
+    suppressedAt = 0
+    if (returnAt > departedAt && tucked() && root.matches(':hover')) actions.activate(false)
+  }
   function rearm(e: PointerEvent) {
-    if (!suppressEdge) return
+    if (!suppressedAt) return
     const edge = root.dataset.edge
     const distance = edge === 'left'
       ? e.clientX
@@ -171,7 +222,7 @@ export function quickActions(root: HTMLElement, actions: Actions) {
       : edge === 'bottom'
       ? innerHeight - e.clientY
       : innerWidth - e.clientX
-    if (distance > 24) suppressEdge = false
+    if (distance > 24) suppressedAt = 0
   }
   document.addEventListener('pointerover', rearm, true)
   document.addEventListener('pointermove', rearm, true)
@@ -180,28 +231,50 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     if (tucked()) {
       const vertical = root.dataset.edge === 'top' || root.dataset.edge === 'bottom'
       // An iframe can own every intermediate pointer event.
-      if (suppressEdge && Math.abs(vertical ? e.movementY : e.movementX) < 24) return
-      suppressEdge = false
+      if (suppressedAt && Math.abs(vertical ? e.movementY : e.movementX) < 24) {
+        returnAt = performance.timeOrigin + e.timeStamp
+        return
+      }
+      suppressedAt = 0
       actions.activate(false)
     } else if (active() === 'closed' && handle.contains(e.target as Node)) set('quick')
   }
-  handle.onpointerenter = dismiss
-  root.onpointerleave = () => {
-    const focused = document.activeElement
-    if (!focused?.matches(':focus-visible') || !(menu?.contains(focused) || focused === trigger)) {
+  handle.onpointerenter = (e) => {
+    if (e.pointerType !== 'mouse' || tucked()) return
+    if (active() === 'closed') set('quick')
+    else if (!pinned && !keyboardChoice()) dismiss()
+  }
+  function resume() {
+    clearTimeout(departure)
+  }
+  root.onpointerenter = resume
+  function depart() {
+    if (pinned || tucked() || active() !== 'quick') return
+    // Allow a brief overshoot beyond a menu or the edge of the rail.
+    // A direct move to another button still switches immediately.
+    clearTimeout(departure)
+    departure = setTimeout(() => {
+      if (pinned || keyboardChoice()) return
       dismiss()
-    }
-    leave()
+      leave()
+    }, 200)
+  }
+  root.onpointerleave = (e) => {
+    // A lifted finger ends every tap. Only mouse previews need leave grace.
+    if (e.pointerType === 'mouse') depart()
   }
   root.addEventListener('focusin', (e) => {
     if (!(e.target instanceof HTMLElement)) return
     if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) {
+      clearPath()
       held = true
     }
-    if (menu && !menu.contains(e.target) && e.target !== trigger) dismiss()
+    if (menu && !menu.contains(e.target) && e.target !== trigger && e.target.id !== 'hide') {
+      dismiss()
+    }
     if (
       e.target instanceof HTMLButtonElement && e.target.hasAttribute('data-pair') &&
-      e.target.matches(':focus-visible')
+      e.target.matches(':focus-visible') && !composing()
     ) fly(e.target, false)
   })
   function outside() {
@@ -209,8 +282,22 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   }
   addEventListener('blur', outside)
   document.addEventListener('focusin', (e) => {
-    if (e.target instanceof Node && !root.contains(e.target)) outside()
+    if (!(e.target instanceof Element) || root.contains(e.target)) return
+    if (e.target.closest('#quick')) {
+      holdOpen()
+      dismiss()
+    } else outside()
   })
-  addEventListener('resize', dismiss)
-  return { set, dismiss, fly }
+  const focusedPair = () =>
+    trigger?.hasAttribute('data-pair') &&
+    (trigger === document.activeElement || menu?.contains(document.activeElement))
+  addEventListener('resize', () => {
+    if (!pinned && !focusedPair()) dismiss()
+  })
+  // A pushed sheet can become a drawer after the window's resize event.
+  // Re-evaluate the two directions on the new edge before the next key.
+  new MutationObserver(() => {
+    if (trigger && focusedPair()) actions.choices?.(trigger.id, true)
+  }).observe(root, { attributeFilter: ['data-edge'] })
+  return { set, dismiss, fly, hold, holdOpen, depart, resume, leftEdge }
 }

@@ -9,6 +9,7 @@
   display: grid;
   place-items: center;
   cursor: ns-resize;
+  -webkit-user-select: none;
   user-select: none;
   touch-action: none;
 }
@@ -19,10 +20,10 @@
   background: currentColor;
   opacity: .45;
 }
-.split-divider:is(:hover, :focus-visible, :active)::after {
+.split-divider:is(:hover, :focus-visible, [data-dragging])::after {
   background: var(--accent, currentColor);
   opacity: 1;
 }
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .split-divider {flex-basis: 28px}
 }

@@ -11,24 +11,68 @@ archive. The manual trial still needs a real speaker and listener.
 
 | Module | Give it | It owns | Keep with the caller |
 |---|---|---|---|
-| [Glyphs](glyph.ts) and [motion](glyph.css) | Registered name, current colour, optional `--glyph-size` and `--glyph-accent` | Two strokes on a 24-unit grid, state cues, reduced motion | Action, accessible label, focus and badge |
-| [Quick actions](palette.ts) | A root, stable buttons, flyouts and activation callbacks | Hover, held state, directional navigation, diagonal path | What an action does, when to tuck and where to restore focus |
-| [Surface](surface.ts) and [geometry styles](surface.css) | Positioned host, root, viewport and edge and dock controls | Four edges, float or push, pointer and keyboard sizing | Panel contents, draft, marks and assignment of controls |
-| [Split](split.ts) | Two existing panes | Divider, keyboard and pointer adjustments | Which views belong together |
-| [Keys](shortcuts.ts) | A selector, action handler and frame broadcast | Extra modifier, local preference, frame matcher | Browser conflicts and per-action alternatives |
+| [Glyphs and buttons](glyph.ts) and [motion](glyph.css) | Action ID, glyph name, accessible label, optional shortcut and state | Drawing, directional variants, accessible state and one count badge | Dispatch, focus, current action and meaning of the count |
+| [Feathered backdrop](mist.css) | A positioned group with `.ob-mist`, paper colour and optional blur and feather sizes | One masked backdrop per group, opaque fallback | Intrinsic size, hit areas, contrast against the actual page |
+| [Quick actions](palette.ts) | A root, stable buttons, flyouts, activation callbacks and frame departure time | Hover, held state, directional navigation, diagonal path and edge return | Action meaning, tuck policy, frame messages and focus restoration |
+| [Design deck](history.ts) | Designs and chronological save indices | Return card, visible saves, keyboard path | Choosing and pinning the actual revision |
+| [Quick feedback](feedback.ts) | The existing composer, column and Comment button | Side placement, viewport fit | Draft, selection, identity, staging and delivery |
+| [Selection tray](selection.ts) | Ordered marks with ID, label, design, version and save number, visibility and busy state | Keyed items, captions for clipped names, keyboard travel, removal focus and docking | Visiting a saved view, protecting citations, converting steps and restoring focus when empty |
+| [Choices](choices.ts) and [ranking](match.ts) | Search field, list, labels in source order and button factory | Bounded matching, original indices, arrows and Enter | Candidate scope, selection state, stale results and dismissal |
+| [Help](guide.ts) | Review root, labelled controls and optional settings callback | Group overview, connected detail, shortcut hints and keyboard travel through topics | Entry point, topic destinations and Escape priority |
+| [Surface](surface.ts) and [geometry styles](surface.css) | Positioned host, root, viewport, edge and dock controls and optional tuck button | Four edges, float or push, pointer and keyboard sizing, suppression of clicks after dragging the tuck button | Panel contents, draft, marks and assignment of controls |
+| [Split](split.ts) | Two adjacent panes in a flex column | Divider, keyboard sizing, pointer capture and rollback on cancellation | Pairing, tab actions and preserving reading positions while folded |
+| [Keys](shortcuts.ts) | A selector, action handler and frame broadcast | Modifier choice, per-action rebinding, local preferences and frame matcher | Browser conflicts and dispatch |
 | [Peers](peers.ts) | A named element in a sandboxed page | Visible candidates and reason for matching | Which candidates to mark |
-| [Source](source.ts) | A named mark and a pinned page | Read-only literal matches for a marker attribute or tag helper | Interpretation, source maps, permissions and any patch |
+| [Source](source.ts) and [code](code.ts) | Named mark, pinned page and invoking button | Literal candidates, line numbers, syntax colours, navigation and focus return | Interpretation, source maps, permissions and any patch |
 | [Dictation](dictation.ts) | Composer, disclosure, save and status callbacks | Provisional ranges, corrections and recognition session | Permission, who receives the text and when to publish |
+| [Field controls](field.ts) | Panel, status callback and a way to stop competing audio | Active field, disclosure, explicit start, insertion of final phrases and cancellation | Provider configuration, drafts and publishing |
+| [Walkthrough dictation](private-voice.ts) and [audio frames](voice-frames.ts) | Operator-selected ears port, explicit start and field callbacks | Private handshake, mono 16 kHz audio in blocks of up to 320 samples, final phrases and cancellation | Trusted local peer, field lifetime, selection and publishing |
+| [Walkthrough speech study](walk-voice.ts) | Playback, exact text, timed Voicecore chunks and native sample position | One-use request, timing provenance and completion after drain | Rendering, speaker clock, stopping the sink on seek or pause and displaying cues |
 | [Reading](listen.ts) | A draft or visible text, status callback | Local voice selection and disposable highlights | What to read and when to stop |
 | [Collection](collection.ts) | Current draft and storage access | Staged copies, citation offsets and write contention | Posting and the current author |
 | [Steps](steps.ts) and [playback](walkthrough.ts) | Ordered targets, step cues and immutable message ID | Versioned step addresses, validation and one-use completion tokens | Authorisation, revisiting the view, clocks and delivery |
 
-The room uses strict, erasable TypeScript. Node strips types when serving
-a fixed list of modules. Type checking happens in `just review`. The
-existing server and the sandbox bridge shared with the offline file
+The room uses strict, erasable TypeScript. Register each browser module
+and stylesheet in [the asset list](../review/assets.txt). The server reads
+the list for each `/ui/` module or stylesheet request and strips types
+before serving JavaScript. The [asset check](../tests/review-server.mjs)
+adds and removes a module and a stylesheet in a disposable room.
+Refresh the page after adding a listed asset. Changes to the server code
+itself require a restart. Type checking runs in `just ui` and `just review`.
+The existing server and the sandbox bridge shared with the offline file
 remain JavaScript. The room is the only integration so far. Some controls
 still expect room-specific selectors and [styles](../review/room.css).
 Do a second host trial before promising a general public component API.
+
+## Changing a control
+
+Use `just ui` for the browser-free checks. Add a failure case beside
+the affected component. The host supplies the label, action and state.
+Keep new primitives independent of the service and archive. Give each
+glyph a registered name. Directional variants share a landmark stroke
+and declare whether they follow the edge or the reading direction.
+
+Use `iconButton` to create an action or `adoptIconButton` to keep a host
+button and its children. Change the drawing and name together with
+`setIconAction`. Use `setIconState` for pressed, expanded, disabled and
+badge changes. An aria-disabled button stays focusable. Guard dispatch
+in the caller. A badge reports one count and adds its meaning to the name.
+
+Both element search and citation search keep the original record order
+within each tier. Exact matches precede prefixes, ordered word starts
+and ordered characters. Case and accents fold. Ranking considers the
+first 4,096 labels, skips labels longer than 256 UTF-16 units and rejects
+queries over 120 units. The picker renders up to 80 buttons. Element
+search reports truncation. Citation search starts with at most 32 marks.
+The ranking limit does not bound the bridge's initial scan of named elements.
+
+The [room](../review/room.css) sets the shared icon size, gap, padding,
+radius, rule, glass, shadow and motion tokens. A new surface should use
+those values and honour both reduced motion and the room preference.
+Exercise the integrated control with `just review "$CHROMIUM"`. The
+[toolbar trace](../tests/toolbar.mjs) measures the actual buttons during
+motion and checks focus, drafting and the destination after reversal.
+Review the rendered result alongside its neighbours before handoff.
 
 ## Constraints to exercise
 
@@ -42,6 +86,12 @@ Do a second host trial before promising a general public component API.
   and 512 named marks and offers up to 32. A centre-point visibility
   check can miss a partially covered control. Structural paths and
   ambiguous names are unsuitable for a durable component identity.
+- The [code reader](code.ts) accepts up to 1,048,576 UTF-16 units.
+  Show at most six literal candidates, with two lines either side or
+  eight on request. Clip surrounding fragments to 160 units. Render text
+  nodes only. A match in a comment can look like a declaration.
+  [Exercise ambiguity and clipping](../tests/source.ts) separately from
+  [fetching the original revision](../tests/live.mjs).
 - Staging uses browser storage and Web Locks. A stale tab must reload
   before changing the collection. A combined draft keeps its own copies.
   A return walk starts only with an available new-comment draft. Clear
@@ -50,6 +100,17 @@ Do a second host trial before promising a general public component API.
   visible text nodes, including linked words. Some local voices supply
   no usable boundaries. Playback timing is separate from speech. Moving
   between steps stops reading. No real voice is required for the suite.
+- The [room](../review/live.ts) keeps the walkthrough step and starting
+  save through Quick and Resume reply. Changing layouts pauses the timer.
+  An interrupted frame may finish loading while folded. Only the active
+  player can show it. The [toolbar check](../tests/toolbar.mjs) delays a
+  frame, then checks a deliberate design change separately.
+- The optional local dictation route applies to walkthrough captions and
+  questions. A missing private acknowledgement stops the attempt before
+  microphone capture. The [browser check](../tests/private-voice.mjs)
+  uses a generated tone and simulated peer. The [frame check](../tests/voice-frames.ts)
+  covers the final short block and queue exhaustion. Verify a real
+  deployment separately, including its recording and retention policy.
 - Private drafts, the five design frames and the room archive have
   different lifetimes. A view can change without reloading the room.
   Do not treat a browser signature or a saved link as authority.

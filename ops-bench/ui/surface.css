@@ -33,6 +33,36 @@
 .surface-viewport[data-resizing] iframe {pointer-events:none}
 .surface #side {cursor:grab;touch-action:none;user-select:none}
 .surface[data-resizing=move] #side {cursor:grabbing}
+.surface #side[aria-expanded=true] {color:var(--accent)}
+/* Independent of the scrolling drawer. The footer keeps its full row of
+   tools and the shared mist follows just the four destinations. */
+.surface #surfaceEdges:not([hidden]) {
+  position:absolute;z-index:5;display:flex;align-items:center;gap:var(--ob-gap,5px);
+  width:max-content;max-width:calc(100% - 2 * var(--ob-gap,5px));
+  border-radius:var(--ob-radius,5px);color:var(--ink);pointer-events:auto
+}
+#surfaceEdges button {
+  width:34px;height:34px;min-width:0;padding:0;border-radius:var(--ob-radius,5px);
+  --glyph-size:var(--ob-icon,19px)
+}
+#surfaceEdges button[aria-pressed=true] {
+  background:transparent;color:var(--soft);box-shadow:inset 0 -2px currentColor
+}
+#surfaceEdges button:is(:hover,:focus-visible) {color:var(--accent);background:var(--shade)}
+#surfaceEdges button:focus-visible {outline:2px solid currentColor;outline-offset:-2px}
+@media (forced-colors:active) {
+  #surfaceEdges button[aria-pressed=true] {border-bottom:2px solid ButtonText}
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=off]) #surfaceEdges {transition:opacity var(--ob-motion,var(--slide))}
+  @starting-style {
+    :root:not([data-motion=off]) #surfaceEdges:not([hidden]) {opacity:0}
+  }
+}
+:root[data-motion=off] :is(#surfaceEdges,#surfaceEdges button) {transition:none}
+@media (prefers-reduced-motion:reduce) {
+  #surfaceEdges,#surfaceEdges button {transition:none}
+}
 .surface-width,.surface-height {
   position:absolute;display:none;touch-action:none;user-select:none;z-index:4;
   align-items:center;justify-content:center;outline:none
@@ -49,4 +79,43 @@
 .surface-height::after {height:2px;width:32px}
 :is(.surface-width,.surface-height):is(:hover,:focus-visible,:active)::after {
   background:var(--accent,currentColor);opacity:1;box-shadow:0 0 0 1px var(--paper)
+}
+
+/* The button and the inward separator share one visible grip. The
+   separator remains available above and below it and from the keyboard. */
+.surface[data-mode=panel]:not([data-tucked]) #hide {
+  inset:50% auto auto 0;translate:-50% -50%;width:20px;height:64px;
+  touch-action:none;user-select:none;cursor:ew-resize;border-radius:var(--ob-radius)
+}
+.surface[data-mode=panel][data-edge=left]:not([data-tucked]) #hide {left:100%}
+.surface[data-mode=panel]:is([data-edge=top],[data-edge=bottom]):not([data-tucked]) #hide {
+  left:50%;top:0;width:64px;height:20px;cursor:ns-resize
+}
+.surface[data-mode=panel][data-edge=top]:not([data-tucked]) #hide {top:100%}
+.surface:has(#hide):is([data-edge=left],[data-edge=right]) .surface-width::after,
+.surface:has(#hide):is([data-edge=top],[data-edge=bottom]) .surface-height::after {content:none}
+.surface:is([data-edge=left],[data-edge=right]):has(.surface-width:is(:hover,:focus-visible)) #hide::before,
+.surface:is([data-edge=top],[data-edge=bottom]):has(.surface-height:is(:hover,:focus-visible)) #hide::before {
+  opacity:1;background:var(--accent)
+}
+.surface .surface-width:focus-visible,.surface .surface-height:focus-visible {
+  outline:1px solid var(--accent,currentColor);outline-offset:-2px
+}
+
+@media (pointer:coarse) {
+  /* Reserve the outer 20px plus the 4px inset beside the buttons.
+     The extra hit area must never cover a quick action. */
+  .surface[data-edge=left] {--l:max(20px,env(safe-area-inset-left))}
+  .surface[data-edge=right] {--r:max(20px,env(safe-area-inset-right))}
+  .surface[data-edge=top] {--t:max(20px,env(safe-area-inset-top))}
+  .surface[data-edge=bottom] {--b:max(20px,env(safe-area-inset-bottom))}
+  /* A separate hit area keeps the hairline and its axis unchanged. */
+  .surface[data-mode=panel]:not([data-tucked]) #hide::after {
+    content:'';position:absolute;inset:-4px
+  }
+  .surface:not([data-mode=panel],[data-tucked]) #hide::after {
+    content:'';position:absolute;inset:0;min-width:24px;min-height:24px
+  }
+  .surface[data-edge=right]:not([data-mode=panel],[data-tucked]) #hide::after {left:auto}
+  .surface[data-edge=bottom]:not([data-mode=panel],[data-tucked]) #hide::after {top:auto}
 }

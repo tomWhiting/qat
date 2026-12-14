@@ -10,7 +10,8 @@ export function split(first: HTMLElement, second: HTMLElement) {
   const min = 20, max = 80
   let share = 50
   let drag: { id: number; y: number; start: number; span: number } | null = null
-  const grip = first.ownerDocument.createElement('div')
+  const doc = first.ownerDocument
+  const grip = doc.createElement('div')
   grip.className = 'split-divider'
   grip.tabIndex = 0
   grip.role = 'separator'
@@ -19,7 +20,7 @@ export function split(first: HTMLElement, second: HTMLElement) {
   grip.setAttribute('aria-orientation', 'horizontal')
   grip.setAttribute('aria-valuemin', String(min))
   grip.setAttribute('aria-valuemax', String(max))
-  grip.title = 'Drag or use arrows to resize · Double-click to reset'
+  grip.title = 'Drag or use arrows to resize · Escape to cancel drag · Double-click to reset'
 
   function resize(value: number) {
     share = Math.min(max, Math.max(min, Math.round(value)))
@@ -28,18 +29,56 @@ export function split(first: HTMLElement, second: HTMLElement) {
     grip.setAttribute('aria-valuenow', String(share))
     grip.setAttribute('aria-valuetext', share + '% of available space')
   }
+  function preview(e: PointerEvent) {
+    if (drag?.id === e.pointerId) resize(drag.start + (e.clientY - drag.y) * 100 / drag.span)
+  }
+  function finish(commit: boolean) {
+    if (!drag) return
+    const { id, start } = drag
+    // Release may itself report lost capture. A completed gesture must
+    // never be rolled back by that notification.
+    drag = null
+    doc.removeEventListener('keydown', interrupt, true)
+    doc.defaultView?.removeEventListener('blur', cancel)
+    delete grip.dataset.dragging
+    if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id)
+    if (!commit) resize(start)
+  }
+  function cancel() {
+    finish(false)
+  }
+  function interrupt(e: KeyboardEvent) {
+    if (!drag || e.key !== 'Escape') return
+    e.preventDefault()
+    e.stopPropagation()
+    cancel()
+  }
   grip.onpointerdown = (e) => {
-    if (drag || e.button !== 0) return
+    if (drag || e.button !== 0 || !e.isPrimary) return
     const span = contentHeight(first) + contentHeight(second)
     if (span <= 0) return
     grip.setPointerCapture(e.pointerId)
     drag = { id: e.pointerId, y: e.clientY, start: share, span }
+    grip.dataset.dragging = ''
+    // Touch can leave focus on the previous control until release. Keys
+    // in a child frame won't reach this document's capture listener.
+    doc.addEventListener('keydown', interrupt, true)
+    doc.defaultView?.addEventListener('blur', cancel)
+    if (doc.activeElement?.localName === 'iframe') grip.focus({ preventScroll: true })
   }
-  grip.onpointermove = (e) => {
-    if (drag?.id === e.pointerId) resize(drag.start + (e.clientY - drag.y) * 100 / drag.span)
+  grip.onpointermove = preview
+  grip.onpointerup = (e) => {
+    if (drag?.id !== e.pointerId) return
+    preview(e)
+    finish(true)
+  }
+  grip.onpointercancel = (e) => {
+    if (drag?.id !== e.pointerId) return
+    e.stopPropagation()
+    cancel()
   }
   grip.onlostpointercapture = (e) => {
-    if (drag?.id === e.pointerId) drag = null
+    if (drag?.id === e.pointerId) cancel()
   }
   grip.ondblclick = () => resize(50)
   grip.onkeydown = (e) => {
@@ -55,6 +94,7 @@ export function split(first: HTMLElement, second: HTMLElement) {
   }
 
   function show(enabled: boolean) {
+    if (!enabled) cancel()
     if (enabled === !!grip.parentNode) return
     if (enabled && first.nextElementSibling !== second) throw Error('Split panes must be adjacent')
     for (const pane of [first, second]) {
@@ -64,11 +104,7 @@ export function split(first: HTMLElement, second: HTMLElement) {
     if (enabled) {
       first.after(grip)
       resize(share)
-    } else {
-      if (drag && grip.hasPointerCapture(drag.id)) grip.releasePointerCapture(drag.id)
-      drag = null
-      grip.remove()
-    }
+    } else grip.remove()
   }
-  return { show }
+  return { show, cancel }
 }

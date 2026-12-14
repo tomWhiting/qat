@@ -1,0 +1,90 @@
+/* The surface owns the corner and the available height. Keep one pitch
+   even while closed, so that reversing the slide never stacks the icons. */
+.palette.surface[data-edge] {
+  --step:min(var(--ob-pitch,38px),calc((var(--surface-room) - var(--size))/var(--actions)));
+  --rail-motion:var(--ob-motion,var(--slide));
+}
+
+@media (pointer:coarse) {.palette {--ob-pitch:44px}}
+
+/* When tucked, only 9px of the rail remains. Put the return button
+   fully in the window with the line on that edge. Leave the work
+   on either side of the button available for touch. */
+.palette[data-tucked] #hide {
+  --reach:28px;
+  inset:50% auto auto 0;translate:calc(9px - 100%) -50%;
+  width:var(--reach);height:var(--size);min-height:0;outline-offset:-2px;
+  border-radius:var(--ob-radius);touch-action:manipulation
+}
+.palette[data-tucked][data-edge=left] #hide {left:100%;translate:-9px -50%}
+.palette[data-tucked]:is([data-edge=top],[data-edge=bottom]) #hide {
+  left:50%;top:0;width:var(--size);height:var(--reach);translate:-50% calc(9px - 100%)
+}
+.palette[data-tucked][data-edge=top] #hide {top:100%;translate:-50% -9px}
+.palette[data-tucked] #hide::before {
+  box-shadow:0 0 0 1px var(--paper),0 0 6px 3px var(--paper);flex:none
+}
+.palette[data-tucked][data-edge=right] #hide::before {translate:8px}
+.palette[data-tucked][data-edge=left] #hide::before {translate:-8px}
+.palette[data-tucked][data-edge=top] #hide::before {translate:0 -8px}
+.palette[data-tucked][data-edge=bottom] #hide::before {translate:0 8px}
+@media (forced-colors:active) {
+  .palette[data-tucked] #hide::before {outline:1px solid ButtonText}
+}
+
+/* The column feeds out from behind the stationary launcher. Leave room
+   at the sides for labels, but never expose the waiting buttons below it. */
+.palette #tools {
+  z-index:1;
+  clip-path:inset(0 -100vmax var(--step));
+  transition:clip-path var(--rail-motion);
+}
+.palette[data-edge=top] #tools {clip-path:inset(var(--step) -100vmax 0)}
+/* Keep the inset interpolable on return. The extra row clears labels
+   above the actions, or below them on the top edge. */
+.palette[data-mode=panel] #tools {clip-path:inset(calc(-1 * var(--size)) -100vmax)}
+.palette[data-mode] #tools button {
+  transform:translateX(calc(-1 * var(--axis) * var(--travel-x,0px)));
+  border-radius:var(--ob-radius,5px);
+}
+
+/* The clock and its companion share exactly the same vertical motion.
+   The companion's own transform remains free for the horizontal slide. */
+.palette[data-mode] :is(#tools button,#steps) {
+  --rise:calc(var(--index) * var(--step));
+  translate:0 calc(var(--up) * var(--rise));
+  height:min(38px,var(--step));
+  transition:translate var(--rail-motion),transform var(--rail-motion),
+    width var(--rail-motion),height var(--rail-motion),opacity 160ms,background 160ms,color 160ms;
+}
+.palette[data-mode=quick] :is(#tools button,#steps) {
+  --rise:calc((var(--index) - var(--actions)) * var(--step));
+}
+.palette[data-mode=panel] :is(#tools button,#steps) {
+  --rise:0px;
+  height:38px;
+}
+.palette #steps {right:calc(var(--size) + var(--ob-gap,5px))}
+.palette[data-edge=left] #steps {right:auto;left:calc(var(--size) + var(--ob-gap,5px))}
+
+/* Float turns as one group. Only in push, the adjacent switch arrives
+   first (160ms), then the five destinations in order through 240ms.
+   No delayed starts, so reversal resumes from the visible position. */
+.palette[data-layout=push][data-mode=panel] :is(#tools button,#steps) {
+  --rail-motion:calc(240ms - 16ms * var(--index)) var(--ease);
+}
+
+:root[data-motion=off] .palette,
+:root[data-motion=off] .palette :is(#tools,#restore,.flyout,#steps),
+:root[data-motion=off] .palette :is(#tools,#restore,.flyout) *,
+:root[data-motion=off] .palette #tools button::after {
+  transition:none!important;
+  animation:none!important;
+}
+@media (prefers-reduced-motion:reduce) {
+  .palette, .palette :is(#tools,#restore,.flyout,#steps),
+  .palette :is(#tools,#restore,.flyout) * {
+    transition:none!important;
+    animation:none!important;
+  }
+}

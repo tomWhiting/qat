@@ -1,0 +1,37 @@
+/* One backdrop per group. Only the pseudo-element feathers out beyond
+   the hit area. Text, focus rings and controls stay sharp and unclipped. */
+.ob-mist {
+  isolation: isolate;
+  --ob-feather: 13px;
+  --ob-outset: calc(.74 * var(--ob-feather));
+  --ob-blur: 12px;
+  --ob-veil: color-mix(in srgb, var(--paper) 67%, transparent);
+}
+.ob-mist::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  border-radius: var(--ob-radius, 5px);
+  background: var(--paper);
+}
+@supports (mask-composite: intersect) and (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    .ob-mist::before {
+      --fade: var(--ob-feather);
+      --stops: transparent, #0003 calc(.27 * var(--fade)), #000c calc(.72 * var(--fade)),
+        black var(--fade), black calc(100% - var(--fade)),
+        #000c calc(100% - .72 * var(--fade)), #0003 calc(100% - .27 * var(--fade)), transparent;
+      inset: calc(-1 * var(--ob-outset));
+      background: var(--ob-veil);
+      border-radius: var(--fade);
+      backdrop-filter: blur(var(--ob-blur)) saturate(85%);
+      mask-image: linear-gradient(to right, var(--stops)), linear-gradient(to bottom, var(--stops));
+      mask-composite: intersect;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .ob-mist::before { background: Canvas; border: 1px solid CanvasText }
+}

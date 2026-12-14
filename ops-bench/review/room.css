@@ -2,7 +2,10 @@
   color-scheme: light;
   --paper:#fbfbfa; --ink:#20232d; --soft:#626773; --line:#1820391c; --shade:#2939550c;
   --accent:#5145cf; --wash:#eae9fd; --button:#fff; --live:#148169; --warn:#b94c18;
-  --ease:cubic-bezier(.2,.8,.2,1); --slide:360ms var(--ease);
+  --ease:cubic-bezier(.2,.8,.2,1); --ob-motion:240ms var(--ease); --slide:var(--ob-motion);
+  --ob-gap:5px; --ob-radius:5px; --ob-icon:19px; --ob-pad:8px; --ob-rule:1px solid var(--line);
+  --ob-glass:color-mix(in srgb,var(--paper) 80%,transparent);
+  --ob-shadow:0 2px 5px #0609120a,0 6px 20px #06091216;
   font:14px/1.48 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
   color:var(--ink); background:var(--paper)
 }
@@ -17,7 +20,7 @@ body {position:fixed;inset:0;margin:0;height:100dvh;overflow:clip}
 [hidden]{display:none!important}
 button,input,textarea {font:inherit;color:inherit;border:none;background:none}
 button {display:inline-flex;gap:8px;align-items:center;justify-content:center;min-height:34px;padding:6px 9px;
-  cursor:pointer;border-radius:5px;font-size:13px;font-weight:510;transition:background .17s,color .17s}
+  cursor:pointer;border-radius:var(--ob-radius);font-size:13px;font-weight:510;transition:background .17s,color .17s}
 button:hover {background:var(--shade)}
 button:active {background:var(--line)}
 button:disabled {opacity:.48;cursor:default}
@@ -35,17 +38,24 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
   --step:min(41px,calc((100dvh - var(--inset) - var(--size))/var(--actions)));
   --axis:1;--up:1;--slot:clamp(32px,calc((var(--wide) - 112px)/6),47px);
   --extra:clamp(0px,calc(var(--wide) - 6 * var(--slot) - 48px),90px);
-  position:absolute;z-index:3;width:var(--size);height:var(--size);border-radius:6px;isolation:isolate
+  position:absolute;z-index:3;width:var(--size);height:var(--size);border-radius:var(--ob-radius);isolation:isolate
 }
 .palette[data-edge=left]{--axis:-1}
 .palette[data-edge=top]{--up:-1}
-.palette::before,.flyout button,#quick {
-  background:linear-gradient(135deg,#ffffff0a,transparent 64%),color-mix(in srgb,var(--paper) 74%,transparent);
+.palette[data-mode=panel]::before,#quick {
+  background:var(--ob-glass);
   backdrop-filter:blur(14px) saturate(145%);-webkit-backdrop-filter:blur(14px) saturate(145%);
-  box-shadow:inset 0 1px #ffffff1c,0 3px 9px #12122514,0 10px 36px #08092326
+  box-shadow:var(--ob-shadow)
 }
-.palette::before {content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit}
-#quick {position:fixed;z-index:2;border-radius:5px;animation:enter .18s var(--ease)}
+.palette[data-mode=panel]::before {inset:0;mask:none;border-radius:inherit}
+.palette:not([data-mode=panel]) {--ob-feather:17px;--ob-outset:5px}
+.palette:is([data-mode=closed],[data-tucked])::before {border-radius:50%}
+.palette .flyout button,.palette nav button:hover,#restore:hover {background:none;box-shadow:none}
+.palette:not([data-mode=panel]) nav button {color:var(--ink)}
+.palette:not([data-mode=panel]) nav button:is(:hover,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {color:var(--accent)}
+#restore:hover {color:var(--accent)}
+#quick:not(:has(form)),#commentHere {border-radius:50%}
+#quick {position:fixed;z-index:2;border-radius:var(--ob-radius);animation:enter .18s var(--ease)}
 #commentHere {width:34px;padding:0;color:var(--accent)}
 #quick:has(form) {width:min(344px,100vw - 16px);max-height:calc(100dvh - 16px);
   overflow:auto;--pad:12px;animation:note .22s var(--ease)}
@@ -66,26 +76,24 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 #quick #composeTools :is(#insertMark,#returnToMarks,#expandNote) {--glyph-size:16px}
 #quick #composeTools #send {color:var(--ink)}
 #quick #composeTools #delivery[aria-pressed=true] {color:var(--accent)}
-#drawer #extras,#quick:not(.extras) :is([data-listen=draft],#topic),#drawer :is(#returnToMarks,#expandNote) {display:none}
+#drawer #extras,#quick:not(.extras) [data-listen=draft],#drawer :is(#returnToMarks,#expandNote) {display:none}
 .palette[data-mode=quick] {height:calc(var(--size) + var(--actions) * var(--step))}
-.palette[data-mode=panel] {width:var(--wide);height:var(--tall);border-radius:6px}
+.palette[data-mode=panel] {width:var(--wide);height:var(--tall);border-radius:var(--ob-radius)}
 .palette .clip {position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none}
 .palette nav {position:absolute;inset:0;pointer-events:none}
 .palette nav button,#restore {
   position:absolute;right:4px;bottom:4px;width:38px;height:38px;min-height:0;
-  color:var(--soft);padding:0;border-radius:6px;
+  color:var(--soft);padding:0;border-radius:var(--ob-radius);
   transition:transform var(--slide),width var(--slide),opacity .18s,background .16s,color .16s
 }
 [data-edge=left] :is(nav button,#restore){left:4px;right:auto}
 [data-edge=top] :is(nav button,#restore){top:4px;bottom:auto}
-.palette nav button {opacity:0;transform:translateY(0)}
+.palette nav button {opacity:0}
 .palette nav:not([inert]) button {opacity:1;pointer-events:auto}
-.palette[data-mode=quick] nav button {transform:translateY(calc(var(--up) * (var(--index) - var(--actions)) * var(--step)))}
 .palette[data-mode=panel] nav button {
   --gap:0px;
   --travel-x:calc(42px + (5 - var(--index)) * var(--slot) + var(--gap));
-  width:var(--slot);
-  transform:translateX(calc(-1 * var(--axis) * var(--travel-x)))
+  width:var(--slot)
 }
 .palette[data-mode=panel] nav button:has(~[aria-pressed=true]:not(#pick)) {--gap:var(--extra)}
 .palette[data-mode=panel] nav button[aria-pressed=true] {background:none;width:calc(var(--slot) + var(--extra))}
@@ -96,37 +104,76 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 .palette[data-mode=panel] #expand {--index:5!important}
 .palette nav button[aria-pressed=true],.palette nav button:hover,.palette nav button[aria-expanded=true] {color:var(--accent)}
 .palette[data-mode=quick] nav button:is([aria-expanded=true],[aria-pressed=true]) {background:none}
-.palette nav button::after {content:attr(aria-label) attr(data-keys);position:absolute;right:calc(100% + 10px);font-size:12px;
-  background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:5px 9px;
+.palette nav button::after {content:attr(data-hint);position:absolute;right:calc(100% + 4px + var(--ob-gap));font-size:12px;
+  background:var(--ob-glass);color:var(--ink);backdrop-filter:blur(14px);border-radius:var(--ob-radius);padding:3px 7px;
   opacity:0;white-space:nowrap;transform:translateX(4px);transition:opacity .16s,transform .18s;pointer-events:none}
-.palette[data-edge=left] nav button::after {left:calc(100% + 10px);right:auto}
+.palette[data-edge=left] nav button::after {left:calc(100% + 4px + var(--ob-gap));right:auto}
 .palette[data-mode=panel] nav button::after {right:0;left:auto;bottom:calc(100% + 6px)}
 .palette[data-mode=panel][data-edge=top] nav button::after{top:calc(100% + 6px);bottom:auto}
 .palette[data-mode=panel]:not([data-edge=left]) nav button:nth-child(-n+3)::after,
 .palette[data-mode=panel][data-edge=left] nav button:nth-child(n+4)::after {right:auto;left:0}
 .palette nav button:is(:hover,:focus-visible):not([aria-expanded=true])::after {opacity:1;transform:none;transition-delay:280ms}
-.palette .flyout {position:absolute;right:calc(100% + 7px);transition:transform .22s var(--ease),opacity .16s;z-index:2}
+#tabSplit {
+  position:absolute;z-index:4;bottom:var(--size);width:max-content;max-width:calc(100% - 12px);
+  --glyph-size:17px;--ob-veil:var(--ob-glass);gap:var(--ob-gap);min-height:30px;padding:4px var(--ob-pad);
+  font-size:12px;color:var(--ink);background:none
+}
+#tabSplit:is(:hover,:focus-visible) {color:var(--accent)}
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=off]) #tabSplit:not(:focus-visible) {animation:tab-action .14s var(--ease)}
+  @keyframes tab-action {from {opacity:0;translate:0 calc(3px * var(--up))}}
+}
+/* Bridge the four pixels between the tab and its action. */
+#tabSplit::after {content:'';position:absolute;inset:100% 0 -5px}
+[data-edge=top] #tabSplit {bottom:auto;top:var(--size)}
+[data-edge=top] #tabSplit::after {inset:-5px 0 100%}
+.palette:is([data-ob-guide],[data-tucked],:not([data-mode=panel])) #tabSplit,
+.palette:has(#tabSplit:not([hidden])) nav button::after,
+.palette[data-mode=panel] nav button[aria-pressed=true]::after,
+.palette[data-mode=quick]:has(.flyout:not([inert])) nav button::after,
+#quick[data-toolbar] + .palette nav button::after {display:none}
+.palette nav button:focus-visible,.palette .flyout button:focus-visible,#restore:focus-visible {
+  outline:1.5px solid var(--accent);outline-offset:-2px
+}
+.palette[data-ob-guide] :is(#tour,#quickHelp) {color:var(--accent);background:var(--wash)}
+.palette .choices {
+  --choice-height:clamp(24px,min(var(--step),32px),38px);
+  --anchor:calc(4px + (var(--actions) - var(--index)) * var(--step) + (min(38px,var(--step)) - var(--choice-height)) / 2);
+  display:grid;grid-template-columns:minmax(0,1fr);
+  width:max-content;max-width:min(18rem,100vw - 82px);
+  bottom:var(--anchor)
+
+}
+.palette[data-edge=top] .choices {top:var(--anchor);bottom:auto}
+@media(pointer:coarse) {.palette .choices {--choice-height:min(42px,var(--step))}}
+/* Threads run towards the launcher. Settings opens away from it. */
+.palette #recent {bottom:auto;top:calc(100% - var(--anchor) - var(--choice-height))}
+.palette[data-edge=top] #recent {top:auto;bottom:calc(100% - var(--anchor) - var(--choice-height))}
+.palette .choices button strong {font-weight:580}
+
+.palette .choices button {
+  display:block;min-width:0;min-height:0;height:var(--choice-height);padding:0 6px;font-weight:460;
+  border-radius:var(--ob-radius);text-align:right;overflow:hidden;white-space:nowrap;text-overflow:ellipsis
+}
+.palette[data-edge=left] .choices button {text-align:left}
+.palette .choices button:is(:hover,:focus-visible) {color:var(--accent)}
+.palette .choices button strong {margin-inline-end:6px}
+.palette .flyout {position:absolute;right:calc(100% + var(--ob-gap));transition:transform var(--ob-motion),opacity .16s;z-index:2}
 .palette .flyout[inert] {opacity:0;pointer-events:none;transform:translateX(calc(var(--axis) * 9px))}
 .palette .passage {position:absolute;inset:0 0 0 -220px;z-index:3}
 .palette[data-edge=left] .passage{inset:0 -220px 0 0}
-.palette[data-edge=left] .flyout{right:auto;left:calc(100% + 7px)}
-#variants {top:0;width:min(144px,100vw - 78px);max-height:100%;display:grid;gap:4px}
-#variants button {text-align:left;width:100%;justify-content:start;font-weight:450;gap:9px;height:var(--step);min-height:0}
-#variants span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#variants [aria-pressed=true] {color:var(--accent)}
-#variants b {width:14px;text-align:center;color:var(--accent)}
-#variants svg {width:15px}
-#variants button {border-radius:4px;animation:leaf .21s var(--ease)}
-@keyframes leaf {from{opacity:0;translate:calc(9px * var(--axis)) 0}}
+.palette[data-edge=left] .flyout{right:auto;left:calc(100% + var(--ob-gap))}
 /* The clock and its companion share a baseline even while the rail
    unfolds. Only the hands change inside the original dial. */
-#steps {bottom:4px;right:calc(100% + 2px);height:min(38px,var(--step));width:38px;
-  translate:0 0;
-  transition:translate var(--slide),transform .22s var(--ease),opacity .16s}
-.palette[data-mode=quick] #steps {translate:0 calc(var(--up) * (var(--index) - var(--actions)) * var(--step))}
-[data-edge=left] #steps {right:auto;left:calc(100% + 2px)}
+#steps {bottom:4px;width:38px}
+#steps > span {
+  position:absolute;top:50%;right:calc(100% + var(--ob-gap));translate:0 -50%;
+  color:var(--ink);padding:3px 7px;font-size:12px;pointer-events:none
+}
+[data-edge=left] #steps > span {left:calc(100% + var(--ob-gap));right:auto}
+[data-ob-guide] #steps > span {display:none}
 [data-edge=top] #steps{bottom:auto;top:4px}
-[data-edge=top] #variants{bottom:0;top:auto}
+
 #older {height:100%;width:100%;min-height:0;padding:0;color:var(--accent)}
 #versions > [data-glyph=timeForward] {position:absolute;opacity:0;transition:opacity .18s}
 #versions > [data-glyph=timeForward] > path {display:none}
@@ -136,12 +183,7 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 [data-edge=left] :is(#versions [data-glyph=timeForward],#older svg) {scale:-1 1}
 #versions[aria-disabled=true] {cursor:default;color:var(--soft)}
 #versions[aria-disabled=true] svg {filter:opacity(.52)}
-#letter {border:1.4px solid currentColor;color:var(--accent);border-radius:6px;line-height:20px;width:22px;
-  background:var(--paper);font-size:13px;transition:transform .25s;z-index:1}
-#pages i {position:absolute;width:21px;height:21px;border:1px solid var(--accent);border-radius:6px;opacity:.65;transform:rotate(9deg) translate(2px,-2px);transition:transform .25s}
-#pages:hover i {transform:rotate(18deg) translate(3px,-3px)}
-#pages:hover b {transform:translate(-2px,2px)}
-#count,#unread {position:absolute;top:-3px;right:-2px;min-width:17px;padding:0 4px;line-height:17px;font-size:10px;border-radius:12px;background:var(--accent);color:var(--button);animation:enter .3s var(--ease)}
+.palette .ob-badge {top:-2px;padding-inline:3px;animation:enter .2s var(--ease)}
 #restore {color:var(--ink);--glyph-size:22px;z-index:2}
 [data-mode=closed] #restore[data-news]::after {content:'';position:absolute;top:1px;right:1px;background:var(--warn);
   width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
@@ -160,9 +202,9 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 .palette[data-tucked] .clip,.palette[data-tucked] .surface-width,.palette[data-tucked] .surface-height {visibility:hidden}
 #drawer {position:absolute;bottom:47px;right:0;width:var(--wide);height:calc(var(--tall) - 47px);
   display:flex;flex-direction:column;--pad:16px;opacity:1;pointer-events:auto;
-  transition:opacity .18s .07s,transform var(--slide);border-bottom:1px solid var(--line)}
+  transition:opacity .18s .07s,transform var(--slide);border-bottom:var(--ob-rule)}
 [data-edge=left] #drawer {left:0;right:auto}
-[data-edge=top] #drawer {top:47px;bottom:auto;border-top:1px solid var(--line);border-bottom:none}
+[data-edge=top] #drawer {top:47px;bottom:auto;border-top:var(--ob-rule);border-bottom:none}
 #drawer[inert] {opacity:0;pointer-events:none;transform:translateY(calc(var(--up)*18px))}
 footer,.row {display:flex;align-items:center;gap:5px}
 #drawer footer {padding:3px 10px;flex:none;flex-wrap:wrap;color:var(--soft);font-size:12px;gap:0}
@@ -208,13 +250,13 @@ strong {font-weight:570}
 #history .repeat {font-size:12px;color:var(--accent)}
 small {font-size:12px;color:var(--soft);font-weight:440}
 #follow,#basis,.filters button {color:var(--accent)}
-input:not([type=checkbox]),textarea {display:block;min-width:0;max-width:100%;width:100%;border-radius:0;padding:8px 1px;border-bottom:1px solid var(--line)}
+input:not([type=checkbox]),textarea {display:block;min-width:0;max-width:100%;width:100%;border-radius:0;padding:8px 1px;border-bottom:var(--ob-rule)}
 input:not([type=checkbox]):focus,textarea:focus {outline:none;border-bottom-color:var(--accent)}
 input::placeholder,textarea::placeholder {opacity:1;color:var(--soft)}
 .filters {margin:12px 0}
 #threads button {display:grid;grid-template-columns:1fr auto;align-items:center;padding:14px 7px;
   font-size:14px;line-height:1.5;gap:4px 8px}
-#threads button+button {border-top:1px solid var(--line);border-radius:0}
+#threads button+button {border-top:var(--ob-rule);border-radius:0}
 #threads span,#threads small:last-child {grid-column:1/-1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-weight:420;white-space:pre-wrap}
 #threads small:last-child {-webkit-line-clamp:1}
 #matches {max-height:23vh;overflow:auto;padding:5px}
@@ -230,10 +272,11 @@ input::placeholder,textarea::placeholder {opacity:1;color:var(--soft)}
 #composer {padding:8px var(--pad) 3px;max-height:60%;overflow:auto}
 #identity {font-size:13px;gap:14px;white-space:nowrap}
 #identity input {flex:1}
-#text {font-size:16px;line-height:1.55;resize:none;min-height:70px;max-height:35dvh;field-sizing:content}
+#text {font-size:15px;line-height:1.5;resize:none;min-height:46px;max-height:35dvh;field-sizing:content}
 #composeTools {gap:1px;padding:3px 0;color:var(--soft);flex-wrap:wrap}
 #composeTools button {padding:3px;width:31px;--glyph-size:17px}
 #composeTools :is(#send,#mic) {--glyph-size:20px}
+#composeTools:not(:has(#mic[aria-pressed=true])) #speechMode {display:none}
 #composeTools .speechTools {display:flex;align-items:center}
 #composeTools #speechMode {width:25px;--glyph-size:15px}
 #composeTools #delivery {width:auto;min-width:48px;font-size:12px;background:none}
@@ -247,21 +290,44 @@ input::placeholder,textarea::placeholder {opacity:1;color:var(--soft)}
 #composeTools #mic[aria-pressed=true] {color:var(--warn)}
 #collection:not(:empty){margin-top:14px;font-size:13px}
 #collection label{overflow-wrap:anywhere;flex:1;cursor:pointer}
-#citations{max-height:18vh;overflow:auto}
-#citations button {display:block;text-align:left;width:100%}
+#citations {padding-block:var(--ob-gap);font-size:13px}
+#linkResults {max-height:18dvh;overflow:auto;scroll-padding:4px;padding:3px}
+#linkResults button {display:block;text-align:left;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#citations #topic {gap:var(--ob-gap);--glyph-size:16px}
 ::highlight(review-speech){color:var(--ink);background-color:var(--wash);text-decoration:underline}
 #discussion article {margin:18px 0;overflow-wrap:anywhere;animation:enter .3s var(--ease)}
 article .row {justify-content:space-between;font-size:13px}
 article .citation {display:inline;min-height:0;border-radius:3px;padding:0;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px}
 article .concept {text-decoration-style:dotted}
 article p {font-size:15px;line-height:1.55;white-space:pre-wrap;margin:5px 0}
+/* Keep the field and shortcut rows aligned when the pane is split. */
+#guideView {font-size:13px;container-type:inline-size}
+#guideView .row {min-height:38px;gap:var(--ob-gap);justify-content:space-between;font-weight:550}
+#guideView :is(#identity,.row:has(#modifier)) {display:grid;grid-template-columns:minmax(92px,31%) minmax(0,1fr)}
+#guideView #author {font-weight:400}
+#guideView #modifier {font:inherit;font-weight:450;min-width:0;min-height:34px;color:var(--ink);background:transparent;border:0}
+#guideView .keymap {margin:3px 0 8px;padding-bottom:9px;border-bottom:var(--ob-rule)}
+#guideView .keymap-row {padding:0;flex-wrap:wrap}
+#guideView .keymap-row>span:first-child {flex:1 0 7em}
+#guideView .keymap-row:has(.keymap-note:empty + [hidden]) {display:none}
+#guideView :is(#theme,#animation) {color:var(--accent);padding-inline:6px;min-width:48px}
+#guideView #accent {width:42px;height:32px;padding:3px;border:none;cursor:pointer;border-radius:var(--ob-radius)}
+#guideView #accent:focus-visible {outline:2px solid var(--accent)}
+#guideView #accent::-webkit-color-swatch {border:var(--ob-rule);border-radius:var(--ob-radius)}
+#guideView #resetAccent {margin-left:auto;font-size:12px;color:var(--soft)}
+#guideView :is(#download,#help) {display:flex;padding-inline:0;--glyph-size:16px}
+#guideView #help {margin-top:10px}
+@container (width < 245px) {
+  #guideView :is(#identity,.row:has(#modifier)) {grid-template-columns:minmax(0,1fr)}
+  #guideView .row {flex-wrap:wrap}
+}
 #guideView p {color:var(--soft);font-size:14px;line-height:1.6}
 dl {display:grid;grid-template-columns:1fr auto;gap:9px;font-size:13px}
 dd {margin:0;text-align:right;color:var(--soft)}
 #toast {pointer-events:none;position:fixed;bottom:18px;left:50%;transform:translate(-50%,9px);
   max-width:min(84%,480px);background:color-mix(in srgb,var(--ink) 93%,transparent);backdrop-filter:blur(12px);
   padding:9px 15px;box-shadow:0 3px 24px #10142518;color:var(--paper);font-size:13px;
-  border-radius:6px;pointer-events:none;opacity:0;transition:opacity .22s,transform .28s var(--ease);z-index:4}
+  border-radius:var(--ob-radius);pointer-events:none;opacity:0;transition:opacity .22s,transform .28s var(--ease);z-index:4}
 #toast.on {opacity:1;transform:translate(-50%,0)}
 @media(max-width:430px),(max-height:480px){
     #drawer {--pad:13px}
@@ -269,15 +335,14 @@ dd {margin:0;text-align:right;color:var(--soft)}
   #toast {bottom:auto;top:6px;width:max-content}
 }
 @media(max-height:480px){
-  .palette[data-mode=quick] nav button {height:min(38px,var(--step))}
   #drawer {overflow:auto}
   .scroll,#composer {overflow:visible;flex:none;max-height:none}
 }
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
-  .palette::before,.flyout button,#toast,#quick {background:var(--paper);color:var(--ink);backdrop-filter:none}
+  .palette::before,#toast,#quick {background:var(--paper);color:var(--ink);backdrop-filter:none}
 }
 @media(prefers-reduced-motion:reduce) {
-  *,*::after {transition:none!important;animation:none!important}
+  *,*::before,*::after {transition:none!important;animation:none!important}
 }
 #walkView{overflow-wrap:anywhere;font-size:14px;margin-block:10px 16px}
 #walkView p,#question{white-space:pre-wrap}
@@ -293,9 +358,23 @@ dd {margin:0;text-align:right;color:var(--soft)}
 #walkView .row button{padding-inline:6px}
 #discussion [data-returned]{color:var(--accent)}
 #walkView .row svg{width:16px}
-#source{margin:10px 0}
-#source button{float:right}
-#source strong{font:13px/34px ui-monospace,monospace}
-#source small{display:block;overflow-wrap:anywhere}
-#source pre{font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-#source mark{background:var(--wash);color:var(--accent)}
+
+:root[data-motion=off] *,:root[data-motion=off] *::before,:root[data-motion=off] *::after {transition:none!important;animation:none!important}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active) {
+  :root {--ob-glass:var(--paper);--ob-shadow:none}
+}
+
+body.quiet #selectionTray {visibility:hidden}
+#clearPrompt {position:fixed;padding:12px 16px;color:var(--ink);background:none;border:0;
+  width:min(22rem,100vw - 32px);overflow:visible}
+#clearPrompt::backdrop {background:#08091236;backdrop-filter:blur(2px)}
+#clearPrompt p {margin:0 0 8px}
+#clearPrompt .row {justify-content:end}
+#clearPrompt button[value=clear] {color:var(--accent)}
+#clearMarks {margin-left:auto;color:var(--soft);font-size:12px;--glyph-size:15px;white-space:nowrap}
+#clearMarks:is(:hover,:focus-visible) {color:var(--accent)}
+#scope {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#selectionTray button:focus-visible {outline-offset:-2px}
+@media(max-width:520px) {
+  body:has(#float[data-edge=top]) #selectionTray[data-dock=top] {top:68px}
+}
