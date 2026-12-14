@@ -1,7 +1,15 @@
+import {voiceSettings} from '../ui/voice-settings.ts'
+import { roomScope } from '../ui/room-scope.ts'
+import { type Attempt, type Intent, matchesReceipt, reserveIntent, type Slot } from '../ui/receipt.ts'
+import { margin } from '../ui/margin.ts'
 import { inspectSource } from '../ui/source.ts'
 import { peers } from '../ui/peers.ts'
 import { frameShortcuts, shortcuts } from '../ui/shortcuts.ts'
-import { type Cue, makeWalk, validAnswer, validWalk } from '../ui/steps.ts'
+import { capture, carryEvidence, showEvidence } from '../ui/capture.ts'
+import { editWalk } from '../ui/walk-editor.ts'
+import { displayCaption } from '../ui/readings.ts'
+import { validReadings } from '../ui/walkthrough.ts'
+import { type Cue, makeWalk, remapLinks, validAnswer, validWalk } from '../ui/steps.ts'
 import { placeFeedback } from '../ui/feedback.ts'
 import { designDeck } from '../ui/history.ts'
 import { quickActions } from '../ui/palette.ts'
@@ -51,7 +59,6 @@ type Placement = {
   top: number
   bottom: number
 }
-type Attempt = { id: string; author: string }
 type ReturnLink = { thread: string; step: number }
 type Guided = { walk?: Cue[]; answer?: number; responds?: ReturnLink }
 function validReturn(value: unknown): value is ReturnLink {
@@ -64,9 +71,20 @@ type Post = Attempt & Guided & {
   text: string
   targets: Target[]
 }
-type Note = Guided & { text: string; targets: Target[]; whole: Target | null; attempt?: Attempt }
-type Draft = Note & { key: string; previous: string; conflict?: boolean }
+type Note = Guided & {
+  text: string
+  targets: Target[]
+  whole: Target | null
+  attempt?: Intent
+  separate?: boolean
+}
+type Draft = Note & Slot & {
+  key: string
+  confirmed?: string
+  issue?: string
+}
 type Panel = keyof typeof sections | ''
+const room = roomScope(new URL(location.href))
 
 // Keep untyped frame messages, stored drafts and room snapshots at the
 // boundary. The host never interprets a proposal's public view settings.
@@ -90,7 +108,7 @@ function placement(value: unknown): value is Placement {
     [value.left, value.right, value.top, value.bottom].every(Number.isFinite)
 }
 function validPin(value: View): boolean {
-  return typeof value.key === 'string' && /^[A-E]$/.test(value.key) &&
+  return typeof value.key === 'string' && room.accepts(value.key) &&
     typeof value.version === 'string' && /^[a-f0-9]{64}$/.test(value.version)
 }
 function validRevision(value: unknown): value is Revision {
@@ -112,6 +130,8 @@ function draftCues(value: unknown, count: number): value is Cue[] {
     value.every((c) =>
       object(c) &&
       typeof c.text === 'string' && c.text.length <= 4096 &&
+      (c.readings === undefined || validReadings(c.text,c.readings)) &&
+      (c.group === undefined || named(c.group, 80)) &&
       (c.question === undefined || typeof c.question === 'string' && c.question.length <= 1024)
     )
 }
@@ -122,7 +142,9 @@ function validNote(value: unknown): value is Note {
     (value.responds === undefined || !!value.walk && validReturn(value.responds)) &&
     (value.answer === undefined || Number.isSafeInteger(value.answer)) &&
     (value.whole === null || validTarget(value.whole)) &&
-    (value.attempt === undefined || validAttempt(value.attempt))
+    (value.separate === undefined || typeof value.separate === 'boolean') &&
+    (value.attempt === undefined || (validAttempt(value.attempt) &&
+      (!('body' in value.attempt) || typeof value.attempt.body === 'string')))
 }
 function validPost(value: unknown): value is Post {
   return object(value) && named(value.text, 12000) && Number.isFinite(value.at) &&
@@ -206,11 +228,10 @@ const same = (a: Pin, b?: Pin | null) => a.key === b?.key && a.version === b.ver
 const revision = (mark: Pin) => revisions.findLast((r) => same(r, mark))
 const text = $('text')
 const theme = matchMedia('(prefers-color-scheme:dark)')
-const storage = 'bench.room.v1.'
 let volatile = false
 function stored(key: string): unknown {
   try {
-    return JSON.parse(localStorage.getItem(storage + key) ?? 'null')
+    return JSON.parse(localStorage.getItem(room.key(key)) ?? 'null')
   } catch {
     volatile = true
     return null
@@ -218,9 +239,11 @@ function stored(key: string): unknown {
 }
 function remember(key: string, data: unknown) {
   try {
-    localStorage.setItem(storage + key, JSON.stringify(data))
+    localStorage.setItem(room.key(key), JSON.stringify(data))
+    return true
   } catch {
     volatile = true
+    return false
   }
 }
 const themes = { System: 'Light', Light: 'Dark', Dark: 'System' } as const
@@ -275,7 +298,7 @@ $('resetAccent').onclick = () => {
   tint(null)
 }
 $('extras').onclick = () => {
-  $('extras').ariaExpanded = String($('quick').classList.toggle('extras'))
+  $('extras').ariaExpanded = String($('composeTools').classList.toggle('extras'))
   positionNote()
 }
 const authorName = stored('author')
@@ -284,6 +307,15 @@ $('author').value = typeof authorName === 'string' ? authorName : ''
 // unsent edit. Keep the conflicting copy available in this session.
 const empty = (): Note => ({ text: '', targets: [], whole: null })
 const drafts = new Map<string | null, Draft>()
+// The complete wire value is frozen before the first POST. The original
+// signature and pinned revision also survive a change of page or identity.
+function envelope(d: Note, parent: string | null, attempt: Attempt) {
+  const targets = parent ? [] : d.targets.length ? d.targets : d.whole ? [d.whole] : []
+  return JSON.stringify({
+    id: attempt.id, author: attempt.author, text: d.text, parent, targets,
+    walk: d.walk, answer: d.answer, responds: d.responds,
+  })
+}
 function draft(id: string | null = null) {
   const current = drafts.get(id)
   if (current) return current
@@ -293,10 +325,23 @@ function draft(id: string | null = null) {
   const d: Draft = { ...note, key, previous: JSON.stringify(raw) }
   if (raw !== null && raw !== note) d.conflict = true
   drafts.set(id, d)
+  if (d.attempt) {
+    // Older drafts stored the ID and author alongside the pinned fields.
+    // Never infer a missing target from whichever design is open today.
+    const body = envelope(d, id, d.attempt)
+    d.attempt.body ??= body
+    if (body !== d.attempt.body || (!id && !d.targets.length && !d.whole)) d.conflict = true
+    else recover(d)
+  }
   return d
 }
-const source = inspectSource($('source'))
-const playback = listen(body, notify)
+const source = inspectSource($('source'), room.design)
+const readingOptions = voiceSettings(
+  $('guideView'), stored, remember,
+  (): boolean => take.active || fieldVoice.listening || voice.listening,
+  room.models,
+)
+const playback = listen(body, notify, readingOptions)
 const voice = dictation($, save, notify)
 $('startVoice').addEventListener('click', () => playback.stop(), true)
 body.addEventListener('click', (e) => {
@@ -309,27 +354,81 @@ body.addEventListener('click', (e) => {
 const fieldVoice = fields($('drawer'), notify, () => {
   voice.stop()
   playback.stop()
-})
+}, undefined, readingOptions)
 $('startVoice').addEventListener('click', fieldVoice.stop, true)
-const pending = new Set<string | null>()
+// The slot exists before the storage lock resolves. Once the request is
+// reserved, either an exact room snapshot or the HTTP receipt can finish it.
+const pending = new Map<string | null, (() => void) | null>()
+function edited(d: Draft) {
+  if (d.attempt) d.separate = true
+  delete d.attempt
+  delete d.confirmed
+  delete d.issue
+}
 function save() {
   const d = draft(reply)
   if (d.text !== text.value) {
+    stagedReceipt = undefined
     d.text = text.value
-    delete d.attempt
+    edited(d)
   }
   if (!reply && !d.targets.length) d.whole = d.text ? d.whole ?? whole() : null
   persist(d)
   formStatus()
 }
+function recordFor(d: Draft, attempt = d.attempt) {
+  const { text, targets, whole, walk, answer, responds, separate } = d
+  return { text, targets, whole, attempt, walk, answer, responds, separate }
+}
 function persist(d: Draft) {
   if (d.previous !== JSON.stringify(stored(d.key))) d.conflict = true
-  if (!d.conflict) {
-    const { text, targets, whole, attempt, walk, answer, responds } = d
-    const record = { text, targets, whole, attempt, walk, answer, responds }
-    remember(d.key, record)
-    d.previous = JSON.stringify(record)
+  if (d.conflict) return false
+  const record = recordFor(d)
+  if (!remember(d.key, record)) return false
+  d.previous = JSON.stringify(record)
+  return true
+}
+// Only acknowledge a matching server receipt. A staged note has a separate
+// local outcome. An unrelated draft must not inherit a success message.
+let lastPost = stored('lastPost')
+let stagedReceipt: { parent: string | null; status: string } | undefined
+function subject(targets: readonly Target[], count?: number) {
+  const keys = [...new Set(targets.map(t => t.key))].join(' + ')
+  return (count ? count + (count === 1 ? ' step · ' : ' steps · ') : '') + keys
+}
+function delivered(m: Post) {
+  const root = m.parent ? rootFor(m.parent) : m
+  return (m.parent ? 'Replied in room' : 'Posted to room') + ' · ' +
+    subject(root?.targets ?? [], m.walk?.length) + ' · ' + stamp(m.at)
+}
+function acknowledge(d: Draft, m: Post) {
+  const sent = d.attempt
+  if (!sent?.body || sent.id !== m.id || !matchesReceipt(sent.body, m) ||
+    sent.body !== envelope(d, m.parent, sent) || d.conflict) return false
+  if (d.previous !== JSON.stringify(stored(d.key))) {
+    d.conflict = true
+    return false
   }
+  if (stagedReceipt?.parent === m.parent) stagedReceipt = undefined
+  lastPost = m.id
+  remember('lastPost', lastPost)
+  delete d.walk
+  delete d.responds
+  delete d.answer
+  delete d.attempt
+  delete d.separate
+  delete d.issue
+  Object.assign(d, empty())
+  d.confirmed = m.id
+  persist(d)
+  return true
+}
+// A snapshot may arrive after an error, on reload, or before the HTTP
+// handler returns. In-flight sends check that snapshot themselves.
+function recover(d: Draft) {
+  if (!d.attempt) return
+  const m = messages.find(m => m.id === d.attempt?.id)
+  return m && !pending.has(m.parent) && acknowledge(d, m) ? m : undefined
 }
 let staged = stored('delivery') === 'staged'
 $('delivery').onclick = () => {
@@ -340,6 +439,7 @@ $('delivery').onclick = () => {
 function formStatus() {
   const d = draft(reply)
   const sending = pending.has(reply)
+  $('walkView').inert = sending && !reply
   $('detachAnswer').hidden = !d.responds && (!reply || d.answer === undefined)
   if (d.responds) {
     $('detachAnswer').textContent = 'Return walk · step ' + (d.responds.step + 1) + ' ×'
@@ -351,12 +451,20 @@ function formStatus() {
     input.readOnly = sending
   }
   const missing = invalidLink(d.text, targetList().length)
+  $('saving').toggleAttribute('data-attention', !sending && !!(d.conflict || d.attempt || d.issue))
   $('saving').textContent = sending
     ? 'Sending…'
     : missing
     ? 'Missing mark ' + missing
     : d.conflict
-    ? 'Changed in another tab · session only'
+    ? 'Draft changed in another tab or invalid · copy your edits before reloading'
+    : d.attempt
+    ? 'Delivery unconfirmed · ' + (staged ? 'Switch to Live to retry' : 'Retry as ' + d.attempt.author) +
+      ' · Editing starts a separate draft'
+    : d.issue
+    ? d.issue
+    : d.separate && d.text
+    ? staged ? 'Separate draft · Staging stays private' : 'Separate draft · The earlier post may still arrive'
     : volatile
     ? 'Session only'
     : ''
@@ -367,6 +475,17 @@ function formStatus() {
   ) {
     const index = historyFor(d.whole.key).findLastIndex((r) => same(r, d.whole))
     $('saving').textContent = 'Draft for ' + d.whole.key + (index < 0 ? '' : ' · v' + (index + 1))
+  }
+  if (!$('saving').textContent && !d.text && !d.targets.length) {
+    const post = messages.find(m => m.id === (d.confirmed ?? lastPost))
+    if (stagedReceipt?.parent === reply) $('saving').textContent = stagedReceipt.status
+    else if (post && (d.confirmed === post.id || reply === (post.parent ?? post.id))) {
+      $('saving').textContent = delivered(post)
+    }
+  }
+  if (d.walk && !$('saving').textContent) {
+    $('saving').textContent = (staged ? 'Stage privately' : 'Post to room') + ' · ' +
+      subject(d.targets,d.walk.length)
   }
   if (staged && form.contains($('identity'))) identity()
   const delivery = $('delivery')
@@ -379,7 +498,7 @@ function formStatus() {
 
   const incomplete = d.walk && !validWalk(d.walk, d.targets.length)
   if (incomplete && !d.conflict) $('saving').textContent = 'Add a caption to every step'
-  $('send').disabled = !!incomplete ||
+  $('send').disabled = !!incomplete || !!d.conflict || (staged && !!d.attempt) ||
     (d.answer !== undefined && !validAnswer(d.answer, rootFor(reply)?.walk)) || sending ||
     !!missing ||
     voice.listening || !d.text.trim() ||
@@ -392,6 +511,8 @@ function formStatus() {
   }
   send.title = send.ariaLabel = staged
     ? 'Stage in this browser'
+    : d.attempt
+    ? 'Retry the same post as ' + d.attempt.author
     : reply
     ? 'Reply to room'
     : 'Post to room'
@@ -440,7 +561,7 @@ function compare() {
   if (page && lens >= 0) tell('compare', views['ABCDE'.indexOf(page.key)]?.[lens])
 }
 function pinned() {
-  return !following || pick || reply || draft().text || draft().targets.length || page?.edited ||
+  return take.active || !following || pick || reply || draft().text || draft().targets.length || page?.edited ||
     voice.listening
 }
 function locationFor(place: Pin, thread: string | null = null, i = 0) {
@@ -461,10 +582,11 @@ function routeHere(mark = replyMark?.thread === reply ? replyMark.index : -1) {
   const walk = player && reply && i >= 0 && walkOrigin
     ? { thread: reply, ...walkOrigin }
     : undefined
+  const hash = reply && i >= 0 ? locationFor(page, reply, i) : following ? '#' + page.key : locationFor(page)
   history.replaceState(
-    !following && stop && same(page, stop) ? { occurrence, at: stop.at, walk } : null,
+    room.save(!following && stop && same(page, stop) ? { occurrence, at: stop.at, walk } : null),
     '',
-    reply && i >= 0 ? locationFor(page, reply, i) : following ? '#' + page.key : locationFor(page),
+    room.link(hash),
   )
 }
 const policy =
@@ -509,7 +631,7 @@ async function show(
     const fresh: Page = { ...r, frame: make('iframe') }
     p = fresh
     frames.set(key, p)
-    p.loaded = fetch('/design/' + r.key + '/' + r.version).then((res) => {
+    p.loaded = fetch(room.design(r.key, r.version), { redirect: 'error' }).then((res) => {
       if (!res.ok) throw Error('Cannot open this revision')
       return res.text()
     }).then((html) => mount(fresh, html))
@@ -539,6 +661,12 @@ async function show(
     // Retire keyboard focus along with the old frame. Otherwise a shortcut
     // during the crossfade can be delivered to an already retired sender.
     const carryFocus = page && document.activeElement === page.frame
+    // A shortcut may have moved focus to the room since the snapshot.
+    // Only A, B and E use this field as a keyboard destination. In C it
+    // is a display mode and in D it identifies the selected map node.
+    if (!carryFocus && restore && typeof restore.focus === 'string' && ['A', 'B', 'E'].includes(p.key)) {
+      restore = { ...restore, focus: '' }
+    }
     source.close()
     endNote()
     $('chooser').hidden = true
@@ -592,12 +720,15 @@ function highlight() {
       m.targets.map((t) => ({ ...t, number: i + 1, thread: m.id }))
     )
   }
-  const marks = body.classList.contains('quiet')
+  if (take.active) targets = take.targets
+  const marks = !take.active && body.classList.contains('quiet')
     ? []
     : targets.map((t, i) => ({ number: i + 1, ...t })).filter((t) => t.id && same(t, page))
   tell('mode', {
     marks,
-    pick: pick && !body.classList.contains('quiet'),
+    pick: take.active ? take.pointing : pick && !body.classList.contains('quiet'),
+    walking: take.active,
+    recording: take.taking,
     fine: precise,
     still: document.documentElement.dataset.motion === 'off',
   })
@@ -619,7 +750,7 @@ function choose(mark: Mark) {
   if (i >= 0 && mark.state?.reviewInk) {
     const current = d.targets[i]!
     current.state = { ...current.state, reviewInk: mark.state.reviewInk }
-    delete d.attempt
+    edited(d)
     persist(d)
     refresh()
     return
@@ -630,7 +761,7 @@ function choose(mark: Mark) {
   if (autoSteps && !d.walk) d.walk = d.targets.map((t) => ({ text: t.label }))
   else d.walk?.push({ text: autoSteps ? mark.label : '' })
   d.whole = !d.targets.length && d.text ? whole() : null
-  delete d.attempt
+  edited(d)
   persist(d)
   refresh()
 }
@@ -640,6 +771,7 @@ addEventListener('message', (e: MessageEvent<unknown>) => {
   const { kind, payload } = e.data
   if (kind === 'ready') sender.ready?.()
   if (sender !== page) return
+  if (kind === 'walkBounds' && take.active) annotations.bounds(payload, sender.frame, take.targets)
   if (kind === 'metrics' && object(payload) && inspecting && payload.request === proposalRequest) {
     const t = inspecting, m = payload.metrics
     if (
@@ -681,7 +813,11 @@ addEventListener('message', (e: MessageEvent<unknown>) => {
     if (!pinned()) show(latest(page.key), true, null, payload)
     else incoming()
   }
-  if (kind === 'choose' && !quick.inert && (pick || panel === 'write') && validMark(payload)) {
+  if (kind === 'walkMark' && take.taking && validMark(payload)) {
+    take.mark({ key: sender.key, version: sender.version, id: payload.id, label: payload.label,
+      state: payload.state ?? null })
+  }
+  if (kind === 'choose' && !take.active && !quick.inert && (pick || panel === 'write') && validMark(payload)) {
     choose(payload)
   }
   if (
@@ -750,8 +886,8 @@ function updateSelection() {
     label: t.label,
     revision: historyFor(t.key).findLastIndex((r) => same(r, t)) + 1,
   }))
-  tray.update(items, !reply && panel !== 'write' && panel !== 'inbox', pending.has(null))
-  $('clearMarks').hidden = !!reply || !targets.length
+  tray.update(items, !take.active && !reply && panel !== 'write' && panel !== 'inbox', pending.has(null))
+  $('clearMarks').hidden = take.active || !!reply || !targets.length
   $('clearMarks').toggleAttribute('disabled', pending.has(null))
 }
 function placeNote(rect: Placement | null) {
@@ -845,6 +981,7 @@ function rememberCaret() {
   ])
 }
 function writeHere(toolbar = false, collection = false) {
+  if (take.active) return notify('Review or discard the walk first')
   if (panel || !page || (!toolbar && !collection && (!pick || !draft().targets.length))) return
   if (form.parentElement === quick && !toolbar) return text.focus()
   quick.toggleAttribute('data-collection', collection || (!toolbar && spansPages()))
@@ -901,6 +1038,9 @@ function openWritingTab() {
   if (saved && !player) routeHere(saved.mark)
 }
 function openPanel(which: Panel = '', thread: string | null = null, via?: 'tab' | 'resume') {
+  if (which && take.active) {
+    return notify('Review or discard the walk before opening the panel')
+  }
   stopProposal()
   fieldVoice.stop()
   stopWalk()
@@ -991,7 +1131,12 @@ function refresh() {
   $('basis').textContent = page.key + ' · v' + number + ' · ' + label
   quickChoices()
   body.classList.toggle('live', connected && isCurrent && following)
-  $('status').textContent = connected ? '' : 'Reconnecting…'
+  // A page exists only after the first snapshot, so the stream is defined.
+  $('status').textContent = connected
+    ? ''
+    : events.readyState === EventSource.CLOSED
+    ? 'Disconnected'
+    : 'Reconnecting…'
   $('status').hidden = connected
   if (replyReturn && replyReturn.stop !== occurrence) replyReturn = undefined
   const writingTab = $('write')
@@ -1104,6 +1249,11 @@ function pageList() {
     if (key === page.key) b.insertAdjacentHTML('beforeend', glyph('check'))
     $('proposals').append(b)
   }
+  if (room.recording) {
+    $('pagesView').querySelector('h2')!.hidden = true
+    $('lenses').hidden = true
+    return
+  }
   $('lenses').replaceChildren(...['Keep each view', ...viewNames].map((name, i) => {
     const button = action(name, () => {
       lens = i - 1
@@ -1120,7 +1270,7 @@ function pageList() {
 // to the original group, never duplicating the discussion or implying its date.
 function versions() {
   if (!page) return
-  tree($('tree'), revisions, occurrence, (r) => void show(r, false))
+  tree($('tree'), revisions, occurrence, (r) => void show(r, false), room)
   const key = page.key
   $('revisionTitle').textContent = page.key + ' · ' + page.name
   $('follow').textContent = following ? 'Pin revision' : 'Follow latest'
@@ -1202,6 +1352,7 @@ function finishSelection() {
 }
 $('clearMarks').onclick = clearSelection
 function clearSelection() {
+  if (take.active) return
   const d = draft()
   if (!page || reply || pending.has(null) || !d.targets.length) return
   if (voice.listening) return notify('Finish dictation before changing the selection')
@@ -1225,7 +1376,7 @@ function clearSelection() {
     d.whole = kept ? target : null
     delete d.walk
     delete d.responds
-    delete d.attempt
+    edited(d)
     if (panel === 'write' || form.parentElement === quick) text.value = kept
     persist(d)
     refresh()
@@ -1241,6 +1392,7 @@ function clearSelection() {
   prompt.showModal()
 }
 function removeTarget(index: number) {
+  if (take.active) return
   stopProposal()
   fieldVoice.stop()
   source.close()
@@ -1267,7 +1419,7 @@ function removeTarget(index: number) {
   }
   d.targets.splice(index, 1)
   if (!d.targets.length && d.text) d.whole = whole()
-  delete d.attempt
+  edited(d)
   if (panel === 'write' || form.parentElement === quick) {
     text.value = d.text
     formStatus()
@@ -1331,6 +1483,12 @@ $('insertMark').onclick = () => {
 }
 const stageNote = collect({
   root: $('collection'),
+  storage: room.key('collection'),
+  staged(note) {
+    stagedReceipt = { parent: note.parent ?? null,
+      status: 'Staged privately · not posted · ' + stamp(Date.now()) }
+    formStatus()
+  },
   notify,
   lookup: (id) => rootFor(id),
   take() {
@@ -1361,7 +1519,8 @@ const stageNote = collect({
     delete d.walk
     delete d.answer
     delete d.responds
-    delete d.attempt
+    edited(d)
+    delete d.separate
     Object.assign(d, data, { whole: null })
     persist(d)
     if (parent !== reply) openPanel('write', parent)
@@ -1466,7 +1625,7 @@ function returnWalk() {
   d.targets = [structuredClone(target)]
   d.walk = [{ text: '' }]
   d.whole = null
-  delete d.attempt
+  edited(d)
   persist(d)
   openPanel('write')
   $('walkView').querySelector('textarea')?.focus()
@@ -1477,10 +1636,10 @@ function paintStep(run: ReturnType<typeof makeWalk>) {
   const targets = targetList()
   const mark = targets[i]
   if (!mark) return
-  $('caption').textContent = step.text
+  displayCaption($('caption'),step)
   $('question').textContent = step.question || ''
   $('answerStep').hidden = $('returnWalk').hidden = !step.question
-  $('stepNumber').textContent = (i + 1) + ' / ' + targets.length + ' · ' + mark.label
+  $('stepNumber').textContent = (step.group ? step.group + ' · ' : '') + (i + 1) + ' / ' + targets.length + ' · ' + mark.label
   $('playWalk').textContent = run.pending ? 'Pause' : 'Play'
   ;($('prevStep') as HTMLButtonElement).disabled = i === 0
   ;($('nextStep') as HTMLButtonElement).disabled = i + 1 === targets.length
@@ -1509,7 +1668,7 @@ function projectStep(stop = revisions[occurrence]) {
     if (player !== run || run.current.at.id !== key || reply !== owner) return
     if (!page || !same(mark, page)) return pauseWalk()
     if (owner) routeHere(i)
-    else history.replaceState(null, '', locationFor(page))
+    else history.replaceState(null, '', room.link(locationFor(page)))
     tell('emphasis', i + 1)
     if (value && run.pending === value) {
       advanceTimer = setTimeout(() => {
@@ -1524,7 +1683,9 @@ function projectStep(stop = revisions[occurrence]) {
 function walkthrough() {
   const view = $('walkView'), d = draft(reply), root = rootFor(reply)
   const cues = root?.walk ?? d.walk
-  $('walk').hidden = !!reply || !d.targets.length
+  $('recordWalkPanel').hidden = !!reply || take.active
+  $('walk').hidden = !!reply || !d.targets.length || take.active
+  $('walk').textContent = cues ? 'Remove steps' : 'Edit as steps'
   pressed($('walk'), !!cues)
   view.hidden = !cues
   if (!cues) {
@@ -1561,7 +1722,7 @@ function walkthrough() {
         if (!player || pending.has(reply)) return
         pauseWalk()
         d.answer = index()
-        delete d.attempt
+        edited(d)
         persist(d)
         formStatus()
         text.focus()
@@ -1585,35 +1746,77 @@ function walkthrough() {
     return
   }
   if (view.childElementCount === cues.length) return
-  view.removeAttribute('aria-live')
-  view.replaceChildren(...cues.map((cue, i) => {
-    const part = make('div')
-    const title = action((i + 1) + ' · ' + d.targets[i]?.label, () => {
-      const mark = d.targets[i]
-      if (mark) jump(mark, i)
-    })
-    const line = make('textarea'), question = make('input')
-    line.placeholder = 'Step ' + (i + 1) + ' · What should I notice?'
-    question.placeholder = 'Optional question'
-    line.ariaLabel = line.placeholder
-    question.ariaLabel = 'Step ' + (i + 1) + ' · Question'
-    line.rows = 1
-    line.maxLength = 4096
-    question.maxLength = 1024
-    line.value = cue.text
-    question.value = cue.question || ''
-    line.oninput = question.oninput = () => {
-      cue.text = line.value
-      if (question.value.trim()) cue.question = question.value
-      else delete cue.question
-      delete d.attempt
-      persist(d)
+  const before = d.targets.slice()
+  const backup = structuredClone(cues)
+  editWalk(view, d.targets, cues, i => {
+    const mark = d.targets[i]
+    if (mark) jump(mark, i)
+  }, (structural, order) => {
+    if (order) {
+      const changed = remapLinks(d.text, order)
+      if (changed.length > text.maxLength) {
+        d.targets = before
+        d.walk = backup
+        notify('Shorten the comment to keep all citations after this move')
+        return refresh()
+      }
+      carryEvidence(before, d.targets, order)
+      d.text = text.value = changed
+    }
+    edited(d)
+    persist(d)
+    if (structural) {
+      fieldVoice.stop()
+      refresh()
+    } else {
+      backup.splice(0, backup.length, ...structuredClone(cues))
       formStatus()
     }
-    part.append(title, line, question)
-    return part
-  }))
+  })
+  showEvidence(view, d.targets)
 }
+
+// A take has no post action. Review transfers only its editable captions
+// and public marks to the ordinary draft. Discard leaves that draft intact.
+const annotations = margin((i, value): void => { take.edit(i, value) })
+const take = capture({
+  preview: annotations.preview,
+  insert: annotations.insert,
+  redraw: highlight,
+  notify,
+  end(targets, cues) {
+    if (!targets.length) {
+      updateSelection()
+      highlight()
+      $('restore').focus({ preventScroll: true })
+      return
+    }
+    const d = draft()
+    d.walk ??= d.targets.map(t => ({ text: t.label }))
+    d.targets.push(...targets)
+    d.walk.push(...cues)
+    if (!d.text.trim()) d.text = 'Walkthrough · ' + targets[0]!.label
+    d.whole = null
+    edited(d)
+    persist(d)
+    openPanel('write')
+    $('writeView').scrollTop = 0
+    $('walkView').querySelector('textarea')?.focus({ preventScroll: true })
+  },
+})
+function beginWalk() {
+  if (!page || pending.has(null)) return
+  if (take.active) return $('walkPoint').focus()
+  const d = draft()
+  if (d.attempt || d.conflict || d.targets.length >= 32) {
+    return notify('Resolve or stage this draft before starting a walk')
+  }
+  openPanel()
+  body.classList.remove('quiet')
+  take.begin(32 - d.targets.length, whole())
+  updateSelection()
+}
+$('recordWalk').onclick = $('recordWalkPanel').onclick = beginWalk
 let autoSteps = false
 $('autoSteps').onclick = () => {
   autoSteps = !autoSteps
@@ -1624,7 +1827,7 @@ $('walk').onclick = () => {
   const d = draft()
   if (reply || !d.targets.length || pending.has(null)) return
   if (d.walk) {
-    if (d.walk.some((c) => c.text || c.question)) {
+    if (d.walk.some((c) => c.text || c.question || c.group)) {
       return notify('Clear your captions and questions to remove the walkthrough')
     }
     delete d.walk
@@ -1632,7 +1835,7 @@ $('walk').onclick = () => {
     autoSteps = false
     pressed($('autoSteps'), false)
   } else d.walk = d.targets.map(() => ({ text: '' }))
-  delete d.attempt
+  edited(d)
   persist(d)
   refresh()
   $('walkView').querySelector('textarea')?.focus()
@@ -1642,7 +1845,7 @@ $('detachAnswer').onclick = () => {
   if (pending.has(reply)) return
   delete d.responds
   delete d.answer
-  delete d.attempt
+  edited(d)
   persist(d)
   formStatus()
 }
@@ -1851,6 +2054,7 @@ function inbox() {
   const children = new Map<string, number>()
   for (const m of messages) if (m.parent) children.set(m.parent, (children.get(m.parent) || 0) + 1)
   const items = roots()
+  const last = messages.find(post => post.id === lastPost)
   for (const [i, m] of items.entries()) {
     const id = 'root-' + m.id
     let b = buttons.get(id)
@@ -1870,6 +2074,9 @@ function inbox() {
     if (b.children[1]) {
       b.children[1].textContent = n ? n + ' ' + (n === 1 ? 'reply' : 'replies') : stamp(m.at)
     }
+    if (last && (last.parent ?? last.id) === m.id && b.children[1]) {
+      b.children[1].textContent = delivered(last)
+    }
     buttons.delete(id)
   }
   for (const b of buttons.values()) b.remove()
@@ -1881,6 +2088,7 @@ function inbox() {
 }
 let historyReturn: { key: string; id: string; scroll: number; view: ViewName } | null = null
 function openThread(m: Post, index = 0, origin?: { row: string; stop: Revision }) {
+  if (take.active) return notify('Review or discard the walk first')
   const target = m.targets[index] || m.targets[0]
   if (!page || !target) return
   historyReturn = origin
@@ -1911,8 +2119,34 @@ $('back').onclick = () => {
   $('versionsView').scrollTop = saved.scroll
   document.getElementById(saved.id)?.focus({ preventScroll: true })
 }
+function submitIntent(parent: string | null, intent: Required<Intent>): Promise<Post> {
+  const known = () => messages.find(m => m.id === intent.id && matchesReceipt(intent.body, m))
+  const confirmed = known()
+  if (confirmed) return Promise.resolve(confirmed)
+  const snapshot = new Promise<Post>(resolve => {
+    pending.set(parent, () => {
+      const match = known()
+      if (match) resolve(match)
+    })
+  })
+  const response = fetch(room.messages, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: intent.body,
+    signal: AbortSignal.timeout(12000),
+  }).then(async res => {
+    const result: unknown = await res.json()
+    if (!res.ok) throw Error(object(result) && named(result.error, 240) ? result.error : 'Post refused')
+    if (!validPost(result) || !matchesReceipt(intent.body, result)) throw Error('Unexpected post receipt')
+    return result
+  })
+  // The slower path can never clear a later draft or move the reader.
+  return Promise.race([snapshot, response])
+}
 $('composer').onsubmit = async (e) => {
   e.preventDefault()
+  if (take.active) return notify('Review or discard the walk first')
   if (fieldVoice.listening) return notify('Finish dictation before submitting')
   if ($('send').disabled) return
   if (staged) {
@@ -1921,44 +2155,36 @@ $('composer').onsubmit = async (e) => {
   }
   const parent = reply
   const d = draft(parent)
-  const author = $('author').value.trim()
+  const author = d.attempt?.author ?? $('author').value.trim()
   if (!author) {
     form.append($('identity'))
     $('author').focus()
     return
   }
   identity()
-  const targets = parent ? [] : d.targets.length ? d.targets : [d.whole || whole()]
-  if (!d.attempt || d.attempt.author !== author) d.attempt = { id: crypto.randomUUID(), author }
-  const submission = {
-    ...d.attempt,
-    text: d.text,
-    parent,
-    targets,
-    walk: d.walk,
-    answer: d.answer,
-    responds: d.responds,
-  }
-  pending.add(parent)
+  if (d.conflict || pending.has(parent)) return
+  if (!parent && !d.targets.length && !d.whole) d.whole = whole()
+  pending.set(parent, null)
+  delete d.issue
   updateSelection()
-  persist(d)
   formStatus()
   try {
-    const res = await fetch('/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(submission),
-    })
-    const m: unknown = await res.json()
-    if (!res.ok) throw Error(object(m) && typeof m.error === 'string' ? m.error : 'Post failed')
-    if (!validPost(m) || m.id !== submission.id) throw Error('Unexpected post receipt')
-    if (!messages.some((x) => x.id === m.id)) messages.push(m)
-    delete d.walk
-    delete d.responds
-    delete d.answer
-    Object.assign(d, empty())
-    delete d.attempt
-    persist(d)
+    const intent = await reserveIntent(
+      room.key(d.key), d, author,
+      identity => envelope(d, parent, identity),
+      intent => JSON.stringify(recordFor(d, intent)),
+    )
+    // The lock covers the durable intent only. A second tab can now see
+    // and explicitly retry that exact ID, never mint a second one for it.
+    if (d.conflict || d.attempt !== intent || d.previous !== JSON.stringify(stored(d.key))) {
+      d.conflict = true
+      return
+    }
+    const m = await submitIntent(parent, intent)
+    const index = messages.findIndex((x) => x.id === m.id)
+    if (index < 0) messages.push(m)
+    else messages[index] = m
+    if (!acknowledge(d, m)) return
     if (reply === parent && panel === 'write') {
       openPanel('write', parent || m.id)
       if (m.walk) seekStep(0)
@@ -1971,15 +2197,20 @@ $('composer').onsubmit = async (e) => {
       pick = false
       foldNote()
     }
-    notify('Posted to local room')
+    notify(delivered(m))
   } catch (error) {
-    notify('Draft kept · ' + (error instanceof Error ? error.message : 'Post failed'))
+    const reason = error instanceof Error && !(error instanceof DOMException)
+      ? error.message : 'Check room access and browser storage'
+    if (!d.attempt) d.issue = 'Not sent · ' + reason
+    notify((d.attempt ? 'Delivery unconfirmed · ' : 'Not sent · ') + reason)
   } finally {
     pending.delete(parent)
     refresh()
+    if (parent === null && form.parentElement === quick) formStatus()
   }
 }
 function togglePick() {
+  if (take.active) return $('walkPoint').click()
   stopProposal()
   fieldVoice.stop()
   const start = !pick
@@ -2356,7 +2587,7 @@ function paletteOpen(on: boolean, pin = false) {
 }
 const modifier = shortcuts($('modifier') as HTMLSelectElement, shortcut, (mode) => {
   for (const p of frames.values()) postTo(p, 'modifier', mode)
-})
+}, () => take.taking)
 function untuck(focus: boolean) {
   if (!rail.hasAttribute('data-tucked')) return
   quick.inert = false
@@ -2415,7 +2646,7 @@ $('link').onclick = async () => {
   const i = target?.findIndex((t) => same(t, page)) ?? -1
   const hash = reply && i >= 0 ? location.hash : locationFor(page)
   try {
-    await navigator.clipboard.writeText(new URL(hash, location.href).href)
+    await navigator.clipboard.writeText(room.link(hash))
     notify('Revision link copied')
   } catch {
     notify('Clipboard unavailable · Copy the browser address')
@@ -2442,6 +2673,11 @@ const tour = guide(rail, (topic) => {
 })
 $('tour').onclick = () => shortcut('Guide')
 function shortcut(code: string) {
+  if (code === 'Period') return take.next()
+  if (code === 'Escape' && take.taking) {
+    take.suspend()
+    return $('walkPause').focus({ preventScroll: true })
+  }
   if (code === 'Escape' && tour.close()) return
   if (code === 'Escape' && inspecting) {
     stopProposal()
@@ -2488,7 +2724,14 @@ function shortcut(code: string) {
     if (pick) togglePick()
     text.focus()
   }
-  if (/^Digit[1-5]$/.test(code)) show(latest('ABCDE'.charAt(Number(code.at(-1)) - 1)))
+  if (/^Digit[1-5]$/.test(code)) {
+    // A digit for a design this room lacks must not reach show, which
+    // pauses a playing walkthrough before it reports the absence.
+    const key = 'ABCDE'.charAt(Number(code.at(-1)) - 1)
+    const r = room.accepts(key) ? latest(key) : undefined
+    if (r) show(r)
+    else notify('Design ' + key + ' is unavailable in this room')
+  }
 }
 addEventListener('keydown', (e) => {
   if (e.isComposing || $('clearPrompt').hasAttribute('open')) return
@@ -2518,7 +2761,7 @@ addEventListener('keydown', (e) => {
 })
 async function route() {
   const [key = '', version, thread, n] = location.hash.slice(1).split('/')
-  const local: unknown = history.state
+  const local = room.recall(history.state)
   const stop = object(local) && typeof local.occurrence === 'number' &&
       Number.isSafeInteger(local.occurrence)
     ? revisions[local.occurrence]
@@ -2555,14 +2798,23 @@ async function route() {
 }
 addEventListener('hashchange', route)
 let initial = true
-const events = new EventSource('/events')
+const events = new EventSource(room.events)
 events.onerror = () => {
   connected = false
   body.classList.remove('live')
   $('status').hidden = false
-  $('status').textContent = 'Reconnecting…'
-  $('versions').ariaLabel = 'Disconnected · Reconnecting'
-  notify('Connection interrupted · Drafts stay local')
+  // The browser retries by itself unless the stream was refused. A closed
+  // stream stays closed, so do not promise a reconnection or name a cause.
+  const ended = events.readyState === EventSource.CLOSED
+  $('status').textContent = ended ? 'Disconnected' : 'Reconnecting…'
+  $('versions').ariaLabel = 'Disconnected · ' + (ended ? 'Not reconnecting' : 'Reconnecting')
+  notify(
+    !ended
+      ? 'Connection interrupted · Drafts stay local'
+      : volatile
+      ? 'Connection closed · Drafts stay in this tab only'
+      : 'Connection closed · Drafts stay local · Reload to try again',
+  )
 }
 events.onmessage = (e) => {
   const before = page && latest(page.key)
@@ -2582,6 +2834,18 @@ events.onmessage = (e) => {
   revisions = data.revisions
   messages = data.messages
   connected = true
+  for (const observe of pending.values()) observe?.()
+  for (const [parent, d] of drafts) {
+    if (!d.attempt) continue
+    const receipt = recover(d)
+    if (!receipt || !page) continue
+    if (reply === parent && (panel === 'write' || form.parentElement === quick)) {
+      text.value = ''
+      formStatus()
+    }
+    notify(delivered(receipt))
+    refresh()
+  }
   if (initial) {
     if (!revisions.length) return notify('Waiting for the first complete design')
     initial = false
@@ -2591,7 +2855,8 @@ events.onmessage = (e) => {
   if (before && !same(before, latest(before.key))) incoming()
   const fresh = messages.slice(last ? messages.findIndex((m) => m.id === last.id) + 1 : 0)
   for (const m of fresh) {
-    if (m.id === draft(m.parent).attempt?.id) continue
+    const local = draft(m.parent)
+    if (m.id === local.confirmed || m.id === local.attempt?.id) continue
     if (!reply || m.parent !== reply) unread++
     notify(m.author + (m.parent ? ' replied' : ' commented'))
   }

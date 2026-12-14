@@ -25,12 +25,12 @@ type Engine = new () => Recognizer
 type Range = { from: number; to: number }
 type Phrase = Range & { original: string }
 
-const modes = {
+export const modes = {
   caret: 'Follow the text cursor',
   anchor: 'Keep dictating at a fixed point',
   append: 'Append at the end',
 }
-type Mode = keyof typeof modes
+export type Mode = keyof typeof modes
 
 function selection(input: HTMLTextAreaElement): Range {
   return { from: input.selectionStart, to: input.selectionEnd }
@@ -209,6 +209,8 @@ export function dictation(
     if (active) status.textContent = modes[mode]
   }
   change('caret')
+  // The position switch is offered only while dictation can use it.
+  button.hidden = true
   button.onclick = () => change(mode === 'caret' ? 'anchor' : mode === 'anchor' ? 'append' : 'caret')
   input.addEventListener('beforeinput', () => {
     if (active) active.session.before = selection(input)
@@ -224,6 +226,7 @@ export function dictation(
 
   function finish(message?: string) {
     active = undefined
+    button.hidden = true
     mic.ariaPressed = 'false'
     mic.ariaLabel = mic.title = 'Dictate'
     status.hidden = true
@@ -267,6 +270,7 @@ export function dictation(
       const rec = new Recognition()
       const session = new Session(input)
       active = { rec, session }
+      button.hidden = false
       rec.continuous = rec.interimResults = true
       rec.lang = navigator.language
       mic.ariaPressed = 'true'

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; connect-src 'self'">
+  <title>Recorded reads · Ops Bench</title>
+  <link rel="stylesheet" href="/ui/glyph.css">
+  <link rel="stylesheet" href="/ui/trace.css">
+  <script type="module" src="/ui/trace.ts"></script>
+</head>
+<body>
+  <main id="traceStep" tabindex="0" aria-labelledby="traceTitle">
+    <article>
+      <p class="subject">Recorded Liminal read <code>ops.bench.evidence</code></p>
+      <h1 id="traceTitle">Opening recording…</h1>
+      <p id="tracePin" hidden><span id="traceBasis"></span> <code id="traceRevision"></code></p>
+      <div id="traceBody"></div>
+      <details id="exchange" hidden>
+        <summary id="traceRecord">Request and reply</summary>
+        <pre id="traceRaw"></pre>
+      </details>
+    </article>
+  </main>
+  <nav id="traceTools" aria-label="Recorded reads" hidden>
+    <div id="traceLookup">
+      <input type="search" id="traceFind" placeholder="Find in source" aria-label="Find exact text in this read" maxlength="120" hidden>
+      <span id="traceHits" role="status"></span>
+    </div>
+    <div id="traceMovement">
+      <span id="traceCount"></span>
+    </div>
+    <span id="traceNotice" class="sr" role="status"></span>
+  </nav>
+  <noscript>Enable JavaScript to read the recording.</noscript>
+</body>
+</html>

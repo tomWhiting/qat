@@ -111,6 +111,51 @@ containment and allow feedback elsewhere. Bound traversal and show an
 incomplete answer on exhaustion. Moving a task changes its placement.
 It cannot prove a hypothesis, change ownership of evidence or grant access.
 
+### What are we reviewing?
+
+Opening the review tool answers **how** we are working. It should also
+be possible to tell **what** we are working on. Consider a walkthrough of
+the Ablative philosophy. The reviewer points to a sentence about local
+authority. Halfway through, they notice that the review toolbar obscures
+the sentence. The wording belongs in the philosophy discussion. The
+obstruction belongs in the Ops Bench discussion. Using the same tool
+doesn't make either discussion part of the other.
+
+Try a focus as an ordinary item with versioned relationships. It might
+be a question, an endeavour or a project. A focus can be a whole in its
+own right and part of several larger wholes. Browse up to the organisation,
+down to a paragraph or across to related work by principle or capability.
+Distinguish containment, topical membership and evidence. Only containment
+needs an acyclic hierarchy. Keep the route used to arrive separate from
+the identity of the destination.
+
+**First trial.** Pause on the sentence with an unsent answer. Switch to
+the toolbar review, report the obstruction and explicitly cite that step.
+Return through the principle instead of the original outline. Recover
+the same draft, step and cited revision. Each focus has its own conversation
+and history. Moving a placement must leave the original link intact.
+Count shared evidence once in a combined view. Recheck access at both ends
+before showing a link, preview or count. A person who can see only the
+toolbar review must learn nothing private about the philosophy discussion.
+
+The [synthetic trial](tests/focus.ts) gives one viewer two walks with
+colliding local IDs and two occurrences of the same bytes. The [reader](ui/focus.ts)
+returns to the earlier occurrence by a new route. Rechecking access
+retires outstanding reads and sends. Hide the first of two cited items.
+The surviving link keeps its identity and the visible result must match
+a fresh history without the hidden link. Export just the citation fields.
+An earlier version copied private answer text carried on the input object.
+
+This trial assumes complete histories, trusted routes, source-assigned
+link IDs and one saved answer per pin. Next, try two different bases
+for one pin, plus a delayed acknowledgement during a switch. A choice
+between answers needs the viewer and exact basis before restoring either.
+The [work plan](ROADMAP.md#then-follow-the-same-review-across-the-bench)
+carries this trial through the five views.
+The [review room](CAPABILITIES.md#project-records-and-evidence) still
+uses a shared feed. A separate archive and browser origin can isolate a
+trial. Design slots within one room share that room's conversations.
+
 ### A frame over shared records
 
 Try a [region](NORTH_STAR.md#change-the-frame-of-reference) as a set of
@@ -232,7 +277,11 @@ from a caller in a different checkout with different local settings.
 Hold the request and permissions fixed. Compare the resolved revision,
 source span and bytes in each reply. A missing revision must produce
 an explicit failure even if the receiver has a newer copy at the same
-path. A successful send alone establishes none of these results.
+path. The [station trial](liminal/test-exchange.md) performs these checks
+for a curated public catalogue, then hands its actual reply to Lodestone.
+A [second trial](liminal/check.py) uses independent stores for a linked
+and an unlinked history. The client receives a simulated change of access
+before a stale reply. Live invalidation and individual grants remain open.
 
 ### A historical example we can check today
 

@@ -6,7 +6,7 @@
 
 First reconciliation on 14 December 2026 against the discussion, an independent
 reading of 47 entries including repeats, and the work integrated through `5626677`.
-The UI rows also cover the working tree on `f497609` as of 14 December 2026.
+The UI rows include work on the review room through 14 December 2026.
 The latest explicit correction takes precedence. Requests are grouped by behaviour.
 The private transcript stays out of the repository.
 
@@ -26,6 +26,7 @@ component checks. Run `just review "$CHROMIUM"` for those checks plus the
 [two browser contexts](tests/live.mjs) and [service](tests/review-server.mjs)
 against disposable copies. The [offline Studio check](tests/studio.mjs)
 and [deliberate stalls](tests/browser-stall.mjs) run separately.
+The [work plan](ROADMAP.md) connects the next trials across the team.
 The [outcome table](README.md#current-progress) owns the next checks for B1–B5.
 [qat and Lodestone](../docs/design.md#current-progress) have their own product outcomes.
 
@@ -39,10 +40,10 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
-| T01 | One small launcher at the lower right. Hover reveals one column. Click or tap holds it. | Room | The [toolbar check](tests/toolbar.mjs) measures equal spacing during the rise and at rest. Move away to dismiss a preview. Click to hold the column. Try a physical tap and a short viewport. |
+| T01 | One small launcher at the lower right. Hover reveals a column of destinations and a row of tools. Click or tap holds it. | Room | The [toolbar check](tests/toolbar.mjs) measures equal spacing during the rise and at rest. Move away to dismiss a preview. Click to hold the column. Try a physical tap and a short viewport. |
 | T02 | The nearest action above the launcher opens the full panel. The nearest action beside it returns to quick tools. | Room | The [round trip](tests/toolbar.mjs) checks a fixed centre, focus and reversal. Ask a new reader to predict what each arrow closes. The launcher closes the panel, while the adjacent action returns to Quick. |
 | T03 | Quick actions become destinations along the perpendicular axis through the launcher. Only the active tab gains a name. | Room | [Float moves together](ui/palette.css). In push mode the nearest action arrives first. The [caller](tests/toolbar.mjs) checks alignment. Verify that only the active tab gains a label. Inspect the push sequence on all edges. |
-| T04 | Keep operations separate from navigation. Put workspace controls along the edge and local tools by their subject. | Partial | Select remains in the quick column. The panel has its own footer. Try navigation rising vertically with contextual controls moving horizontally from either side. Keep the active draft in place. |
+| T04 | Keep operations separate from navigation. Put workspace controls along the edge and local tools by their subject. | Partial | The [toolbar check](tests/toolbar.mjs) separates Select and Walkthrough from the vertical destinations, checks both axes in motion and returns focus with arrows. Check the mirrored row on a physical touchscreen. |
 | T05 | Keep the revision clock in place. On the left it becomes Previous and Next slides right. On the other edges Next stays put and Previous slides left. | Room | The [toolbar check](tests/toolbar.mjs) reverses the slide, checks alignment and steps both ways across all four edges. With the left panel pushed, focus Next at save 1 and narrow to 420 px. Focus returns to the clock and Enter reaches save 2. Try a physical touchscreen. |
 | T06 | Individual design choices slide into their own save choices and back in the same space. | Room | The [deck](ui/history.ts) retains one return card, four recent saves and a path to full history. Escape returns one level. Clicking held Designs releases only the deck. Try a deeper breadcrumb across branches. |
 | T07 | Protect diagonal movement into a flyout without trapping direct movement along the rail. | Room | [Quick actions](ui/palette.ts) allow 200 ms after overshooting a preview. Click to hold while browsing. The [pointer check](tests/toolbar.mjs) crosses to the last design then moves directly to the clock. |
@@ -72,7 +73,7 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | S08 | Link prose to arbitrary items, terms, rules, studies and external references. | Partial | The [picker](ui/choices.ts) ranks visible element names and, separately, selected marks for links. [Ranking](tests/match.ts) keeps original indices. Add filters for project items, concepts, principles, values, rules and tags. Test two types sharing one name. |
 | S09 | Find similar elements and accept or exclude individual matches. | Partial | Visible named peers on this page use appearance and role. Compare across versions, components and behaviour. |
 | S10 | Collect small notes, group related or contrasting feedback and retain the originals and citations. | Partial | Ordinary staged notes combine. Preserve explicit membership and audience when regrouping submitted discussions. |
-| S11 | Edit rich Markdown with reversible source and addressable spans. | Wanted | Round-trip formatting and references through keyboard and speech. Compare tagged interchange only if relationships are lost. |
+| S11 | Edit rich Markdown with reversible source and addressable spans. | Partial | [Inline captions](tests/inline.ts) retain source and labelled spans for emphasis, bold and code through Review and playback. Try nested Markdown and typed links across general feedback. |
 | S12 | Keep drafts recoverable and surface failed saves, conflicts and uncertain delivery without permanent success text. | Room | Interrupt posting or edit in two tabs. Never turn a local draft into a live message automatically. |
 
 ## Speech and reading
@@ -82,13 +83,15 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
 | V01 | Dictate into editable text. Replace a selection, insert at a fixed point or append while editing elsewhere. | Room | Synthetic results cover corrections to provisional wording. Real device behaviour remains to be checked. |
-| V02 | Dictate anywhere text can be entered. | Partial | Other panel text fields accept final phrases. Extend the same editing modes and disclosure to each host. |
-| V03 | Read any passage, selection, comment, draft or step aloud. | Partial | More tools reveals reading in Quick. Local voices serve drafts and selected review surfaces. Try an optional draft control and a Speak action on selected text. Check missing voices and arbitrary passages with a real reader. |
+| V02 | Dictate anywhere text can be entered. | Partial | [Field tests](tests/field.ts) exercise cursor, fixed point and append. Check provisional speech in ordinary panel fields, which currently insert only final phrases. |
+| V03 | Read any passage, selection, comment, draft or step aloud. | Partial | Reading tools reveals draft reading in both views. Check arbitrary passages and missing local voices with a real reader. |
 | V04 | Pair a skimmable written summary with spoken wording that keeps the units, qualifications and exceptions. | Study | Compare the flat gain and nested loss. Reverse the comparison and check the words change too. |
 | V05 | Highlight words, table cells and graph marks together. Pause, seek, repeat and resume at a section. | Partial | The [native trial](../research/voicecore/run.py) feeds generated Voicecore timings to pinned steps. The [playback study](tests/walk-voice.ts) checks fractional sample boundaries and stale responses. Connect a real playback clock and check a pane change with delayed callbacks. |
-| V06 | Keep original words, optional cleanup, corrections and proposed rewrites separately recoverable. | Wanted | Change 2026 to 2027. Reject a stale rewrite and keep the correction through the next phrase. |
+| V06 | Keep original words, optional cleanup, corrections and proposed rewrites separately recoverable. | Partial | Review retains original words and timing privately in this tab until reload. Check a proposed rewrite against an intervening correction. Automatic rewriting remains open. |
 | V07 | Disclose where audio goes. Support private transcription independently of posting. | Partial | [Local walkthrough dictation](tests/private-voice.mjs) checks privacy acknowledgement, cancellation and draft recovery in Chrome with synthetic audio and a simulated peer. Verify the deployed service including its journal. Other fields may use a browser provider. |
-| V08 | Retain word times, pauses, sound cues and prosody where authorised. Let the speaker reject a tentative tone label. | Explore | Try quiet, labelled, removable badges. No inferred emotion may decide routing or become an outcome label. |
+| V08 | Retain word times, pauses, sound cues and prosody where authorised. Let the speaker reject a tentative tone label. | Partial | [Reviewer labels](tests/live.mjs) attach to the exact phrase through staging and replay. Automatic suggestions and acoustic evidence are still missing. No inferred emotion may decide routing or become an outcome label. |
+| V09 | Distinguish multiple speakers within one step. Let reviewers assign, correct or clear a name or alias. | Partial | [Two speakers](tests/private-voice.mjs) can be labelled manually. Test a private stream with A, B, A, overlapping voices and an unknown speaker before offering automatic attribution. |
+| V10 | See whether the microphone is live, inspect the active model and adjust speech settings. | Partial | [Voice settings](README.md#capture-a-walkthrough) include a meter, a local reading voice and speed, and optional operator-enabled switching. [Simulated loads](tests/voice-host.mjs) separate requested from active. Measure first visible words and test two clients on a real model change. |
 
 ## Walkthroughs and gestures
 
@@ -98,12 +101,13 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 |---|---|---|---|
 | W01 | Both submitter and reviewer can author an ordered walkthrough. Preserve structured steps, targets, captions and questions. | Room | Remove every optional media rendition. The account must remain intelligible. |
 | W02 | Navigate manually or autoplay, pause at questions, answer, step back and send a linked return walk. | Room | The [toolbar check](tests/toolbar.mjs) keeps an unsent answer attached to step two across Quick, another design and a split. The [exchange](tests/live.mjs) checks linked return walks. Replay must never submit an answer. |
-| W03 | Keep manual capture, assisted capture, playback and delivery independent. | Partial | Auto-caption seeds labels. A group comment needs no walk. Add opt-in capture as the reviewer moves, with pause, correction and discard. Keep recording separate from posting. |
+| W03 | Keep manual capture, assisted capture, playback and delivery independent. | Partial | [Start before marking](README.md#capture-a-walkthrough). Next step repeats a subject without interrupting dictation. The [caller](tests/private-voice.mjs) checks insertion modes and a late final. Try a real screen-share interruption. |
 | W04 | Mark points, draw a region or demonstrate a path with a hotkey. | Partial | Shift-drag stores a timed viewport path. Add several strokes, point sequences and anchoring through scroll and resize. |
-| W05 | Show the actual sequence beside a proposed shorter route with source, speech and optional sampled frames. | Wanted | Preserve timing and gaps. Let agents inspect the events without decoding a movie. |
+| W05 | Show the actual sequence beside a proposed shorter route with source, speech and optional sampled frames. | Partial | [Tab sampling](tests/frames.ts) keeps recent frames for private stills. Compare two routes across a pause and show capture gaps. A side-by-side comparison remains open. |
 | W06 | Drag principles, requirements, rules or metrics onto steps and question their applicability. | Wanted | Keep the exact version of the criterion and a keyboard alternative to dragging. |
 | W07 | Walk through a service, function or trace without a visible page. | Wanted | Follow input, branch, result and retry. Replaying must never repeat the call. |
-| W08 | Group and reorder steps alongside general comments in the same submission. | Partial | A summary can accompany an ordered walk. Each cue still corresponds to one mark by position. Before reordering, keep replies, citations and questions attached to the original step across a move. |
+| W08 | Group and reorder steps alongside general comments in the same submission. | Partial | [Draft edits](tests/walk-editor.ts) move captions and questions with marks. [Group names survive posting and restart](tests/review-server.mjs). Published steps retain their original addresses. Check the group label and step number together on a return walk. |
+| W09 | Follow speech beside its subject or read the entire take while editing earlier words. | Partial | [Browser caller](tests/private-voice.mjs) switches views during dictation. [Continuations](tests/capture.ts) keep long takes across captions. Check prolonged use over moving content on a physical phone. |
 
 ## Versions and source
 
@@ -127,7 +131,7 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | ID | Capability | State | Check or remaining work |
 |---|---|---|---|
 | C01 | Search conversations, follow pins and replies, deep-link a revision and exchange updates in real time. | Room | A second browser receives a reply without losing the first browser's unsent edit. |
-| C02 | Choose Live or Staged independently of what is being captured. | Room | Stage a walk or reply, recall it individually and check no post occurred. Only ordinary notes merge. |
+| C02 | Choose Live or Staged independently of capture and confirm which happened. | Room | [Delivery check](tests/live.mjs) verifies a room receipt. [Private staging](tests/private-voice.mjs) sends nothing. Check recovery when a saved post loses its acknowledgement. Only ordinary notes merge. |
 | C03 | Address the submitter, another person, an agent or a group per note or batch. | Wanted | The room currently broadcasts to local clients. Show the audience and review attachments before sending. |
 | C04 | Unify permitted communications while retaining origin links, access, delivery, acknowledgement and answer history. | Wanted | Reconnect after revocation. No inaccessible preview, count or duplicate delivery may appear. |
 | C05 | Explicitly request a fork to try an alternative and return the result to its dispatcher. | Explore | A replay, ordinary post or reply grants no authority to start work. |
@@ -181,6 +185,7 @@ Try the clock during the slide. Tuck the entire panel and return from the edge.
 | E08 | Trace philosophy and goals through capabilities, requirements, tasks and evidence. | Partial | This index links the records. A queryable matrix across revisions, platforms, builds and verification methods remains open. |
 | E09 | Record build, test and experiment outcomes and change history. | Wanted | Separate attempts, retries, failures, skipped checks, stale results and infrastructure blocks. Track feedback time and cache invalidation. |
 | E10 | Connect terminology and lessons to research, worked examples, code and counterexamples across projects. | Wanted | Show where a result transfers, how it could fail and what the receiving project still needs to measure. |
+| E11 | [Switch review focus](MODEL.md#what-are-we-reviewing) through nested or overlapping endeavours, with separate drafts, history and conversations. | Study | [Synthetic return](tests/focus.ts) preserves the unsent answer through a shared principle and checks both access changes. [Independent stores](haematite/check_focus.py) and a [late delivery](tests/replay-focus.mjs) exercise both revocations with a test-supplied permission signal. The room still shares a feed. |
 
 ## Reuse and research
 

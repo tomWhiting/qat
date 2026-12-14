@@ -27,7 +27,7 @@ lint:
 test:
     cargo nextest run --locked --workspace
 
-# Check claims and fresh-process replay with both pinned Git revisions available.
+# Check claims and replay with all cited Git objects, including the later report.
 claims:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -50,17 +50,32 @@ evidence: claims
     "$output/debug/ops-bench" --chronicle "$scratch/chronicle"
     python3 -IB ops-bench/tests/chronicle.py "$scratch/chronicle"
 
+# Round-trip pinned evidence through isolated Haematite and Liminal processes.
+station mono="../../ablative-mono" recording="":
+    python3 -IB ops-bench/liminal/trial.py {{quote(mono)}} {{quote(recording)}}
+
+# Revisit a recorded public exchange offline. Both paths belong to the caller.
+replay recording output:
+    node ops-bench/review/trace.mjs {{quote(recording)}} {{quote(output)}}
+
 # Check the UI without a browser, installing packages or emitting JavaScript.
 ui:
     tsc -p ops-bench
-    for file in ops-bench/review/bridge.js ops-bench/review/server.mjs ops-bench/tests/*.mjs; do node --check "$file" || exit 1; done
+    for file in ops-bench/review/bridge.js ops-bench/review/*.mjs ops-bench/tests/*.mjs; do node --check "$file" || exit 1; done
     for test in ops-bench/tests/*.ts; do node "$test" || exit 1; done
 
 # Exercise public interactions against scratch rooms and browser profiles.
 review chromium: ui
     node ops-bench/tests/review-server.mjs
+    node ops-bench/tests/recording-room.mjs
+    node ops-bench/tests/delivery.mjs
+    node ops-bench/tests/room-delivery.mjs "{{chromium}}"
+    node ops-bench/tests/trace-view.mjs "{{chromium}}"
+    node ops-bench/tests/review-trace.mjs "{{chromium}}"
+    node ops-bench/tests/voice-host.mjs "{{chromium}}"
     node ops-bench/tests/toolbar.mjs "{{chromium}}"
     node ops-bench/tests/private-voice.mjs "{{chromium}}"
+    node ops-bench/tests/walk-controls.mjs "{{chromium}}"
     node ops-bench/tests/live.mjs "{{chromium}}"
 
 # Require ordinary controlling-terminal access for the shipping executable.

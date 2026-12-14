@@ -4,10 +4,48 @@ type Version = Readonly<{ origin: string; item: string; revision: string }>
 type Address = Version & Readonly<{ id: string }>
 type Target = Version & Readonly<{ kind: 'component' | 'service' | 'function'; part: string }>
 type Capture = 'manual' | 'automatic'
+// Authored annotations, never inferred identities. Offsets address the
+// exact caption in the same UTF-16 units as textarea selections.
+export type Reading = Readonly<{ start: number; end: number; speaker?: string; tone?: string }>
+export function validReadings(text: string, items: unknown): items is Reading[] {
+  if (
+    !Array.isArray(items) || !items.length || items.length > 32 ||
+    Reflect.ownKeys(items).length !== items.length + 1
+  ) return false
+  let previous = 0
+  for (let i = 0; i < items.length; i++) {
+    const item: unknown = Object.getOwnPropertyDescriptor(items, i)?.value
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+    const own = (key: string): unknown => {
+      const d = Object.getOwnPropertyDescriptor(item, key)
+      return d?.enumerable ? d.value : undefined
+    }
+    const start = own('start'), end = own('end')
+    if (
+      typeof start !== 'number' || typeof end !== 'number' || !Number.isInteger(start) ||
+      !Number.isInteger(end) || start < previous || end <= start || end > text.length ||
+      !text.slice(start, end).trim() || /[\uD800-\uDFFF]/u.test(text.slice(start, end))
+    ) return false
+    let labels = 0
+    for (const key of ['speaker', 'tone']) {
+      if (!(key in item)) continue
+      const label = own(key)
+      if (typeof label !== 'string' || !label.trim() || label.length > 80 || /[\r\n]/.test(label)) {
+        return false
+      }
+      labels++
+    }
+    if (!labels || Reflect.ownKeys(item).length !== 2 + labels) return false
+    previous = end
+  }
+  return true
+}
 export type Step = Readonly<{
   at: Address
   target: Target
   text: string
+  group?: string
+  readings?: readonly Reading[]
   criterion: Version | null
   question: string | null
   answers: Address | null
@@ -17,6 +55,8 @@ type Note = {
   id: string
   target: Target
   text: string
+  group?: string
+  readings?: readonly Reading[]
   criterion?: Version
   question?: string
   answers?: Step
@@ -50,10 +90,17 @@ export class Recorder {
     if (this.#steps.some((step) => step.at.id === note.id)) throw new RangeError('Repeated step ID')
     const { target, answers } = note
     if (answers && !answers.question) throw new RangeError('Expected a question')
+    if (note.readings && !validReadings(note.text, note.readings)) {
+      throw new RangeError('Invalid caption labels')
+    }
     const step = Object.freeze({
       at: address(this.#walk, note.id),
       target: Object.freeze({ ...pin(target), kind: target.kind, part: field(target.part) }),
       text: field(note.text, 4096),
+      ...(note.group === undefined ? {} : { group: field(note.group, 80) }),
+      ...(note.readings
+        ? { readings: Object.freeze(note.readings.map((item) => Object.freeze({ ...item }))) }
+        : {}),
       criterion: note.criterion ? Object.freeze(pin(note.criterion)) : null,
       question: note.question === undefined ? null : field(note.question, 1024),
       answers: answers ? address(answers.at, answers.at.id) : null,

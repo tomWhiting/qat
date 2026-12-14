@@ -34,15 +34,16 @@
 
 /* The column feeds out from behind the stationary launcher. Leave room
    at the sides for labels, but never expose the waiting buttons below it. */
-.palette #tools {
-  z-index:1;
+.palette #tools {z-index:1}
+.palette .ob-destinations {
+  position:absolute;inset:0;
   clip-path:inset(0 -100vmax var(--step));
   transition:clip-path var(--rail-motion);
 }
-.palette[data-edge=top] #tools {clip-path:inset(var(--step) -100vmax 0)}
+.palette[data-edge=top] .ob-destinations {clip-path:inset(var(--step) -100vmax 0)}
 /* Keep the inset interpolable on return. The extra row clears labels
    above the actions, or below them on the top edge. */
-.palette[data-mode=panel] #tools {clip-path:inset(calc(-1 * var(--size)) -100vmax)}
+.palette[data-mode=panel] .ob-destinations {clip-path:inset(calc(-1 * var(--size)) -100vmax)}
 .palette[data-mode] #tools button {
   transform:translateX(calc(-1 * var(--axis) * var(--travel-x,0px)));
   border-radius:var(--ob-radius,5px);
@@ -64,6 +65,30 @@
   --rise:0px;
   height:38px;
 }
+/* Work directly from the launcher baseline. The two short arms share
+   its origin, never the rectangular area between them. */
+.ob-quick-tools {
+  --ob-feather:14px;--ob-outset:6px;
+  position:absolute;bottom:4px;right:100%;display:flex;flex-direction:row-reverse;
+  width:max-content;align-items:center;opacity:0;visibility:hidden;
+  transform:translateX(calc(var(--axis) * 20px));
+  transition:opacity .15s,transform var(--rail-motion),visibility .15s;
+}
+.palette[data-edge=left] .ob-quick-tools {left:100%;right:auto;flex-direction:row}
+.palette[data-edge=top] .ob-quick-tools {top:4px;bottom:auto}
+.palette[data-mode=quick] #tools:not([inert]) .ob-quick-tools {
+  opacity:1;visibility:visible;transform:none;pointer-events:auto
+}
+.palette[data-mode=panel] .ob-quick-tools,.palette[data-tucked] .ob-quick-tools {display:none}
+.palette[data-mode] #tools button[data-tool] {
+  position:relative;inset:auto;translate:none;transform:none;
+  width:var(--ob-pitch,38px);height:38px
+}
+.palette #tools button[data-tool]::after {
+  left:50%;right:auto;bottom:calc(100% + 5px);top:auto;translate:-50% 0;
+  transform:none;max-width:9em;white-space:normal
+}
+.palette[data-edge=top] #tools button[data-tool]::after {bottom:auto;top:calc(100% + 5px)}
 .palette #steps {right:calc(var(--size) + var(--ob-gap,5px))}
 .palette[data-edge=left] #steps {right:auto;left:calc(var(--size) + var(--ob-gap,5px))}
 

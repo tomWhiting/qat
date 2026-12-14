@@ -23,7 +23,6 @@ function ordinary(note: Note) {
     note.walk === undefined && note.responds === undefined
 }
 
-const storage = 'bench.room.v1.collection'
 const limit = 32
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -128,13 +127,15 @@ function checked(value: unknown, lookup?: Lookup): Note {
 
 type Options = {
   root: HTMLElement
+  storage: string
   lookup: Lookup
   take: () => Note
   accept: (note: Note) => void
+  staged?: (note: Note) => void
   notify: (message: string) => void
 }
 
-export function collect({ root, lookup, take, accept, notify }: Options) {
+export function collect({ root, storage, lookup, take, accept, notify, staged }: Options) {
   const selected = new Set<Note>()
   let raw: string | null
   let notes: Note[]
@@ -186,7 +187,8 @@ export function collect({ root, lookup, take, accept, notify }: Options) {
       const note = checked(take(), lookup)
       save([...notes, note])
       accept({ text: '', targets: [], ...(note.parent ? { parent: note.parent } : {}) })
-      notify('Staged privately')
+      notify('Staged privately · not posted')
+      staged?.(note)
     })
 
   function requireEmpty() {

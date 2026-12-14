@@ -19,30 +19,53 @@
 <link rel="stylesheet" href="/ui/feedback.css">
 <link rel="stylesheet" href="/ui/selection.css">
 <link rel="stylesheet" href="/ui/palette.css">
+<link rel="stylesheet" href="/ui/walk-editor.css">
+<link rel="stylesheet" href="/ui/margin.css">
 <body>
 <main id="canvas" aria-label="Design"></main>
 <div id="cursor" role="status" class="sr"></div>
 <div id="selectionTray" hidden></div>
+<div id="walkCapture" class="ob-mist" role="group" aria-label="Private walkthrough draft" hidden>
+  <span id="walkStatus" role="status" aria-atomic="true"></span>
+  <div class="walk-input">
+    <span id="walkState">Notes · mic off</span>
+    <button type="button" id="walkStart" data-icon="mic" aria-describedby="walkState" title="Start microphone for local Voicecore dictation">Start local mic</button>
+  </div>
+  <div class="walk-actions">
+    <button type="button" id="walkScreen" data-icon="snapshot" aria-label="Take private snapshots automatically from a chosen tab" title="Take private snapshots automatically from a chosen tab" hidden><span>Auto snapshots</span><span>Stop snapshots</span></button>
+    <button type="button" id="walkTranscript" data-icon="transcript" aria-pressed="false" aria-label="Show transcript" title="Show transcript"></button>
+    <button type="button" id="walkPoint" data-icon="select" aria-pressed="false" aria-label="Point without activating" title="Point without activating"></button>
+    <button type="button" id="walkNext" data-icon="walkNext" aria-label="Next step here" title="Next step here"><span>Next step</span></button>
+    <button type="button" id="walkPause" data-icon="pause" aria-label="Pause capture" title="Pause capture"></button>
+    <button type="button" id="walkStop" data-icon="check" aria-label="Review steps before sending" title="Finish capture and review steps"><span>Review</span></button>
+    <button type="button" id="walkCancel" data-icon="discard" aria-label="Discard this capture" title="Discard this capture"></button>
+  </div>
+</div>
 <dialog id="clearPrompt" class="ob-mist" aria-labelledby="clearReason">
   <form method="dialog">
     <p id="clearReason">Deselect all and keep the words as a whole-design draft? Links to marks, step captions and questions will become plain text.</p>
     <div class="row"><button value="cancel" autofocus>Keep selection</button><button value="clear" data-icon="clearSelection">Deselect all</button></div>
   </form>
 </dialog>
-<div id="quick" hidden>
+<div id="quick" class="ob-mist" hidden>
   <button id="commentHere" data-icon="write" title="Comment here · C" aria-label="Comment here" aria-keyshortcuts="C"></button>
   <span id="noteScope" class="sr"></span>
 </div>
 <div id="float" class="palette ob-mist" data-mode="closed">
 <button id="restore" aria-label="Review tools" aria-controls="tools" aria-expanded="false" aria-keyshortcuts="Control+Shift+Space" data-icon="review"></button>
 <nav id="tools" aria-label="Review" inert>
+ <div class="ob-destinations">
   <button id="pages" aria-label="Designs" aria-controls="variants" data-icon="designs"></button>
   <button id="versions" aria-label="Revisions" aria-controls="steps" data-pair data-icon="time"></button>
   <button id="inbox" aria-controls="recent" aria-label="Conversations" data-icon="inbox"><b id="unread" class="ob-badge" aria-hidden="true" hidden></b></button>
   <button id="write" aria-expanded="false" aria-label="Comment" aria-keyshortcuts="Control+Shift+M" data-icon="write"><b id="count" class="ob-badge" aria-hidden="true" hidden></b></button>
   <button id="guide" aria-controls="preferences" aria-label="Settings" data-icon="settings"></button>
-  <button id="pick" aria-label="Select elements" aria-keyshortcuts="Control+Shift+Enter" data-icon="select"></button>
   <button id="expand" aria-label="Open workspace" data-icon="expand"></button>
+ </div>
+ <div class="ob-quick-tools ob-mist" role="group" aria-label="Selection and walkthrough">
+  <button id="pick" data-tool aria-label="Select elements" aria-keyshortcuts="Control+Shift+Enter" data-icon="select"></button>
+  <button id="recordWalk" data-tool data-icon="walkthrough" data-hint="Walkthrough" aria-label="Start walkthrough"></button>
+ </div>
 </nav>
 <button id="hide" aria-label="Tuck review tools" title="Tuck review tools · Ctrl Shift Space" aria-keyshortcuts="Control+Shift+Space"></button>
 <div id="variants" class="ob-mist flyout" role="group" aria-label="Switch design" inert></div>
@@ -80,6 +103,7 @@
   <div id="writeView" class="scroll" hidden>
     <div class="row"><button id="back" data-icon="back" aria-label="All conversations" hidden></button><strong id="scope"></strong><button id="clearMarks" data-icon="clearSelection" hidden>Deselect all</button><button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
     <div id="chooser" hidden><input type="search" id="filter" aria-label="Find an element" maxlength="120" placeholder="Find on this page"><small id="reason"></small><div id="matches"></div></div>
+    <button type="button" id="recordWalkPanel" data-icon="walkthrough">Start walkthrough</button>
     <div id="walkView" hidden></div>
     <div id="targets"></div>
     <section id="proposal" hidden></section><div id="related"></div><section id="source" class="ob-source" aria-label="Archived source" hidden></section>
@@ -90,18 +114,19 @@
   <form id="composer" data-keep-visible hidden>
     <button type="button" id="detachAnswer" title="Reply to the whole conversation instead" hidden></button>
     <textarea id="text" rows="2" maxlength="12000" aria-label="Comment" placeholder="Leave a comment…"></textarea>
-    <div id="voice" hidden><p></p><button type="button" id="startVoice">Start dictation</button><button type="button" id="dismissVoice">Close</button></div>
+    <div id="voice" hidden><p></p><button type="button" id="startVoice">Start dictation</button><button type="button" id="dismissVoice">Cancel</button></div>
     <div id="interim" hidden role="status"></div>
     <div class="row" id="composeTools">
       <button type="button" id="returnToMarks" data-icon="foldNote" title="Fold note · Escape" aria-label="Fold note"></button>
       <button type="button" id="expandNote" data-icon="expand" title="Open in panel" aria-label="Open in panel"></button>
-      <button type="button" id="extras" data-icon="more" title="More tools" aria-label="Reading tools" aria-expanded="false"></button><span class="speechTools"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
+      <span class="speechTools"><button type="button" id="mic" data-icon="mic" aria-label="Dictate" title="Dictate"></button>
       <button type="button" id="speechMode" data-icon="caret" aria-label="Dictation position"></button></span>
-      <button type="button" data-listen="draft" data-icon="listen" aria-label="Read draft aloud" title="Read draft aloud"></button>
       <button type="button" id="insertMark" data-icon="link" aria-label="Link words" title="Link words" aria-expanded="false" aria-controls="citations"></button>
+      <button type="button" id="extras" data-icon="more" title="Reading tools" aria-label="Reading tools" aria-controls="readDraft" aria-expanded="false"></button>
+      <button type="button" id="readDraft" data-listen="draft" data-icon="listen" aria-label="Read draft aloud" title="Read draft aloud"></button>
       <span class="stretch"></span>
       <button type="button" id="delivery" aria-pressed="false">Live</button>
-      <button type="submit" id="send" data-icon="send" title="Post to room" aria-label="Post to room"></button></div>
+      <button type="submit" id="send" data-icon="send" title="Post to room" aria-label="Post to room" aria-describedby="saving"></button></div>
     <div id="citations" role="group" aria-label="Link words" hidden>
       <input id="linkFilter" type="search" aria-label="Find a selected element" placeholder="Find a selected element">
       <div id="linkResults"></div>
@@ -120,19 +145,28 @@
     <h2>Shortcuts</h2><p>Press ? for help at each control. Shift-drag on a mark while selecting to record a gesture. Drag a tab into the panel or Shift-click to split. Move the panel with the side handle or its arrow keys.</p>
     <dl><dt>Change design</dt><dd><span class="modifier">Ctrl</span> ⇧ 1–5</dd><dt>Select elements</dt><dd><span class="modifier">Ctrl</span> ⇧ Enter</dd>
     <dt>Browse quick actions</dt><dd>↑ ↓</dd><dt>Open choices / return</dt><dd>← / →</dd>
+    <dt>From the workspace arrow, reach Select and Walkthrough</dt><dd>← on right, → on left</dd>
     <dt>Browse while selecting</dt><dd>← → or ↑ ↓</dd><dt>Add or remove</dt><dd>Space / Enter</dd>
     <dt>Comment at the mark</dt><dd>C</dd>
     <dt>Remove a tray mark</dt><dd>Delete</dd>
     <dt>Dock the selection tray</dt><dd>Alt ↑ / ↓</dd>
     <dt>Pick a panel edge</dt><dd>Enter, arrow, Enter</dd>
+    <dt>Next walkthrough step</dt><dd><span class="modifier">Ctrl</span> ⇧ .</dd>
+    <dt>Move between capture controls</dt><dd>← → · Home · End</dd>
+    <dt>Pause capture</dt><dd>Esc</dd>
     <dt>Comment</dt><dd><span class="modifier">Ctrl</span> ⇧ M</dd><dt>Show or hide tools</dt><dd><span class="modifier">Ctrl</span> ⇧ Space</dd>
     <dt>Post or stage</dt><dd>⌘ / Ctrl Enter</dd><dt>Step back</dt><dd>Esc</dd></dl>
     <h2>Review together</h2>
     <p>Choose the pen next to the selection. When marks span designs or revisions it moves to the tray. Deselect all keeps your words as a comment on the current design.</p>
     <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
     <p>Select text and choose Link words to cite a mark or tag a topic. You can also type [[a topic]] to connect conversations.</p>
-    <p>Mark elements in order and choose Walkthrough. Give each step a caption and an optional question, then write a summary and post. Open the conversation to play or answer a step.</p>
+    <p>Start a walkthrough to take notes with the mic off. Click as you go, or choose Point to mark without activating. Shift-drag in Point mode to draw. Choose Next step to continue on the same mark or page.</p>
+    <p>Choose Start local mic to send audio to local Voicecore. Listening means the mic is on. Waiting for words means text is still arriving. Show transcript opens the whole take. Auto snapshots asks you to choose a tab, then samples it automatically.</p>
+    <p>In Voice and transcription, open First walkthrough words to see how much time passed before the first preview arrived and how long the browser took to update its caption.</p>
+    <p>Pause to leave an interval out. Review opens your private draft. Only a Live submission shares it with the room.</p>
+    <p>Move steps, combine captions or group related marks. Add a question where you want playback to pause. Write a summary and stage each walk separately, or send it live.</p>
     <p>Choose Live to post or Staged to collect notes privately and combine them in Comment. Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
+    <p>If delivery is unconfirmed, Send retries the same post with its original name and marks. Reloading checks the room without sending. Editing starts a separate draft and the original may still arrive.</p>
     </section>
     <button id="download" data-icon="export">Export conversations</button>
   </div>

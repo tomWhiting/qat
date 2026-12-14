@@ -1,5 +1,5 @@
 type Mode = 'ctrl' | 'meta' | 'alt'
-type Host = { mode: () => string; trigger: (code: string) => void }
+type Host = { mode: () => string; trigger: (code: string) => void; taking: () => boolean }
 
 // The sandbox receives this function as source before the proposal loads.
 // Keep the matcher self-contained and identical on both sides of the frame.
@@ -8,17 +8,33 @@ type Host = { mode: () => string; trigger: (code: string) => void }
 // is named by its default code, which is also what the host receives.
 // An unchanged Control shortcut is left to the existing handling.
 export function frameShortcuts(host?: Host): void {
-  const defaults = ['Space', 'Enter', 'KeyM', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']
+  const defaults = [
+    'Space',
+    'Enter',
+    'KeyM',
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'Digit5',
+    'Period',
+  ]
   let preference = 'ctrl'
+  let taking = false
   if (!host) {
     addEventListener('message', (event: MessageEvent<unknown>) => {
       const data = event.data
       if (
         event.source !== parent || !data || typeof data !== 'object' ||
-        !('kind' in data) || data.kind !== 'modifier' || !('payload' in data)
+        !('kind' in data) || !('payload' in data)
       ) return
       const key = data.payload
-      if (typeof key === 'string' && /^(ctrl|meta|alt)( |$)/.test(key)) preference = key
+      if (data.kind === 'mode') {
+        taking = !!key && typeof key === 'object' && 'recording' in key && key.recording === true
+      }
+      if (
+        data.kind === 'modifier' && typeof key === 'string' && /^(ctrl|meta|alt)( |$)/.test(key)
+      ) preference = key
     })
   }
   addEventListener('keydown', (event) => {
@@ -32,10 +48,12 @@ export function frameShortcuts(host?: Host): void {
       if (key && defaults.includes(action)) bound[action] = key
     }
     const { code } = event
-    const action = defaults.find((name) => (bound[name] ?? name) === code)
-    if (event.ctrlKey && action === code) return
+    const action = defaults.find((name) =>
+      (bound[name] ?? name) === code && (name !== 'Period' || (host ? host.taking() : taking))
+    )
+    if (event.ctrlKey && action === code && action !== 'Period') return
     // A default that moved elsewhere must not fire through Control either.
-    if (!action && !(event.ctrlKey && defaults.includes(code))) return
+    if (!action && !(event.ctrlKey && defaults.includes(code) && code !== 'Period')) return
     event.preventDefault()
     event.stopImmediatePropagation()
     if (!action || event.repeat) return
@@ -55,17 +73,19 @@ const digits = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']
 const rows: [string, string[]][] = [
   ['Select elements', ['Enter']],
   ['Comment', ['KeyM']],
+  ['Next walkthrough step', ['Period']],
   ['Show or hide tools', ['Space']],
   ['Change design', digits],
 ]
 const allowed =
   /^(Key[A-Z]|Digit\d|Space|Enter|Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight)$/
-const keyName = (code: string) => code.replace(/^(Key|Digit)/, '')
+const keyName = (code: string) => code === 'Period' ? '.' : code.replace(/^(Key|Digit)/, '')
 
 export function shortcuts(
   select: HTMLSelectElement,
   trigger: (code: string) => void,
   broadcast: (mode: string) => void,
+  taking: () => boolean,
 ): () => string {
   let selected: Mode = 'ctrl'
   const bound: Record<string, string> = {}
@@ -150,6 +170,8 @@ export function shortcuts(
           ? ['Enter']
           : text === 'M'
           ? ['KeyM']
+          : text === '.'
+          ? ['Period']
           : text === 'Space'
           ? ['Space']
           : []
@@ -164,6 +186,8 @@ export function shortcuts(
     for (
       const [id, action] of Object.entries({
         pick: 'Enter',
+        walkPoint: 'Enter',
+        walkNext: 'Period',
         write: 'KeyM',
         hide: 'Space',
         restore: 'Space',
@@ -248,12 +272,22 @@ export function shortcuts(
     initial = localStorage.getItem(storage)
     const saved: unknown = JSON.parse(localStorage.getItem(keyStorage) ?? '{}')
     if (saved && typeof saved === 'object') {
+      const proposed = { ...bound }
       for (const [action, code] of Object.entries(saved)) {
-        const free = !Object.keys(bound).some((name) => name !== action && key(name) === code)
-        if (action in bound && typeof code === 'string' && allowed.test(code) && free) {
-          bound[action] = code
+        if (Object.hasOwn(bound, action) && typeof code === 'string' && allowed.test(code)) {
+          proposed[action] = code
         }
       }
+      // Older keymaps could already use Period. Keep that binding and
+      // inherit a freed key. Restore swaps together, independent of order.
+      const actions = Object.keys(bound)
+      if (
+        !Object.hasOwn(saved, 'Period') &&
+        actions.some((a) => a !== 'Period' && proposed[a] === 'Period')
+      ) {
+        proposed.Period = actions.find((a) => !Object.values(proposed).includes(a)) ?? 'Period'
+      }
+      if (new Set(Object.values(proposed)).size === actions.length) Object.assign(bound, proposed)
     }
   } catch {
     localOnly()
@@ -263,6 +297,6 @@ export function shortcuts(
     update(select.value)
     save()
   }
-  frameShortcuts({ mode: wire, trigger })
+  frameShortcuts({ mode: wire, trigger, taking })
   return wire
 }

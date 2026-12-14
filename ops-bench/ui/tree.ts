@@ -2,6 +2,7 @@ import { glyph } from './glyph.ts'
 
 type Revision = { key: string; version: string; name: string; at: number }
 type Visit = (revision: Revision) => void
+type Scope = { recording: string | undefined; key: (name: string) => string }
 
 const designs = new Map<string, readonly [string, string]>([
   ['A', ['safran_reader', 'Trace the flat gain and nested loss from the strokes to the table.']],
@@ -38,8 +39,7 @@ function valid(value: Partial<Draft> | null): value is Draft {
 }
 
 // A request is a private child of one observed save. It has no preview or delivery action.
-function notes(row: HTMLElement, id: string, target: string) {
-  const store = 'bench.room.v1.tree.' + id
+function notes(row: HTMLElement, id: string, target: string, store: string) {
   const status = make('small')
   status.setAttribute('role', 'status')
   const blocked = 'Only in this tab. Local storage unavailable.'
@@ -184,8 +184,10 @@ function proposal(key: string, submitter: string, description: string) {
 
 // Keep mounted fields, selection and IME composition intact across snapshot replacement.
 // Only the latest snapshot's objects are valid arguments for visit.
-function mount(root: HTMLElement) {
-  const groups = Array.from(designs, ([key, metadata]) => proposal(key, ...metadata))
+function mount(root: HTMLElement, scope: Scope) {
+  const groups = scope.recording
+    ? [proposal('E', 'Recorded reads', 'Recording ' + scope.recording.slice(0, 12))]
+    : Array.from(designs, ([key, metadata]) => proposal(key, ...metadata))
   root.append(...groups.map((group) => group.root))
   const saves = new Map<string, { row: HTMLElement; open: HTMLButtonElement }>()
   let current = ''
@@ -213,7 +215,7 @@ function mount(root: HTMLElement) {
           )
           open.append('v' + n, make('small', hash))
           row.append(open)
-          notes(row, id, target)
+          notes(row, id, target, scope.key('tree.' + id))
           save = { row, open }
           saves.set(id, save)
           group.list.append(row)
@@ -240,10 +242,11 @@ export function tree(
   revisions: readonly Revision[],
   occurrence: number,
   visit: Visit,
+  scope: Scope,
 ): void {
   let update = trees.get(root)
   if (!update) {
-    update = mount(root)
+    update = mount(root, scope)
     trees.set(root, update)
   }
   update(revisions, occurrence, visit)

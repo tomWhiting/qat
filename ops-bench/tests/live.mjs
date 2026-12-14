@@ -164,6 +164,78 @@ const center = (id) =>
     `(()=>{const b=document.querySelector('${id}').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]})()`,
   )
 const move = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+// Hold the replacement HTML until the shortcut has reached the host.
+// The response, snapshot and frame commands all come from the real room.
+function holdRevision() {
+  const current = () => document.querySelector('iframe.current').contentWindow
+  const probe = globalThis.revisionProbe = { keys: [] }
+  const get = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const response = await get(...args)
+    if (response.ok && new URL(response.url).pathname.startsWith('/design/A/')) {
+      globalThis.fetch = get
+      await new Promise((release) => {
+        probe.release = release
+      })
+    }
+    return response
+  }
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Space') probe.keys.push('host')
+  }, true)
+  addEventListener('message', (event) => {
+    if (event.source !== current()) return
+    const { kind, payload } = event.data
+    if (kind === 'snapshot') probe.from = payload.focus
+    if (kind === 'key' && payload === 'Space') probe.keys.push('frame')
+    if (kind === 'list') probe.restored = [payload.state.focus, payload.state.tab]
+  }, true)
+}
+async function restoredFocus() {
+  // The list reply from the new frame is ordered after reviewRestore.
+  await read('revisionProbe.restored=null,frame.contentWindow.postMessage({kind:"list"},"*")')
+  await until('!!revisionProbe.restored')
+  await settle()
+  return read(
+    '[document.activeElement.id || document.activeElement.localName,$("float").dataset.mode,...revisionProbe.restored]',
+  )
+}
+async function lateRevision(file, revision, initialHTML) {
+  await pointer(220, 304)
+  assert(await read('document.activeElement===frame'))
+  await read('(' + holdRevision + ')()')
+  writeFileSync(file, revision)
+  await until('!!revisionProbe.release')
+  assert.equal(await read('revisionProbe.from'), 'mark-flat')
+  assert.deepEqual(
+    await read('[document.activeElement===frame,frame.title,$("tools").inert]'),
+    [true, 'A · Slipstream', true],
+  )
+  await key('Space', 10)
+  await until('document.activeElement===$("pages")')
+  assert.deepEqual(await read('revisionProbe.keys'), ['frame'])
+  await read('revisionProbe.release()')
+  await until('frame.title==="A · Revised"')
+  assert.deepEqual(
+    await restoredFocus(),
+    ['pages', 'quick', '', 'evidence'],
+    'A late revision took focus from Designs',
+  )
+  await key('ArrowLeft')
+  assert(await read('$("variants").contains(document.activeElement)'))
+  // With no intervening shortcut, the design must keep keyboard focus.
+  await key('Escape')
+  await key('Escape')
+  await pointer(600, 432)
+  assert(await read('document.activeElement===frame && $("tools").inert'))
+  writeFileSync(file, initialHTML)
+  await until('frame.title==="A · Slipstream"')
+  assert.deepEqual(
+    await restoredFocus(),
+    ['iframe', 'closed', 'mark-nested', 'evidence'],
+    'A focused design lost its keyboard destination on refresh',
+  )
+}
 try {
   const [address] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) })
   const url = address.toString().trim()
@@ -846,6 +918,13 @@ try {
       await send('Input.insertText', { text: words })
     }
   }
+  await read('document.querySelector("#walkView textarea").setSelectionRange(15,20)')
+  await click('#walkView .walk-label')
+  await until('document.activeElement.placeholder==="Speaker"')
+  await send('Input.insertText', { text: 'A' })
+  await read('document.querySelector(".walk-labels input[placeholder^=Tone]").focus()')
+  await send('Input.insertText', { text: 'wry' })
+  await click('.walk-labels > button:last-child')
   await click('#delivery')
   await click('#send')
   await until(
@@ -866,7 +945,12 @@ try {
   await click('#send')
   await until('$("playWalk") && $("discussion").children.length===1')
   const walk = (await posted()).at(-1)
-  assert.deepEqual(walk.walk, [{ text: 'Start with the curve.' }, {
+  assert.match(await read('$("saving").textContent'), /Posted to room · 2 steps · /)
+  assert.equal(await read('JSON.parse(localStorage.getItem("bench.room.v1.lastPost"))'),walk.id)
+  assert.deepEqual(walk.walk, [{
+    text: 'Start with the curve.',
+    readings: [{ start: 15, end: 20, speaker: 'A', tone: 'wry' }],
+  }, {
     text: 'Now compare the reversal.',
     question: 'Keep both?',
   }])
@@ -880,7 +964,10 @@ try {
   await send('Input.insertText', { text: 'Keep both?' })
   await until('$("threads").textContent.includes("First")')
   await click('#root-' + walk.id)
-  await until('$("caption")?.textContent==="Start with the curve." && location.hash.endsWith("/0")')
+  await until(
+    '$("caption")?.textContent==="Start with the A · wry curve." && location.hash.endsWith("/0")',
+  )
+  assert.equal(await read('$("caption").querySelector(".walk-phrase").textContent'), 'curve')
   await click('#nextStep')
   await until('$("question")?.textContent==="Keep both?" && location.hash.endsWith("/1")')
   assert.equal(await read('location.hash.split("/")[1]'), walk.targets[1].version)
@@ -948,6 +1035,8 @@ try {
   await click('#discussion [data-returned]')
   await until('$("caption")?.textContent==="Try the other rail."')
   assert.equal((await posted()).length, beforeStaging.length + 3)
+  await start()
+  await lateRevision(file, revision, initialHTML)
   assert.deepEqual(errors, [])
   console.log(
     'Floating tools, docking, split panes, modifiers, selection, staged citations, pinned revisions, corrected provisional speech, live replies, return walks and draft restoration passed.',

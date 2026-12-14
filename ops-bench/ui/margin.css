@@ -1,0 +1,79 @@
+#annotations {position:fixed;inset:0;z-index:3;pointer-events:none}
+.annotation {
+  position:absolute;width:max-content;pointer-events:auto;
+  font:inherit;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;
+  padding:3px 7px;max-height:min(38dvh,320px);overflow:visible;
+  --ob-veil:color-mix(in srgb,var(--paper) 68%,transparent);--ob-feather:7px;--ob-blur:10px;
+}
+.annotation button,.annotation textarea {display:inline;padding:0;font:inherit;text-align:start;
+  white-space:inherit;overflow-wrap:anywhere;border-radius:0;min-height:24px;cursor:text}
+.annotation button:hover {background:none}
+.annotation .ordinal {font:500 11px/1.5 system-ui;color:var(--accent);vertical-align:2px;margin-right:7px}
+.annotation .unsettled {color:var(--soft);pointer-events:none}
+.annotation.editing {width:280px}
+.annotation textarea {width:100%;resize:none;outline:0;border-bottom:1px solid var(--accent);max-height:21dvh}
+.annotation:not(.current,.editing) button {cursor:pointer;min-width:22px}
+#annotations:not(.flow) .annotation.compact .ordinal {margin:0;vertical-align:middle}
+#annotations:not(.flow) .annotation.compact .ordinal + span {display:none}
+#annotations:not(.flow) .annotation:not(.current,.editing) {opacity:.9}
+#annotations:not(.flow) .annotation:not(.current,.editing) .caption-sheet {max-height:4.7em}
+.annotation:focus-within,.annotation:hover {z-index:1;opacity:1}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=off]) .annotation {animation:annotate var(--ob-motion);transition:opacity var(--ob-motion)}
+  @keyframes annotate {from {opacity:0;transform:translateY(4px)}}
+}
+.walk-caption {display:grid;min-width:0}
+.walk-caption>:is(textarea,.walk-formatted){grid-area:1/1;min-width:0}
+.walk-formatted {pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;padding:5px 1px;
+  font:inherit;line-height:1.5;font-size:14px;max-height:25dvh;overflow:hidden}
+.walk-caption:focus-within .walk-formatted {display:none}
+.walk-caption:has(.walk-formatted):not(:focus-within) textarea {opacity:0}
+.caption-sheet {max-height:min(38dvh,320px);overflow:auto}
+.annotation button {font-size:14px;font-weight:400;line-height:1.55}
+.annotation button .ordinal {color:var(--accent)}
+.annotation .unsettled {color:var(--ink);opacity:.88}
+.annotation button.caption-position {display:none}
+body:has(#walkStart[aria-pressed=true]) .annotation.editing button.caption-position {
+  display:flex;position:absolute;right:0;bottom:-22px;width:24px;height:24px;
+  cursor:pointer;color:var(--accent);--glyph-size:16px;background:var(--ob-glass);backdrop-filter:blur(12px)
+}
+.annotation .caption-position svg {width:16px;height:16px}
+.annotation .caption-sheet {cursor:text}
+.annotation:not(.editing) .caption-sheet {scrollbar-width:thin}
+.annotation:not(.current,.editing) {--ob-veil:color-mix(in srgb,var(--paper) 75%,transparent)}
+.annotation:focus-within {z-index:2}
+@media (prefers-contrast:more), (forced-colors:active), (prefers-reduced-transparency:reduce){
+  .annotation,.annotation:not(.current,.editing),.annotation .unsettled {opacity:1}
+}
+
+
+/* Both readings use the same editors. The continuous transcript has no
+   second draft and keeps the reader's position when speech arrives. */
+.caption-source {display:none}
+.annotation.current.awaiting .ordinal + span:empty::after {content:"Add caption";color:var(--soft)}
+#annotations.flow {
+  --ob-feather:6px;--ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
+  inset:auto 14px 74px auto;width:min(40ch,calc(100vw - 28px));pointer-events:auto;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:8px 10px;
+  background:var(--paper);border-radius:var(--ob-radius);
+}
+/* Keep the glass behind the visible lines even when the reader scrolls back. */
+#annotations.flow::before {display:none}
+@supports (backdrop-filter:blur(1px)) {
+  @media (prefers-reduced-transparency:no-preference) and (forced-colors:none) and (prefers-contrast:no-preference) {
+    #annotations.flow {
+      background:var(--ob-veil);backdrop-filter:blur(9px);
+      mask-image:linear-gradient(transparent,black 5px,black calc(100% - 5px),transparent);
+    }
+  }
+}
+#annotations.flow:empty::after {content:"Click a subject or start a step";color:var(--soft)}
+#annotations.flow .annotation {position:relative;left:auto!important;top:auto!important;
+  width:100%;max-height:none;padding:7px 2px}
+#annotations.flow .annotation::before {display:none}
+#annotations.flow .caption-source {display:block;font-size:12px;color:var(--soft);white-space:normal}
+#annotations.flow .current .caption-source {color:var(--accent)}
+#annotations.flow .caption-sheet {max-height:none;overflow:visible}
+#annotations.flow .annotation.editing {padding-bottom:26px}
+#annotations.flow .caption-position {bottom:4px!important}
+body:has(#float[data-edge=left]) #annotations.flow {right:auto;left:14px}

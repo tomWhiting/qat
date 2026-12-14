@@ -14,6 +14,8 @@ const explanations: Record<string, string> = {
   quickHelp: 'Show or hide explanations at each control.',
   expand: 'Switch between quick actions and the workspace.',
   pick: 'Mark more than one element, even across designs.',
+  recordWalk:
+    'Start a private walkthrough. Click to mark a step or use Next step to stay here. The mic starts only when you choose it.',
   inspect: 'Mark elements on the design.',
   more: 'Add another element to this comment.',
   precise: 'Reach a shape or words inside a larger element.',

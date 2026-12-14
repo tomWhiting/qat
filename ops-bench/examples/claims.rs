@@ -1,6 +1,8 @@
 //! Two example assertions share one participant set. The R52 header,
 //! row, units, environment and D42 come from pinned Git. Identities,
 //! versions, placements, review, task, export and refresh are simulated in memory.
+#[path = "claims/attempts.rs"]
+mod attempts;
 #[path = "claims/conflict.rs"]
 mod conflict;
 #[path = "claims/history.rs"]
@@ -227,6 +229,7 @@ fn main() -> io::Result<()> {
         }
         return Ok(());
     }
+    attempts::exercise()?;
     Investigation::Membership.read(|account| {
         let published = account.measurements.expect("R52 tables");
         let (table, notes) = (published.table, published.terminal);

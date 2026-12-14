@@ -1,6 +1,6 @@
 # Ops Bench
 
-**[Capabilities and requests](CAPABILITIES.md)** · [North Star](NORTH_STAR.md) ·
+**[Capabilities and requests](CAPABILITIES.md)** · [Work plan](ROADMAP.md) · [North Star](NORTH_STAR.md) ·
 [Design philosophy](WORKSPACE.md) · [Review North Star](REVIEW.md) · [Data model](MODEL.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
 
 **Why did the reader keep portable Rust when the ARM64 kernel was faster?**
@@ -19,7 +19,9 @@ node ops-bench/review/server.mjs
 ```
 
 The design keeps the full window. Hover over the toolbox at bottom right
-to reveal one column of actions. Click, tap or press Ctrl Shift Space
+to reveal destinations vertically. Select and Walkthrough extend horizontally
+along the bottom. From the launcher, press ← to reach Select, then ← again
+to start a walkthrough with Enter. Click, tap or press Ctrl Shift Space
 to keep it open. Hover over Designs to preview the deck. Click to hold
 it while you browse. Choose a design to see its recent revisions. Use
 the exposed card or Escape to go back one level. Clicking Designs
@@ -56,7 +58,7 @@ remains available if the system intercepts a shortcut.
 | Dictate | Read the microphone disclosure before starting. Other panel fields offer final phrases and local reading on focus. In the comment the adjacent control cycles between the current selection, a separate insertion point and append. Correct provisional words directly in the comment. |
 | Listen | Use the sound glyph on a panel draft, comment or step. Requires a local browser voice for the page language. Posted text highlights at word boundaries when supplied and otherwise as a passage. |
 | Collect | Switch Live to Staged beside the submit glyph. Ctrl or Command Enter now keeps the note in this browser. The setting persists when storage is available. Select staged notes and combine them into an empty draft. Their citations move with them in staging order. The originals stay private until removed. Recall a reply or walk into an empty draft. Only ordinary notes can be combined. |
-| Guide | Use Auto-caption to start each new mark with its label, or mark elements in order, choose Walkthrough, add captions and optional questions, write a summary and post. Choose a conversation to step through its views. Play advances on a reading timer and stops for a question. Switching to Quick pauses the walkthrough. Reopen the panel to return to that step with your answer intact. Press Play to continue. |
+| Guide | [Start a walkthrough](#capture-a-walkthrough) before marking or add captions and questions to existing marks. Open a conversation to step through its views. Play advances on a reading timer and stops for a question. Switching to Quick pauses the walkthrough. Reopen the panel to return to that step with your answer intact. Press Play to continue. |
 | Answer | Choose Answer this step. Moving on leaves the answer attached to that question. Return walkthrough opens a new draft starting with its mark. Add your own marks and captions. Both conversations link back to one another. |
 | Arrange | Hover over the edge control to preview four destinations. Click to hold the choices or press Enter, use an arrow to pick an edge and Enter to confirm. Escape cancels. Dock to give the design its own space. Click the inward grip to hide or drag to resize. Escape cancels a drag. Focus the separator and use arrows to resize or Enter to reset. |
 | Split | Hover or focus another tab. Choose Split, or press the arrow toward the panel and then Enter. Repeat to keep just the active pane. Shift-click and Shift-Enter also toggle the pair. You can drag a tab into the panel. Drag the divider to resize and press Escape during a drag to cancel. The clock in the workspace tools embeds the revision tree in Designs. Drag the side control to float or snap. Arrow keys move it, Ctrl and an arrow snap to an edge. |
@@ -94,19 +96,83 @@ or automatic chat relay. A local tool can read `GET /state`, subscribe to
 the [same message contract](tests/review-server.mjs). Each submission
 has a unique ID for safe retries. Browser speech may send audio to its
 provider. The service receives posted text, target metadata and any authored steps.
-Walkthroughs use explicit marks, optional label captions and timed gestures.
-The room does not record audio or video. A walk stays a private draft
-until posted. Select a different mode of dictation between phrases. A
-recogniser may revisit earlier wording, so read the result before posting.
+
+### Capture a walkthrough
+
+1. Open the toolbox and choose **Start walkthrough**. No selection is
+   required. Click through the page as usual. Choose **Point** to mark
+   without activating a control, or Shift-drag in Point mode to draw.
+2. **Notes · mic off** means you can mark things silently. Check the local
+   Voicecore port and choose **Start local mic** to narrate. Watch for
+   **Listening** and the input level. **Waiting for words** means a phrase
+   or the end of the stream is pending. Click to change subjects, or use
+   **Next step** to continue on the same mark without interrupting speech.
+   Before the first mark, Next step refers to the page.
+3. Read the words beside the mark. The lighter words can still change.
+   Select the caption to edit settled text while you keep talking. New
+   words join the end by default. While listening, the glyph below the
+   editor switches to cursor, fixed point and back to append. Select
+   words in cursor mode to replace them. Escape returns to the caption.
+   Earlier notes can shrink to numbers or leave the margin when space
+   runs out. **Show transcript**
+   brings the whole take together. Scroll up to review an earlier step
+   while new words arrive. Switch back to see those edits beside the marks.
+4. Choose **Review** to finish the phrase and append steps to your draft.
+   Edit captions, add questions, move steps or choose **Group above**.
+   **Merge captions** keeps distinct marks together. Identical marks can
+   collapse into one step when they don't need two separate questions.
+5. Choose **Staged** before submitting to keep the walk in this browser.
+   Start a fresh walk or recall a staged one into an empty draft.
+   **Live** submissions go to the whole room. Look for **Posted to room**
+   with a time after the server confirms the message. **Staged privately**
+   means it has not been posted. Review alone never sends anything.
+
+**Auto snapshots** asks you to choose one browser tab. The room keeps
+six recent frames in memory, sampling up to four per second as the tab
+changes. A mark takes a nearby still or requests one from the current
+frame. Older browsers may capture only on a mark. **Pause** releases
+the tab. Select it again to resume snapshots. **Discard** abandons
+this take and leaves the previous draft alone.
+
+Write `**strong**`, `*emphasis*` or inline code between backticks.
+The caption shows its formatting in place. Focus it for the original
+Markdown. Review and playback read the same source. With limited space,
+the caption moves above or below the mark. If the mark leaves the viewport,
+look just above the recording tools for the current caption and its label.
+
+A take has ten minutes and up to 32 steps including any already in
+the draft. Each caption has 4,096 UTF-16 units. Long appended speech
+can continue in another step on the same mark. If the take fills up,
+check the original or unplaced words in Review before leaving the tab.
+With speech alone the starting
+page is the target. Check the captions before posting. Word positions
+are estimates and some results have only phrase timing. Stills and raw
+timing evidence live in memory during editing. Staging and reloading
+preserve the edited text and marks only.
+
+**Two people, one step.** In Review, select words in a caption and choose
+**Speaker · tone**. Without a selection it applies to the whole caption.
+Use a name or an alias, an intended tone such as “sarcastic”, or both.
+Choose **Done** and repeat for the next speaker. Choose a label to
+correct or remove it. Changes save with the draft. If an edit changes
+which words a label could refer to, the editor removes it and tells you.
+Labels are visible to recipients when you post.
+
+The current private speech stream supplies no speaker or emotion labels.
+These are the reviewer's annotations. The room cannot recover who said
+what from an earlier unlabelled recording.
 
 **Try local dictation for walkthroughs.** If a trusted local Voicecore
 ears service supports private streams, add `--voicecore-port PORT` to the
 room command, replacing PORT with the ears port. This option applies to
-step captions and questions only. Other fields retain browser speech.
+narrated capture, step captions and questions. Other fields retain
+browser speech.
 
 Focus a step field, select any words to replace, then choose the microphone.
 Check the displayed destination before pressing **Start**. Each final
-phrase edits the current selection. **Stop** waits for the last phrase.
+phrase edits the current selection by default. During dictation, switch
+to a fixed insertion point or append to keep the keyboard cursor independent.
+**Stop** waits for the last phrase.
 Escape or leaving the field cancels pending speech and keeps completed
 edits. Check the draft before posting.
 
@@ -121,9 +187,28 @@ observer, voice line and journal behaviour have been checked on that build.
 The [browser test](tests/private-voice.mjs) uses simulated replies and a
 generated tone. Walkthrough reading still uses on-device browser voices.
 
+**Settings → Voice and transcription** lets you choose a local reading
+voice and speed. In a Voicecore room you can hide the meter and inspect
+the last session's reported model. When available, the delay shown is
+from the speech-end notification to final text. It excludes the time
+taken to detect the end of speech.
+
+**Check models** asks the configured local service for its current list.
+The default is read-only. An operator on an isolated, trusted machine can
+start the room with `--allow-model-switch` alongside `--voicecore-port PORT`.
+This lets room users request a different declared recogniser **for all
+sessions**. A request can still fail while loading. Check again for the
+active model. The [service check](tests/voice-host.mjs) uses a simulated
+peer. A room started before this route was added needs a server restart
+to offer it.
+
 For a structured walkthrough, attach `walk` to a root message, one
-`{text, question?}` per target in order. Each caption allows 4,096 UTF-16
-units and each question 1,024. An answer is a reply with `answer` set to
+`{text, question?, group?, readings?}` per target in order. Each caption
+allows 4,096 UTF-16 units, each question 1,024 and each group name 80.
+When supplied, `readings` holds 1–32 ordered, non-overlapping annotations
+`{start, end, speaker?, tone?}`. Use half-open UTF-16 offsets into the
+caption. Include at least one label, each up to 80 units.
+An answer is a reply with `answer` set to
 the original zero-based step. A return walk is a new root with its own
 targets and `responds: {thread, step}`. Both require an actual question.
 The server rejects a missing or mismatched reference. Replay changes
@@ -149,6 +234,13 @@ after a revision change. The old report named the wait for Designs to
 receive focus. That wait could already have finished. A diagnostic run
 and the combined check passed without a revision-focus fix. The cause
 remains unresolved.
+
+A [separate case](tests/live.mjs) holds the replacement page while the
+reader opens Designs with Ctrl+Shift+Space. The saved flat mark used to
+take focus back and close Quick. The room now restores the evidence view
+and leaves the next arrow key with Designs. If focus stays in the page,
+the test checks that the nested mark keeps it on refresh. This shortcut
+precedes the swap. The earlier timeout was reported after it.
 
 The [browser harness](tests/browser.mjs) reports pending commands, the
 last completed wait, elapsed times and the last focus and tool state
@@ -549,11 +641,14 @@ the work it leads to changes. A useful interface should make both visible.
 
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
-| B1 · Trace a decision | The [D42 handoff](../docs/research/collaboration.md#following-d42) exposed a missing dispatch link. The [report](tests/review.py) checks 17 spans. The [F1 handoff and replay](../docs/research/collaboration.md#what-happened-at-byte-9) separate source, reported failure and two later attempts. | Open | Before importing runs, attach the later fixture to each binary separately. Rewind to D44 and verify neither new attempt appears in the original evidence. |
-| B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two simulated reviewers](examples/claims/conflict.rs) recover the earlier split after an amendment arrives first. Conflicting amendments stay visible. | Open | Before sharing rulings, replay the same reviewer and version on two different questions. Reject a parent from the other question even if both use the same reading labels. |
-| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) detects pruning and replacement. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. After [restart](tests/restart.py), a third public review stays outside the saved pair under either grant. An edit inside the pair invalidates the receipt. | Open | Before sync, append a retry of the failed attempt alone. Reopen with the original two attempts and no later retry link. Refuse a changed predecessor with the same tail. |
+| B1 · Trace a decision | The [D42 handoff](../docs/research/collaboration.md#following-d42) exposed a missing dispatch link. The [report](tests/review.py) checks 17 spans. The [F1 handoff and replay](../docs/research/collaboration.md#what-happened-at-byte-9) separate source, reported failure and two later attempts. [Pinned accounts](examples/claims/attempts.rs) bind the fixture to each build and hide both on rewind. | Open | Before importing run receipts, keep two distinct invocations of the same binary and fixture even when their output matches. Reject a partial device trace. |
+| B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two simulated reviewers](examples/claims/conflict.rs) recover the earlier split after an amendment arrives first. Conflicting amendments stay visible. An identical reviewer and reading pair on a different question cannot supply a parent. | Open | Before sharing rulings across origins, issue the same question and reviewer IDs from two ledgers. Require independent results and reject a cross-origin parent. |
+| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) detects pruning and replacement. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. [Restart](tests/restart.py) keeps a public append outside the saved pair. The [Haematite trial](haematite/check.py) advances either origin alone, preserves the saved view and rejects a changed predecessor behind an identical tail. | Open | Before exchanging a focus across hosts, withhold an already computed link, revoke either endpoint, then deliver it last. Compare every exposed byte, count and destination with a fresh permitted rebuild. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [toolbar test](tests/toolbar.mjs) checks four edges, touch cancellation and both scroll positions in a split. Returning from Quick restores a paused question, the selected answer text and the original save even after a revert. [Two browsers](tests/live.mjs) exchange walks and replies. [Simulated private dictation](tests/private-voice.mjs) restores edits without posting. See [persistence](tests/review-server.mjs), [spoken comparisons](#follow-a-spoken-comparison) and the [capability index](CAPABILITIES.md#toolbar-and-panel) for coverage and limits. | Open | The 18-second stall after a revision change remains unresolved. If it recurs, use the [diagnostic](tests/browser-stall.mjs) to identify the pending command. With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [toolbar test](tests/toolbar.mjs) checks four edges, touch cancellation and both scroll positions in a split. Returning from Quick restores a paused question, the selected answer text and the original save even after a revert. [Two browsers](tests/live.mjs) exchange walks and replies with reviewer labels on individual phrases. [Simulated private dictation](tests/private-voice.mjs) checks the meter, Next step, transcript and editing during dictation. [Model checks](tests/voice-host.mjs) separate loading from active. [Tab frames](tests/frames.ts) use a simulated track. See [persistence](tests/review-server.mjs), [spoken comparisons](#follow-a-spoken-comparison) and the [capability index](CAPABILITIES.md#toolbar-and-panel) for coverage and limits. | Open | The 18-second stall after a revision change remains unresolved. If it recurs, use the [diagnostic](tests/browser-stall.mjs) to identify the pending command. Measure [first visible words](ROADMAP.md#decide-where-a-voice-setting-belongs) during a real take. With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
-The local room tests one review workflow. Storage and transport for the
-wider project remain open.
+Run [`just station`](liminal/test-exchange.md) to exercise public evidence
+through a separate Haematite store and Liminal exchange. The [station
+guide](liminal/README.md) covers choosing reads, piping responses to
+Lodestone and opening a portable replay. The local review room continues
+to use its own archive.

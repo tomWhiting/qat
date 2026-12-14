@@ -57,7 +57,9 @@ async function room(pass, holdDeparture = false) {
   const text = $('text'), frame = document.querySelector('iframe.current')
   const shown = (el) => !!el && el.checkVisibility() && !el.closest('[inert]')
   const mid = (el) => { const b = el.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] }
-  const tools = () => Array.from($('tools').querySelectorAll('button')).filter(shown).map((b) => [b.id, ...mid(b)])
+  // [id, x, y, tool]. Tools form the horizontal row beside the launcher.
+  const tools = () => Array.from($('tools').querySelectorAll('button')).filter(shown)
+    .map((b) => [b.id, ...mid(b), b.hasAttribute('data-tool')])
   const focused = () => document.activeElement !== document.body && shown(document.activeElement)
   return (${expression})
 })()`
@@ -162,8 +164,11 @@ async function room(pass, holdDeparture = false) {
       pass + ': motion is off but something animates ' + when,
     )
   }
-  // One column above the launcher, constant pitch, workspace switch nearest.
-  function column(list, when) {
+  // Navigation is one column above the launcher, constant pitch, workspace
+  // switch nearest. Tools are one low row leftwards from the launcher.
+  function column(all, when) {
+    toolRow(all.filter((b) => b[3]), when)
+    const list = all.filter((b) => !b[3])
     const sorted = list.toSorted((a, b) => a[2] - b[2])
     assert(sorted.length > 3, pass + ': quick column missing ' + when)
     assert(
@@ -182,8 +187,27 @@ async function room(pass, holdDeparture = false) {
     }
     return pitch
   }
+  function toolRow(list, when) {
+    assert(list.length >= 2, pass + ': quick tool row missing ' + when)
+    const sorted = list.toSorted((a, b) => b[1] - a[1])
+    assert(
+      sorted.every(([, x, y]) =>
+        near(y, sorted[0][2]) && x < handle[0] && Math.abs(y - handle[1]) < 20
+      ),
+      pass + ': quick tools left the launcher row ' + when,
+    )
+    assert.equal(sorted[0][0], 'pick', pass + ': first tool not beside the launcher ' + when)
+    assert(handle[0] - sorted[0][1] < 50, pass + ': tool row detached from launcher ' + when)
+    const pitch = sorted[0][1] - sorted[1][1]
+    assert(pitch >= 24, pass + ': tool targets overlap ' + when)
+    for (let i = 1; i < sorted.length; i++) {
+      assert(near(sorted[i - 1][1] - sorted[i][1], pitch), pass + ': tool pitch changed ' + when)
+    }
+  }
   // Destinations run through the launcher's centre along the other axis.
+  // Quick tools belong to quick mode only.
   function row(list, when) {
+    assert(list.every((b) => !b[3]), pass + ': quick tools shown in the workspace ' + when)
     assert(list.length > 3, pass + ': destinations missing ' + when)
     assert(
       list.every(([, , y]) => near(y, handle[1])),
@@ -230,10 +254,12 @@ async function navigation(pass) {
   if (rise.count) {
     // The column rises as one unit. Its spacing mid-rise is the settled one.
     await fixed('mid-rise', rise.launcher)
-    const ys = rise.value.map(([, , y]) => y).sort((a, b) => a - b)
+    const ys = rise.value.filter((b) => !b[3]).map(([, , y]) => y).sort((a, b) => a - b)
     for (let i = 1; i < ys.length; i++) {
       assert(near(ys[i] - ys[i - 1], pitch), 'Icon pitch changed while the column rose')
     }
+    const row = rise.value.filter((b) => b[3])
+    assert(row.every(([, , y]) => near(y, row[0][2])), 'The tool row tilted while it arrived')
   } else assert(still, 'No transition observed on hover')
   assert(await read('$("restore").ariaExpanded==="true" && tools().every(([id])=>$(id).ariaLabel)'))
   await move(500, 100)
@@ -679,17 +705,26 @@ async function panes() {
   await until('document.activeElement===text')
   await send('Input.insertText', { text: 'Keep these words' })
   await read('text.setSelectionRange(5,10,"backward")')
+  // Cross before the preview timer is eligible, even if a protocol call
+  // takes longer than a deliberate hover. Keep the browser's hit testing,
+  // pointerleave and cancellation, and the driver's real 18s deadline.
+  const [tab, footer] = await read('[mid($("versions")),mid($("basis"))]')
   await read(`$("versions").addEventListener("pointerenter",()=>{
+    window.crossingStart = performance.now()
     window.crossingBlocked = !$("tabSplit").hidden
   },{once:true})`)
-  await move(...await at('#versions'))
+  await send('Emulation.setVirtualTimePolicy', { policy: 'pause' })
+  await move(...tab)
+  await move(...footer)
   assert.equal(
     await read('window.crossingBlocked'),
     false,
     'Crossing the tab immediately blocked the footer',
   )
-  await move(...await at('#basis'))
   assert(await read('$("basis").matches(":hover")'))
+  assert(await read('window.crossingStart===performance.now() && $("tabSplit").hidden'))
+  // Now dwell on the same tab until the actual preview opens.
+  await send('Emulation.setVirtualTimePolicy', { policy: 'advance' })
   await move(...await at('#versions'))
   await until('shown($("tabSplit"))')
   await settle()
@@ -742,8 +777,10 @@ async function panes() {
   client.stop()
 }
 
-// The frame can report departure after the return move, which has zero
-// movement across the edge in the parent. Deliver that real message last.
+// Cross the frame boundary along the edge, then travel away and back
+// inside the design. A direct diagonal can give the parent both a distant
+// pointerover on the iframe and a large movement on return. Either signal
+// legitimately rearms Quick without waiting for the frame's message.
 async function lateEdge() {
   const { client, read, until, settle, at, key, move, press } = await room('reduced', true)
   await key('KeyM', 10)
@@ -767,8 +804,18 @@ async function lateEdge() {
         await read('$("float").hasAttribute("data-tucked") && $("tools").inert'),
         edge + ': nudge reopened Quick',
       )
+      // Outside the short grip but still in its 24px suppression zone.
+      // Only the frame sees the excursion to the middle of the design.
+      const along = side ? [x, 300] : [500, y]
+      assert(
+        await read('document.elementFromPoint(' + along.join() + ')===frame'),
+        edge + ': expected the design alongside the grip',
+      )
+      await move(...along)
+      assert(await read('!window.releaseEdge'), edge + ': moving along the edge counted as leaving')
       await move(500, 300)
       await until('!!window.releaseEdge')
+      await move(...along)
       assert(await read('$("tools").inert'), edge + ': leaving should not restore Quick')
       if (late) {
         await move(x, y)
@@ -1012,6 +1059,28 @@ async function keyboard() {
   await settle()
   const quick = await read('tools()')
   r.column(quick, 'by keyboard')
+  // Inward from the nearest destination or the launcher visits the tool
+  // row. Up reaches the switch, down the launcher, back returns to origin.
+  for (const origin of ['expand', 'restore']) {
+    await read('$("' + origin + '").focus()')
+    await key('ArrowLeft')
+    await until(active('pick'))
+    await key('ArrowLeft')
+    await until(active('recordWalk'))
+    await key('ArrowRight')
+    await until(active('pick'))
+    await key('ArrowRight')
+    await until(active(origin))
+  }
+  await key('ArrowLeft')
+  await key('ArrowUp')
+  await until(active('expand'))
+  await key('ArrowLeft')
+  await key('ArrowDown')
+  await until(active('restore') + ' && !$("tools").inert')
+  assert.deepEqual(round(await read('tools()')), round(quick), 'Keyboard travel moved the toolbar')
+  await read('$("pages").focus()')
+  await until(active('pages') + ' && $("variants").inert')
   await key('ArrowLeft')
   await until('$("variants").contains(document.activeElement) && $("pages").ariaExpanded==="true"')
   await read('$("variants").querySelector("[data-key=A]").focus()')

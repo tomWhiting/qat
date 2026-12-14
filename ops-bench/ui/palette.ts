@@ -16,6 +16,8 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   const handle = need<HTMLButtonElement>(':scope > button')
   const tools = need<HTMLElement>('nav')
   const buttons = Array.from(tools.querySelectorAll('button'))
+  const row = buttons.filter((b) => b.hasAttribute('data-tool'))
+  const destinations = buttons.filter((b) => !b.hasAttribute('data-tool'))
   const passage = need<HTMLElement>('.passage')
   const active = () => root.dataset.mode
   const tucked = () => root.hasAttribute('data-tucked')
@@ -24,7 +26,7 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   let suppressedAt = 0, returnAt = 0
   let trigger: HTMLButtonElement | null = null, menu: HTMLElement | null = null
   let transit: number | undefined, departure: number | undefined
-  root.style.setProperty('--actions', String(buttons.length))
+  root.style.setProperty('--actions', String(destinations.length))
   function clearPath() {
     clearTimeout(transit)
     passage.hidden = true
@@ -118,7 +120,8 @@ export function quickActions(root: HTMLElement, actions: Actions) {
       if (!root.matches(':hover')) leave()
     }, 400)
   }
-  buttons.forEach((button, i) => {
+  buttons.forEach((button) => {
+    const i = destinations.indexOf(button)
     button.style.setProperty('--index', String(i))
     button.onpointerenter = (e) => {
       // Hover is only a preview. A held menu, keyboard choice or inline
@@ -165,7 +168,37 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     items[(items.length + index + step) % items.length]?.focus()
     return true
   }
+  // Inward from the launcher or its nearest destination visits the tools.
+  // The reverse journey returns to the same control, even on a left dock.
+  let fromRow = handle
+  function across(e: KeyboardEvent) {
+    if (active() !== 'quick' || tools.inert || !(e.target instanceof HTMLButtonElement)) {
+      return false
+    }
+    const first = row[0], nearest = destinations.at(-1)
+    if (!first || !nearest) return false
+    const index = row.indexOf(e.target)
+    if (index < 0) {
+      if (e.key !== forward() || (e.target !== nearest && e.target !== handle)) return false
+      fromRow = e.target
+      dismiss()
+      first.focus()
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const next = index + (e.key === forward() ? 1 : -1)
+      if (next < 0) fromRow.focus()
+      else row[next]?.focus()
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const vertical = root.dataset.edge === 'top' ? 'ArrowDown' : 'ArrowUp'
+      ;(e.key === vertical ? nearest : handle).focus()
+    } else return false
+    e.preventDefault()
+    return true
+  }
+  handle.onkeydown = (e) => {
+    across(e)
+  }
   tools.onkeydown = (e) => {
+    if (across(e)) return
     if (
       active() === 'quick' && e.key === forward() && e.target instanceof HTMLButtonElement &&
       e.target.hasAttribute('aria-controls')
@@ -174,7 +207,7 @@ export function quickActions(root: HTMLElement, actions: Actions) {
     } else if (
       navigate(
         e,
-        buttons.filter((b) => b.getClientRects().length > 0).sort((a, b) => {
+        destinations.filter((b) => b.getClientRects().length > 0).sort((a, b) => {
           const r = a.getBoundingClientRect(), s = b.getBoundingClientRect()
           return active() === 'quick' ? r.top - s.top : r.left - s.left
         }),

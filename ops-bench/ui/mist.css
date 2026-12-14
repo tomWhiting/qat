@@ -2,10 +2,10 @@
    the hit area. Text, focus rings and controls stay sharp and unclipped. */
 .ob-mist {
   isolation: isolate;
-  --ob-feather: 13px;
-  --ob-outset: calc(.74 * var(--ob-feather));
-  --ob-blur: 12px;
-  --ob-veil: color-mix(in srgb, var(--paper) 67%, transparent);
+  --ob-feather: 10px;
+  --ob-outset: calc(.6 * var(--ob-feather));
+  --ob-blur: 8px;
+  --ob-veil: color-mix(in srgb, var(--paper) 65%, transparent);
 }
 .ob-mist::before {
   content: "";
@@ -19,14 +19,17 @@
 @supports (mask-composite: intersect) and (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
     .ob-mist::before {
-      --fade: var(--ob-feather);
-      --stops: transparent, #0003 calc(.27 * var(--fade)), #000c calc(.72 * var(--fade)),
+      /* Keep a short, gradual falloff on narrow rails and large notes alike. */
+      --fade: min(14px, var(--ob-feather));
+      --stops: transparent, #0002 calc(.25 * var(--fade)), #0008 calc(.55 * var(--fade)),
+        #000d calc(.8 * var(--fade)),
         black var(--fade), black calc(100% - var(--fade)),
-        #000c calc(100% - .72 * var(--fade)), #0003 calc(100% - .27 * var(--fade)), transparent;
-      inset: calc(-1 * var(--ob-outset));
+        #000d calc(100% - .8 * var(--fade)), #0008 calc(100% - .55 * var(--fade)),
+        #0002 calc(100% - .25 * var(--fade)), transparent;
+      inset: calc(-1 * min(8px, var(--ob-outset)));
       background: var(--ob-veil);
       border-radius: var(--fade);
-      backdrop-filter: blur(var(--ob-blur)) saturate(85%);
+      backdrop-filter: blur(min(10px, var(--ob-blur))) saturate(95%);
       mask-image: linear-gradient(to right, var(--stops)), linear-gradient(to bottom, var(--stops));
       mask-composite: intersect;
     }

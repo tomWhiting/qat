@@ -4,6 +4,7 @@
 // a direction. The dictation family keeps the same insertion point.
 const dial = 'M8 3.94a9 9 0 1 0 8 0M12 2.5v2'
 const insertion = 'M14 5h7m-3.5 0v14M14 19h7'
+const waveform = 'M2 10v4m3-11v18m3-15v12m3-9v6'
 // The quick rail at the dock edge. Drawn for the right edge; the host's
 // data-edge turns it onto the others. Expand adds the workspace sheet.
 const rail = 'M15.5 3.5h3a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-3'
@@ -11,7 +12,20 @@ const rail = 'M15.5 3.5h3a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-3'
 const frame = 'M5.5 3.5h13a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z'
 // Selection brackets. Select points into the open corner; clear crosses it out.
 const brackets = 'M3 9V4h5m8 0h5v5M3 15v5h5'
+// Add a step here or remove the mark. The pin never moves.
+const pin = 'M12 21s-6.5-5.5-6.5-10.5a6.5 6.5 0 0 1 13 0c0 5-6.5 10.5-6.5 10.5Z'
+const camera = 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z'
 const drawings = {
+  snapshot: [camera, 'M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z'],
+  snapshotStop: [camera, 'M9 10h6v6H9Z'],
+  interact: ['M8 8l5 13 2-6 6-2Z', 'M3.5 3.5 5 5M9 2v2M2 9h2M14 4l-1.5 1.5M4 14l1.5-1.5'],
+  resume: ['M6 4v16', 'M6 4l14 8-14 8'],
+  discard: ['M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15', 'M10 10v7m4-7v7'],
+  // A walker in profile. The arms and opposite legs follow the stride.
+  walkthrough: [
+    'M16 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM12.5 8l-2 6 5 3 1.5 4.5M10.5 14l-2 5-4 2',
+    'M5 13l2-3.5L12.5 8l3 4 4 1',
+  ],
   // The pen swings open about the rivet of a folding rule.
   review: [
     'M5 15h16v6H5a3 3 0 0 1 0-6Zm0 3h.1m6-3v2m5-2v2',
@@ -53,8 +67,8 @@ const drawings = {
   forward: ['M4 12h15', 'M13 5l7 7-7 7'],
   select: [brackets, 'M11 10l11 5-5 1.5L15 22Z'],
   clearSelection: [brackets, 'M15 15l6 6m0-6-6 6'],
-  // A single pin loses its mark.
-  unmark: ['M12 21s-6.5-5.5-6.5-10.5a6.5 6.5 0 0 1 13 0c0 5-6.5 10.5-6.5 10.5Z', 'M9.5 10.5h5'],
+  unmark: [pin, 'M9.5 10.5h5'],
+  walkNext: [pin, 'M9.5 10.5h5M12 8v5'],
   similar: ['M3 3h7v7H3Zm0 11h7v7H3Zm11 0h7v7h-7Z', 'M17.5 2l4.5 4.5-4.5 4.5L13 6.5Z'],
   write: ['M3 8v12h13', 'M8 15l1-4 9-9 3 3-9 9Z M16 4l3 3'],
   inbox: ['M4 4h13v10H9l-5 4Z', 'M10 18h6l4 3V9'],
@@ -66,7 +80,8 @@ const drawings = {
   link: ['M8 16l8-8', 'M10 7l2-2a5 5 0 0 1 7 7l-2 2M7 10l-2 2a5 5 0 0 0 7 7l2-2'],
   search: ['M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0', 'M15 15l6 6'],
   // Speech enters at the cursor. A recording replaces the cursor with a stop.
-  mic: ['M2 10v4m3-11v18m3-15v12m3-9v6', insertion],
+  mic: [waveform, insertion],
+  transcript: [waveform, 'M14 6h8M14 12h8M14 18h5'],
   caret: [insertion, 'M3 12h9m-4-4 4 4-4 4'],
   anchor: [insertion, 'M7 20v-6M3 14h8L9 9V5H5v4Z'],
   append: [insertion, 'M3 5h8M3 10h5m-5 7h8m-4-4v8'],
@@ -111,12 +126,19 @@ export interface GlyphVariant {
     | 'source'
     | 'note'
     | 'panes'
+    | 'capture'
   readonly root: GlyphName
   readonly direction?: 'forward' | 'back' | 'out' | 'in'
   readonly follows: 'reading' | 'edge'
 }
 
 const variants: { readonly [K in GlyphName]?: GlyphVariant } = {
+  mic: { family: 'capture', root: 'mic', follows: 'reading' },
+  transcript: { family: 'capture', root: 'mic', follows: 'reading' },
+  snapshot: { family: 'capture', root: 'snapshot', follows: 'reading' },
+  snapshotStop: { family: 'capture', root: 'snapshot', follows: 'reading' },
+  resume: { family: 'capture', root: 'pause', follows: 'reading' },
+  pause: { family: 'capture', root: 'pause', follows: 'reading' },
   time: { family: 'history', root: 'time', follows: 'reading' },
   timeForward: { family: 'history', root: 'time', direction: 'forward', follows: 'reading' },
   timeBack: { family: 'history', root: 'time', direction: 'back', follows: 'reading' },
@@ -131,6 +153,7 @@ const variants: { readonly [K in GlyphName]?: GlyphVariant } = {
   select: { family: 'selection', root: 'select', follows: 'reading' },
   clearSelection: { family: 'selection', root: 'select', follows: 'reading' },
   unmark: { family: 'selection', root: 'unmark', follows: 'reading' },
+  walkNext: { family: 'selection', root: 'unmark', direction: 'forward', follows: 'reading' },
   source: { family: 'source', root: 'source', follows: 'reading' },
   sourcePrevious: { family: 'source', root: 'source', direction: 'back', follows: 'reading' },
   sourceNext: { family: 'source', root: 'source', direction: 'forward', follows: 'reading' },

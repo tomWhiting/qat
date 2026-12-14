@@ -11,6 +11,7 @@ archive. The manual trial still needs a real speaker and listener.
 
 | Module | Give it | It owns | Keep with the caller |
 |---|---|---|---|
+| [Room scope](room-scope.ts) | The page URL | Recording identity, storage keys, server paths, shared links and tagged return state | Storage access, locks, delivery and the choice of address |
 | [Glyphs and buttons](glyph.ts) and [motion](glyph.css) | Action ID, glyph name, accessible label, optional shortcut and state | Drawing, directional variants, accessible state and one count badge | Dispatch, focus, current action and meaning of the count |
 | [Feathered backdrop](mist.css) | A positioned group with `.ob-mist`, paper colour and optional blur and feather sizes | One masked backdrop per group, opaque fallback | Intrinsic size, hit areas, contrast against the actual page |
 | [Quick actions](palette.ts) | A root, stable buttons, flyouts, activation callbacks and frame departure time | Hover, held state, directional navigation, diagonal path and edge return | Action meaning, tuck policy, frame messages and focus restoration |
@@ -27,6 +28,12 @@ archive. The manual trial still needs a real speaker and listener.
 | [Dictation](dictation.ts) | Composer, disclosure, save and status callbacks | Provisional ranges, corrections and recognition session | Permission, who receives the text and when to publish |
 | [Field controls](field.ts) | Panel, status callback and a way to stop competing audio | Active field, disclosure, explicit start, insertion of final phrases and cancellation | Provider configuration, drafts and publishing |
 | [Walkthrough dictation](private-voice.ts) and [audio frames](voice-frames.ts) | Operator-selected ears port, explicit start and field callbacks | Private handshake, mono 16 kHz audio in blocks of up to 320 samples, final phrases and cancellation | Trusted local peer, field lifetime, selection and publishing |
+| [Capture](capture.ts) | Clicks, selected text, gestures and optional local speech or tab stills | Temporary evidence, timing estimates and draft cues | Public targets, approved content and delivery |
+| [Live captions](margin.ts) | Ordered targets, visible rectangles and editable speech | One set of editors beside marks or in the transcript, insertion mode and scroll position | Frame isolation, event order and committing changes |
+| [Tab frames](frames.ts) | Playing video from a chosen tab, relative clock and failure callback | Six reusable surfaces up to 720 × 480, sampling and a still within 250 ms of a mark | Consent, stopping tracks, private evidence lifetime and gaps |
+| [Voice settings](voice-settings.ts) | Settings host, preferences and capture state | Local voice and rate, input meter, session report and explicit model checks | Operator policy, trusted peer and permission to change a shared model |
+| [Walk editor](walk-editor.ts) | Ordered draft marks and captions | Grouping, merging and a map from old to new positions | Remapping citations and evidence before persistence |
+| [Phrase labels](readings.ts) | Caption and reviewer-selected words | Speaker and tone annotations, edit invalidation and display | Saving the draft and deciding when to share it |
 | [Walkthrough speech study](walk-voice.ts) | Playback, exact text, timed Voicecore chunks and native sample position | One-use request, timing provenance and completion after drain | Rendering, speaker clock, stopping the sink on seek or pause and displaying cues |
 | [Reading](listen.ts) | A draft or visible text, status callback | Local voice selection and disposable highlights | What to read and when to stop |
 | [Collection](collection.ts) | Current draft and storage access | Staged copies, citation offsets and write contention | Posting and the current author |
@@ -43,6 +50,61 @@ The existing server and the sandbox bridge shared with the offline file
 remain JavaScript. The room is the only integration so far. Some controls
 still expect room-specific selectors and [styles](../review/room.css).
 Do a second host trial before promising a general public component API.
+
+## Recording rooms
+
+`server.mjs --recording <file>` reads the file once. The SHA-256 of its
+raw bytes names the room at `/r/<hex>/`, which hosts design E alone.
+The rendered viewer page has its own SHA-256 as the E revision, so a
+viewer change adds a revision without moving the room. Replacing the
+input file after start changes neither. Each room keeps its own archive,
+`recordings/<hex>.sqlite`, under the data directory.
+
+[`live.ts`](../review/live.ts) builds one `roomScope` from the address
+and injects it. Components never read `location` themselves.
+
+| Caller | Receives |
+|---|---|
+| Stored drafts and settings in `live.ts` | `room.key(name)` |
+| [Collection](collection.ts) | `room.key('collection')` as its storage and lock key |
+| Post intents ([receipt](receipt.ts)) | `room.key(draftKey)` as the record and lock key |
+| [Tree](tree.ts) | The scope. `recording` selects one group and notes use `key('tree.' + id)` |
+| [Source](source.ts) | `room.design`, which accepts only E with a 64-hex version in a recording |
+| [Voice settings](voice-settings.ts) | `room.models`, plus shared preferences through the stored helpers |
+| Events, posting, links and history | `room.events`, `room.messages`, `room.link`, `room.save` and `room.recall` |
+
+- **Addresses.** Only `/` and `/r/<64 lowercase hex>/` are accepted.
+  Anything else throws instead of falling back to the ordinary room.
+- **Keys.** The ordinary room keeps `bench.room.v1.<suffix>`, so existing
+  saved work still loads. A recording uses
+  `bench.room.v1.record.<hex>.<suffix>`. Each new suffix is private by
+  default. Through `room.key`, only `author`, `theme`, `accent`, `motion`,
+  `readingRate`, `readingVoice` and `inputMeter` are shared preferences.
+  [Shortcuts](shortcuts.ts) (`bench.room.v1.modifier`, `bench.room.v1.keys`)
+  and [surface layout](surface.ts) (`bench.surface.v1.<root id>`) bypass
+  the scope and stay shared across every room on the origin.
+- **Locks.** A Web Lock uses exactly the key of the record it serialises.
+- **History.** `save` tags walk return state with the recording.
+  `recall` accepts only a matching tag. Untagged entries are accepted only
+  in the ordinary room. Occurrence and walk origin stay out of shared
+  links. `link` keeps the path, including the `/r/<hex>/` room prefix,
+  and the query. It replaces only the hash, which addresses a place
+  within that room.
+- **Limits.** Browser storage belongs to an origin, which includes the
+  port. Scoping separates rooms within one origin. Any script on the
+  origin can read every key, so scope is not access control. Identical
+  bytes always reopen the same room, even under a different file name.
+  Another `--data` directory separates only the server's messages and
+  revisions. Private browser drafts for the same bytes on the same origin
+  are still shared. A different origin or port, or another browser
+  profile, separates them, along with the preferences. A recording ID
+  grants no authority.
+
+The [scope check](../tests/room-scope.ts) covers keys, preferences, tags,
+paths, rejected addresses and an intent written under a held lock. The
+[recording check](../tests/recording-room.mjs) runs two recordings on one
+port, file path, data directory and message ID. The ordinary root and
+the other recording return 404, and a restart reuses the earlier message.
 
 ## Changing a control
 
@@ -105,7 +167,7 @@ Review the rendered result alongside its neighbours before handoff.
   An interrupted frame may finish loading while folded. Only the active
   player can show it. The [toolbar check](../tests/toolbar.mjs) delays a
   frame, then checks a deliberate design change separately.
-- The optional local dictation route applies to walkthrough captions and
+- The optional local dictation route applies to capture, captions and
   questions. A missing private acknowledgement stops the attempt before
   microphone capture. The [browser check](../tests/private-voice.mjs)
   uses a generated tone and simulated peer. The [frame check](../tests/voice-frames.ts)

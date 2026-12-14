@@ -27,13 +27,15 @@ mkdirSync(join(dir, 'review'))
 mkdirSync(join(dir, 'ui'))
 const executable = join(dir, 'review/server.mjs')
 const manifest = join(dir, 'review/assets.txt')
-for (const file of [
-  'review/server.mjs',
-  'review/room.html',
-  'review/assets.txt',
-  'ui/steps.ts',
-  'ui/walkthrough.ts',
-]) {
+for (
+  const file of [
+    'review/server.mjs',
+    'review/room.html',
+    'review/assets.txt',
+    'ui/steps.ts',
+    'ui/walkthrough.ts',
+  ]
+) {
   copyFileSync(join(bench, file), join(dir, file))
 }
 const deadline = AbortSignal.timeout(12000)
@@ -154,6 +156,18 @@ try {
   await post({ ...root, targets: [{ ...root.targets[0], state: { draft: 'private' } }] }, 400)
   await post({ ...root, walk: root.walk.slice(1) }, 400)
   await post({ ...root, walk: [root.walk[0], { text: 'Step', action: 'run' }] }, 400)
+  for (
+    const extra of [
+      { group: ' ' },
+      { group: 'g'.repeat(81) },
+      { group: 'Fixture', timings: [] },
+      { group: 'Fixture', screenshot: 'private' },
+      { readings: [{ start: 0, end: 4, tone: 'wry', attribution: 'automatic' }] },
+      { readings: [{ start: 0, end: 12, speaker: 'A' }] },
+    ]
+  ) {
+    await post({ ...root, walk: [root.walk[0], { ...root.walk[1], ...extra }] }, 400)
+  }
   await post({ ...root, answer: 1 }, 400)
   const written = await post(root, 201)
   const posted = await first()
@@ -169,7 +183,10 @@ try {
   assert.equal(await (await get('/design/A/' + a.version)).text(), a.html)
   assert.equal((await get('/design/B/' + a.version)).status, 404)
   // A private draft may be submitted after the selected page has changed.
-  const late = await post({ ...root, id: randomUUID(), text: 'Still reviewing the first revision' }, 201)
+  const late = await post(
+    { ...root, id: randomUUID(), text: 'Still reviewing the first revision' },
+    201,
+  )
   assert.deepEqual((await first()).messages, [written, late])
   assert.deepEqual(late.targets, root.targets)
   save('a', 'Edit')
@@ -192,7 +209,21 @@ try {
   await post({ ...reply, answer: 0 }, 400)
   await post({ ...reply, answer: 2 }, 400)
   await post({ ...reply, walk: [] }, 400)
-  const response = { ...root, id: randomUUID(), responds: { thread: root.id, step: 1 } }
+  const response = {
+    ...root,
+    id: randomUUID(),
+    responds: { thread: root.id, step: 1 },
+    walk: root.walk.map((cue) => ({
+      ...cue,
+      group: 'Exceptions',
+      readings: [{ start: 0, end: 4, speaker: 'A' }, {
+        start: 5,
+        end: 9,
+        speaker: 'B',
+        tone: 'wry',
+      }],
+    })),
+  }
   await post({ ...response, responds: { thread: root.id, step: 0 } }, 409)
   await post({ ...response, responds: { thread: randomUUID(), step: 1 } }, 409)
   await post({ ...response, walk: undefined }, 400)
@@ -200,6 +231,8 @@ try {
   await post(response, 201)
   const exchange = await first()
   assert.deepEqual(exchange.messages.at(-1).responds, response.responds)
+  assert.deepEqual(exchange.messages.at(-1).walk, response.walk)
+  await post({ ...response, walk: root.walk }, 409)
   await post(reply, 201)
   await post({ ...reply, id: randomUUID(), parent: reply.id }, 409)
   const final = await first()
@@ -211,6 +244,7 @@ try {
   assert.deepEqual(await (await listen())(), final)
   assert.equal(await (await get('/design/A/' + edited.version)).text(), edited.html)
   assert.deepEqual(await post(root, 200), written)
+  assert.deepEqual((await post(response, 200)).walk, response.walk)
   console.log(
     'Review service passed live delivery, pins, reverts, retry, replies, restart and refusals.',
   )

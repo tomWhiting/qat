@@ -1,0 +1,177 @@
+/* Capture follows the bottom edge. The words live beside the mark.
+   Share one feathered surface and reserve inline text for state and consent. */
+#walkCapture {
+  --ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
+  --walk-hit:34px;
+  position:fixed;z-index:4;left:50%;bottom:max(15px,env(safe-area-inset-bottom));
+  translate:-50% 0;max-width:calc(100vw - 152px);width:max-content;
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+  gap:0 var(--ob-gap);padding:2px 5px;border-radius:var(--ob-radius);
+  color:var(--ink);font-size:13px;line-height:1.4;
+}
+#walkCapture[hidden] {display:none}
+#walkStatus:not([data-warning]) {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+}
+#walkStatus[data-warning] {
+  order:-1;flex-basis:100%;color:var(--warn);overflow-wrap:anywhere;
+  text-align:center;font-weight:550;max-height:22dvh;overflow-y:auto;
+}
+.walk-input,.walk-actions {
+  display:flex;align-items:center;justify-content:center;max-width:100%;gap:1px;
+}
+/* A longer pending phrase must not move the stop button under the hand. */
+.walk-input:has(#walkStart:not([hidden])) {width:24em;justify-content:space-between}
+.walk-actions {flex-wrap:wrap}
+#walkState {
+  display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:540;
+  padding-inline:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-wrap:balance;
+}
+#walkCapture[data-mic=off]:has(#walkStart:not([hidden])) #walkState {
+  display:block;line-height:1.3;
+}
+#walkCapture[data-mic=off]:has(#walkStart:not([hidden])) #walkState::after {
+  content:"Local Voicecore";display:block;color:var(--soft);font-size:12px;font-weight:450;
+}
+#walkCapture[data-mic=off]:has(#walkStart:not([hidden])) #walkState[title*="Voicecore"]::after {
+  content:attr(title);
+}
+/* A stationary level meter reflects actual input only. Quiet is still listening. */
+#walkCapture[data-mic=listening] #walkState::before {
+  content:"";flex:none;width:19px;height:10px;
+  --level:calc(100% * clamp(0,var(--input-level,0),1));
+  background:linear-gradient(to right,var(--warn) var(--level),var(--soft) var(--level));
+  mask-image:repeating-linear-gradient(to right,#000 0 3px,transparent 3px 4px);
+}
+#walkCapture:is([data-mic=opening],[data-mic=waiting]) #walkState {color:var(--accent)}
+#walkCapture:has(#walkPause[aria-pressed=true]) #walkState::before {
+  content:"";flex:none;width:3px;height:10px;background:none;mask:none;border-inline:2px solid var(--soft);
+}
+#walkCapture button {
+  display:inline-flex;position:relative;min-height:var(--walk-hit);min-width:var(--walk-hit);
+  padding:0 5px;gap:var(--ob-gap);font:inherit;color:inherit;background:none;
+}
+#walkCapture button:is(:hover,:focus-visible):enabled,#walkCapture #walkStop,
+#walkCapture button[aria-pressed=true] {color:var(--accent)}
+#walkCapture button[aria-pressed=true]::before {
+  content:"";position:absolute;bottom:1px;left:30%;width:40%;height:2px;background:currentColor;
+}
+#walkCapture #walkStart {
+  font-weight:550;flex:none;width:min(10em,48%);justify-content:center;align-self:flex-end;
+}
+#walkCapture button[aria-disabled=true] {color:var(--soft);cursor:default}
+#walkScreen[aria-pressed=true] span:first-of-type,
+#walkScreen:not([aria-pressed=true]) span:last-of-type {display:none}
+#walkCapture :is(#walkNext,#walkStop) {font-weight:550}
+#walkCapture #walkCancel {color:var(--soft)}
+#walkCapture #walkCancel:is(:hover,:focus-visible) {color:var(--warn)}
+#walkCapture button:not(#walkStart):is(:hover,:focus-visible)::after {
+  content:attr(aria-label);position:absolute;bottom:calc(100% + 6px);width:max-content;
+  max-width:min(20ch,52vw);font-size:12px;line-height:1.4;color:var(--ink);
+  background:var(--ob-glass);backdrop-filter:blur(12px);border-radius:var(--ob-radius);
+  padding:3px 7px;pointer-events:none;overflow-wrap:anywhere;
+}
+#walkCapture :is(#walkNext,#walkPoint):is(:hover,:focus-visible)::after {
+  content:attr(aria-label) attr(data-keys);
+}
+#walkCapture button:nth-last-child(-n+3)::after {right:0}
+#walkCapture button:nth-child(-n+3)::after {left:0}
+#recordWalk,#recordWalkPanel {--ob-glyph-travel:translateX(1px)}
+#recordWalkPanel {
+  color:var(--accent);font-weight:550;min-height:32px;gap:var(--ob-gap);
+  padding:4px 0;margin-block:4px;
+}
+#recordWalkPanel:is(:hover,:focus-visible) {background:none;text-decoration:underline;text-underline-offset:4px}
+#walkCapture:not([hidden]) ~ #float #recordWalk {color:var(--accent)}
+#walkCapture:not([hidden]) ~ #float #recordWalkPanel {display:none}
+body:has(#walkCapture:not([hidden])) #selectionTray:not([data-dock=top]) {
+  bottom:calc(max(14px,env(safe-area-inset-bottom)) + 60px);
+}
+@media (pointer:coarse) {#walkCapture {--walk-hit:42px}}
+@media (max-width:880px) {
+  #walkCapture :is(#walkNext,#walkStop) span {display:none}
+}
+@media (max-width:680px) {
+  #walkCapture {max-width:calc(100vw - 88px);left:12px;translate:none}
+  body:has(#float[data-edge=left]) #walkCapture {left:auto;right:12px}
+  body:has(#float[data-mode=quick]:not([data-tucked],[data-edge=top])) #walkCapture {
+    bottom:calc(max(15px,env(safe-area-inset-bottom)) + 50px);
+  }
+  #walkCapture button:not(#walkStart):is(:hover,:focus-visible)::after {
+    max-width:min(12ch,38vw);bottom:calc(100% + 36px);
+  }
+  body:has(#walkCapture:not([hidden])) #selectionTray:not([data-dock=top]) {bottom:auto;top:14px}
+}
+/* One numbered line per pinned mark. Captions and optional questions keep
+   their own focus targets while the strip for dictation follows the caret. */
+.walk-step {
+  --glyph-size:16px;
+  padding-block:4px 10px;font-size:13px;line-height:1.45;min-width:0;
+  scroll-margin-block:15px;
+}
+.walk-step + .walk-step {border-top:var(--ob-rule);padding-top:9px}
+.walk-step[data-grouped] {border-inline-start:2px solid var(--accent);padding-inline-start:9px}
+.walk-step header {display:flex;align-items:center;gap:2px}
+.walk-step button {
+  font-size:inherit;min-height:28px;padding:3px 5px;color:var(--soft);line-height:1.35;
+}
+.walk-step button:is(:hover,:focus-visible):enabled {color:var(--accent)}
+.walk-step .walk-target {
+  justify-content:flex-start;text-align:left;flex:1;min-width:0;
+  color:var(--ink);font-weight:560;padding-inline-start:1px;
+}
+.walk-target span {color:var(--accent);font-variant-numeric:tabular-nums;align-self:flex-start}
+.walk-step button[data-move] {width:30px;flex:none}
+.walk-step button[data-move] svg {rotate:90deg}
+.walk-step button[data-move]:disabled {opacity:.25}
+#walkView .walk-step textarea,#walkView .walk-step input {
+  padding:5px 1px;line-height:1.5;font-size:14px;scroll-margin-top:44px;
+}
+#walkView .walk-step .walk-question.is-folded:not(:focus) {
+  position:absolute;width:1px;height:1px;clip-path:inset(50%);pointer-events:none;padding:0;border:0;
+}
+.walk-edits {
+  display:flex;align-items:center;flex-wrap:wrap;gap:0 3px;font-size:12px;margin:3px -5px 0;
+}
+.walk-edits button {overflow-wrap:anywhere;max-width:100%}
+.walk-edits .walk-group {color:var(--accent);font-weight:580}
+.walk-step > small:not(:empty) {display:block;color:var(--warn);margin-top:3px}
+.walk-step details {color:var(--soft);margin-top:4px}
+.walk-step summary {font-size:12px;cursor:pointer;line-height:2}
+.walk-step details img {display:block;border-radius:var(--ob-radius);margin-block:6px}
+@media (pointer:coarse) {
+  #walkCapture button,#recordWalkPanel,.walk-step button {min-height:40px}
+  .walk-step button[data-move] {width:40px}
+}
+@media (max-width:560px) {
+  #walkCapture {--walk-hit:clamp(30px,8.4vw,40px);padding-inline:3px;font-size:12px}
+  #walkCapture button {padding-inline:3px;gap:3px}
+  #walkCapture #walkScreen span {max-width:64px;line-height:1.2;overflow-wrap:anywhere}
+  body:has(#float[data-edge=top]) #walkCapture {
+    left:12px;max-width:calc(100vw - 82px);translate:none;
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=off]) #walkCapture:not([hidden]) {animation:walk-arrive var(--ob-motion)}
+  @keyframes walk-arrive {from {opacity:0;transform:translateY(4px)}}
+}
+@media (forced-colors:active) {
+  #walkCapture button[aria-pressed=true] {outline:1px solid ButtonText}
+  #walkCapture[data-mic=listening] #walkState::before {background:CanvasText}
+}
+
+/* Speaker and tone stay with a passage. The caption remains in place
+   while the optional edit fields open below it. */
+.walk-readings, .walk-labels {display:block}
+.walk-reading, .walk-step .walk-reading {color:var(--accent);font-size:.88em;font-weight:580}
+.walk-phrase {text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:.22em}
+.walk-step .walk-reading {display:inline-flex;max-width:100%;gap:.6em;align-items:baseline;overflow-wrap:anywhere}
+.walk-reading span {color:var(--soft);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;min-width:3em;max-width:16em;font-weight:400}
+.walk-labels:not([hidden]) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4em .85em;align-items:baseline}
+.walk-labels q {grid-column:1/-1;max-height:4.5em;overflow:auto;color:var(--soft)}
+.walk-labels input {min-width:0;background:none;border:0;border-bottom:var(--ob-rule)}
+.walk-labels > button {justify-self:start}
+.walk-labels > button:last-child {grid-column:2;justify-self:end;color:var(--accent)}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=off]) .walk-labels:not([hidden]) {animation:walk-arrive var(--ob-motion)}
+}

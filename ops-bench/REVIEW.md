@@ -21,6 +21,12 @@ question, what changed, what remains uncertain and the evidence that would
 settle it. That round trip is the first milestone. The table below is a
 plan. The working room and its caller checks establish what actually runs.
 
+The review tool can also be where people discuss an entirely different
+subject. Keep [what is under review](MODEL.md#what-are-we-reviewing)
+visible as people move between related endeavours. A comment on a
+sentence and a report about the control covering it can start at the
+same point on screen and belong to different conversations.
+
 ## One exchange in either direction
 
 A walkthrough is an ordered collection of **structured steps**. The record
@@ -62,8 +68,9 @@ unless explicitly included.
 
 ## Keep the hand in place
 
-The launcher is a landmark. Grow one column of quick actions from it.
-Open the workspace along the perpendicular axis through that same point.
+The launcher is a landmark. Grow destinations vertically and tools
+such as Select and Walkthrough horizontally from that point. Keep
+the workspace destinations on the launcher's baseline as it opens.
 Keep its nearest neighbour for switching between the two. Clicking the
 landmark dismisses the open surface. Tuck the current arrangement towards
 its edge and bring it back by pointer or keyboard. A transition should
@@ -137,6 +144,21 @@ An interpretation of tone is tentative and optional. Let the speaker
 inspect, correct or remove it with a discreet, labelled glyph. Never turn
 a guess about emotion into a fact about a person, a routing decision or
 an outcome label.
+
+**Two voices on one mark.** One person makes a dry aside and another
+answers seriously before either clicks again. Keep the original wording
+and attach intent to the relevant phrase. The [editor](ui/readings.ts)
+accepts reviewer labels. A reviewer can supply tone without a name or
+name a speaker without claiming to know their state of mind.
+
+The private Voicecore decoder stream carries no speaker or affect evidence
+today. Test a future opt-in path with two anonymous voices alternating,
+overlapping and resuming after a pause. Preserve uncertainty when the
+voices cannot be separated. Speaker separation does not establish identity.
+Keep any acoustic observations separate from suggestions and corrections.
+In particular, a change in pitch cannot establish sarcasm. The same words
+can be a literal statement, a quotation or a joke. Reject a stale suggestion
+after the reviewer changes the phrase or corrects its interpretation.
 
 ## Follow one thing across designs
 
@@ -264,12 +286,47 @@ The [composer checks](tests/dictation.ts) use synthetic results. The
 Voicecore route in a disposable room. A generated tone reaches a simulated
 peer only after a private acknowledgement. The caller changes a selection,
 switches fields under a late result and receives a question after Stop.
-Reload restores both edits with zero room posts. A separate
+Reload restores both edits with zero room posts. The same caller starts
+an unmarked walk, clicks twice under one stream, receives the last phrase
+after Review and moves it with its mark. It groups both steps, discards a
+second take during pause and stages the original despite a late final.
+The [timing test](tests/capture.ts) checks estimated decoder positions
+and a whole-phrase fallback when words are missing. A separate
 [playback study](tests/walk-voice.ts) checks timed words against the
 original step. Both studies target the Voicecore working tree based on
 `fe53069f`. Neither runs a speech model. Before using sensitive material,
 check the actual service build with an observer, voice line and journal
 attached. Include cancellation and disconnect as well as normal finish.
+
+**Where speech belongs.** Keep the microphone and its disclosure at the
+bottom. Put provisional and settled words beside the associated element.
+A status line alone loses the link when the speaker moves to another
+paragraph. The design reports visible geometry, never the transcription.
+The host keeps the editable source and applies each settled word group
+once to its target. A late introduction can shift every step number.
+Keep edits tied to the target object throughout that shift. Use the
+[caller](tests/private-voice.mjs) to check where words land and the
+[formatting test](tests/inline.ts) to check speaker ranges. Revisit the
+placement when two adjacent annotations compete for the same margin.
+Offer a continuous reading of the same captions on demand. A manual
+step can repeat a mark under one uninterrupted stream. A speaker editing
+step one must keep the caret when step two receives its next phrase.
+Show input activity independently of provisional words and a confirmed
+[room receipt](tests/live.mjs) independently of finishing a take.
+
+**Narrating a document, 14 December 2026.** A separate local trial on
+the working tree based on `f32e086` used an isolated Chrome profile and
+the private Voicecore ears service with the CPU `base.en` model. A
+generated 16 kHz utterance replaced microphone input. Start before
+marking, click twice 1.1 seconds apart and choose Review. The eight
+words split into “The blue circle” and “is above the red square.”
+Moving the second step kept its five words together. No review was
+posted. This tests one utterance and one click interval. It cannot
+establish alignment accuracy, hardware behaviour or service privacy.
+The room estimates the decoder buffer's start by subtracting inference
+and audio durations from receipt time. Transport delay can shift words
+across a click. Keep the editable captions alongside the timing evidence
+while reviewing the take.
 
 **Verbatim review.** The ears socket can filter hesitations and omit a
 whole set of word spans when one confidence is missing. Its decoder

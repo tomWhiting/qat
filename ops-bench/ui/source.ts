@@ -25,7 +25,7 @@ export function declarations(html: string, id: string): Excerpt[] {
 }
 
 type Pin = { key: string; version: string; id?: string | null; label: string }
-export function inspectSource(box: HTMLElement) {
+export function inspectSource(box: HTMLElement, design: (key: string, version: string) => string) {
   let active: AbortController | undefined
   let origin: HTMLButtonElement | undefined
   function close(restore = false) {
@@ -63,8 +63,9 @@ export function inspectSource(box: HTMLElement) {
     box.hidden = false
     dismiss.focus()
     try {
-      const response = await fetch('/design/' + mark.key + '/' + mark.version, {
+      const response = await fetch(design(mark.key, mark.version), {
         signal: token.signal,
+        redirect: 'error',
       })
       if (!response.ok) throw Error()
       const html = await response.text()

@@ -3,6 +3,7 @@ import { validAnswer, validWalk } from '../ui/steps.ts'
 // only submitted messages and the complete page bytes they may refer to.
 import { stripTypeScriptTypes } from 'node:module'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import {
   closeSync,
   constants,
@@ -14,7 +15,7 @@ import {
   readSync,
   watch,
 } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -22,21 +23,36 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 
 const { values } = parseArgs({
   options: {
-    port: { type: 'string', default: '4317' },
+    port: { type: 'string' },
+    recording: { type: 'string' },
     'voicecore-port': { type: 'string' },
-    designs: { type: 'string', default: join(import.meta.dirname, 'designs') },
+    'allow-model-switch': { type: 'boolean' },
+    designs: { type: 'string' },
     data: { type: 'string', default: join(homedir(), '.local', 'share', 'qat', 'review') },
   },
 })
-const port = Number(values.port)
+const single = values.recording !== undefined
+if (single && values.designs !== undefined) throw Error('Choose a recording or a design directory.')
+const designs = values.designs ?? join(import.meta.dirname, 'designs')
+const port = Number(values.port ?? (single ? '0' : '4317'))
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Invalid port')
 const ears = values['voicecore-port']
 if (ears !== undefined && (!/^[1-9][0-9]{0,4}$/.test(ears) || Number(ears) > 65535)) {
   throw Error('Invalid Voicecore port')
 }
 process.umask(0o077)
-mkdirSync(values.data, { recursive: true })
-const db = new DatabaseSync(join(values.data, 'review.sqlite'))
+const MiB = 1024 * 1024
+// Read once. Identify the recording by its input bytes, separate from
+// the generated HTML revision (which changes with the viewer).
+const input = single ? readPage(values.recording, 4) : null
+const identity = single ? createHash('sha256').update(input).digest('hex') : ''
+const prefix = single ? '/r/' + identity : ''
+const report = single
+  ? Buffer.from((await import('./trace.mjs')).render(new TextDecoder('utf8', { fatal: true }).decode(input)))
+  : null
+const directory = single ? join(values.data, 'recordings') : values.data
+mkdirSync(directory, { recursive: true })
+const db = new DatabaseSync(join(directory, (identity || 'review') + '.sqlite'))
 // All writes go through this one process so that a commit and its notification
 // cannot be interleaved with another writer, even on a different port.
 db.exec(`
@@ -70,7 +86,6 @@ function publish() {
     else client.write(frame)
   }
 }
-const MiB = 1024 * 1024
 function demand(ok, message, status = 400) {
   if (!ok) throw Object.assign(Error(message), { status })
 }
@@ -81,11 +96,11 @@ function capacity(bytes) {
     507,
   )
 }
-function readPage(file) {
+function readPage(file, limit = 1) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = fstatSync(fd)
-    demand(info.isFile() && info.size <= MiB, 'Expected a regular file up to 1 MiB.')
+    demand(info.isFile() && info.size <= limit * MiB, 'Expected a regular file up to ' + limit + ' MiB.')
     const bytes = Buffer.alloc(info.size)
     const n = readSync(fd, bytes)
     const after = fstatSync(fd)
@@ -95,8 +110,7 @@ function readPage(file) {
     closeSync(fd)
   }
 }
-function record(key, file, added) {
-  const bytes = readPage(file)
+function record(key, bytes, added) {
   const version = createHash('sha256').update(bytes).digest('hex')
   const head = db.prepare('SELECT version FROM revisions WHERE key=? ORDER BY seq DESC LIMIT 1').get(key)
   if (head?.version === version) return 0
@@ -131,11 +145,11 @@ function scan() {
   let added = 0
   for (const key of 'ABCDE') {
     try {
-      const file = join(values.designs, key.toLowerCase() + '.html')
+      const file = join(designs, key.toLowerCase() + '.html')
       files.get(key)?.close()
       files.delete(key)
       if (lstatSync(file).isFile()) files.set(key, watch(file, changedOnDisk))
-      added += record(key, file, added)
+      added += record(key, readPage(file), added)
     } catch (error) {
       if (error.code !== 'ENOENT') console.error('Skipped', key, error.message)
     }
@@ -153,8 +167,12 @@ function changedOnDisk() {
     }, 40)
   }
 }
-watch(values.designs, changedOnDisk)
-scan()
+if (single) {
+  if (record('E', report, 0)) publish()
+} else {
+  watch(designs, changedOnDisk)
+  scan()
+}
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const object = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
@@ -232,27 +250,137 @@ function submit(body) {
   publish()
   return [201, { ...body, at }]
 }
-async function message(req) {
+async function message(req, max = 640 * 1024) {
   demand(
     req.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json',
     'Expected JSON',
     415,
   )
-  const max = 640 * 1024
   demand(!(Number(req.headers['content-length']) > max), 'Message too large', 413)
   let size = 0
   const parts = []
-  for await (const part of req) {
+  // Keep the connection available for the 413 response on a chunked body.
+  for await (const part of req.iterator({ destroyOnReturn: false })) {
     size += part.length
     demand(size <= max, 'Message too large', 413)
     parts.push(part)
   }
   try {
-    return JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(parts)))
+    const json = new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(parts))
+    return JSON.parse(json, (_, value) => {
+      // Retrying the same bytes must match the archived JSON. It spells
+      // step -0 as 0 and would silently replace an overflow with null.
+      if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Number overflow')
+      return value === 0 ? 0 : value
+    })
   } catch {
     throw Object.assign(Error('Invalid JSON'), { status: 400 })
   }
 }
+// Forward only the model catalogue and a declared words-reader choice.
+// A generated proposal, room URL or saved preference cannot set the peer.
+// Use a fresh direct loopback request with no redirects or ambient credentials.
+const canSwitch = values['allow-model-switch'] === true
+const modelName = (name) => string(name, 160) && name.isWellFormed() && !/\p{Cc}/u.test(name)
+function modelStatus(data) {
+  demand(
+    object(data) && Array.isArray(data.words) && data.words.length <= 128 &&
+      data.words.every(modelName) && new Set(data.words).size === data.words.length &&
+      data.words.includes(data.live) && modelName(data.runtime) &&
+      (data.loading === null || modelName(data.loading)) &&
+      (data.refused_model === null || modelName(data.refused_model)),
+    'Unexpected model status',
+    502,
+  )
+  const { words, live, loading, refused_model, runtime } = data
+  return { words, live, loading, refused_model, runtime, canSwitch }
+}
+
+function queryModels(signal, words) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: '127.0.0.1',
+      port: Number(ears),
+      path: '/v1/models',
+      method: words ? 'POST' : 'GET',
+      headers: words ? { 'Content-Type': 'application/json' } : {},
+      agent: false,
+      signal,
+    }, async (response) => {
+      try {
+        const status = response.statusCode
+        demand(status !== 501, 'Voicecore uses fixed readers', 501)
+        demand(status !== 409, 'Voicecore refused this switch. Check model status.', 409)
+        demand(
+          status === (words ? 202 : 200) &&
+            response.headers['content-type']?.split(';')[0].trim() === 'application/json',
+          'Unexpected Voicecore response',
+          502,
+        )
+        const buffer = Buffer.alloc(64 * 1024)
+        let size = 0
+        for await (const part of response) {
+          demand(size + part.length <= buffer.length, 'Voicecore response too large', 502)
+          part.copy(buffer, size)
+          size += part.length
+        }
+        const source = new TextDecoder('utf8', { fatal: true }).decode(buffer.subarray(0, size))
+        const result = modelStatus(JSON.parse(source))
+        demand(!words || (result.loading ?? result.live) === words, 'Unexpected model receipt', 502)
+        resolve(result)
+      } catch (error) {
+        reject(error)
+      } finally {
+        response.destroy()
+      }
+    })
+    request.on('error', reject)
+    request.end(words ? JSON.stringify({ words }) : undefined)
+  })
+}
+
+// One admission at a time. Require a fresh declaration before each POST.
+// An accepted request may still fail while Voicecore loads the model.
+let switching = false
+let modelRequests = 0
+async function voiceModels(req, res, host) {
+  demand(ears, 'No local Voicecore configured', 404)
+  const write = req.method === 'POST'
+  demand(write || req.method === 'GET', 'Method not allowed', 405)
+  demand(modelRequests < 4, 'Too many model requests', 503)
+  const disconnected = new AbortController()
+  res.once('close', () => disconnected.abort())
+  const signal = AbortSignal.any([AbortSignal.timeout(3000), disconnected.signal])
+  if (write) {
+    demand(canSwitch && req.headers.origin === 'http://' + host, 'Model switch disabled', 403)
+    demand(!switching, 'A model switch is pending', 409)
+    switching = true
+  }
+  modelRequests++
+  try {
+    let words
+    if (write) {
+      const body = await Promise.race([message(req, 1024), once(signal, 'abort')])
+      signal.throwIfAborted()
+      demand(fields(body, ['words']) && modelName(body.words), 'Expected a words reader')
+      words = body.words
+    }
+    const status = await queryModels(signal)
+    if (!write) return status
+    demand(status.words.includes(words), 'Undeclared words reader')
+    demand(!status.loading, 'A model switch is pending', 409)
+    return await queryModels(signal, words)
+  } catch (error) {
+    demand(!signal.aborted, 'Voicecore timed out. Check model status.', 504)
+    demand(error.status, 'Voicecore unavailable. Check model status.', 502)
+    throw error
+  } finally {
+    modelRequests--
+    if (!req.complete) res.shouldKeepAlive = false
+    if (write) switching = false
+  }
+}
+
 // Read the small explicit list alongside each UI request. A running
 // development room sees new modules at the same time as the HTML that
 // imports them. Limit entries to direct children of the shared UI folder.
@@ -278,7 +406,17 @@ const server = createServer(async (req, res) => {
       'Local clients only',
       403,
     )
-    const path = req.url.split('?')[0]
+    let path = req.url.split('?')[0]
+    // A previously open tab can reconnect after a port is reused.
+    // Only static scripts and styles are shared between room scopes.
+    if (single) {
+      if (path.startsWith(prefix + '/')) path = path.slice(prefix.length)
+      else demand(path !== '/' && publicAsset(path), 'Unknown room', 404)
+    }
+    if (path === '/voice-models') {
+      const status = await voiceModels(req, res, host)
+      return send(req.method === 'POST' ? 202 : 200, JSON.stringify(status))
+    }
     if (req.method === 'POST' && path === '/messages') {
       const [status, item] = submit(await message(req))
       return send(status, JSON.stringify(item))
@@ -323,5 +461,5 @@ const server = createServer(async (req, res) => {
 })
 server.maxConnections = 64
 server.listen(port, '127.0.0.1', () => {
-  console.log('http://127.0.0.1:' + server.address().port + '/')
+  console.log('http://127.0.0.1:' + server.address().port + prefix + '/')
 })

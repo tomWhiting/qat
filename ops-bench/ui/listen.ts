@@ -1,3 +1,4 @@
+import { chooseVoice, type ReadingOptions } from './voice-settings.ts'
 import { glyph } from './glyph.ts'
 
 const cue = 'review-speech'
@@ -21,7 +22,11 @@ function highlight(p: HTMLElement, text: string, event?: SpeechSynthesisEvent) {
     ) {
       const walker = p.ownerDocument.createTreeWalker(p, NodeFilter.SHOW_TEXT)
       let base = 0
-      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      for (
+        let node = walker.nextNode() as Text | null;
+        node;
+        node = walker.nextNode() as Text | null
+      ) {
         const next = base + node.length
         if (base <= start && start < next) range.setStart(node, start - base)
         if (end <= next) {
@@ -35,7 +40,11 @@ function highlight(p: HTMLElement, text: string, event?: SpeechSynthesisEvent) {
   CSS.highlights.set(cue, new Highlight(range))
 }
 
-export function listen(root: HTMLElement, notify: (s: string) => void): { stop: () => void } {
+export function listen(
+  root: HTMLElement,
+  notify: (s: string) => void,
+  settings?: ReadingOptions,
+): { stop: () => void } {
   let active: HTMLButtonElement | undefined
   let utterance: SpeechSynthesisUtterance | undefined
 
@@ -80,11 +89,10 @@ export function listen(root: HTMLElement, notify: (s: string) => void): { stop: 
     }
     // Never fall back to the browser default. It may be a remote voice.
     const language = root.ownerDocument.documentElement.lang.toLowerCase().split('-')[0]
-    const voice = synth.getVoices().find((v) =>
-      v.localService && (!language || v.lang.toLowerCase().split('-')[0] === language)
-    )
+    const voice = chooseVoice(synth.getVoices(), settings?.uri ?? '', language ?? '')
     if (!voice) return notify('No local voice ready for this language. Load a voice and try again.')
     const next = new SpeechSynthesisUtterance(text)
+    next.rate = settings?.rate ?? 1
     next.voice = voice
     next.lang = voice.lang
     active = button

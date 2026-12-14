@@ -1,14 +1,32 @@
-/* Speech strip for the focused field. It sits outside the field's box. */
-.field-tools{position:absolute;z-index:2;display:flex;align-items:center;gap:2px;max-width:min(100%,24rem);
-  padding:1px 3px;border:1px solid var(--line);border-radius:6px;color:var(--soft);font-size:12px;line-height:1.3;
-  background:color-mix(in srgb,var(--paper) 72%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* Speech for the focused field, just below its lower right corner. At rest
+   it is a bare microphone. A blur with no edge appears only behind words or
+   live controls, with a solid surface when transparency is unwelcome. */
+.field-tools{position:absolute;z-index:2;display:flex;align-items:center;gap:1px;max-width:min(100%,24rem);
+  padding:0 2px;border-radius:999px;color:var(--soft);font-size:12px;line-height:1.3}
 .field-tools[hidden]{display:none}
-.field-tools button{display:grid;place-items:center;min-width:26px;height:26px;padding:0 4px;border:none;border-radius:4px;
-  background:transparent;color:inherit;font:inherit;--glyph-size:16px;transition:color .15s,background .15s}
-.field-tools button:hover,.field-tools button[aria-pressed=true]{color:var(--ink);background:var(--shade)}
+.field-tools:not([data-state=rest]){background:color-mix(in srgb,var(--paper) 38%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2)}
+.field-tools button{display:grid;place-items:center;min-width:24px;height:24px;padding:0 4px;border:none;border-radius:999px;
+  background:transparent;color:inherit;font:inherit;--glyph-size:15px;transition:color .15s,background .15s,opacity .15s}
+.field-tools button:hover{color:var(--ink);background:var(--shade)}
+.field-where:not([data-mode=caret]){color:var(--accent)}
+.field-tools button[aria-pressed=true]{color:var(--ink)}
 .field-tools button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .field-tools button[hidden]{display:none}
 .field-start{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
-.field-note{padding:0 4px;min-width:0}
+.field-note{padding:0 4px 0 8px;min-width:0}
 .field-note:empty{display:none}
+/* While listening the words stay for assistive technology only. */
+.field-tools[data-state=live] .field-note{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap}
+/* A still ring marks listening. Nothing here animates without end. */
+.field-tools[data-state=live] button[aria-pressed=true]{box-shadow:0 0 0 1.5px color-mix(in srgb,currentColor 55%,transparent)}
 @media (prefers-reduced-motion:reduce){.field-tools button{transition:none}}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active){
+  .field-tools:not([data-state=rest]){background:var(--paper);-webkit-backdrop-filter:none;backdrop-filter:none;
+    outline:1px solid var(--line)}
+}
+@media (forced-colors:active){
+  .field-tools:not([data-state=rest]){background:Canvas;color:CanvasText;outline-color:CanvasText}
+  .field-tools[data-state=live] button[aria-pressed=true]{box-shadow:none;outline:2px solid Highlight}
+}

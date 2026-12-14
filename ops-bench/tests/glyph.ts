@@ -407,4 +407,48 @@ for (const name of ['splitRows', 'joinRows'] as const) {
   check(css.includes('[data-glyph=' + name + ']'), name + ' declares its travel')
 }
 check(splitRows.detail !== paths('split').detail, 'Rows differ from the side-by-side split')
+const take = paths('snapshot'), finish = paths('snapshotStop')
+check(
+  take.base === finish.base && take.detail !== finish.detail,
+  'Keep camera, change lens to stop',
+)
+check(glyphVariant('snapshotStop')?.root === 'snapshot', 'Snapshot root')
+const nextStep = paths('walkNext'), removeMark = paths('unmark')
+check(nextStep.base === removeMark.base, 'Adding a step stays on the pin')
+check(
+  nextStep.detail.startsWith(removeMark.detail) &&
+    JSON.stringify(points(nextStep.detail).slice(2)) === '[[12,8],[12,13]]',
+  'New step completes a plus inside the pin',
+)
+check(glyphVariant('walkNext')?.direction === 'forward', 'New step advances the walk')
+check(
+  paths('transcript').base === paths('mic').base && glyphVariant('transcript')?.root === 'mic',
+  'The transcript keeps the speech waveform',
+)
+const captureActions = [
+  'walkthrough',
+  'walkNext',
+  'transcript',
+  'mic',
+  'settings',
+  'snapshot',
+  'snapshotStop',
+  'interact',
+  'select',
+  'resume',
+  'pause',
+  'discard',
+  'check',
+] as const
+const silhouettes = captureActions.map((name) => {
+  const { base, detail } = paths(name)
+  return base + detail
+})
+check(new Set(silhouettes).size === captureActions.length, 'Capture actions differ at rest')
+for (const name of captureActions) {
+  check(
+    !!glyph(name) && turnFor(name, 'left') === 'none',
+    name + ' remains readable on either side',
+  )
+}
 console.log('glyph: ok')
