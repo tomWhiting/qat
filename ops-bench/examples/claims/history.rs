@@ -5,6 +5,9 @@ use super::{Claim, Metric};
 use ops_bench::source::Document;
 use std::io;
 
+#[path = "restart.rs"]
+pub mod restart;
+
 // Revision, path, row, column and metric identify the cited cell.
 type Cell<'a> = (&'static str, &'static str, usize, &'a str, Metric);
 
@@ -39,7 +42,7 @@ struct Attempt {
 struct Review<'a> {
     cell: Cell<'a>,
     public: bool,
-    text: &'static str,
+    text: &'a str,
 }
 
 /// A simulated origin token travels with the records it supplied.

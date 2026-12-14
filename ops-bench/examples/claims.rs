@@ -220,6 +220,13 @@ impl<'a> Log<'a> {
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args_os().len() > 1 {
+        if history::restart::run().is_err() {
+            eprintln!("history unavailable");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     Investigation::Membership.read(|account| {
         let published = account.measurements.expect("R52 tables");
         let (table, notes) = (published.table, published.terminal);

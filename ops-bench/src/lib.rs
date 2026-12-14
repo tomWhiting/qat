@@ -33,6 +33,9 @@ impl Account<'_> {
 pub struct Measurements<'a> {
     pub compiler: Citation<'a>,
     pub terminal: Citation<'a>,
+    /// Published checks and their revision. Neither is a per-test receipt.
+    pub checks: Citation<'a>,
+    pub checkpoint: Citation<'a>,
     pub warm: Citation<'a>,
     pub table: Citation<'a>,
 }
@@ -75,10 +78,15 @@ impl Investigation {
                     decision: Some(ledger.cite(631, 642, "D42 ·")?),
                     implementation: &[reader.cite(20, 41, "query.any_truthy")?],
                     assertions: &[test.cite(221, 241, "def filter_projection")?],
-                    registration: &[],
+                    registration: &[
+                        test.cite(17, 55, "    filter_projection(path)")?,
+                        test.cite(413, 414, "pager.suite(exercise)")?,
+                    ],
                     measurements: Some(Measurements {
                         compiler: compiler.cite(242, 295, "Warm µs per record")?,
                         terminal: membership.cite(3, 81, "Median ms from Enter")?,
+                        checks: membership.cite(91, 100, "both failed tests")?,
+                        checkpoint: design.cite(12, 22, "3e89f5b")?,
                         warm: compiler.cite(280, 282, "| 128 hits |")?,
                         table: membership.cite(52, 61, "| Rejected prefix")?,
                     }),

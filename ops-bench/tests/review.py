@@ -11,7 +11,7 @@ import sys
 REV = "5c870c675ed8697b26386eee324e684e7cea610f"
 
 
-@lru_cache(maxsize=7)
+@lru_cache(maxsize=12)
 def blob(rev, path):
     return subprocess.check_output(["git", "--no-replace-objects", "--no-lazy-fetch",
                                     "cat-file", "blob", f"{rev}:{path}"])
@@ -80,9 +80,33 @@ def verify_sources(html, rev, ids):
     return page
 
 
+EVIDENCE = ("goal", "kernel", "reader", "decision", "caller", "entry", "pair", "walk",
+            "comparison", "test", "invoke", "script", "suite", "harness",
+            "reported", "checkpoint", "gap")
+
+
 def verify(html):
-    ids = ["goal", "kernel", "reader", "decision", "caller", "test", "gap"]
-    page = verify_sources(html, REV, ids)
+    page = verify_sources(html, REV, EVIDENCE)
+    # A source range can be byte-exact but stop just before the decisive call.
+    for target, statement in {
+        "caller-31": "query.any_truthy",
+        "entry-133": "self.start::<1>",
+        "pair-251": ".try_pair_with(",
+        "walk-311": "fields.iter_mut().zip(names)",
+        "walk-318": "*slot = Some(",
+        "comparison-82": "assert!(checks < reference)",
+        "test-221": "def filter_projection(",
+        "invoke-55": "filter_projection(path)",
+        "script-414": "pager.suite(exercise)",
+        "suite-863": "exercises()",
+        "harness-16": '"tests/records.py"',
+        "reported-99": "both failed tests",
+        "checkpoint-12": "3e89f5b",
+    }.items():
+        assert statement in page.text[target], target
+    assert {"caller-31", "entry-133", "pair-251", "walk-311", "comparison-82", "invoke-55",
+            "reported-99", "checkpoint-12"} <= set(page.links)
+    assert "No per-test run receipt" in html
     assert "6.73 µs" in html and "5.71 µs" in html
     expected = []
     for left, right in [(2, 5), (6, 5), (0, 2), (1, 3)]:
@@ -95,5 +119,7 @@ def verify(html):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("review checks require Python assertions")
     verify(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    print("7 source ranges, 4 comparisons × 8 workloads and local targets verified")
+    print(f"{len(EVIDENCE)} source ranges, 4 comparisons × 8 workloads and local targets verified")

@@ -1,7 +1,8 @@
 # Ops Bench · A project through time
 
 *Design for review · 13 December 2026* · [Working prototype](README.md) ·
-[North Star](NORTH_STAR.md) · [Relationship alternatives](PRIOR_ART.md)
+[North Star](NORTH_STAR.md) · [Relationship alternatives](PRIOR_ART.md) ·
+[Project knowledge and governance](GOVERNANCE.md)
 
 Select a task. **Why are we doing this, what result would change our
 minds, and what did we have to go on when we planned it?** Selecting a
@@ -32,7 +33,7 @@ For example, a comparison could bind the following roles. A review
 can cite the comparison independently of the experiment.
 
 ```text
-comparison A
+probe comparison
   baseline     paired walk
   candidate    shared ARM64 probe
   workload     128 flat objects per line
@@ -46,6 +47,12 @@ and Paired only. Keep the selected pair and show “CPU time unavailable
 for Shared”. Offer the pair with data as an explicit change. Quietly
 switching implementations would answer a different question.
 
+The [claims example](README.md#challenge-two-claims-about-one-row) asks
+a different question of that same workload. Claims A and B both compare
+**Baseline with Paired** at `5c870c6`. A uses elapsed time and B uses
+summed CPU time. The probe comparison above uses **Paired with Shared**
+at `d961d9c`. A matching row label alone cannot identify the comparison.
+
 Distinguish a **reference** to a task that follows it in the selected
 project history from a **citation** to the version assessed. Preserve the
 resolved versions when saving a view. Reordering named roles changes
@@ -56,6 +63,23 @@ Content digests can identify reusable bytes. Two attempts that produce
 identical bytes still have separate origin IDs. A retry is a new attempt.
 A duplicate delivery of one version has no effect. Conflicting payloads
 under the same immutable key require investigation.
+
+In the [review simulation](examples/claims/conflict.rs), two reviewers
+can disagree about the interpretation of B. Keep each ruling with its
+author and the exact versions it accepts and opposes. Reversing delivery
+must leave both rulings visible. One reviewer sending opposite answers
+under the same key creates a replay conflict. Changing either input
+leaves the old ruling attached to the earlier pair. None of these events
+measures energy use.
+
+**What if a reviewer changes their mind?** For one fixed question and
+input pair, the simulation gives each reviewer an original ruling and
+one possible amendment naming their own original. With the amendment
+delivered first, the new view must wait for its parent. Once both arrive,
+the original view still shows a split and the revised view shows agreement.
+A repeated original cannot undo the amendment. Two different bodies for
+the same amendment are both visible as conflicts. Neither substitutes
+for a missing parent or decides which interpretation to adopt.
 
 ## Domains supply meaning
 
@@ -169,6 +193,47 @@ extraction and rule versions too. A basis describes available inputs,
 never an access grant. Apply current permissions before revealing links,
 differences, counts or exports. Keep private material out of public files.
 
+### Reopen a saved selection
+
+Try [reopening a saved selection](examples/claims/history.rs) after
+restoring a backup. The origin, positions, record count and final review
+can all match while the first review has changed. The example keeps the
+captured records in memory and compares the entire prefix before reuse.
+
+The [restart example](examples/claims/restart.rs) records a pinned cell
+and two ordered records per origin in a private plaintext receipt. Its
+two attempts are independent so the first can change while the second
+stays identical. The in-memory example separately checks a retry's link
+to the failed attempt.
+
+The [caller](tests/restart.py) closes the writer and gives a fresh reader
+the receipt and independently supplied history. Changing only the first
+private review invalidates the selection even after revocation. Changing
+only access to revoked leaves two attempts and one public review visible.
+
+The example trusts the supplied receipt and simulates access. Its exact
+comparison cannot detect someone replacing both inputs together. Keep
+private identifiers, counts and digests out of shared links. See the
+[B3 row](README.md#current-progress) for the next check.
+
+**Cut each history before applying current access.** The restart caller
+appends a third public review repeating the first private review's text.
+After revocation, only the second review remains visible. Filtering first
+would admit the third and disclose its copied text. The caller also
+rejects a changed second review when its old text moves to third.
+The saved boundary belongs to each origin independently. A new attempt
+must leave the review boundary where it was.
+
+### Carry the basis across a service boundary
+
+Before wiring a [review step](REVIEW.md#what-changed-the-plan) to a
+service, resolve the same citation in process, over the exchange and
+from a caller in a different checkout with different local settings.
+Hold the request and permissions fixed. Compare the resolved revision,
+source span and bytes in each reply. A missing revision must produce
+an explicit failure even if the receiver has a newer copy at the same
+path. A successful send alone establishes none of these results.
+
 ### A historical example we can check today
 
 | Select this revision | Expected difference |
@@ -179,9 +244,17 @@ differences, counts or exports. Keep private material out of public files.
 | [5c870c6](https://github.com/tomWhiting/qat/blob/5c870c675ed8697b26386eee324e684e7cea610f/docs/design.md#L54) | D42 moves from line 629 to 631 with identical text. R54 joins R52 in the same file. D43 now covers search and F5 has a different open case. |
 
 These snapshots establish repository contents. They cannot reconstruct a
-missing external review history. The [current page](README.md#try-the-review)
-shows the last snapshot. The proposed interaction keeps D42 selected and
-lets the reviewer step back to its introduction without carrying D43 along.
+missing external review history. The [static review](README.md#try-the-review)
+shows the last snapshot. The [history example](examples/claims/history.rs)
+checks D43's absence and arrival across the last two snapshots. The
+[Chronicle](README.md#replay-the-chronicle) takes a different path through
+the first and third snapshots.
+
+The [D42 handoff](../docs/research/collaboration.md#following-d42)
+shows why the distinction matters. The source at `5c870c6` registers a
+terminal check. The suite summary in that tree covers `3e89f5b`. Neither
+establishes that the check ran at `5c870c6` or that it took the paired
+branch. Keep the executable revision with any later run.
 
 ### Chronicle replay
 
