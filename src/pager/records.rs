@@ -478,6 +478,19 @@ impl Pager {
             .map(|v| v.column)
     }
 
+    pub(super) fn restore_record(&mut self, column: usize, changed: bool) -> io::Result<()> {
+        self.locate_record(column, None)?;
+        if changed {
+            // The LF before this saved position may have moved. Reuse the
+            // bounded rewind from source mode before admitting any rows.
+            self.records
+                .as_mut()
+                .expect("active records")
+                .backward(self.top.byte, 1, None);
+        }
+        Ok(())
+    }
+
     pub(super) fn locate_record(&mut self, column: usize, anchor: Option<u64>) -> io::Result<()> {
         let view = self.records.as_mut().expect("active records");
         if anchor.is_none()

@@ -319,6 +319,33 @@ def json_keys():
         trial.finish()
 
 
+def json_key_reversal():
+    # The two endpoint keys survive both edits. They cannot establish
+    # adjacency or the validity of the rest of the document.
+    path = Path("reverse.json")
+    data = b'{"id":0,"ix":1,"id":2} '
+    for edit, previous in ((None, 2), ((10, b"d"), 9), ((len(data) - 1, b"!"), None)):
+        path.write_bytes(data)
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        with pager.run("--no-config", "--paging=always", path, mono=True) as trial:
+            def hit(key, at):
+                row = trial.frame(key, marker=b"/ key id  ^N next")[1]
+                assert row.count(INVERSE) == 1 and row.startswith(INVERSE + b"id\x1b[27m", at), row
+
+            trial.frame()
+            trial.frame(b"/\x0bi", marker=b"/ key i  not found")
+            hit(b"d", 2)
+            hit(b"\x0e", 16)
+            if edit:
+                pager.rewrite(path, *edit)
+            if previous is None:
+                row = trial.frame(b"\x10", marker=b"/ key id  invalid JSON")[1]
+                assert INVERSE not in row, row
+            else:
+                hit(b"\x10", previous)
+            trial.finish(b"\rq")
+
+
 def json_key_rewrite():
     path = Path("dense.json")
     data = b'{"id":"id","rows":[' + b'{"k":10},' * 512 + br'{}],"\u0069d":2} '
@@ -966,6 +993,7 @@ def run_all():
     comment_resume()
     json_keys()
     json_key_rewrite()
+    json_key_reversal()
     json_key_restore()
     json_keys_live()
     json_key_pressure()

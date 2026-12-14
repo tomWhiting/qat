@@ -140,6 +140,15 @@ impl Pager {
         Ok(())
     }
 
+    // A structural search can detect a rewrite that also invalidates
+    // displayed spans and line counts, even if the byte offsets survive.
+    fn invalidate_selection(&mut self) {
+        self.cache = super::rank::Cache::default();
+        self.top.number = None;
+        self.scratch.hit = None;
+        self.scratch.cell = None;
+    }
+
     fn edit(&mut self, key: u8, keys: &mut Keys, work: &mut Work) -> io::Result<()> {
         if key == 27 {
             // An arrow can start with the same Escape that closes the prompt.
@@ -160,16 +169,16 @@ impl Pager {
                 if key == 27 {
                     pages.verify_replay()?;
                 }
-                if pages.replay_generation() != saved.generation {
-                    self.scratch.hit = None;
-                    self.scratch.cell = None;
+                let changed = pages.replay_generation() != saved.generation;
+                if changed {
+                    self.invalidate_selection();
                     if key == 27 {
                         self.search.cancel();
                         self.search.table_error = None;
                     }
                 }
                 if let Some(column) = saved.column {
-                    self.locate_record(column, None)?;
+                    self.restore_record(column, changed)?;
                 }
                 if key == 27 && saved.field.is_some() {
                     self.scratch.cell = None;
@@ -455,10 +464,25 @@ impl Pager {
         }
         if self.search.active() {
             let last = self.search.message;
-            if let Some((hit, row)) =
+            // The grant can invalidate a displayed result even when it
+            // yields or ends without a replacement.
+            let file = self.top.file;
+            let generation = self.inputs.docs[file].pages.replay_generation();
+            let result =
                 self.search
-                    .tick(&mut self.inputs.docs, self.records.as_mut(), &mut stop)?
-            {
+                    .tick(&mut self.inputs.docs, self.records.as_mut(), &mut stop)?;
+            if self.inputs.docs[file].pages.replay_generation() != generation {
+                self.invalidate_selection();
+                work.rank = None;
+                work.dirty = true;
+                if result.is_none() {
+                    self.search.field_row = None;
+                    if let Some(column) = self.filtered_column() {
+                        self.restore_record(column, true)?;
+                    }
+                }
+            }
+            if let Some((hit, row)) = result {
                 self.select_hit(hit, row)?;
                 work.rank = None;
                 work.dirty = true;

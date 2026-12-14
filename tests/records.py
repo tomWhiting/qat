@@ -56,6 +56,7 @@ def exercise():
     filtered_search(path)
     filtered_keys(path)
     filtered_key_rewrite(path)
+    filtered_repeat_rewrite(path)
     search_boundaries(path)
     search_pressure()
     filter_limits(path)
@@ -212,6 +213,41 @@ def filtered_key_rewrite(path):
             body = frame(trial, b"d\r", marker)
             assert body[2].split()[0] == b"2", body
             trial.finish()
+
+
+def filtered_repeat_rewrite(path):
+    # No later hit will replace the first row. The viewport still has
+    # to check its membership again when the search observes an edit.
+    path.write_bytes(b'{"keep":true,"id":1}\n{"keep":true}\n')
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"f.keep\r", b"filtered byte 0 ")
+        frame(trial, b"/", b"/ ")
+        rows = frame(trial, b"\x0bid", b"/ key id  ^N next")
+        assert [row.split()[0] for row in rows[2:] if row] == [b"1", b"2"], rows
+        pager.rewrite(path, 5, b"x")
+        rows = frame(trial, b"\x0e", b"^N wrap")
+        assert [row.split()[0] for row in rows[2:] if row] == [b"2"], rows
+        trial.finish(b"\rq")
+
+    # The saved top now lies inside a joined, malformed row. Starting
+    # at the old byte would still admit the second object on its own.
+    line = b'{"keep":true}\n'
+    path.write_bytes(line + b'{"keep":true,"id":1}\n' + line)
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        frame(trial, b"f.keep\r", b"filtered byte 0 ")
+        frame(trial, b"j", b"filtered byte 14 ")
+        frame(trial, b"/", b"/ ")
+        rows = frame(trial, b"\x0bid", b"/ key id  ^N next")
+        assert rows[2].split()[0] == b"2", rows
+        pager.rewrite(path, len(line) - 1, b" ")
+        for key, marker in [(b"\x0e", b"^N wrap"), (b"\x1b", b"filtered byte 0 ")]:
+            rows = frame(trial, key, marker)
+            assert rows[2] == b"1 malformed" and rows[3].startswith(b"2 true"), rows
+        trial.finish()
 
 
 def search_boundaries(path):

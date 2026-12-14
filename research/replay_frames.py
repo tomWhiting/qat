@@ -14,11 +14,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from interactive import pager, processes, usage
-from key_replay import DOC, fixture
+from key_replay import DOC, document
 
 
-def json_case(size, late):
-    doc, _ = fixture(size, late)
+def json_case(size, late, shape="padding"):
+    doc, _ = document(size, late, shape)
     path = Path("keys.json")
     path.write_bytes(doc)
     # The object crosses a pager piece or wrap row on two late placements.
@@ -29,6 +29,27 @@ def json_case(size, late):
     return (path, [(b"", b"q quit"), (b"/\x0b", b"/ key   ^K source")],
             [(b"i", b"/ key i  not found", None), (b"d", prompt, first),
              (b"\x0e", prompt, second), (b"\x10", prompt, first)])
+
+
+def reject_suffix(late):
+    path = Path("keys.json")
+    broken, spans = document(1048577, late, "nested", invalid=True)
+    assert not spans
+    path.write_bytes(broken)
+    with pager.run("--no-config", "--paging=always", path, mono=True) as trial:
+        original = trial.frame()
+        trial.frame(b"/\x0b", marker=b"/ key   ^K source")
+        start = len(trial.trace)
+        for key, draft in ((b"i", b"i"), (b"d", b"id")):
+            settle(trial, key, b"/ key " + draft + b"  invalid JSON", None)
+            assert trial.screen.body == original
+        trial.finish(b"\rq")
+        # A premature highlight or miss can disappear before the settled frame.
+        trace = trial.trace[start:]
+        assert b"\x1b[7m" not in trace
+        plain = pager.CSI.sub(b"", trace)
+        for stale in (b"not found", b"key match", b"^N next", b"^N wrap", b"^P wrap"):
+            assert stale not in plain, stale
 
 
 def csv_case(count, placement):
@@ -101,6 +122,19 @@ def exercise():
     base = (ctypes.c_uint32 * 2)()
     assert lib.mach_timebase_info(base) == 0
     unit = base[0] / base[1] / 1e6
+    if args.only == "objects":
+        for binary in binaries:
+            pager.binary = str(binary)
+            for late in (False, True):
+                reject_suffix(late)
+        # Pair each populated session with both controls, reversing order.
+        for i in range(args.rounds):
+            for late in (False, True):
+                shapes = ("padding", "empty", "nested")
+                for shape in shapes if i % 2 == 0 else shapes[::-1]:
+                    case = f"json-{shape}-{'late' if late else 'early'}"
+                    sample_case(case, json_case(1048577, late, shape), i, lib, unit)
+        return
     cases = {}
     if args.only in (None, "json"):
         for length in (65537, 131073, 1048577):
@@ -116,12 +150,16 @@ def exercise():
     for case, (make, size, flag) in cases.items():
         source = make(size, flag)
         for i in range(args.rounds):
-            for binary in binaries if i % 2 == 0 else binaries[::-1]:
-                pager.binary = str(binary)
-                sample = run(source, lib, unit)
-                digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-                print(json.dumps(dict(sha256=digest, case=case, run=i+1, **sample)),
-                      file=report, flush=True)
+            sample_case(case, source, i, lib, unit)
+
+
+def sample_case(case, source, i, lib, unit):
+    for binary in binaries if i % 2 == 0 else binaries[::-1]:
+        pager.binary = str(binary)
+        sample = run(source, lib, unit)
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        print(json.dumps(dict(sha256=digest, case=case, run=i+1, **sample)),
+              file=report, flush=True)
 
 
 if __name__ == "__main__":
@@ -130,7 +168,7 @@ if __name__ == "__main__":
     pager.ensure_nonleader()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs="+", type=Path)
-    parser.add_argument("--only", choices=("json", "csv", "prefix", "jsonl"))
+    parser.add_argument("--only", choices=("json", "csv", "prefix", "jsonl", "objects"))
     parser.add_argument("--rounds", type=int, default=4)
     args = parser.parse_args()
     if args.rounds < 1:

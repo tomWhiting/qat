@@ -9,27 +9,47 @@ See [R13](research/runtime.md#experiment-r13) for the runtime baseline.
 
 ### Checkpoint
 
-**2026-12-14 · Reader revision [`1490c4d`](https://github.com/tomWhiting/qat/commit/1490c4d8a121930af5970c4e68d77c0e5fbbe4ad).**
-The pager searches [literals in comments](decisions.md#2026-12-13--d44--literal-search-in-comments)
-and [decoded JSON keys](decisions.md#2026-12-14--d45--exact-decoded-json-keys),
-including keys in [filtered JSONL](../README.md#filter-json-lines).
-The [typed pipeline](research/pipeline.md#experiment-r46)
+**2026-12-14 · Committed reader baseline at [`fd289b9`](https://github.com/tomWhiting/qat/commit/fd289b9be7060ac29bcb3a7c692c2cb2950c1a16).**
+[Structural search](#north-star-review) covers comment literals and regex,
+including [Markdown fences](decisions.md#2026-12-14--d49--contiguous-fence-closers),
+[decoded JSON keys](decisions.md#2026-12-14--d45--exact-decoded-json-keys)
+and [CSV or TSV columns](decisions.md#2026-12-14--d46--search-one-decoded-csv-or-tsv-column).
+A [nearby reverse column search](decisions.md#2026-12-14--d50--reverse-column-replay)
+can reuse a known row. A key search still validates the entire JSON value.
+
+On regular files, a detected change can invalidate both the bytes and
+the search bounds. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay)
+and [D53](decisions.md#2026-12-14--d53--check-before-publication) cover grant
+entry and publication. A writer can still change the file after the check.
+[Follow-up controls at `5ac4e69`](https://github.com/tomWhiting/qat/commit/5ac4e696ca09dca51d005c068bfff569c13b4638)
+exercise [Escape during a retry](research/interactive.md#cancelling-a-retry)
+and [malformed-record warnings](research/interactive.md#replaying-a-jsonl-warning).
+[D54 clears stale selections](decisions.md#2026-12-14--d54--refresh-the-displayed-selection)
+and rechecks filtered rows after an observed rewrite.
+
+The reader uses [portable paired selection](research/membership.md#experiment-r52)
+for JSONL filtering. The [typed pipeline](research/pipeline.md#experiment-r46)
 runs serially in the library. [ARM64 and JIT probes](research/compiler.md#experiment-r51)
-remain experiments. The reader uses [portable paired selection](research/membership.md#experiment-r52).
-
-At this revision, `just check` passed 364 tests with no skips and
-`just release-pty` passed six suites on macOS. [Linux x86-64 and ARM64](https://github.com/tomWhiting/qat/actions/runs/49115952329)
-passed both checks. The [R54](research/membership.md#experiment-r54)
-shared-grant build matched the macOS arm64 release at `3e89f5b`.
-Kani, Verus and mutations were not rerun for this revision.
-[R48](research/runtime.md#experiment-r48) predates filtered search.
-
-Since that checkpoint the reader has gained [decoded column search](decisions.md#2026-12-14--d46--search-one-decoded-csv-or-tsv-column).
-The [Chronicle](../ops-bench/README.md#replay-the-chronicle) replays
-D41 across two revisions from the reader and compiler perspectives.
-The [Ops Bench review](../ops-bench/README.md) uses F5 to test how much
-of a decision a new contributor can recover. Its B outcomes appear
+remain experiments. [Ops Bench](../ops-bench/README.md#current-progress)
+uses this decision to test evidence and history. Its B outcomes appear
 alongside the reader in `just gaps`.
+
+**Local verification · 14 December.** On macOS arm64 with rustc 1.100.1,
+`just check` passed 386 tests with zero skips on the D54 candidate
+based on `f497609`. `just release-pty` passed all six suites with
+ordinary terminal access, including the new [reversal and filtered
+rewrite cases](research/interactive.md#reversing-after-a-rewrite).
+`just claims` passed the Ops Bench example and fresh-process replay.
+Linux, Kani, Verus and mutations remain unverified on this candidate.
+
+**Earlier verification at [`1490c4d`](https://github.com/tomWhiting/qat/commit/1490c4d8a121930af5970c4e68d77c0e5fbbe4ad).**
+`just check` passed 364 tests with no skips and
+`just release-pty` passed six suites on macOS. [Linux x86-64 and ARM64](https://github.com/tomWhiting/qat/actions/runs/49115952329)
+passed both checks. Kani, Verus and mutations were not rerun for that revision.
+These results predate the column and comment regex changes.
+The [R54](research/membership.md#experiment-r54) shared-grant build matched
+the macOS arm64 release at `3e89f5b`.
+[R48](research/runtime.md#experiment-r48) predates filtered search.
 
 ### Current progress
 
@@ -48,7 +68,7 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Literal](../lodestone/crates/lodestone-search/src/tests.rs), [regex](../lodestone/crates/lodestone-regex/tests/stream.rs) and [pager](../tests/search.py) tests cover cuts, repeat and expiry. | Open | Before specialising search, measure repeated next and previous on long greedy hits and failing suffixes. Separate scan, lexical recovery, cancellation and frame latency. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover normal quit, termination and suspension. | Open | Before changing ownership, inject setup, rollback and renderer failures from the [session traces](session.md#acceptance-traces-and-remaining-evidence). Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) covers detected changes between grants and on Escape. [R58](research/interactive.md#cancelling-a-retry) covers cancellation under repeated changes and [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) across operands. | Open | Before sharing validation, [measure repeated key search on populated objects](#next-work). |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) and [D54](decisions.md#2026-12-14--d54--refresh-the-displayed-selection) cover replay and stale selections after rewrites. R58 covers [cancellation](research/interactive.md#cancelling-a-retry), [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) and [warm key repeats](research/interactive.md#warm-json-repeats). | Open | Before reusing adjacent matches, [compare a bounded reversal with full validation](#next-work). |
 | F2 · JSON navigation | [R39](research/search.md#experiment-r39) proves nested selection on fixtures in the library. | Open | Before claiming reader support, open the second duplicate key from a minified object, expose its original decimal spelling and return to that occurrence. |
 | F3 · Record streams | [Tables](../tests/records.py), [indentation](../tests/pretty.py) and [R29](research/jsonl.md#experiment-r29) cover JSONL views and scroll bursts. | Open | Open a nested value from a selected cell. Keep the same selection through schema changes and [direction changes](research/collaboration.md#experiment-r36) during scroll bursts. Check malformed, absent, null and empty values separately on a real terminal. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
@@ -61,12 +81,31 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** Repeat the [early and late key comparison](research/interactive.md#json-key-placement)
-at 1,048,577 bytes with nested objects in place of padding. Keep both
-decoded key spellings, the same four actions and an invalid final byte
-control. Separate validation work from selection fills and frame latency.
-Use the result to decide whether to prototype reuse. A cached answer
-must still reject a changed suffix before publication.
+**Next F1 case.** Before adopting reuse, compare a two-span reversal
+prototype with full validation on the [warm pair](research/interactive.md#warm-json-repeats)
+and on misses. Count extra storage and work on the unchanged path.
+Reject shortcuts that miss an [inserted neighbour, invalid suffix or changed
+filter](research/interactive.md#reversing-after-a-rewrite). Preserve
+[publication checks](research/interactive.md#final-grant-publication)
+and [cancellation](research/interactive.md#cancelling-a-retry). Matching
+timestamps alone cannot establish that the bytes stayed the same.
+
+Try the earlier start as a hint for name comparison while still
+validating fresh bytes to EOF. In `{"id":0,"id":1,"id":2}`, move
+from byte 9 to 16, then replace the middle key with `ix`. A search
+restricted to starts in [9,16) now misses. Ctrl-P must find byte 2
+before offering to wrap. Charge the fallback scan to that action.
+Test coincident stamps with the old page both resident and displaced.
+
+For the unchanged control, search for `id` in
+`{"id":1,"\u0069d":2,"id":3}` with Ctrl-K. The first hit, two Ctrl-N
+and two Ctrl-P presses must visit 2, 9, 21, 9, 2. The second Ctrl-P
+continues past the saved pair. Discard the hint on an edit or wrap.
+
+Before changing [D54 rewind scheduling](decisions.md#2026-12-14--d54--refresh-the-displayed-selection),
+repeat the [joined-record case](../tests/records.py) with 65,537 bytes
+before the first LF. Cancel during rewind. Neither the pending nor
+the restored frame may show the former second object separately.
 
 Keep the [Markdown fixture](#hand-labelled-traces-for-the-first-reference)
 at [12,14) and reject [33,35) in appended prose. Preserve [R55](research/search.md#experiment-r55)

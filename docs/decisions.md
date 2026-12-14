@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38 |
 | Crates, input and terminal | D6–D10, D13, D18, D34 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D53 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D54 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -862,3 +862,24 @@ needs no exit check because the next grant checks on entry.
 The observation covers one operand. Writes can follow the check and
 timestamps can repeat. Reopen on cancellation delays under churn or
 before reusing results across searches.
+[D54](#2026-12-14--d54--refresh-the-displayed-selection) covers the previous answer.
+
+## 2026-12-14 · D54 · Refresh the displayed selection
+
+A [reverse repeat](research/interactive.md#reversing-after-a-rewrite)
+correctly rejected a broken JSON suffix and still highlighted the prior
+key. Clearing only that span left a second failure. A filtered row
+remained visible after its `keep` key changed to `keex`.
+
+Compare the displayed file's generation across the search grant using
+the observations from D52 and D53. A change invalidates the displayed
+selection and cached line counts, even during a yield. Install a fresh
+hit if one arrived. Otherwise rebuild the filtered viewport from the
+physical row containing its top byte. Reuse the bounded backward scan
+on restore too. Trusting the old row start would admit the second half
+of a joined record. Revalidating the old match separately would spend
+another scan on a result the user is leaving.
+
+This adds no polling or file stamp checks. The same limits on timestamp
+resolution and concurrent writes apply. Reopen before skipping a grant
+on reversal, or if input during a long rewind reveals a stale row.

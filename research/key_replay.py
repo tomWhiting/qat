@@ -2,6 +2,7 @@
 
 Count actual caller grants, validation offers and file-cache fills separately.
 Build once in a temporary Git snapshot. No terminal or wall-clock measurement.
+With --objects NEW_DIR retain the instrumented release build for replay_frames.py.
 """
 import argparse
 import hashlib
@@ -70,10 +71,23 @@ impl Pager {
 '''
 
 
-def instrument(root, columns, publication=None):
+def instrument(root, columns, publication=None, *, frames=False):
     # Keep the normal Pager constructor, replacing terminal discovery and delivery.
     src = root / "src"
-    replace(src / "main.rs", "if tty && !options.plain &&", "if !options.plain &&")
+    pages = root / "crates/qat-source/src/pages.rs"
+    # One build for the counters and the PTY. The PTY child has no REPLAY
+    # variable. Keep terminal discovery intact and silence probes in that case.
+    enabled = "*qat_source::pages::REPLAY"
+    if frames:
+        with pages.open("a") as out:
+            out.write('\npub static REPLAY: std::sync::LazyLock<bool> = '
+                      'std::sync::LazyLock::new(|| std::env::var_os("REPLAY").is_some());\n')
+
+    def probe(statement, condition=enabled):
+        return f"if {condition} {{ {statement} }}" if frames else statement
+
+    replace(src / "main.rs", "if tty && !options.plain &&",
+            f"if (tty || {enabled}) && !options.plain &&" if frames else "if !options.plain &&")
     pager = src / "pager.rs"
     text = pager.read_text()
     start = text.index("    let Some(inputs)")
@@ -89,11 +103,11 @@ def instrument(root, columns, publication=None):
         out.write(trial)
     keys = src / "pager/search/keys.rs"
     grant = "let mut budget = 4 * qat_source::pages::LIMIT;"
-    replace(keys, grant, grant + ' println!("grant {}", budget);')
+    replace(keys, grant, grant + " " + probe('println!("grant {}", budget);'))
     feed = "if let Err(error) = scan.feed(key, &part[..n])"
-    replace(keys, feed, 'println!("offer {} {}", self.at - n as u64, n); ' + feed)
+    replace(keys, feed, probe('println!("offer {} {}", self.at - n as u64, n);') + " " + feed)
     fill = "file.read_exact_at(&mut self.buf[..size], lo)?;"
-    replace(root / "crates/qat-source/src/pages.rs", fill, fill + ' println!("fill {}", size);')
+    replace(pages, fill, fill + " " + probe('println!("fill {}", size);', "*REPLAY"))
     if columns:
         columns.instrument(root, replace)
     if publication:
@@ -114,17 +128,44 @@ def fixture(length, late):
     return (b" " * shift + DOC).ljust(length), shift
 
 
-def observe(binary, mode, length, late=False):
+def document(length, late, shape="padding", invalid=False):
+    if shape == "padding":
+        doc, shift = fixture(length, late)
+        if invalid:
+            return doc[:-1] + b"!", []
+        return doc, [(shift + 2, shift + 4), (shift + 12, shift + 19)]
+
+    import key_objects
+    doc, spans = key_objects.fixture(late, invalid)
+    assert len(doc) == length
+    if shape == "empty":
+        # Keep array cardinality, line starts, commas and target bytes fixed.
+        lines = doc.split(b"\n")
+        for i, line in enumerate(lines):
+            if line.startswith(b"{") and not line.startswith(DOC):
+                comma = b"," if line.endswith(b",") else b""
+                lines[i] = b"{}".ljust(len(line) - len(comma)) + comma
+        doc = b"\n".join(lines)
+        assert not invalid and len(doc) == length
+        assert [item for item in json.loads(doc, object_pairs_hook=list) if item] == [[("id", "id"), ("id", 2)]]
+        assert [doc[a:b] for a, b in spans] == [b"id", DOC[12:19]]
+    else:
+        assert shape == "nested"
+    return doc, spans
+
+
+def observe(binary, mode, length, late=False, shape="padding"):
     path = binary.parent / "fixture.json"
-    doc, shift = fixture(length, late)
-    first = f"hit {shift + 2} {shift + 4}"
-    labels = {
-        "settle": [("i", "no match"), ("d", first),
-                   ("\x0e", f"hit {shift + 12} {shift + 19}"), ("\x10", first)],
-        "invalid": [(key, "invalid JSON") for key in "id"],
-        "abandon": [("i", "no match"), ("d", "abandon"), ("\x7f", "no match")],
-    }[mode]
-    path.write_bytes(doc[:-1] + b"!" if mode == "invalid" else doc)
+    doc, spans = document(length, late, shape, mode == "invalid")
+    if mode == "invalid":
+        assert not spans
+        labels = [(key, "invalid JSON") for key in "id"]
+    elif mode == "abandon":
+        labels = [("i", "no match"), ("d", "abandon"), ("\x7f", "no match")]
+    else:
+        first, second = (f"hit {a} {b}" for a, b in spans)
+        labels = [("i", "no match"), ("d", first), ("\x0e", second), ("\x10", first)]
+    path.write_bytes(doc)
     trace = subprocess.check_output([binary, "--no-config", "--paging=always", path],
                                     env=dict(os.environ, REPLAY=mode), text=True, timeout=10)
     actual = []
@@ -159,7 +200,8 @@ def observe(binary, mode, length, late=False):
     assert actual == expected, (actual, expected)
     offers = [int(e.split()[2]) for e in actual if e.startswith("offer ")]
     grants = sum(e.startswith("grant ") for e in actual)
-    print(mode, "late" if late else "early", length, "grants", grants,
+    label = mode if shape == "padding" else f"{mode} {shape}"
+    print(label, "late" if late else "early", length, "grants", grants,
           "offers", len(offers), sum(offers), "fill bytes",
           {name: sum(sizes) for name, sizes in fills.items()})
     if any(stamps.values()):
@@ -213,16 +255,17 @@ def revisions(binary):
     print("changed CSV suffix:", expected)
 
 
-def build(root, revision, patch, *args):
+def build(root, revision, patch, *args, release=False):
     rev = subprocess.check_output(["git", "rev-parse", "--verify", revision + "^{commit}"], text=True).strip()
     archive = subprocess.check_output(["git", "archive", rev, "Cargo.toml", "Cargo.lock",
                                        ".cargo/config.toml", "rust-toolchain.toml", "src", "crates",
                                        "lodestone/crates", "ops-bench/Cargo.toml", "ops-bench/src/main.rs"])
     subprocess.run(["tar", "-xf", "-", "-C", root], input=archive, check=True)
     patch(root, *args)
-    subprocess.run(["cargo", "build", "--offline", "--locked", "-j1", "--bin", "qat",
+    profile = ["--release"] if release else []
+    subprocess.run(["cargo", "build", *profile, "--offline", "--locked", "-j1", "--bin", "qat",
                     "--target-dir", root / "target"], cwd=root, check=True)
-    binary = root / "target/debug/qat"
+    binary = root / "target" / ("release" if release else "debug") / "qat"
     print(rev, hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
     return binary
 
@@ -242,6 +285,15 @@ def main(root, revision, columns, rewrite, publication):
         publication.observe(binary, rewrite_after_grant)
 
 
+def objects(root, revision):
+    root.mkdir()
+    binary = build(root, revision, lambda path: instrument(path, None, frames=True), release=True)
+    for late in (False, True):
+        for shape in ("padding", "empty", "nested"):
+            observe(binary, "settle", 16 * GRANT + 1, late, shape)
+        observe(binary, "invalid", 16 * GRANT + 1, late, "nested")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
@@ -250,7 +302,14 @@ if __name__ == "__main__":
     parser.add_argument("--columns", action="store_true")
     parser.add_argument("--rewrite", action="store_true", help="include both mid-search rewrites and column counters")
     parser.add_argument("--publication", action="store_true", help="pause inside the final grant and count file checks")
+    parser.add_argument("--objects", type=Path, metavar="NEW_DIR", help="run only the populated JSON comparison")
     args = parser.parse_args()
+    if args.objects:
+        if args.columns or args.rewrite or args.publication:
+            parser.error("--objects runs separately")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        objects(args.objects.resolve(), args.revision)
+        sys.exit(0)
     columns = publication = None
     if args.columns or args.rewrite or args.publication:
         sys.path.insert(0, str(Path(__file__).resolve().parent))

@@ -355,6 +355,165 @@ reads for selection stayed flat while four validations grew to
 establish a win on ordinary objects or justify caching validity
 across revisions. JSONL has a different commit boundary.
 
+### Populated JSON keys
+
+**Does a late repeat cost more even when the file reads agree?**
+At 1,048,577 bytes the four actions (`i`, `d`, Ctrl-N, Ctrl-P) still
+offered 4,194,308 bytes in 260 slices across 68 grants. The [nested
+array](../../research/key_objects.py) contains 91,461 keys at up to
+six levels and 20,325 distractor values spelling `id` literally or
+with an escape. Python preserved duplicate keys. The expected source
+interiors were [4,6) and [14,21) early, [1048553,1048555) and
+[1048563,1048570) late. An empty-object control kept the target,
+array length, line starts and separating commas fixed. The padded
+single object above provides a second control with different layout.
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/key_objects.py
+python3 -IB research/key_replay.py f497609 --objects "$work/probe"
+python3 -IB research/replay_frames.py "$work/probe/target/release/qat" --only objects --rounds 4 > "$work/objects.jsonl"
+```
+
+2026-12-14, same R58 host and tools. One serial release-profile
+archive of `f497609` with probes (`0218a81459767afe`). Counters ran
+without paint. The controlling PTY used the same binary with probes
+silent, alternating shape order across four rounds. Same geometry,
+CPU and frame definitions as above. These are instrumented caller
+measurements on a shared host. Keep the outliers.
+
+| Shape | Placement | Scan fill bytes | Selection fill bytes | Frame sum ms (range) | CPU ms |
+|---|---|---:|---:|---:|---:|
+| Padding | Early | 4,063,236 | 196,608 | 20.56 (19.40–21.76) | 15.77 |
+| Empty | Early | 4,063,236 | 196,608 | 20.78 (20.40–26.33) | 15.61 |
+| Nested | Early | 4,063,236 | 196,608 | 24.57 (21.76–25.39) | 17.75 |
+| Padding | Late | 4,194,308 | 98,360 | 33.15 (20.46–90.62) | 16.99 |
+| Empty | Late | 4,194,308 | 98,366 | 23.70 (23.12–25.28) | 18.19 |
+| Nested | Late | 4,194,308 | 98,366 | 38.75 (36.58–80.16) | 30.65 |
+
+Late nested Ctrl-N and Ctrl-P medians were 12.61 and 13.70 ms,
+against 6.30 and 6.80 ms empty. The first `id` hit took 6.86 and
+5.17 ms respectively. Nested late exceeded empty late by 12.40–13.41
+ms of CPU in all four pairs. Across all valid trials the four actions
+wrote 384–570 terminal bytes. Summed end samples ranged from
+3,719,168 to 3,801,088 bytes RSS and 2,294,264 to 2,376,184 bytes
+footprint. These samples do not measure peaks or allocations.
+
+Replace only the final space with `!`. In both placements `i` and
+`id` reported invalid JSON after 34 grants total, 2,097,154 bytes
+offered and zero selection fills. Neither terminal trace showed a
+transient match or miss. Feeding the valid twin's trace to the invalid
+oracle failed at equal size despite identical validation offers.
+
+Defer a validation cache. Equal fill byte totals leave the extra CPU
+unexplained. The [interaction loop](../../src/pager/interaction.rs)
+can advance [lexer recovery](../../src/pager/syntax.rs) between
+search grants even in monochrome. The [next control](#recovery-after-a-key-hit)
+counts that work separately.
+
+### Recovery after a key hit
+
+**The first correct highlight preceded lexer completion.** The
+[counting probe](../../research/recovery.py) held each answered frame
+after flush on a real 5 × 80 monochrome PTY. On the late empty and
+nested arrays, queue the next repeat through the terminal owner before
+releasing the first two hits. After the first Ctrl-P, allow recovery
+to finish and verify the same highlight again before the second pair.
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/key_objects.py
+python3 -IB research/recovery.py --build "$work/probe" f497609
+python3 -IB research/recovery.py "$work/probe/target/debug/qat"
+```
+
+Same R58 host and date, one offline debug archive (`c19923e17aec0224`).
+Every key, including each warm repeat, validated 1,048,577 bytes in
+17 grants. The two traces agreed on the following separate recovery
+work. Draw counts are calls returning source items for paint.
+
+| Interval | Recovery batches | Bytes | Lines | Draw items |
+|---|---:|---:|---:|---:|
+| `i` to miss | 0 | 0 | 0 | 6 |
+| `d` to literal hit | 1 | 26,074 | 256 | 5 |
+| Ctrl-N to escaped hit | 17 | 448,675 | 4,352 | 4 |
+| Ctrl-P through completed recovery | 22 | 573,606 | 5,553 | 6 |
+| Each repeat in the second pair | 0 | 0 | 0 | 4 |
+
+Of the 22 Ctrl-P batches, five (124,187 bytes, 1,201 lines) ran
+**after** the literal hit appeared. The first restart was at byte 196,
+three lines into the file. The target was the line start at 1,048,551.
+The [LF reference](../../research/key_objects.py) agreed on all 40
+batches. Dropping yielded batches failed despite intact hits. Neither
+trace used `up()`. The invalid final byte still suppressed both miss and
+match. This schedule fixes input order. It supplies no timing evidence
+and cannot assign a CPU cost to equal distances.
+
+### Warm JSON repeats
+
+**Did the CPU difference survive recovery?** Yes, in all six pairs.
+The [release probe](../../research/warm.py) sent one cursor-hide pair
+after flushing the first Ctrl-P answer with search and recovery finished.
+Verify the literal spelling at that point. Measure only the next Ctrl-N
+and Ctrl-P, requiring the escaped and literal highlights in order.
+The probe rejected any further recovery yield. Only the separate debug
+trace above counted recovery bytes. No counter writes or gate waits ran
+during measurement. Both invalid placements passed first.
+
+```sh
+work=$(mktemp -d)
+python3 -IB research/warm.py --build "$work/probe" f497609
+python3 -IB research/warm.py "$work/probe/target/release/qat" > "$work/warm.jsonl"
+```
+
+Same R58 host, date and PTY. One serial release-profile archive with
+the completion signal (`2c20af0ab1d40223`). Alternate empty and nested
+order across six rounds, one fresh session each. Nearby shared checks
+were held. One-minute host load was 15.02 before and 15.25 after.
+Medians and ranges in ms. Sum the two key-to-frame times per session
+and the two process CPU deltas before taking medians.
+
+| Late array | Ctrl-N | Ctrl-P | Frame sum | Owner CPU | Renderer CPU | Total CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Empty | 4.51 (3.84–5.41) | 4.75 (3.95–5.44) | 9.32 (8.01–10.85) | 0.38 (0.35–0.47) | 7.32 (6.84–7.62) | 7.70 (7.22–8.10) |
+| Nested | 4.94 (4.23–5.94) | 5.70 (4.91–6.33) | 10.67 (9.14–11.93) | 0.32 (0.25–0.37) | 8.64 (8.15–9.13) | 9.00 (8.40–9.44) |
+
+Nested minus empty within each round gave +1.29 ms median CPU
+(+0.80 to +2.06) and +1.24 ms median frame sum (−0.15 to +2.66).
+Every pair of keystrokes wrote 212 terminal bytes. Summed end samples
+ranged from 3,604,480 to 3,670,016 bytes RSS and 2,261,496 to 2,327,032
+bytes footprint. The renderer still validates, selects and draws.
+These measurements cannot isolate parser cost or predict savings
+from a cache. Test reuse of two adjacent spans on immediate reversal
+before considering a general index.
+
+### Reversing after a rewrite
+
+Can two unchanged keys establish that they are still neighbours?
+In the [search PTY](../../tests/search.py), select `id` at byte 2 in
+`{"id":0,"ix":1,"id":2}` followed by a space. Ctrl-N moves to 16.
+Use a fresh file for each Ctrl-P below. Overwrites keep the length
+and modification time and require an observed change in inode time.
+
+| Before Ctrl-P | Required screen |
+|---|---|
+| No edit | Only the key at byte 2 highlighted |
+| Change `ix` to `id` | Only the new neighbour at byte 9 highlighted |
+| Replace the final space with `!` | Invalid JSON and no highlight |
+
+The release reader at the `f497609` baseline got both offsets right.
+It reported invalid JSON but still inverted the key at 16. Checking
+the status alone would pass. After clearing the old hit, the
+[records PTY](../../tests/records.py) still showed two rows at the
+Ctrl-N wrap hint when `.keep` admitted only the second. A second
+control removes the LF before the selected row. Both the wrap frame
+and Escape must show one malformed joined record followed by row 2.
+
+Run `just release-pty` for both registered callers.
+[D54](../decisions.md#2026-12-14--d54--refresh-the-displayed-selection)
+extends invalidation to the display. The warm measurements above
+predate this correction. Equal stamps can still hide a write.
+
 ### Reverse CSV repeats
 
 The first [D50](../decisions.md#2026-12-14--d50--reverse-column-replay)

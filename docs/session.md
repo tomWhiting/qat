@@ -220,7 +220,12 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   JSONL row containing the anchor. Reparse CSV and TSV from byte zero
   after a change. [Recheck before returning a result](decisions.md#2026-12-14--d53--check-before-publication),
   including a miss or diagnostic. If invalidated, yield to input before
-  retrying the current operand. Length and modification time changes
+  retrying the current operand. If the displayed file changed,
+  [discard the old selection](decisions.md#2026-12-14--d54--refresh-the-displayed-selection)
+  even on a pending scan or miss. A fresh hit supplies its own row.
+  Otherwise rewind to the physical row containing the filtered view's
+  saved byte and check membership again. Do the same on Escape when
+  the saved generation differs. Length and modification time changes
   remain errors. No reopening by path, periodic checks or guarantee
   of a stable snapshot across writes.
 - Ctrl-R in the source prompt compiles a [byte regex](queries/regex.md).
