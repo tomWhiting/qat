@@ -216,3 +216,8 @@ proof-tools:
         fetch kani.tar.gz "https://github.com/model-checking/kani/releases/download/kani-{{ kani_version }}/kani-{{ kani_version }}-$host.tar.gz" "$kani_sha"
         cargo kani setup --use-local-bundle "$tmp/kani.tar.gz"
     fi
+
+# Run a typed assignment through Lyx with an optional independent review.
+[positional-arguments]
+dispatch +args:
+    @python3 -B ops-bench/assignments/dispatch.py "$@"

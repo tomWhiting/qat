@@ -1,0 +1,30 @@
+{
+  "kind": "plan",
+  "title": "Plan linked reading without hard-coded modes",
+  "context": [
+    {
+      "source": "Owner requirement",
+      "content": "A spoken rendition, a written abridgement, or an answer may cite several source sections. A reader can follow a reference back after reopening. Asking an unrelated question can produce an answer with no citations. The service should work with an arbitrary user prompt."
+    },
+    {
+      "source": "Scope",
+      "content": "Planning only. No file edits or tools. Use only this exhibit. Keep each answer below 80 words."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "text": "Describe how a listener returns from a spoken answer to its original sources after reopening."
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M1",
+      "text": "Plan the smallest versioned representation and a failing case for a stale citation."
+    },
+    {
+      "id": "M2",
+      "text": "Specify one check for an answer with no source and another with two sources."
+    }
+  ]
+}

@@ -90,6 +90,23 @@ The template is [projection.py](projection.py). The JSON examples are editable. 
 
 ## Dispatch
 
+From the qat root, run a brief through Lyx and optionally hand the checked reply to a fresh reviewer. Choose a new output directory each time.
+
+```sh
+briefs=ops-bench/assignments/linked-reader
+just dispatch "$briefs/plan.json" /tmp/reader-plan-01 --review "$briefs/review.json"
+```
+
+The [plan](linked-reader/plan.json) and [review](linked-reader/review.json) above ran through two live Claude sessions. The reviewer caught a gap in the proposed plan. A stored hash can detect a changed source, but reopening the old passage also needs access to its original bytes. The reviewer receives its own instructions plus the original task and complete validated reply. The runner binds a fresh schema at each stage. It stops on invalid output. Open items still reach the reviewer.
+
+The local default is the installed `qat-assignment` profile. Use `--profile NAME`, `--reviewer NAME` or `--model MODEL` for another setup. The profile controls permissions and credentials. The local default allows unattended shell access. Use trusted briefs and profiles. Lyx receives prompts on the command line. Keep secrets out of them.
+
+For work in another checkout, run `python3 -B /path/to/qat/ops-bench/assignments/dispatch.py TASK OUT` from that checkout. Both workers use that working directory. Use absolute paths in the brief when the reviewer needs a file from elsewhere.
+
+Each stage under `work/` or `review/` records the brief, fitted schemas, Markdown views, validated JSON and a `run.json` receipt with session, revision and elapsed time. Exit zero means the replies validated. Read the open items and findings before accepting work. The runner does not apply review suggestions or dispatch repairs automatically.
+
+### Embed the compiler
+
 Bind again whenever the brief changes. Supply the generated schema object through the harness. The worker needs no write permission to reply. This example shows the host side with a Lyx dispatch callable supplied by the caller.
 
 ```python
@@ -106,4 +123,4 @@ Keep the request and its actual reply paired in the host. Store the run identifi
 
 ## Checks
 
-Run `python3 -m unittest discover` for the standard-library checks. The optional `python3 verify.py` uses the independent `jsonschema` package to check the examples and reject each omission in turn. The generated schemas are inline with no external references. The [footer trial](trial/output.schema.json) exercised one output schema through Lyx with Claude Opus. The other kinds have local schema checks.
+Run `python3 -m unittest discover` for the standard-library checks. The optional `python3 verify.py` uses the independent `jsonschema` package to check the examples and reject each omission in turn. The generated schemas are inline with no external references. The [footer trial](trial/output.schema.json) exercised one output schema through Lyx with Claude Opus. Every kind has local schema checks.

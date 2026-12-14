@@ -1,0 +1,21 @@
+{
+  "kind": "review-intent",
+  "title": "Independently check a linked reader plan",
+  "target": "The worker's plan in the attached exhibit",
+  "context": [
+    {
+      "source": "Review boundary",
+      "content": "Use only the supplied exhibit. No tools or edits. Cite the worker item IDs. Report specific gaps in findings. Keep each assessment below 80 words."
+    }
+  ],
+  "intentions": [
+    {
+      "id": "V1",
+      "text": "Trace reopening to the exact old source version and report any silent retargeting risk if current bytes change."
+    },
+    {
+      "id": "V2",
+      "text": "Check both zero and two source links. Could the plan wrongly force a preset or invent a reference?"
+    }
+  ]
+}
