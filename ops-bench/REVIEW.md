@@ -242,6 +242,15 @@ trial](tests/live.mjs) takes the same question into two windows. Move
 back before posting, check the answer still names step two, then send a
 walk back and follow both links. Navigation must add no messages.
 
+**Reviewing a function.** The [D42 handoff](../docs/research/collaboration.md#following-d42)
+stopped at a caller even though the page showed the right numbers.
+Follow the branch into the loop that checks both names. Ask which
+observation would distinguish two walks from one. Keep the question
+on that source version when consulting the terminal test. The
+[byte 9 replay](../docs/research/collaboration.md#what-happened-at-byte-9)
+shows why a response containing a new test result needs both the
+fixture revision and the executable it exercised.
+
 **Voice boundary.** A source review found a speech integration where
 final transcripts could leave the session independently of a review
 submission. Turning off the return feed would still let that happen.
@@ -250,8 +259,72 @@ timing separately from the cleaned display. Treat gaps and estimated
 timings explicitly. In the first adapter trial correct a year to 2027,
 deliver stale cleanup suggesting 2026, then discard the draft. Require
 the correction to survive and observe zero outbound review messages.
-The [dictation checks](tests/dictation.ts) use synthetic results. They
-do not exercise the separate voice service.
+The [composer checks](tests/dictation.ts) use synthetic results. The
+[walkthrough caller](tests/private-voice.mjs) exercises the opt-in
+Voicecore route in a disposable room. A generated tone reaches a simulated
+peer only after a private acknowledgement. The caller changes a selection,
+switches fields under a late result and receives a question after Stop.
+Reload restores both edits with zero room posts. A separate
+[playback study](tests/walk-voice.ts) checks timed words against the
+original step. Both studies target the Voicecore working tree based on
+`fe53069f`. Neither runs a speech model. Before using sensitive material,
+check the actual service build with an observer, voice line and journal
+attached. Include cancellation and disconnect as well as normal finish.
+
+**Verbatim review.** The ears socket can filter hesitations and omit a
+whole set of word spans when one confidence is missing. Its decoder
+milliseconds and the listener's stream sample offsets have different
+origins. For a local review that needs original wording, keep partials
+in memory, drain the reader records alongside final hearings and ask
+before saving or sending. On discard retire the capture generation before
+stopping the reader. The browser room still saves completed phrases
+locally. Its provider disclosure and posting controls serve a different
+purpose from explicit approval to retain a recording.
+
+For playback, bind the step revision, ID, text digest and generation
+before starting the render. Use the voice's own rate. For each edge, add
+`floor(milliseconds × rate / 1000)` to the chunk's first sample and the
+render's base. A new render starts at zero. Invalidate the generation
+before signalling stop and flushing the sink. Rendering or transmitting
+the last sample says nothing about when the listener heard it.
+
+**Local walkthrough trial, 14 December 2026.** Can a generated utterance
+travel through the public Rust listener and renderer into the pinned
+walkthrough without losing word provenance or advancing on delivery?
+Run from the repository root with the Voicecore checkout as the argument.
+
+```sh
+python3 -IB research/voicecore/run.py /path/to/voicecore
+```
+
+The [driver](../research/voicecore/run.py) builds an isolated consumer
+offline with the checkout's nightly toolchain, a temporary lock and one
+build job. It requires cached dependencies, Clippy and Node 26. It checks
+the host dependency graph before building. On macOS arm64 the resolved
+Voicecore feature set was empty. The trial used Ops Bench at `f497609`
+plus local changes, Voicecore at `fe53069f` plus the uncommitted speech
+implementation, rustc nightly `4b6d04e70` and Node 26.13.1. Both working
+trees matter. The base commits alone cannot reproduce this result.
+
+The [caller](../research/voicecore/main.rs) fed 131,200 generated samples
+through the listener in split blocks. The two final hearings and reader
+records agreed on the intervals [331, 102710) and [118469, 131183).
+The fixture supplied confidence 0.75. A synthetic voice rendered the two
+edited words with punctuation into 640 samples. Only text and timed
+metadata crossed the pipe. The [walkthrough check](../research/voicecore/check.ts)
+checked eight sample positions, treated estimated punctuation as a whole
+chunk, held at sample 639, paused at the question after 640 and ignored
+the previous generation on return. The separate [44.1 kHz
+case](tests/walk-voice.ts) caught a one-sample delay at a fractional
+boundary. The native trial used 16 kHz.
+
+With approval withheld, the caller returned no content on stdout. With
+the fixture's explicit approval, changing only the text digest or marking
+the second measured word as estimated failed the independent check.
+
+This is an isolated contract test with generated inputs and a simulated
+playhead. Browser integration, models, playback hardware, cancellation
+during inference and tracing actual file and network activity remain open.
 
 **Identity.** The [lineage example](tests/lineage.ts) distinguishes an
 ancestor from an influence, retains alternatives after a split, and

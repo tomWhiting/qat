@@ -20,9 +20,10 @@ node ops-bench/review/server.mjs
 
 The design keeps the full window. Hover over the toolbox at bottom right
 to reveal one column of actions. Click, tap or press Ctrl Shift Space
-to keep it open. Hover over the letter to switch designs. Choose a
-design with multiple saves to see its recent revisions in the same
-space. Hover over the clock or move to it with ↑ ↓. On the right rail
+to keep it open. Hover over Designs to preview the deck. Click to hold
+it while you browse. Choose a design to see its recent revisions. Use
+the exposed card or Escape to go back one level. Clicking Designs
+again releases the deck and leaves the column in place. Hover over the clock or move to it with ↑ ↓. On the right rail
 the hands become Forward and Back slides out to the left. On the left
 rail Back stays under the pointer. Use ← → to move between them and
 Escape to return. Open the full panel with the action nearest the
@@ -35,27 +36,33 @@ remains available if the system intercepts a shortcut.
 
 | Action | How |
 |---|---|
-| Compare | Choose the letter, then a view and a design. Ctrl Shift 1–5 switches proposals. |
+| Compare | Open Designs in the workspace, then choose a view and a design. Ctrl Shift 1–5 switches proposals. |
+| Quick feedback | Click Comment in the column. Type, post or stage without opening the workspace. Escape folds the field. Click Comment again to resume. Use the workspace arrow in the field to carry the draft and selected words into the full editor. |
+| Threads | Choose a recent conversation to return to its original revision, or open All conversations to search. |
+| Quick settings | Change the theme, follow system motion or switch animation off. Help opens the control guide. All settings opens the workspace. |
+| Help | Press ? outside a text field or choose Help. Follow the lines from a group to its controls. Point or focus for details. From Settings, press Tab to visit the topic links and Enter to jump to a setting. Overview restores the groups, Shortcuts toggles key hints and Escape closes Help. |
 | Mark | Ctrl Shift Enter shows corners on named targets. Arrows step through the visible targets in sequence. Space or Enter toggles each mark. Escape keeps the marks and returns control to the design. |
 | Point | With selection on, click several elements across pages. Hold Option or Alt to reach inside a group. Click again to remove. |
-| Comment in place | With selection on, press C or choose the pen at the lower right of the group. Individual pins show citation order. The note includes selections on other pages too. Escape keeps the draft and returns to selection. |
-| Expand | Reveal reading and concept tools with the small expansion glyph. Open the note in the panel or press Ctrl Shift M. The same draft, marks and selected words travel with it. Find named elements with the magnifier. With no marks, comment on the whole design. |
-| Cite | Select words in a draft and choose the link beside a mark. After posting, follow the underlined words back to that page revision and view. Replies can cite the same marks. |
-| Connect | Choose Tag concept beside the microphone or type `[[reading order]]`. The dotted link finds conversations in this room using that tag. |
+| Selection tray | Choose a mark to revisit its design and save. Move along the tray with arrows. Hover or focus a clipped name to see its full label and origin. Drag the grip or use Alt ↑ or Alt ↓ to dock it. Delete removes a mark once its links and step text are clear. Deselect all keeps the draft on the current design and asks before converting citations and steps to plain text. |
+| Comment in place | With selection on, press C or choose the pen beyond the lower right of the group. Pins show citation order. When marks span designs or saves the pen moves to the tray. Escape folds the note and keeps the draft. |
+| Expand | Use More tools for reading. Open the note in the panel or press Ctrl Shift M. The same draft, marks and selected words travel with it. With no marks, comment on the whole design. |
+| Find an element | Choose the magnifier in the editor. Type part of a name or initials, then use arrows and Enter to toggle a mark. Search considers up to 4,096 visible named elements and shows up to 80 results. |
+| Cite | Select words and choose Link words. Search the selected elements or use the link beside a mark in the full editor. After posting, follow the underlined words back to that revision and view. Replies can cite the same marks. |
+| Connect | Choose Link words then Tag a topic, or type `[[reading order]]`. The dotted link finds conversations in this room using that tag. |
 | Find similar | Beside a named mark on the current page, ask for other visible marks with matching role and appearance. Toggle each candidate independently. |
 | Sketch | Shift-drag while selecting. A timed path belongs to the starting mark. Drawing again replaces that path. Coordinates refer to the viewport and can drift after scrolling or resizing. |
 | Propose | At a visible named mark, choose the size tool. Drag or use arrows on its pad, toggle the border, undo or cite the change in the draft. The preview leaves the archived source intact. |
-| Inspect | Choose the angle brackets beside a named mark. Inspect up to six possible declarations in its exact archived page. A generated ID can have no literal declaration. |
+| Inspect | Choose the angle brackets beside a named mark. The reader highlights the matching text in the cited save. Use More context for nearby lines and the arrows to inspect up to six possible matches. Comments can match and generated IDs may have no literal match. Escape returns to the mark. |
 | Dictate | Read the microphone disclosure before starting. Other panel fields offer final phrases and local reading on focus. In the comment the adjacent control cycles between the current selection, a separate insertion point and append. Correct provisional words directly in the comment. |
 | Listen | Use the sound glyph on a panel draft, comment or step. Requires a local browser voice for the page language. Posted text highlights at word boundaries when supplied and otherwise as a passage. |
 | Collect | Switch Live to Staged beside the submit glyph. Ctrl or Command Enter now keeps the note in this browser. The setting persists when storage is available. Select staged notes and combine them into an empty draft. Their citations move with them in staging order. The originals stay private until removed. Recall a reply or walk into an empty draft. Only ordinary notes can be combined. |
-| Guide | Use Auto-caption to start each new mark with its label, or mark elements in order, choose Walkthrough, add captions and optional questions, write a summary and post. Choose a conversation to step through its views. Play advances on a reading timer and stops for a question. |
+| Guide | Use Auto-caption to start each new mark with its label, or mark elements in order, choose Walkthrough, add captions and optional questions, write a summary and post. Choose a conversation to step through its views. Play advances on a reading timer and stops for a question. Switching to Quick pauses the walkthrough. Reopen the panel to return to that step with your answer intact. Press Play to continue. |
 | Answer | Choose Answer this step. Moving on leaves the answer attached to that question. Return walkthrough opens a new draft starting with its mark. Add your own marks and captions. Both conversations link back to one another. |
-| Arrange | The edge control cycles right, left, bottom and top. Dock to give the design its own space. Resize from the two inward edges with drag or arrow keys. Double-click or press Enter on the separator to reset. |
-| Split | In Designs or Revisions use the split action or drag the other tab into the panel. Resize between the two views with the divider. Shift-click or Shift-Enter on another destination to pair it with the current view. The clock in the workspace tools embeds the revision tree in Designs. Drag the side control to float or snap. Arrow keys move it, Ctrl and an arrow snap to an edge. |
+| Arrange | Hover over the edge control to preview four destinations. Click to hold the choices or press Enter, use an arrow to pick an edge and Enter to confirm. Escape cancels. Dock to give the design its own space. Click the inward grip to hide or drag to resize. Escape cancels a drag. Focus the separator and use arrows to resize or Enter to reset. |
+| Split | Hover or focus another tab. Choose Split, or press the arrow toward the panel and then Enter. Repeat to keep just the active pane. Shift-click and Shift-Enter also toggle the pair. You can drag a tab into the panel. Drag the divider to resize and press Escape during a drag to cancel. The clock in the workspace tools embeds the revision tree in Designs. Drag the side control to float or snap. Arrow keys move it, Ctrl and an arrow snap to an edge. |
 | Post | In Live, Ctrl or Command Enter posts to everyone in this room. The first attempt asks for a missing name. Enter one and submit again. Change it later in Settings. Replies and walks can also be staged and recalled individually. Drafts stay in browser storage where available. |
-| Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. |
-| Rewind | Open Revisions to see saves and their conversations together. Local branch requests and annotations are separate from observed saves. A named mark also links to earlier threads using its ID in that design. Follow a thread and use Back to return. Pin a save or follow the latest page. A new save leaves an active selection, draft or conversation on its original page. |
+| Reply | Open Conversations. Pick a numbered pin or a thread, then follow its marks back to the cited views. The link button copies the local address. If you switch from an unsent reply to its companion pane, choose Resume reply to go back. Shift-Enter on that tab restores both panes. Quick Comment and the Comment shortcut open your separate comment draft. After changing saves, reopen the thread through Conversations. |
+| Rewind | Open Revisions to see saves and their conversations together. Local branch requests and annotations are separate from observed saves. A named mark also links to earlier threads using its ID in that design. Follow a thread and use Back to return. Pin a save or follow the latest page. Reloading this tab keeps a pinned save even after a revert. A shared content link opens the most recent save with those bytes. A new save leaves an active selection, draft or conversation on its original page. |
 | Dismiss | Escape steps back. Ctrl Shift Space tucks the tools away and restores the panel on the same page, including a reply selection. Move the pointer back to the tucked edge to reveal the same tools. A stationary pointer and small movements along the edge leave them tucked. |
 
 For example, `Compare [this curve](#1) with [these labels](#2) for [[reading order]]`
@@ -71,7 +78,12 @@ revisions, so intermediate writes can be missed. Marks cite exact
 page bytes by SHA-256, plus a named element or guarded structural path
 and public view settings. Identical content after a revert reuses its
 address. The timeline shows each observed return to those bytes and
-lists their threads once, at the first occurrence. Posted threads and pages survive a restart in
+lists their threads once, at the first occurrence. A walkthrough opened
+from that row remembers its starting save across steps and reloads in
+the same tab, even if you visit another design. Opening a copied link
+uses the newest save with those exact bytes.
+
+Posted threads and pages survive a restart in
 `~/.local/share/qat/review/review.sqlite`. The static review file below
 has separate notes. Nothing publishes reviews to GitHub.
 
@@ -87,6 +99,28 @@ The room does not record audio or video. A walk stays a private draft
 until posted. Select a different mode of dictation between phrases. A
 recogniser may revisit earlier wording, so read the result before posting.
 
+**Try local dictation for walkthroughs.** If a trusted local Voicecore
+ears service supports private streams, add `--voicecore-port PORT` to the
+room command, replacing PORT with the ears port. This option applies to
+step captions and questions only. Other fields retain browser speech.
+
+Focus a step field, select any words to replace, then choose the microphone.
+Check the displayed destination before pressing **Start**. Each final
+phrase edits the current selection. **Stop** waits for the last phrase.
+Escape or leaving the field cancels pending speech and keeps completed
+edits. Check the draft before posting.
+
+The browser contacts `ws://127.0.0.1:PORT/v1/private/stream` directly.
+It waits for a private acknowledgement before requesting the microphone.
+Failure ends the attempt without switching providers. The room saves
+completed phrases in the local draft. Sharing requires a separate action.
+The socket can omit hesitations and word timings. Use the original
+reader evidence for a verbatim account. The acknowledgement
+is a promise from the local process. Use synthetic examples until its
+observer, voice line and journal behaviour have been checked on that build.
+The [browser test](tests/private-voice.mjs) uses simulated replies and a
+generated tone. Walkthrough reading still uses on-device browser voices.
+
 For a structured walkthrough, attach `walk` to a root message, one
 `{text, question?}` per target in order. Each caption allows 4,096 UTF-16
 units and each question 1,024. An answer is a reply with `answer` set to
@@ -101,11 +135,28 @@ page and 640 KiB per submission. The snapshot budget is 8 MiB excluding
 archived HTML. Use `--data DIR` for a separate archive and `--port N`
 for a distinct browser origin. To verify against disposable copies,
 set `CHROMIUM` to a Chromium executable. The checks use Node 26 and a
-TypeScript compiler supporting erasable syntax.
+TypeScript compiler supporting erasable syntax. Run `just ui` for the
+strict type, syntax and component checks alone. The full review also
+checks the service, toolbar, [private dictation with a simulated
+peer](tests/private-voice.mjs) and two-browser exchange.
 
 ```sh
 just review "$CHROMIUM"
 ```
+
+One [two-browser run](tests/live.mjs) reached the 18-second deadline
+after a revision change. The old report named the wait for Designs to
+receive focus. That wait could already have finished. A diagnostic run
+and the combined check passed without a revision-focus fix. The cause
+remains unresolved.
+
+The [browser harness](tests/browser.mjs) reports pending commands, the
+last completed wait, elapsed times and the last focus and tool state
+observed during a wait. The observation can predate the stall. Identify
+the phase by its command number and caller line. The deadline applies
+to the entire trace. To check the diagnostic separately, run
+`node ops-bench/tests/browser-stall.mjs "$CHROMIUM"`. This deliberately
+stalls one scratch page inside a wait and another in the next command.
 
 ### Offline review file
 
@@ -143,6 +194,16 @@ and recognition quality need a separate trial.
 ```sh
 node ops-bench/tests/studio.mjs "$CHROMIUM" target/studio.html
 ```
+
+On 14 December 2026 the offline test stalled with both the old file
+and a fresh build. It could select from the previous dialog's hidden
+list. In a diagnostic trace the first chart click hit the dialog
+backdrop and only the second reached the chart. The test now waits
+for the current picker and visible frame, clicks Select by pointer
+and waits for a response from that frame. Three fresh Chrome profiles
+confirmed the same two clicks selected `mark-flat` then `mark-nested`
+and preserved both IDs across reload. The 18-second deadline is
+unchanged. The separate live revision stall remains open.
 
 ## Open the workspace
 
@@ -189,6 +250,16 @@ Keep sensitive notes out of this prototype. The Chronicle links three revisions
 and opens excerpts at the pinned checkpoint. Speech marks a whole workload.
 There is no live sync, dictation or word tracking in this study.
 
+## Check the evidence
+
+Run `just evidence` from the repository root with `d25c744`, `d961d9c`,
+`5c870c6`, `4b9e3b1` and `78f6bc5` in local Git. This runs `just claims`,
+the F1 source audit and the D42 and Chronicle verifiers. It generates
+temporary pages and leaves existing reports and the review room alone.
+Use [the browser checks](#review-five-designs) for room interactions.
+The [historical PTY trial](../docs/research/collaboration.md#what-happened-at-byte-9)
+requires separate builds.
+
 ## Try the review
 
 From the repository root, with Rust and Git supporting `--no-lazy-fetch`,
@@ -202,9 +273,15 @@ python3 -IB ops-bench/tests/review.py target/ops-bench.html
 
 Open **target/ops-bench.html** in a browser. The file stands alone.
 Switch between terminal comparisons, follow a workload to the published
-row, or expand any of the seven excerpts. GitHub links are optional.
+row, or expand a source excerpt. GitHub links are optional.
 The snapshot describes the record at `5c870c6`. The measured binaries
 have their own provenance. Generating this page runs no benchmarks.
+
+Follow **Paired** from the pager through `any_truthy` to `try_pair_with`.
+The library checks for fewer callbacks. The terminal fixture checks rows
+and error order. A correct page alone cannot tell which branch ran.
+The [handoff trial](../docs/research/collaboration.md#following-d42)
+records where readers lost that distinction and what the revised report adds.
 
 The first cut is deliberately curated. The question, links between
 records and commentary are authored here. The numbers, source excerpts
@@ -230,6 +307,9 @@ same trace accompanies D44, the implementation and PTY assertions. Byte 9
 is the correct first plain hit. D44 reports it as an earlier failure when
 searching only comments. The assertions expect 18 and 35. These passages
 give no run receipt or timing result. Both cuts leave F1 open.
+A [later reproduction](../docs/research/collaboration.md#what-happened-at-byte-9)
+runs the same fixture against both builds. Keep its date and executable
+separate from the earlier report.
 
 The audit checks each F1 span against Git, including registration in the
 Rust PTY harness on supported targets. Removing the Python call while
@@ -239,11 +319,12 @@ silently on success and never runs the pager.
 
 ## Challenge two claims about one row
 
-Run the [claims example](examples/claims.rs) with `5c870c6` and its
-ancestor `d961d9c` in local Git.
+Run the [claims example](examples/claims.rs) and its [restart test](tests/restart.py)
+with `5c870c6` and its ancestor `d961d9c` in local Git. This check runs
+separately from `just check` so a shallow checkout can still test the reader.
 
 ```sh
-cargo run --locked -p ops-bench --example claims
+just claims
 ```
 
 The [two claims](PRIOR_ART.md#two-claims-one-comparison) use the same
@@ -260,12 +341,36 @@ version 3, which reports only summed CPU time. The open question about
 energy use still cites version 2, where that interpretation was proposed.
 Closing the task and replaying old entries leave the question intact.
 
+The [ruling example](examples/claims/conflict.rs) replays a split, agreement
+and the earlier split again from the same four deliveries. An amendment
+may arrive before its parent. A missing parent prevents resolution.
+Two competing versions of the same amendment were initially treated
+as missing. Both now appear with their author and rejection reason.
+Only the other reviewer contributes an accepted ruling. The example
+allows one amendment per reviewer on a fixed pair of inputs. R52 contains
+no energy measurement.
+
 The [history example](examples/claims/history.rs) also reopens a saved
 selection after a simulated restore. Two attempts can become two different
 attempts at the same positions. Even the final review can stay identical
 while an earlier one changes. The example borrows both original histories
 in memory, checks every captured record and applies current permissions.
 It exercises two records per source. No private history goes into a link.
+
+The restart test closes the writer before opening the selection in a
+fresh process. It passes a **private receipt** through pipes, then supplies
+the history again. Changing only access should leave two attempts and one
+public review visible after revocation. Changing an earlier record while
+keeping the last one fixed must fail even with access revoked. A refusal
+must return exit status 1, an empty view and only `history unavailable` on
+stderr. All inputs are synthetic. The receipt can contain the private
+review itself. Keep it out of shared links, logs and review messages.
+
+The same receipt reopens against three reviews with `history open-v2`.
+Even if the third publicly repeats the first, revocation leaves only the
+second visible. Moving the old second review to third and editing the
+second invalidates the receipt. The fixture accepts up to 120 UTF-8 bytes
+per review and 1,024 bytes for the entire input including the receipt.
 
 ## Follow a spoken comparison
 
@@ -403,8 +508,9 @@ One Rust package shares workspace checks. It has no package dependencies.
 The reader and Lodestone do not depend on it. Split a crate when a second
 consumer needs an independently testable contract. Avoid service stubs.
 
-The importer retains up to seven 64 KiB inputs per account, plus a one-byte
-overflow probe per read, allocator capacity and process overhead. The audit
+The importer retains up to seven 64 KiB inputs per account. The standalone
+D42 report loads five additional blobs for dispatch and test coverage.
+Allow a one-byte overflow probe per read, allocator capacity and process overhead. The audit
 compares two F1 accounts together (two and seven inputs) with a separate
 Git blob for verification. The importer validates the inputs before
 emitting HTML. Missing history fails locally. Never silently
@@ -443,11 +549,11 @@ the work it leads to changes. A useful interface should make both visible.
 
 | Outcome | Evidence today | State | Check before advancing |
 |---|---|---|---|
-| B1 · Trace a decision | [D42 review](tests/review.py) checks published rows and targets. [F1 audit](#audit-the-comment-search-decision) distinguishes a plan from D44 and its caller assertions. | Open | Before generalising import, give the [handoff question](NORTH_STAR.md#first-investigation) to a new reviewer. Check whether they can distinguish a reported failure from evidence of a run. |
-| B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
-| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
+| B1 · Trace a decision | The [D42 handoff](../docs/research/collaboration.md#following-d42) exposed a missing dispatch link. The [report](tests/review.py) checks 17 spans. The [F1 handoff and replay](../docs/research/collaboration.md#what-happened-at-byte-9) separate source, reported failure and two later attempts. | Open | Before importing runs, attach the later fixture to each binary separately. Rewind to D44 and verify neither new attempt appears in the original evidence. |
+| B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two simulated reviewers](examples/claims/conflict.rs) recover the earlier split after an amendment arrives first. Conflicting amendments stay visible. | Open | Before sharing rulings, replay the same reviewer and version on two different questions. Reject a parent from the other question even if both use the same reading labels. |
+| B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) detects pruning and replacement. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. After [restart](tests/restart.py), a third public review stays outside the saved pair under either grant. An edit inside the pair invalidates the receipt. | Open | Before sync, append a retry of the failed attempt alone. Reopen with the original two attempts and no later retry link. Refuse a changed predecessor with the same tail. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [capability index](CAPABILITIES.md#toolbar-and-panel) maps the detailed requests. The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) check the launcher through both layouts, edge dismissal after a nudge, the aligned revision pair and group pen, correct provisional dictation, combine private notes across proposals, resize a docked split and exchange [walks](REVIEW.md) anchored to the original question. The [service test](tests/review-server.mjs) checks persistence and invalid references. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [toolbar test](tests/toolbar.mjs) checks four edges, touch cancellation and both scroll positions in a split. Returning from Quick restores a paused question, the selected answer text and the original save even after a revert. [Two browsers](tests/live.mjs) exchange walks and replies. [Simulated private dictation](tests/private-voice.mjs) restores edits without posting. See [persistence](tests/review-server.mjs), [spoken comparisons](#follow-a-spoken-comparison) and the [capability index](CAPABILITIES.md#toolbar-and-panel) for coverage and limits. | Open | The 18-second stall after a revision change remains unresolved. If it recurs, use the [diagnostic](tests/browser-stall.mjs) to identify the pending command. With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
-The next useful slice is the B1 reviewer trial. The local room tests
-one review workflow. Storage and transport for the wider project remain open.
+The local room tests one review workflow. Storage and transport for the
+wider project remain open.

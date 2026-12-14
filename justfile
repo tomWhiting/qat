@@ -27,11 +27,40 @@ lint:
 test:
     cargo nextest run --locked --workspace
 
-# Check the optional Ops Bench room using a disposable archive and browser.
-review chromium:
+# Check claims and fresh-process replay with both pinned Git revisions available.
+claims:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    output=${CARGO_TARGET_DIR:-target}
+    cargo build --locked -j1 -p ops-bench --example claims --target-dir "$output"
+    "$output/debug/examples/claims"
+    python3 -IB ops-bench/tests/restart.py "$output/debug/examples/claims"
+
+# Check the pinned Ops Bench investigations without touching the review room.
+evidence: claims
+    #!/usr/bin/env bash
+    set -euo pipefail
+    output=${CARGO_TARGET_DIR:-target}
+    cargo build --locked -j1 -p ops-bench --bin ops-bench --example evidence --target-dir "$output"
+    "$output/debug/examples/evidence"
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    "$output/debug/ops-bench" > "$scratch/review.html"
+    python3 -IB ops-bench/tests/review.py "$scratch/review.html"
+    "$output/debug/ops-bench" --chronicle "$scratch/chronicle"
+    python3 -IB ops-bench/tests/chronicle.py "$scratch/chronicle"
+
+# Check the UI without a browser, installing packages or emitting JavaScript.
+ui:
     tsc -p ops-bench
+    for file in ops-bench/review/bridge.js ops-bench/review/server.mjs ops-bench/tests/*.mjs; do node --check "$file" || exit 1; done
     for test in ops-bench/tests/*.ts; do node "$test" || exit 1; done
+
+# Exercise public interactions against scratch rooms and browser profiles.
+review chromium: ui
     node ops-bench/tests/review-server.mjs
+    node ops-bench/tests/toolbar.mjs "{{chromium}}"
+    node ops-bench/tests/private-voice.mjs "{{chromium}}"
     node ops-bench/tests/live.mjs "{{chromium}}"
 
 # Require ordinary controlling-terminal access for the shipping executable.

@@ -27,8 +27,9 @@ current test discards and find two implementations it cannot distinguish.
 
 ## Divide the work
 
-1. **Agree on the question.** Pick one [outcome](SPEC.md) and its
-   [current evidence](docs/design.md#current-progress). State what the
+1. **Agree on the question.** Pick one [reader](SPEC.md) or
+   [bench](ops-bench/NORTH_STAR.md#outcomes-under-review) outcome and
+   check its [progress row](#keep-gaps-visible). State what the
    caller sees, the budget, and one answer that would rule out the design.
 2. **Split by uncertainty.** One contributor owns the implementation.
    Another can build a reference independently, vary the input grammar,
@@ -53,23 +54,26 @@ current test discards and find two implementations it cannot distinguish.
 ## Two strands, one integration point
 
 The [two strands](ops-bench/NORTH_STAR.md#two-strands-of-one-project)
-can share a question without sharing every task. When both need sustained
-attention, try the following division of responsibility.
+meet at a question. For example, the reader can measure a search while
+the bench tests whether someone else can recover its limits from the record.
 
-- The original session leads qat and Lodestone and owns overall direction,
-  cross-project decisions and integration.
-- A persistent fork of that session leads learning and discovery, including
-  Ops Bench. Start with the same model, shared discussion and pinned
-  revision. Give each lead one concrete question and a stopping point.
-- Invite other contributors to test a premise, implement a bounded piece
-  or supply an independent review. A fork shares prior assumptions.
-  Treat agreement between the two leads accordingly.
+| Responsibility | What to hand back |
+|---|---|
+| Implementation · qat and Lodestone | Caller behaviour, an independent reference and the smallest failing input |
+| Discovery · evidence and history | Which versions the claim uses, a contrary case and what replay can recover |
+| Design · Ops Bench interactions | One path through the real interface, what survives interruption and the [capabilities](ops-bench/CAPABILITIES.md) affected |
+| Integration | Resolve shared contracts, combine the changes and report checks on the resulting tree |
 
-The fork preserves a starting point. Subsequent discoveries need an
-explicit handoff. Exchange the evidence, what changed and the smallest
-open case at a decision boundary. Use the existing progress rows and
-keep the project owner in the discussion. If coordination costs more
-than the work it unlocks, return to one active session.
+Assign only the roles the question needs. Give each contributor a base
+revision, an owned file or section, a caller and a stopping point. A fork
+shares the assumptions at pickup. Exchange later decisions explicitly.
+For an independent check, agree on observable results and let the reviewer
+derive the reference separately.
+
+Hand a file back before another contributor edits it. Confirm who picked
+it up, using the integrator as a relay when direct contact is unavailable.
+Keep focused tests with the change. Coordinate quiet measurement windows
+and run shared checks once after the relevant files are released.
 
 Session ownership and checkout ownership are separate. Start another
 worktree only when concurrent edits warrant isolation.
@@ -95,8 +99,11 @@ trigger has arrived. If it fails or cannot run, leave it open and say
 which dependent claim is blocked. At release review, revisit every open
 row, including those untouched by the last change.
 
-Keep the [progress table](docs/design.md#current-progress) as the only
-list. Add an **Open** case as soon as a gap appears. Give the smallest
+Keep one row per outcome in [qat and Lodestone](docs/design.md#current-progress)
+or [Ops Bench](ops-bench/README.md#current-progress). The
+[capability index](ops-bench/CAPABILITIES.md) tracks individual requests
+and availability. A working control can still have an open outcome.
+Add an **Open** case as soon as a gap appears. Give the smallest
 input, the expected observation and the next occasion to check it.
 When several cases share a row, link their topic and keep every
 unresolved case there. At handoff name who takes the next check.
@@ -105,8 +112,9 @@ Move to **Guard** once the affected caller passes all outstanding cases.
 Link its regression test and keep a trigger for rerunning it. Record the
 revision, command and bounds in the relevant experiment for measurements
 or proofs. Reopen on a counterexample. A changed outcome needs an explicit
-spec and ledger decision. `just check` validates IDs, links and table
-structure. Reviewers judge whether the evidence actually covers the claim.
+spec and ledger decision. `just gaps` checks progress IDs, evidence links,
+table structure and [decision index](docs/decisions.md) coverage.
+Reviewers judge the subject assignments and the scope of the evidence.
 
 ## Keep the project owner in the loop
 

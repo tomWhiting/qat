@@ -97,6 +97,8 @@ In JSON or JSON Lines, press `/` or `?`, then Ctrl-K and type a whole
 key name. In `{"id":"id","\u0069d":2}`, `id` finds both names in their
 original spelling and skips the value. Matching is case-sensitive at
 every depth. Ctrl-K again returns to ordinary literal search.
+If a repeat detects an overwrite, qat clears the old highlight and
+rechecks which rows belong in a filtered JSON Lines view.
 
 A JSON document must validate through EOF before a hit appears, even
 when searching backwards. This uses strict JSON for `.jsonc` and `.json5`
@@ -331,9 +333,10 @@ Redirected output and `--plain` skip configuration entirely.
 
 ## Engineering
 
-`just gaps` lists outstanding [product and verification cases](docs/design.md#current-progress)
-without building. `just check` formats in place, checks the progress table
-and [dependency boundaries](tests/boundaries.py), runs Clippy and executes tests.
+`just gaps` lists open [reader](docs/design.md#current-progress) and
+[Ops Bench](ops-bench/README.md#current-progress) cases without building.
+`just check` formats in place, checks both progress tables, the decision
+index and [dependency boundaries](tests/boundaries.py), runs Clippy and executes tests.
 On macOS or Linux x86-64 and Arm64, run `just release-pty` with ordinary
 terminal access to build and test the optimised executable. The
 [pager](tests/pager.py), [search](tests/search.py), [table](tests/table.py),
@@ -344,6 +347,9 @@ runner. `just setup` also installs the proof and mutation tools.
 
 `just all` adds proofs and mutation testing.
 The [process tests](tests/cli.rs) exercise the built executable.
+Run `just claims` separately with the [pinned Git history](ops-bench/README.md#challenge-two-claims-about-one-row)
+available locally. It checks competing interpretations and reopens
+synthetic review history in fresh processes.
 
 Start with [engineering practice](AGENTS.md) and the relevant [product
 outcome](SPEC.md). The [decision ledger](docs/decisions.md) records the rationale.

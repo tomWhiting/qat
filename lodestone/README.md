@@ -8,15 +8,16 @@ tracks what still needs evidence.
 | Question | Entry point | Available now |
 |---|---|---|
 | Where are these exact bytes? | [lodestone-search](crates/lodestone-search/src/lib.rs) | Live literal search in qat |
-| Is this a JSON value and where are its members? | [lodestone-json](crates/lodestone-json/src/lib.rs) | Nested selection and decoded source mapping, top-level projection in qat |
+| Is this a JSON value and where are its members? | [lodestone-json](crates/lodestone-json/src/lib.rs) | Nested selection, [decoded key search](crates/lodestone-json/src/keys.rs) and top-level projection in qat |
 | Which byte span does this pattern select? | [lodestone-regex](crates/lodestone-regex/src/lib.rs) | Byte slices, contiguous streams and live regex in qat |
 | Which values does this filter emit? | [lodestone-jq](crates/lodestone-jq/src/lib.rs) | [Borrowed selection interpreter](#try-a-filter) |
 | How do stages run together? | [lodestone-pipeline](crates/lodestone-pipeline/src/lib.rs) | [Typed plans and a resumable cursor](#try-a-pipeline) |
 
 All five crates build without third-party production dependencies. The
 workspace owns build profiles, lint policy and the lockfile. The reader
-uses search, regex, JSON and jq. Tests and an example also connect the pipeline. The [build comparison](../docs/research/build.md)
-describes a separate, optional experiment.
+uses search, regex, JSON and jq. Tests and an example also connect the
+pipeline. The [build comparison](../docs/research/build.md) describes a
+separate, optional experiment.
 
 ## Try the matcher
 
@@ -52,6 +53,13 @@ The offsets count bytes from zero and exclude the end. Both spellings
 of the first object's key select a value. Substitute `index:0` for `each`
 to visit just that object. A missing key yields no output. Omit the steps
 to select the root. The arguments describe library calls, with no jq parser.
+
+Choose the result you need. For `{"id":"id","\u0069d":2}`, a selector
+with `key:id` returns **both values**. A [key scan](../docs/queries.md#json-and-jq)
+returns the first or last eligible **name** at [2,4) or [12,19), keeping
+its source spelling. The [jq filter](#try-a-filter) `.id` returns only
+the **last value**, `2`. The [key tests](crates/lodestone-json/tests/keys.rs)
+also cover an invalid tail that prevents a provisional match from escaping.
 
 Replace `-` with the path of an immutable regular file to validate in
 16 KiB reads and seek back for the original bytes. The example checks
@@ -98,9 +106,13 @@ A pipeline can sequence opaque stages compiled by the host. A direct caller
 can supply the same inputs without planning. Keep an adapter local until
 two callers need the same semantics. See the [host cases](../docs/queries/pipeline.md#host-cases).
 
-Add a crate with its first independently testable operation. Next compare a typed
-execution builder with the [direct query and matcher](../tests/selection.rs). A new package must pass its own tests and the workspace checks
-without the reader acquiring a dependency through a default feature.
+[R46](../docs/research/pipeline.md#experiment-r46) compares the typed
+builder with a [direct walk](../tests/selection.rs) through a late error.
+Use that serial trace to challenge changes in order, demand and accounting.
+[F6](../docs/design.md#current-progress) tracks the remaining checks.
+Add a crate with its first independently testable operation. A new package
+must pass its own tests and the workspace checks without the reader
+acquiring a dependency through a default feature.
 
 ## Try a pipeline
 
