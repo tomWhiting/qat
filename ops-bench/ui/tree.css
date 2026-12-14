@@ -1,0 +1,104 @@
+#tree {
+  --twig: color-mix(in srgb, var(--soft) 45%, transparent);
+  --glyph-size: 17px;
+  margin-block: 8px 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+#tree summary {
+  display: grid;
+  grid-template-columns: 22px 1fr 18px;
+  align-items: center;
+  min-height: 36px;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+#tree summary::-webkit-details-marker {display: none}
+#tree summary b {text-align: center; font-weight: 560; color: var(--soft)}
+#tree summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid var(--soft);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+#tree details[open] summary::after {transform: rotate(135deg)}
+#tree :is(summary:hover,summary:focus-visible,[data-current] summary,[data-current] summary b),
+#tree button:is([aria-expanded=true],[aria-current],[data-written]) {color: var(--accent)}
+#tree details > small {
+  display: block;
+  margin: 0 8px 0 10px;
+  padding: 0 0 4px 19px;
+  border-left: 1px solid var(--twig);
+  line-height: 1.5;
+}
+#tree details > small span {display: block; font-weight: 520}
+#tree :is(ol,ul) {margin: 0; padding: 0; list-style: none}
+#tree li {
+  position: relative;
+  margin-left: 10px;
+  padding-left: 13px;
+}
+#tree li::before, #tree li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 16px;
+  width: 12px;
+  border: solid var(--twig);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
+}
+#tree li:not(:last-child)::after {
+  height: 100%;
+  width: 0;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+#tree ol > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+#tree button {min-height: 34px; padding: 5px 7px; color: var(--soft)}
+#tree button:hover {color: var(--ink)}
+#tree li > button:first-child {
+  justify-content: start;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+#tree li > button:first-child small {font: 12px ui-monospace, monospace}
+#tree li > button[aria-current] {font-weight: 650; text-decoration: underline; text-underline-offset: 4px}
+#tree li > button[data-written] svg {border-bottom: 1px solid currentColor}
+#tree li > :is(ul,.tree-editor) {grid-column: 1 / -1}
+#tree ul li {font-size: 13px; line-height: 20px; padding: 6px 4px 6px 19px}
+#tree ul li::before {border-bottom-style: dashed}
+#tree .tree-editor:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding: 6px 7px 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#tree label {font-size: 12px; color: var(--soft)}
+#tree :is(textarea,input) {font-size: 14px; line-height: 1.5; color: var(--ink)}
+#tree textarea {resize: vertical; min-height: 3em}
+#tree form {display: flex; flex-wrap: wrap; align-items: center; gap: 6px}
+#tree form input {flex: 1 1 130px}
+#tree form button {margin-inline-start: auto; color: var(--accent)}
+#tree small[role=status] {color: var(--warn)}
+#tree :is(small,ul):empty {display: none}
+@container (width < 190px) {
+  #tree li > button:first-child small {display: none}
+}
+@media (prefers-reduced-motion: no-preference) {
+  #tree summary::after {transition: transform .16s var(--ease)}
+}
+@media (prefers-reduced-motion: reduce) {
+  #tree button {transition: none}
+}

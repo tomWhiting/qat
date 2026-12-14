@@ -1,6 +1,6 @@
 // Injected before the proposal registers handlers. Only public marks, selection
 // state and commands cross the frame boundary. The host keeps the notes.
-globalThis.reviewer = function (live) {
+globalThis.reviewer = function (live, preview) {
   'use strict'
   const post = (kind, payload) => parent.postMessage({ kind, payload }, '*')
   let picking = false, marks = [], layer, pointer, scheduled = false
@@ -59,10 +59,15 @@ globalThis.reviewer = function (live) {
     for (const key of privateKeys) if (key in local) view[key] = local[key]
     globalThis.reviewRestore?.(view)
   }
-  function capture(mark) {
+  if (live) addEventListener('review-draw', ({detail}) => {
+    if (!picking) return
+    const mark = describe(detail.element, fine)
+    if (mark) capture(mark, detail.points)
+  })
+  function capture(mark, points) {
     let state = null
     try {
-      const encoded = JSON.stringify(snapshot())
+      const encoded = JSON.stringify({...snapshot(), reviewInk:points})
       if (encoded.length < 16384) state = JSON.parse(encoded)
     } catch { /* The element ID can still be used. */ }
     post('choose', { ...mark, state })
@@ -248,6 +253,12 @@ globalThis.reviewer = function (live) {
   addEventListener('message', (e) => {
     if (e.source !== parent || !layer) return
     const { kind, payload } = e.data
+    if (live && kind === 'preview') {
+      const el = payload.mark && resolve(payload.mark)
+      const metrics = preview(visible(el) ? el : null, payload.change)
+      if (payload.request) post('metrics',{request:payload.request,metrics})
+      update()
+    }
     if (kind === 'mode') {
       lastAnchor = live && payload.pick && payload.marks.length ? 'refresh' : null
       if (live && picking !== payload.pick) {
@@ -259,6 +270,7 @@ globalThis.reviewer = function (live) {
       marks = payload.marks
       emphasis = 0
       picking = payload.pick
+      if (live) dispatchEvent(new CustomEvent('review-ink',{detail:{pick:picking,paths:marks.map(m=>m.state?.reviewInk).filter(Boolean)}}))
       if (live) layer.classList.toggle('picking', picking)
       fine = !!payload.fine
       document.documentElement.toggleAttribute('data-picking', picking)
@@ -294,6 +306,12 @@ globalThis.reviewer = function (live) {
   })
   addEventListener('keydown', (e) => {
     if (e.isComposing) return
+    if (live && palette && e.key === '?' && !e.target.closest?.('input, textarea, [contenteditable]')) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      post('key','Guide')
+      return
+    }
     if (live && picking && marks.length && e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault()
       e.stopImmediatePropagation()

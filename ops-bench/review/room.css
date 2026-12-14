@@ -35,7 +35,7 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
   --step:min(41px,calc((100dvh - var(--inset) - var(--size))/var(--actions)));
   --axis:1;--up:1;--slot:clamp(32px,calc((var(--wide) - 112px)/6),47px);
   --extra:clamp(0px,calc(var(--wide) - 6 * var(--slot) - 48px),90px);
-  position:absolute;z-index:3;width:var(--size);height:var(--size);border-radius:9px;isolation:isolate
+  position:absolute;z-index:3;width:var(--size);height:var(--size);border-radius:6px;isolation:isolate
 }
 .palette[data-edge=left]{--axis:-1}
 .palette[data-edge=top]{--up:-1}
@@ -61,13 +61,14 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 @keyframes note {from{opacity:.3;transform:translateY(4px)}}
 #quick #composer {max-height:none;padding-top:3px}
 #quick #text {min-height:54px;border-bottom-color:color-mix(in srgb,currentColor 34%,transparent)}
+#quick.extras #composeTools {flex-wrap:wrap}
 #quick #composeTools {color:var(--ink);gap:4px}
 #quick #composeTools :is(#insertMark,#returnToMarks,#expandNote) {--glyph-size:16px}
 #quick #composeTools #send {color:var(--ink)}
 #quick #composeTools #delivery[aria-pressed=true] {color:var(--accent)}
-#quick :is([data-listen=draft],#topic),#drawer :is(#returnToMarks,#expandNote) {display:none}
+#drawer #extras,#quick:not(.extras) :is([data-listen=draft],#topic),#drawer :is(#returnToMarks,#expandNote) {display:none}
 .palette[data-mode=quick] {height:calc(var(--size) + var(--actions) * var(--step))}
-.palette[data-mode=panel] {width:var(--wide);height:var(--tall);border-radius:11px}
+.palette[data-mode=panel] {width:var(--wide);height:var(--tall);border-radius:6px}
 .palette .clip {position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none}
 .palette nav {position:absolute;inset:0;pointer-events:none}
 .palette nav button,#restore {
@@ -87,7 +88,7 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
   transform:translateX(calc(-1 * var(--axis) * var(--travel-x)))
 }
 .palette[data-mode=panel] nav button:has(~[aria-pressed=true]:not(#pick)) {--gap:var(--extra)}
-.palette[data-mode=panel] nav button[aria-pressed=true] {width:calc(var(--slot) + var(--extra))}
+.palette[data-mode=panel] nav button[aria-pressed=true] {background:none;width:calc(var(--slot) + var(--extra))}
 .palette[data-mode=panel] nav button[aria-pressed=true]::before {
   content:attr(data-label);order:2;max-width:var(--extra);overflow:hidden;white-space:nowrap;text-overflow:ellipsis
 }
@@ -120,8 +121,9 @@ iframe.current {visibility:visible;opacity:1;pointer-events:auto;transform:none;
 /* The clock and its companion share a baseline even while the rail
    unfolds. Only the hands change inside the original dial. */
 #steps {bottom:4px;right:calc(100% + 2px);height:min(38px,var(--step));width:38px;
-  translate:0 calc(var(--up) * (var(--index) - var(--actions)) * var(--step));
+  translate:0 0;
   transition:translate var(--slide),transform .22s var(--ease),opacity .16s}
+.palette[data-mode=quick] #steps {translate:0 calc(var(--up) * (var(--index) - var(--actions)) * var(--step))}
 [data-edge=left] #steps {right:auto;left:calc(100% + 2px)}
 [data-edge=top] #steps{bottom:auto;top:4px}
 [data-edge=top] #variants{bottom:0;top:auto}
@@ -218,7 +220,7 @@ input::placeholder,textarea::placeholder {opacity:1;color:var(--soft)}
 #matches {max-height:23vh;overflow:auto;padding:5px}
 #matches button {font-weight:430}
 #targets {margin:6px 0}
-#targets .row {border-radius:9px;color:var(--accent);margin:5px 0;animation:enter .26s var(--ease)}
+#targets .row {border-radius:3px;color:var(--accent);margin:5px 0;animation:enter .26s var(--ease)}
 #targets button {font-size:13px;font-weight:490;flex:1;min-width:0;gap:9px}
 #targets button span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #targets button:not(:first-child) {flex:none;width:33px}

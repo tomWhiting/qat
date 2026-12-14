@@ -102,12 +102,15 @@ export function quickActions(root: HTMLElement, actions: Actions) {
       if (
         e.key === 'Escape' || (e.key === (forward() === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft') &&
           (!item.hasAttribute('data-horizontal') ||
-            (forward() === 'ArrowLeft' ? item.lastElementChild : item.firstElementChild) === e.target))
+            (forward() === 'ArrowLeft' ? item.lastElementChild : item.firstElementChild) ===
+              e.target))
       ) {
         const from = trigger
         from?.focus()
         if (e.key === 'Escape' || !from?.hasAttribute('data-pair')) dismiss()
-      } else if (!navigate(e, Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled')))) {
+      } else if (
+        !navigate(e, Array.from(item.querySelectorAll<HTMLButtonElement>('button:enabled')))
+      ) {
         return
       }
       e.stopPropagation()
@@ -117,9 +120,10 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   function navigate(e: KeyboardEvent, items: HTMLButtonElement[]) {
     const index = items.findIndex((item) => item === e.target)
     if (index < 0) return false
-    const step = new Map([['ArrowDown', 1], ['ArrowRight', 1], ['ArrowUp', -1], ['ArrowLeft', -1]]).get(
-      e.key,
-    )
+    const step = new Map([['ArrowDown', 1], ['ArrowRight', 1], ['ArrowUp', -1], ['ArrowLeft', -1]])
+      .get(
+        e.key,
+      )
     if (!step) return false
     items[(items.length + index + step) % items.length]?.focus()
     return true
@@ -151,10 +155,35 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   }
   // Sliding the rail past a stationary pointer generates boundary
   // crossings. Only an actual pointer move over the edge reveals it.
+  // A click remains over the moving edge. Rearm hover only after a
+  // departure, including crossing into a design's independent document.
+  let suppressEdge = false
+  root.addEventListener('click', (e) => {
+    if (e.detail && !tucked() && (e.target as Element).closest('#hide')) suppressEdge = true
+  }, true)
+  function rearm(e: PointerEvent) {
+    if (!suppressEdge) return
+    const edge = root.dataset.edge
+    const distance = edge === 'left'
+      ? e.clientX
+      : edge === 'top'
+      ? e.clientY
+      : edge === 'bottom'
+      ? innerHeight - e.clientY
+      : innerWidth - e.clientX
+    if (distance > 24) suppressEdge = false
+  }
+  document.addEventListener('pointerover', rearm, true)
+  document.addEventListener('pointermove', rearm, true)
   root.onpointermove = (e) => {
     if (e.pointerType !== 'mouse' || e.buttons) return
-    if (tucked()) actions.activate(false)
-    else if (active() === 'closed' && handle.contains(e.target as Node)) set('quick')
+    if (tucked()) {
+      const vertical = root.dataset.edge === 'top' || root.dataset.edge === 'bottom'
+      // An iframe can own every intermediate pointer event.
+      if (suppressEdge && Math.abs(vertical ? e.movementY : e.movementX) < 24) return
+      suppressEdge = false
+      actions.activate(false)
+    } else if (active() === 'closed' && handle.contains(e.target as Node)) set('quick')
   }
   handle.onpointerenter = dismiss
   root.onpointerleave = () => {
@@ -166,7 +195,9 @@ export function quickActions(root: HTMLElement, actions: Actions) {
   }
   root.addEventListener('focusin', (e) => {
     if (!(e.target instanceof HTMLElement)) return
-    if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) held = true
+    if (active() === 'quick' && e.target !== handle && e.target.matches(':focus-visible')) {
+      held = true
+    }
     if (menu && !menu.contains(e.target) && e.target !== trigger) dismiss()
     if (
       e.target instanceof HTMLButtonElement && e.target.hasAttribute('data-pair') &&

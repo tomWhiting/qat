@@ -1,0 +1,14 @@
+/* Speech strip for the focused field. It sits outside the field's box. */
+.field-tools{position:absolute;z-index:2;display:flex;align-items:center;gap:2px;max-width:min(100%,24rem);
+  padding:1px 3px;border:1px solid var(--line);border-radius:6px;color:var(--soft);font-size:12px;line-height:1.3;
+  background:color-mix(in srgb,var(--paper) 72%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.field-tools[hidden]{display:none}
+.field-tools button{display:grid;place-items:center;min-width:26px;height:26px;padding:0 4px;border:none;border-radius:4px;
+  background:transparent;color:inherit;font:inherit;--glyph-size:16px;transition:color .15s,background .15s}
+.field-tools button:hover,.field-tools button[aria-pressed=true]{color:var(--ink);background:var(--shade)}
+.field-tools button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.field-tools button[hidden]{display:none}
+.field-start{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
+.field-note{padding:0 4px;min-width:0}
+.field-note:empty{display:none}
+@media (prefers-reduced-motion:reduce){.field-tools button{transition:none}}

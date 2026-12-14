@@ -277,3 +277,23 @@ answer, revoke the original evidence, then reconnect. The consumer
 must reconcile without showing inaccessible content or sending again.
 Only a separately authorised, explicitly addressed request can start a
 fork. A new run needs its own ID and a link to the evidence it used.
+
+## Review against the original discussion · 14 December
+
+A second reader independently extracted the requests before comparing
+them with the room at `108a1f9`. The [room guide](README.md#review-five-designs)
+covers the integrated interactions. These distinctions matter when
+evaluating the next change.
+
+| Requested experience | What to check in the room | Still open |
+|---|---|---|
+| One assembly | From the bottom right, move up one control, then left one to return. The launcher never moves. Try the clock before expansion settles. Tuck, nudge parallel to the edge, leave and return. | Check interrupted motion with touch and a screen reader across the four edges. |
+| Interchangeable views | Bring a reply through Quick and back. Split it with Revisions without disturbing selected text. Compare inline history with separate panes. | A third independently floating view, horizontal splits and a contextual tab menu. |
+| Evidence at the item | Compare the source candidate, temporary size change and prior conversations. A matching ID is a lead. | Verified component ancestry, syntax-aware source mapping and compatible component swaps. Keep requests distinct from real saves. |
+| Point and speak | Read a local note, tag a phrase, correct dictation, draw a timed gesture and stage a walk without posting. | Automatic narration aligned with actions, retained original speech, redaction, content-relative paths and full rich editing. A label alone cannot explain intent. |
+| Delivery | Recall a staged walk and check its question against the pinned mark before sending. | A room post reaches the room. Directed delivery, an explicit fork request and its acknowledgement each require separate evidence. |
+| Learning | Compare a proposed convention with the observation that prompted it. | Model suggestions, corrective training, service walkthroughs, LuaD composition and renderer experiments remain investigations. |
+
+Keep the wider workspace questions in [Workspace](WORKSPACE.md). A successful
+review exchange establishes neither the Atlas at multiple scales nor live
+document synchronisation, planning, analytics or a speech backend.

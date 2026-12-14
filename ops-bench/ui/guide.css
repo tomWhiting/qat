@@ -1,0 +1,124 @@
+/* The guide is a sibling of the transformed palette. Only its two actions
+   take pointer events, so the original hit areas and drag paths still work. */
+.ob-guide {
+  --guide-glass: rgb(20 23 34 / .83);
+  --guide-ink: #fafbff;
+  --guide-muted: #daddf1;
+  --guide-accent: color-mix(in srgb, var(--accent, #c1bcff) 48%, #eeedff);
+  --guide-thread: #f3f4ff;
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+  color: var(--guide-ink);
+  font: 500 .94rem/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  text-align: start;
+}
+
+.ob-guide > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--guide-thread);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px #060718) drop-shadow(0 1px 1px #06071894);
+}
+.ob-guide > svg path { opacity: .74 }
+.ob-guide > svg path.ob-guide-current { opacity: 1; stroke-width: 1.6 }
+.ob-guide > svg circle { fill: var(--guide-glass) }
+.ob-guide-note, .ob-guide-actions {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  background: var(--guide-glass);
+  border-radius: 5px;
+  box-shadow: inset 0 1px #ffffff17, 0 3px 13px #00001e1c;
+  -webkit-backdrop-filter: blur(11px) saturate(115%);
+  backdrop-filter: blur(11px) saturate(115%);
+}
+.ob-guide-note {
+  width: max-content;
+  max-width: min(18rem, 100% - 20px);
+  flex-wrap: wrap;
+  gap: 3px .75rem;
+  padding: .38rem .72rem;
+  overflow-wrap: anywhere;
+}
+.ob-guide-note[hidden], .ob-guide [hidden] { display: none }
+.ob-guide-note.ob-guide-current { box-shadow: inset 2px 0 var(--guide-accent), 0 3px 13px #00001e20 }
+.ob-guide-note.ob-guide-current:has(small:not([hidden])) { width: min(18rem, 100% - 20px); padding-block: .62rem }
+.ob-guide-note small {
+  flex-basis: 100%;
+  font-size: .92em;
+  font-weight: 415;
+  line-height: 1.48;
+  color: var(--guide-muted);
+}
+.ob-guide kbd {
+  margin-inline-start: auto;
+  font: 500 .84rem/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  color: var(--guide-accent);
+  font-variant-numeric: tabular-nums;
+}
+.ob-guide-actions {
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  max-width: calc(100% - 28px);
+  z-index: 1;
+  pointer-events: auto;
+  --glyph-size: 17px;
+}
+.ob-guide-actions.ob-guide-right { left: auto; right: max(14px, env(safe-area-inset-right)) }
+.ob-guide-actions.ob-guide-bottom { top: auto; bottom: max(14px, env(safe-area-inset-bottom)) }
+.ob-guide-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: .52rem;
+  min-height: 38px;
+  padding: .45rem .85rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.ob-guide-actions button[aria-pressed=true] {
+  background: transparent;
+  color: var(--guide-accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.ob-guide-actions button:hover { background: #fff1 }
+.ob-guide-actions button:focus-visible { outline: 2px solid var(--guide-accent); outline-offset: -3px }
+[data-ob-guide].palette nav button[aria-label]::after { display: none }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ob-guide-actions, .ob-guide-note { animation: ob-guide-reveal 150ms ease-out }
+  @keyframes ob-guide-reveal { from { opacity: 0 } }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .ob-guide { --guide-glass: #141722 }
+  .ob-guide-note, .ob-guide-actions { backdrop-filter: none; -webkit-backdrop-filter: none }
+}
+@media (forced-colors: active) {
+  .ob-guide {
+    --guide-glass: Canvas;
+    --guide-ink: CanvasText;
+    --guide-muted: CanvasText;
+    --guide-accent: LinkText;
+    --guide-thread: CanvasText;
+  }
+  .ob-guide-note, .ob-guide-actions {
+    outline: 1px solid CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .ob-guide > svg { filter: none }
+  .ob-guide > svg path { opacity: 1 }
+}

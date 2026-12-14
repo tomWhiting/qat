@@ -2,7 +2,15 @@
 type Edge = 'right' | 'left' | 'bottom' | 'top'
 type Size = { width: number; height: number }
 type Preference = { sheet: Partial<Size>; drawer: Partial<Size> }
+type Point = { x: number; y: number }
+type Layout = { edge: Edge; push: boolean; sizes: Preference; inset: Point }
 const after: Record<Edge, Edge> = { right: 'left', left: 'bottom', bottom: 'top', top: 'right' }
+const arrows = {
+  ArrowUp: 'top',
+  ArrowDown: 'bottom',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+} as const
 
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(value, max))
@@ -10,6 +18,86 @@ function clamp(value: number, min: number, max: number) {
 function required<T>(element: T | null, description: string) {
   if (!element) throw Error('Surface needs ' + description)
   return element
+}
+
+function loadLayout(key: string): Layout {
+  const layout: Layout = {
+    edge: 'right',
+    push: false,
+    sizes: { sheet: {}, drawer: {} },
+    inset: { x: 0, y: 0 },
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (!saved || typeof saved.edge !== 'string' || !Object.hasOwn(after, saved.edge)) return layout
+    layout.edge = saved.edge
+    layout.push = saved.push === true
+    for (const axis of ['x', 'y'] as const) {
+      const offset = saved.inset?.[axis]
+      if (Number.isSafeInteger(offset) && offset >= 0) layout.inset[axis] = offset
+    }
+    for (const kind of ['sheet', 'drawer'] as const) {
+      for (const axis of ['width', 'height'] as const) {
+        const length = saved.sizes?.[kind]?.[axis]
+        if (Number.isSafeInteger(length) && length > 0) layout.sizes[kind][axis] = length
+      }
+    }
+  } catch {
+    // Storage can be unavailable even on a local page.
+  }
+  return layout
+}
+
+// Insets are distances from the launcher's corner. Constrain the visible
+// position without overwriting a larger screen's saved layout.
+function place(area: Size, layout: Layout) {
+  const rect = fitSurface(area, layout.edge, layout.push, layout.sizes)
+  const { edge, pushed, drawer, width, height } = rect
+  const roomX = area.width - width
+  const roomY = area.height - height
+  const x = edge !== layout.edge || (pushed && !drawer) ? 0 : Math.min(layout.inset.x, roomX)
+  const y = edge !== layout.edge || (pushed && drawer) ? 0 : Math.min(layout.inset.y, roomY)
+  rect.max.width = Math.min(rect.max.width, area.width - x)
+  rect.max.height = Math.min(rect.max.height, area.height - y)
+  return {
+    ...rect,
+    x,
+    y,
+    left: edge === 'left' ? x : roomX - x,
+    top: edge === 'top' ? y : roomY - y,
+  }
+}
+
+// Snap only in the direction of travel. A full-height sheet sliding
+// sideways must not become a top drawer just because its top gap is zero.
+function move(
+  area: Size,
+  start: ReturnType<typeof place>,
+  dx: number,
+  dy: number,
+  snap: number,
+  force: boolean,
+) {
+  const roomX = area.width - start.width
+  const roomY = area.height - start.height
+  let left = clamp(Math.round(start.left + dx), 0, roomX)
+  let top = clamp(Math.round(start.top + dy), 0, roomY)
+  const horizontal = dx < 0 ? left : roomX - left
+  const vertical = dy < 0 ? top : roomY - top
+  const nearX = dx !== 0 && (roomX > 0 || force) && horizontal <= snap
+  const nearY = dy !== 0 && (roomY > 0 || force) && vertical <= snap
+  let edge = start.edge
+  if (nearX && (!nearY || Math.abs(dx) >= Math.abs(dy))) {
+    edge = dx < 0 ? 'left' : 'right'
+    left = dx < 0 ? 0 : roomX
+  } else if (nearY) {
+    edge = dy < 0 ? 'top' : 'bottom'
+    top = dy < 0 ? 0 : roomY
+  }
+  return {
+    edge,
+    inset: { x: edge === 'left' ? left : roomX - left, y: edge === 'top' ? top : roomY - top },
+  }
 }
 
 // Available dimensions already exclude safe areas and the outer gutter.
@@ -46,27 +134,48 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
   root.classList.add('surface')
   viewport.classList.add('surface-viewport')
 
-  let requested: Edge = 'right'
-  let push = false
-  const sizes: Preference = { sheet: {}, drawer: {} }
+  const key = 'bench.surface.v1.' + root.id
+  let layout = loadLayout(key)
   const area = { width: 0, height: 0 }
   const gutter = { width: 0, height: 0 }
-  let rect = fitSurface(area, requested, push, sizes)
+  let rect = place(area, layout)
   type Axis = keyof Size
-  type Drag = { pointer: number; axis: Axis; from: number; start: number }
+  type Drag = {
+    pointer: number
+    target: HTMLElement
+    origin: Point
+    start: typeof rect
+    before: Layout
+  }
   let drag: Drag | null = null
+  let moved = false
+
+  function save() {
+    if (drag) return
+    try {
+      localStorage.setItem(key, JSON.stringify(layout))
+    } catch {
+      // The preference stays usable for the lifetime of this surface.
+    }
+  }
 
   function draw() {
-    rect = fitSurface(area, requested, push, sizes)
+    rect = place(area, layout)
     const { edge, width, height, pushed, drawer } = rect
     root.dataset.edge = edge
     root.dataset.layout = pushed ? 'push' : 'float'
     root.style.setProperty('--wide', width + 'px')
     root.style.setProperty('--tall', height + 'px')
+    root.style.setProperty('--surface-x', rect.x + 'px')
+    root.style.setProperty('--surface-y', rect.y + 'px')
+    root.style.setProperty('--surface-room', area.height - rect.y + 'px')
     const amount = drawer ? height + gutter.height : width + gutter.width
-    viewport.style.inset = pushed && root.dataset.mode === 'panel' && !root.hasAttribute('data-tucked')
-      ? ['top', 'right', 'bottom', 'left'].map((e) => e === edge ? amount + 'px' : '0px').join(' ')
-      : priorInset
+    viewport.style.inset =
+      pushed && root.dataset.mode === 'panel' && !root.hasAttribute('data-tucked')
+        ? ['top', 'right', 'bottom', 'left'].map((e) => e === edge ? amount + 'px' : '0px').join(
+          ' ',
+        )
+        : priorInset
     for (const axis of ['width', 'height'] as const) {
       const grip = handles[axis]
       grip.setAttribute('aria-valuemin', String(rect.min[axis]))
@@ -74,45 +183,132 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
       grip.setAttribute('aria-valuenow', String(rect[axis]))
       grip.setAttribute('aria-valuetext', rect[axis] + ' pixels')
     }
+    const location = (drawer ? rect.y : rect.x) > 0 ? 'Floating' : 'At ' + edge
+    side.title = 'Move panel · Drag or use arrows · Ctrl + arrow to snap · Click for ' + next()
+    side.ariaLabel = side.title + ' · ' + location + ', ' + rect.left + ' across, ' + rect.top +
+      ' down'
+    dock.disabled = !rect.canPush
+    dock.ariaPressed = String(pushed)
+    dock.title = dock.ariaLabel = !rect.canPush
+      ? 'Dock unavailable at this size'
+      : pushed
+      ? 'Float over the design'
+      : 'Dock beside the design'
   }
   function refresh() {
     const margins = getComputedStyle(root)
     gutter.width = Math.ceil(parseFloat(margins.marginLeft) + parseFloat(margins.marginRight))
     gutter.height = Math.ceil(parseFloat(margins.marginTop) + parseFloat(margins.marginBottom))
-    area.width = Math.max(0, host.clientWidth - gutter.width)
-    area.height = Math.max(0, host.clientHeight - gutter.height)
+    const width = Math.max(0, host.clientWidth - gutter.width)
+    const height = Math.max(0, host.clientHeight - gutter.height)
+    // Pointer deltas belong to the original coordinate space.
+    if (area.width !== width || area.height !== height) finish(false)
+    area.width = width
+    area.height = height
     draw()
-    side.title = side.ariaLabel = 'Panel at ' + rect.edge + ' · Move to ' + next()
-    dock.disabled = !rect.canPush
-    dock.ariaPressed = String(rect.pushed)
-    dock.title = dock.ariaLabel = !rect.canPush
-      ? 'Dock unavailable at this size'
-      : rect.pushed
-      ? 'Float over the design'
-      : 'Dock beside the design'
   }
   function next(): Edge {
-    return fitSurface(area, after[rect.edge], push, sizes).edge
+    return fitSurface(area, after[rect.edge], layout.push, layout.sizes).edge
   }
-  side.onclick = () => {
-    requested = next()
-    refresh()
+  side.onclick = (e) => {
+    if (moved && e.detail !== 0) {
+      moved = false
+      return
+    }
+    if (drag) return
+    layout.edge = next()
+    layout.inset = { x: 0, y: 0 }
+    draw()
+    save()
   }
   dock.onclick = () => {
-    push = !push
-    refresh()
+    if (drag) return
+    layout.push = !layout.push
+    draw()
+    save()
   }
 
   function resize(axis: Axis, value?: number) {
-    const size = rect.drawer ? sizes.drawer : sizes.sheet
+    const size = rect.drawer ? layout.sizes.drawer : layout.sizes.sheet
     if (value === undefined) delete size[axis]
     else size[axis] = clamp(Math.round(value), rect.min[axis], rect.max[axis])
     draw()
+    save()
   }
-  function finish() {
+  function reposition(start: typeof rect, dx: number, dy: number, snap: number, force = false) {
+    const { edge, inset } = move(area, start, dx, dy, snap, force)
+    const drawer = edge === 'top' || edge === 'bottom'
+    // Preserve the visible rectangle even when leaving a constrained dock.
+    const natural = fitSurface(area, edge, false, layout.sizes)
+    if (natural.width !== start.width || natural.height !== start.height) {
+      layout.sizes[drawer ? 'drawer' : 'sheet'] = { width: start.width, height: start.height }
+    }
+    layout.edge = edge
+    layout.inset = inset
+    layout.push = false
+    draw()
+  }
+  function finish(commit: boolean) {
+    if (!drag) return
+    const { before, target, pointer } = drag
     drag = null
+    if (target.hasPointerCapture(pointer)) target.releasePointerCapture(pointer)
     delete root.dataset.resizing
     delete viewport.dataset.resizing
+    if (commit) save()
+    else {
+      layout = before
+      draw()
+    }
+  }
+  function gesture(target: HTMLElement, axis: Axis | 'move') {
+    target.onpointerdown = (e) => {
+      if (drag || e.button !== 0 || !e.isPrimary) return
+      moved = false
+      target.setPointerCapture(e.pointerId)
+      drag = {
+        pointer: e.pointerId,
+        target,
+        origin: { x: e.clientX, y: e.clientY },
+        before: structuredClone(layout),
+        start: rect,
+      }
+    }
+    function apply(e: PointerEvent, release: boolean) {
+      if (!drag || drag.pointer !== e.pointerId || drag.target !== target) return
+      const { start, origin } = drag
+      const dx = e.clientX - origin.x
+      const dy = e.clientY - origin.y
+      if (!moved && Math.hypot(dx, dy) < (axis === 'move' ? 4 : 1)) return
+      moved = true
+      root.dataset.resizing = viewport.dataset.resizing = axis
+      if (axis === 'move') reposition(start, dx, dy, release ? 16 : -1)
+      else {
+        const sign = start.edge === (axis === 'width' ? 'left' : 'top') ? 1 : -1
+        resize(axis, start[axis] + sign * (axis === 'width' ? dx : dy))
+      }
+    }
+    target.onpointermove = (e) => apply(e, false)
+    target.onpointerup = (e) => {
+      if (drag?.pointer !== e.pointerId) return
+      apply(e, true)
+      finish(moved)
+    }
+    target.onpointercancel = target.onlostpointercapture = (e) => {
+      if (drag?.pointer === e.pointerId) finish(false)
+    }
+  }
+  gesture(side, 'move')
+  side.onkeydown = (e) => {
+    if (drag || !Object.hasOwn(arrows, e.key)) return
+    const edge = arrows[e.key as keyof typeof arrows]
+    const step = e.ctrlKey ? Math.max(area.width, area.height) : e.shiftKey ? 1 : 12
+    const dx = edge === 'left' ? -step : edge === 'right' ? step : 0
+    const dy = edge === 'top' ? -step : edge === 'bottom' ? step : 0
+    reposition(rect, dx, dy, 0, e.ctrlKey)
+    save()
+    e.preventDefault()
+    e.stopPropagation()
   }
   function separator(axis: Axis) {
     const x = axis === 'width'
@@ -125,21 +321,7 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
     grip.tabIndex = 0
     root.append(grip)
     const sign = () => rect.edge === (x ? 'left' : 'top') ? 1 : -1
-    const at = (e: PointerEvent) => x ? e.clientX : e.clientY
-    grip.onpointerdown = (e) => {
-      if (drag || e.button !== 0) return
-      grip.setPointerCapture(e.pointerId)
-      drag = { pointer: e.pointerId, axis, from: at(e), start: rect[axis] }
-      root.dataset.resizing = viewport.dataset.resizing = axis
-    }
-    grip.onpointermove = (e) => {
-      if (drag?.pointer === e.pointerId && drag.axis === axis) {
-        resize(axis, drag.start + sign() * (at(e) - drag.from))
-      }
-    }
-    grip.onlostpointercapture = (e) => {
-      if (drag?.pointer === e.pointerId) finish()
-    }
+    gesture(grip, axis)
     grip.ondblclick = () => resize(axis)
     grip.onkeydown = (e) => {
       const step = (e.shiftKey ? 1 : 12) * sign()
@@ -154,10 +336,20 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
     }
     return grip
   }
+  function interrupt(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !drag) return
+    finish(false)
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  root.addEventListener('keydown', interrupt, true)
   const handles = { width: separator('width'), height: separator('height') }
   const observer = new ResizeObserver(refresh)
   observer.observe(host)
-  const mode = new MutationObserver(refresh)
+  const mode = new MutationObserver(() => {
+    if (root.dataset.mode !== 'panel' || root.hasAttribute('data-tucked')) finish(false)
+    refresh()
+  })
   mode.observe(root, { attributes: true, attributeFilter: ['data-mode', 'data-tucked'] })
   refresh()
   return {
@@ -165,8 +357,15 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
     dispose() {
       observer.disconnect()
       mode.disconnect()
-      finish()
+      root.removeEventListener('keydown', interrupt, true)
+      finish(false)
       side.onclick = dock.onclick = null
+      side.onkeydown =
+        side.onpointerdown =
+        side.onpointermove =
+        side.onpointerup =
+          null
+      side.onpointercancel = side.onlostpointercapture = null
       handles.width.remove()
       handles.height.remove()
       root.classList.remove('surface')
@@ -174,6 +373,7 @@ export function surface(root: HTMLElement, viewport: HTMLElement) {
       delete root.dataset.edge
       root.style.removeProperty('--wide')
       root.style.removeProperty('--tall')
+      for (const axis of ['x', 'y', 'room']) root.style.removeProperty('--surface-' + axis)
       viewport.style.inset = priorInset
       viewport.classList.remove('surface-viewport')
     },

@@ -41,7 +41,10 @@ const until = (expression) => client.until(dom(expression))
 // posted to the host. CDP can inspect the bridge's closed shadow tree.
 async function selectionBounds() {
   const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'iframe.current' })
+  const { nodeId } = await send('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: 'iframe.current',
+  })
   const { node } = await send('DOM.describeNode', { nodeId, depth: 1, pierce: true })
   const doc = node.contentDocument.nodeId
   const { nodeId: cover } = await send('DOM.querySelector', {
@@ -165,6 +168,22 @@ try {
   await until('!$("tools").inert')
   await settle()
   await capture('peek')
+  await click('#expand')
+  await settle()
+  await aligned()
+  assert(await read('!$("drawer").inert && $("expand").ariaLabel==="Quick actions"'))
+  const switchAt = await center('#expand')
+  assert(Math.abs(switchAt[1] - handle[1]) < 1 && Math.abs(switchAt[0] - handle[0]) < 50)
+  await click('#expand')
+  await settle()
+  await aligned()
+  const backAt = await center('#expand')
+  assert(Math.abs(backAt[0] - handle[0]) < 1 && Math.abs(backAt[1] - handle[1]) < 50)
+  await click('#restore')
+  await settle()
+  await move(500, 100)
+  await move(...handle)
+  await settle()
   assert(await read(full))
   const [x, y] = await center('#pages')
   assert(Math.abs(handle[0] - x) < 1 && y < handle[1], 'Expand in the same column')
@@ -302,9 +321,23 @@ try {
   )
   await settle()
   await capture('marks')
+  await click('#tour')
+  assert(await read('$("float").hasAttribute("data-ob-guide")'))
+  await key('Escape')
+  assert(await read('!$("float").hasAttribute("data-ob-guide") && !$("drawer").inert'))
+  await click('[data-suggest="mark-flat"]')
+  await until('!$("proposal").hidden')
+  await read('document.querySelector("#proposal [tabindex]").focus()')
+  await key('ArrowLeft')
+  assert(await read('!document.querySelector(".ob-suggest-undo").disabled'))
+  await click('.ob-suggest-undo')
+  await key('Escape')
+  assert(await read('$("proposal").hidden && !$("drawer").inert'))
   await click('[data-similar="mark-flat"]')
   await until('!$("chooser").hidden && $("reason").textContent.includes("Same tag")')
-  assert.deepEqual(await read('Array.from($("matches").children,b=>b.dataset.mark)'), ['mark-nested'])
+  assert.deepEqual(await read('Array.from($("matches").children,b=>b.dataset.mark)'), [
+    'mark-nested',
+  ])
   await click('#matches button')
   await until('marks().length===1')
   await click('#matches button')
@@ -312,7 +345,8 @@ try {
   await key('Escape')
   assert(
     await read(
-      full + ' && $("tools").getBoundingClientRect().bottom>=$("drawer").getBoundingClientRect().bottom',
+      full +
+        ' && $("tools").getBoundingClientRect().bottom>=$("drawer").getBoundingClientRect().bottom',
     ),
   )
   const line = await center('#pages')
@@ -335,11 +369,15 @@ try {
   assert.equal(await read('!!window.rec'), false)
   await click('#startVoice')
   // A late final cannot reclaim the provisional phrase after a keyboard correction.
-  await read('rec.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:"Include others"}}]})')
+  await read(
+    'rec.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:"Include others"}}]})',
+  )
   assert(await read('text.value.endsWith("Include others")'))
   await read('text.focus(),text.setSelectionRange(text.value.indexOf("others"),text.value.length)')
   await send('Input.insertText', { text: 'both' })
-  await read('rec.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:"Include others"}}]})')
+  await read(
+    'rec.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:"Include others"}}]})',
+  )
   assert(await read('text.value.endsWith("Include both")'))
   await click('#mic')
   await type(' cases.')
@@ -380,12 +418,16 @@ try {
   )
   assert(await read('document.activeElement === $("variants").firstElementChild'))
   await key('Enter')
-  assert(await read('document.activeElement?.dataset.key==="A" && $("variants").children.length===5'))
+  assert(
+    await read('document.activeElement?.dataset.key==="A" && $("variants").children.length===5'),
+  )
   await key('ArrowRight')
   assert(await read('document.activeElement===$("pages")'))
   const clock = await center('#versions svg[data-glyph=time]')
   await key('ArrowDown')
-  assert(await read('document.activeElement===$("versions") && $("versions").ariaDisabled==="true"'))
+  assert(
+    await read('document.activeElement===$("versions") && $("versions").ariaDisabled==="true"'),
+  )
   await key('ArrowLeft')
   assert(await read('document.activeElement===$("older")'))
   await key('ArrowRight')
@@ -403,7 +445,10 @@ try {
   )
   const next = await center('#versions svg[data-glyph=timeForward]')
   const prev = await center('#older svg[data-glyph=timeBack]')
-  assert(Math.hypot(next[0] - clock[0], next[1] - clock[1]) < 1, 'Clock should become Forward in place')
+  assert(
+    Math.hypot(next[0] - clock[0], next[1] - clock[1]) < 1,
+    'Clock should become Forward in place',
+  )
   assert(prev[0] < next[0] && Math.abs(prev[1] - next[1]) < 1, 'Back and Forward glyphs must align')
   await pointer(...await center('#older'))
   await until(
@@ -442,6 +487,18 @@ try {
   assert.equal(await read('text.value'), 'Unsent reply')
   assert.equal(await read('document.activeElement.id'), 'text')
   await read('text.setSelectionRange(2,6)')
+  await click('#expand')
+  assert(await read('$("float").dataset.mode==="quick"'))
+  await click('#expand')
+  assert.deepEqual(await read('[text.value,text.selectionStart,text.selectionEnd]'), [
+    'Unsent reply',
+    2,
+    6,
+  ])
+  await read('$("versions").dispatchEvent(new MouseEvent("click",{shiftKey:true,bubbles:true}))')
+  assert(await read('!$("versionsView").hidden && !$("writeView").hidden && !$("composer").hidden'))
+  await click('#divide')
+  assert(await read('$("versionsView").hidden && !$("writeView").hidden'))
   await key('Space', 10)
   await settle()
   assert(await read(full + ' && $("float").hasAttribute("data-tucked") && $("drawer").inert'))
@@ -449,7 +506,9 @@ try {
   await until('document.activeElement===text')
   assert(await read('!$("float").hasAttribute("data-tucked")'))
   assert.deepEqual(
-    await read('[text.value,text.selectionStart,text.selectionEnd,location.hash.split("/").length===4]'),
+    await read(
+      '[text.value,text.selectionStart,text.selectionEnd,location.hash.split("/").length===4]',
+    ),
     [
       'Unsent reply',
       2,
@@ -464,6 +523,8 @@ try {
   await pointer(edgeX, edgeY)
   await settle()
   assert(await read('$("float").hasAttribute("data-tucked") && $("drawer").inert'))
+  await move(1437, edgeY + 1)
+  assert(await read('$("drawer").inert'), 'A small nudge on the same edge reopened the workspace')
   await move(500, 100)
   await move(1437, edgeY)
   await until('!$("drawer").inert')
@@ -613,12 +674,17 @@ try {
   // Docking reserves space for both panes. Moving the keyboard divider must
   // redistribute their height without shrinking the proposal a second time.
   await click('#pages')
+  await click('#integrate')
+  assert(await read('$("inlineHistory").contains($("tree")) && $("tree").childElementCount>0'))
+  await click('#integrate')
   await click('#divide')
   await click('#dock')
   await settle()
   const width = await read('frame.offsetWidth')
   assert(width > 0 && width < await read('innerWidth'))
-  assert(await read('frame.getBoundingClientRect().right <= $("float").getBoundingClientRect().left'))
+  assert(
+    await read('frame.getBoundingClientRect().right <= $("float").getBoundingClientRect().left'),
+  )
   const heights = () => read('[$("pagesView").offsetHeight,$("versionsView").offsetHeight]')
   const [upper, lower] = await heights()
   assert(upper > 0 && lower > 0)
@@ -688,15 +754,29 @@ try {
   ) {
     for (const [tag, words] of [['textarea', line], ['input', question]]) {
       if (!words) continue
-      await read('document.querySelector("#walkView div:nth-child(' + index + ') ' + tag + '").focus()')
+      await read(
+        'document.querySelector("#walkView div:nth-child(' + index + ') ' + tag + '").focus()',
+      )
       await send('Input.insertText', { text: words })
     }
   }
+  await click('#delivery')
+  await click('#send')
+  await until(
+    '!text.value && !marks().length && document.querySelectorAll("[data-recall]").length===3',
+  )
+  await click('#collection .row:last-child [data-recall]')
+  await until('marks().length===2')
+  assert.deepEqual(await posted(), beforeStaging)
+  await click('#delivery')
   await navigate('Page.reload')
   await until('frame')
   await click('#write')
   assert.equal(await read('$("walkView").querySelector("input:last-of-type").value'), '')
-  assert.equal(await read('$("walkView").querySelector("div:last-child input").value'), 'Keep both?')
+  assert.equal(
+    await read('$("walkView").querySelector("div:last-child input").value'),
+    'Keep both?',
+  )
   await click('#send')
   await until('$("playWalk") && $("discussion").children.length===1')
   const walk = (await posted()).at(-1)
@@ -727,7 +807,9 @@ try {
   assert.equal(answer.answer, 1)
   assert.equal(answer.parent, walk.id)
   await click('#discussion article:last-child > button')
-  await until('$("caption").textContent==="Now compare the reversal." && location.hash.endsWith("/1")')
+  await until(
+    '$("caption").textContent==="Now compare the reversal." && location.hash.endsWith("/1")',
+  )
   await capture('walk')
   // B is on screen. Read the first mark from A and check the source
   // line against the bytes of the revision that mark actually cited.
@@ -755,7 +837,9 @@ try {
   const returned = (await posted()).at(-1)
   assert.deepEqual(returned.responds, { thread: walk.id, step: 1 })
   await click('#discussion article > button')
-  await until('$("caption")?.textContent==="Now compare the reversal." && location.hash.endsWith("/1")')
+  await until(
+    '$("caption")?.textContent==="Now compare the reversal." && location.hash.endsWith("/1")',
+  )
   await click('#discussion [data-returned]')
   await until('$("caption")?.textContent==="Try the other rail."')
   assert.equal((await posted()).length, beforeStaging.length + 3)

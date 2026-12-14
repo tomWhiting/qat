@@ -1,0 +1,15 @@
+/* Per-action review keys, mounted after the modifier choice in settings. */
+.keymap{display:grid;gap:2px;padding:0 0 6px;font-size:13px}
+.keymap-row{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 9px}
+.keymap-row>span:first-child{flex:1;min-width:0;color:var(--soft)}
+.keymap-key{min-width:34px;min-height:26px;padding:2px 8px;border:1px solid var(--line);border-radius:5px;
+  background:transparent;color:var(--ink);font:inherit;font-variant-numeric:tabular-nums;text-align:center;
+  transition:border-color .15s,background .15s}
+.keymap-key:hover{background:var(--shade)}
+.keymap-key[aria-pressed=true]{border-color:currentColor;border-style:dashed}
+.keymap-key:focus-visible,.keymap-reset:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.keymap-note{font-size:12px}
+.keymap-reset{border:none;background:transparent;color:var(--soft);font:inherit;padding:4px 0;text-decoration:underline;
+  text-underline-offset:3px}
+.keymap-reset[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.keymap-key{transition:none}}

@@ -5,12 +5,22 @@
   --r:max(var(--margin,12px),env(safe-area-inset-right,0px));
   --t:max(var(--margin,12px),env(safe-area-inset-top,0px));
   --b:max(var(--margin,12px),env(safe-area-inset-bottom,0px));
+  --sx:var(--surface-x,0px);--sy:var(--surface-y,0px);
   position:absolute;margin:var(--t) var(--r) var(--b) var(--l);
-  left:calc(100% - var(--l) - var(--r));top:calc(100% - var(--t) - var(--b));
+  left:calc(100% - var(--l) - var(--r) - var(--sx));
+  top:calc(100% - var(--t) - var(--b) - var(--sy));
   bottom:auto;right:auto;translate:-100% -100%
 }
-.surface[data-edge=left] {left:0;translate:0 -100%}
-.surface[data-edge=top] {top:0;translate:-100% 0}
+.surface[data-edge=left] {left:var(--sx);translate:0 -100%}
+.surface[data-edge=top] {top:var(--sy);translate:-100% 0}
+/* The host's tuck transform hides an edge-aligned panel. Travel the
+   remaining gap on the same slide, without losing the floating anchor. */
+.surface[data-tucked]:is([data-edge=left],[data-edge=right]) {--sx:0px}
+.surface[data-tucked]:is([data-edge=top],[data-edge=bottom]) {--sy:0px}
+.surface[data-mode=quick][data-edge] {
+  --step:min(41px,calc((var(--surface-room) - var(--size))/var(--actions)))
+}
+.surface[data-mode=quick][data-edge] nav button {height:min(38px,var(--step))}
 .surface[data-mode=panel] {width:var(--wide);height:var(--tall)}
 @media(prefers-reduced-motion:no-preference) {
   .surface[data-edge] {
@@ -19,7 +29,10 @@
   }
   .surface-viewport {transition:inset var(--slide)}
 }
-.surface[data-resizing],.surface-viewport[data-resizing] {transition:none}
+.surface[data-resizing],.surface-viewport[data-resizing]:not([data-resizing=move]) {transition:none;user-select:none}
+.surface-viewport[data-resizing] iframe {pointer-events:none}
+.surface #side {cursor:grab;touch-action:none;user-select:none}
+.surface[data-resizing=move] #side {cursor:grabbing}
 .surface-width,.surface-height {
   position:absolute;display:none;touch-action:none;user-select:none;z-index:4;
   align-items:center;justify-content:center;outline:none
