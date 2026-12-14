@@ -1,0 +1,2 @@
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "<s refs=\"3 "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "4\">Set the retry limit and keep the log.</s>"}}}

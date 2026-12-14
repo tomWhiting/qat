@@ -10,6 +10,15 @@ source_args := "crates/qat-source/src/lib.rs --edition=2024 --crate-type lib --c
 # Must pass before every commit.
 check: lint test
 
+# Listen to the clipboard through Haiku, or use "just listen read FILE" locally.
+[positional-arguments]
+listen *args:
+    @cargo run --quiet --locked --release --manifest-path kks-reader/Cargo.toml -- "$@"
+
+# The standalone speech reader exercises mpv with a null output device.
+check-listener:
+    cd kks-reader && cargo fmt --all && cargo test --locked --offline -j1 -- --test-threads=1
+
 # Everything, slowest last.
 all: check prove mutants
 

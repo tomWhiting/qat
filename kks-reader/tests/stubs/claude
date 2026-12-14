@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stand-in for `claude -p`. Records its arguments and standard input beside
+# itself, then replays reply.jsonl and ends as a finished claude run does:
+# a message_delta with stop reason end_turn and a successful result event.
+# claude-no-result omits both, as a run that exits without its outcome.
+# Makes no network call.
+here=$(dirname "$0")
+n=$(ls "$here" | grep -c '^claude-args-')
+printf '%s\n' "$@" > "$here/claude-args-$n"
+cat > "$here/claude-stdin-$n"
+cat "$here/reply.jsonl"
+if [ ! -f "$here/claude-no-result" ]; then
+    printf '%s\n' '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+fi

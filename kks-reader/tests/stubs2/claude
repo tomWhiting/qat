@@ -1,0 +1,16 @@
+#!/bin/sh
+# Pass-2 stand-in for `claude -p`. Records its PID, arguments and input
+# beside itself, replays reply.jsonl and ends with end_turn and a successful
+# result event. If claude-fail-after holds N it prints the first N lines and
+# exits 3, as a rewrite that dies part-way, with no result event.
+here=$(dirname "$0")
+echo $$ > "$here/claude-pid"
+printf '%s\n' "$@" > "$here/claude-args"
+cat > "$here/claude-stdin"
+if [ -f "$here/claude-fail-after" ]; then
+    head -n "$(cat "$here/claude-fail-after")" "$here/reply.jsonl"
+    exit 3
+fi
+cat "$here/reply.jsonl"
+printf '%s\n' '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'

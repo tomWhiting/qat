@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for pbpaste. Counts its runs and prints clipboard-content.
+here=$(dirname "$0")
+echo run >> "$here/pbpaste-runs"
+cat "$here/clipboard-content"

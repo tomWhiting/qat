@@ -1,0 +1,64 @@
+{
+  "source": [
+    {
+      "id": "1",
+      "start": 0,
+      "end": 21,
+      "raw": "# A short retry guide"
+    },
+    {
+      "id": "2",
+      "start": 23,
+      "end": 63,
+      "raw": "Keep this page open. I’ll explain why."
+    },
+    {
+      "id": "3",
+      "start": 65,
+      "end": 106,
+      "raw": "1. Set `MAX_RETRIES = 3` before starting."
+    },
+    {
+      "id": "4",
+      "start": 107,
+      "end": 132,
+      "raw": "2. Keep the original log."
+    },
+    {
+      "id": "5",
+      "start": 134,
+      "end": 181,
+      "raw": "```xml\n<s id=\"999\">This is code & data.</s>\n```"
+    },
+    {
+      "id": "6",
+      "start": 183,
+      "end": 212,
+      "raw": "Read the error and try again."
+    }
+  ],
+  "spoken": [
+    "A short retry guide.",
+    "Keep this page open. I’ll explain why.",
+    "Set max retries to three before starting.",
+    "Keep the original log.",
+    "The example contains code & data.",
+    "Read the error and try again."
+  ],
+  "three_ms": [
+    5500,
+    6100
+  ],
+  "at_5750": {
+    "word": "three",
+    "ids": [
+      "3"
+    ],
+    "selection": "MAX_RETRIES = 3"
+  },
+  "summary_ids": [
+    "3",
+    "4"
+  ],
+  "duration_ms": 16000
+}

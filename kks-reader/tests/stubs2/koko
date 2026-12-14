@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Stand-in for koko's timestamped one-sentence run, as native::Kokoro
+calls it: `koko --model M --data V --style S --speed X --mono --timestamps
+text -o OUT.wav -- SENTENCE`. Writes OUT.wav (mono 32-bit float, exact
+44-byte header) and OUT.tsv (word, start_sec, end_sec), and exits 0.
+
+Known, non-silent audio: sample i of the whole stream, counted across runs
+in koko-frames, is (i * 31 + 7) mod 65535 - 32767, written as that value
+over 32767. 24 kHz, 6000 frames (250 ms) per whitespace word, each word's
+row exactly its own 250 ms. koko-mode may hold bad-header (same length,
+RIFX magic), bad-payload (same length, every sample negated) or fail
+(exit 1 with a message). Records each call's arguments and the sentence."""
+import os, struct, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+RATE, PER_WORD = 24000, 6000
+
+
+def read(name, default=""):
+    try:
+        return open(os.path.join(here, name)).read().strip()
+    except OSError:
+        return default
+
+
+args = sys.argv[1:]
+n = len([f for f in os.listdir(here) if f.startswith("koko-args-")])
+with open(os.path.join(here, "koko-args-%d" % n), "w") as f:
+    f.write("\n".join(args) + "\n")
+with open(os.path.join(here, "koko-args"), "w") as f:
+    f.write("\n".join(args) + "\n")
+if "--" not in args or "-o" not in args:
+    sys.stderr.write("stand-in koko: expected -o OUT.wav -- SENTENCE\n")
+    sys.exit(2)
+sentence = " ".join(args[args.index("--") + 1:])
+out = args[args.index("-o") + 1]
+with open(os.path.join(here, "koko-sentences"), "a") as f:
+    f.write(sentence + "\n")
+mode = read("koko-mode", "good")
+if mode == "fail":
+    sys.stderr.write("stand-in koko told to fail\n")
+    sys.exit(1)
+words = sentence.split()
+start = int(read("koko-frames", "0"))
+count = len(words) * PER_WORD
+samples = [((start + i) * 31 + 7) % 65535 - 32767 for i in range(count)]
+if mode == "bad-payload":
+    samples = [-s for s in samples]
+with open(os.path.join(here, "koko-frames"), "w") as f:
+    f.write(str(start + count))
+data = struct.pack("<%df" % count, *[s / 32767.0 for s in samples])
+header = (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt "
+          + struct.pack("<IHHIIHH", 16, 3, 1, RATE, RATE * 4, 4, 32)
+          + b"data" + struct.pack("<I", len(data)))
+if mode == "bad-header":
+    header = b"RIFX" + header[4:]
+with open(out, "wb") as f:
+    f.write(header + data)
+with open(os.path.splitext(out)[0] + ".tsv", "w") as f:
+    f.write("word\tstart_sec\tend_sec\n")
+    for k, word in enumerate(words):
+        f.write("%s\t%.3f\t%.3f\n" % (word, k * 0.25, (k + 1) * 0.25))

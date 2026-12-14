@@ -8,6 +8,11 @@ TSV and JSONL. Redirected output preserves the original bytes by default.
 For a worked example of how contributors test each other's assumptions,
 start with [Working together on qat](CONTRIBUTING.md).
 
+For spoken playback with Kokoro, see [kks-reader](kks-reader/README.md).
+It uses the terminal, session and view libraries in this repository and
+builds separately. Run `just listen` to rewrite the clipboard with Haiku
+and start listening, or `just listen read FILE` to read a local file directly.
+
 ## Use
 
 ```sh

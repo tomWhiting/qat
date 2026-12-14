@@ -1,0 +1,20 @@
+# Standalone reader. Builds into its own target directory.
+[workspace]
+
+[package]
+name = "kks-reader"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kks-reader"
+path = "src/main.rs"
+
+[dependencies]
+qat-session = { path = "../crates/qat-session" }
+qat-terminal = { path = "../crates/qat-terminal" }
+qat-view = { path = "../crates/qat-view" }

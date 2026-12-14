@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Stand-in for mpv as native::Queue drives it: a strict decoder that plays
+nothing. Its control connection is standard input, a socket carrying mpv's
+JSON commands (--input-ipc-client=fd://0). Each loadfile is decoded at
+once: a 44-byte RIFF/WAVE header with fmt then data, consistent 16-bit
+PCM, and a declared data length equal to the bytes that follow. Decoded
+PCM is appended to mpv-captured.pcm in playlist order and the findings are
+written to mpv-decoded.json. A file that fails is refused: the reason is
+reported and the stand-in exits 2. Playback time advances with the wall
+clock while not paused and moves to the next file at the end of one, as
+--keep-open=yes with --gapless-audio does. mpv-die-after N exits 1 on the
+Nth command without answering. Records its PID, arguments and commands."""
+import json, os, socket, struct, sys, time
+
+here = os.path.dirname(os.path.abspath(__file__))
+
+
+def read(name, default=""):
+    try:
+        return open(os.path.join(here, name)).read().strip()
+    except OSError:
+        return default
+
+
+open(os.path.join(here, "mpv-pid"), "w").write(str(os.getpid()))
+open(os.path.join(here, "mpv-args"), "w").write("\n".join(sys.argv[1:]) + "\n")
+if "--input-ipc-client=fd://0" not in sys.argv[1:]:
+    sys.stderr.write("stand-in mpv: control must be --input-ipc-client=fd://0\n")
+    sys.exit(2)
+die = int(read("mpv-die-after", "0"))
+state = {"rate": 0, "channels": 0, "bits": 0, "bytes": 0, "frames": 0, "files": 0,
+         "declared": [], "error": None}
+playlist, lengths = [], []
+play = {"index": -1, "pos": 0.0, "paused": "--pause=yes" in sys.argv, "last": time.monotonic()}
+
+
+def report():
+    tmp = os.path.join(here, "mpv-decoded.json.new")
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, os.path.join(here, "mpv-decoded.json"))
+
+
+def refuse(why):
+    state["error"] = why
+    report()
+    os._exit(2)
+
+
+def decode(path):
+    try:
+        data = open(path, "rb").read()
+    except OSError as e:
+        refuse("cannot open %s: %s" % (path, e))
+    head = data[:44]
+    if len(head) < 44:
+        refuse("input ended inside the header")
+    if head[:4] != b"RIFF" or head[8:16] != b"WAVEfmt " or head[36:40] != b"data":
+        refuse("not a RIFF/WAVE stream with fmt then data")
+    size, tag, channels, rate, byte_rate, align, bits = struct.unpack("<IHHIIHH", head[16:36])
+    if size != 16 or tag != 1 or not rate or not channels or bits != 16 \
+            or align != channels * bits // 8 or byte_rate != rate * align:
+        refuse("fmt chunk is not consistent 16-bit PCM")
+    declared = struct.unpack("<I", head[40:44])[0]
+    payload = data[44:]
+    if declared != len(payload) or len(payload) % align:
+        refuse("declared %d data bytes, file holds %d" % (declared, len(payload)))
+    if state["rate"] and (rate, channels) != (state["rate"], state["channels"]):
+        refuse("format changed between files")
+    with open(os.path.join(here, "mpv-captured.pcm"), "ab") as captured:
+        captured.write(payload)
+    state.update(rate=rate, channels=channels, bits=bits)
+    state["bytes"] += len(payload)
+    state["frames"] = state["bytes"] // align
+    state["files"] += 1
+    state["declared"].append(declared)
+    report()
+    return len(payload) / align / rate
+
+
+def advance():
+    now = time.monotonic()
+    if not play["paused"] and play["index"] >= 0:
+        play["pos"] += now - play["last"]
+        while play["pos"] >= lengths[play["index"]] and play["index"] + 1 < len(lengths):
+            play["pos"] -= lengths[play["index"]]
+            play["index"] += 1
+        play["pos"] = min(play["pos"], lengths[play["index"]])
+    play["last"] = now
+
+
+UNAVAILABLE = object()
+
+
+def answer(cmd):
+    advance()
+    name = cmd[0]
+    if name == "get_property":
+        prop, current = cmd[1], play["index"] >= 0
+        if prop == "idle-active":
+            return not current
+        if prop == "playlist-pos":
+            return play["index"]
+        if not current:
+            return UNAVAILABLE
+        return {"path": playlist[play["index"]], "time-pos": play["pos"], "seeking": False,
+                "eof-reached": play["pos"] >= lengths[play["index"]]}.get(prop, UNAVAILABLE)
+    if name == "set_property" and cmd[1] == "pause":
+        play["paused"] = bool(cmd[2])
+    elif name == "loadfile":
+        length = decode(cmd[1])
+        if cmd[2] == "replace":
+            playlist.clear()
+            lengths.clear()
+            play.update(index=0, pos=0.0)
+        playlist.append(cmd[1])
+        lengths.append(length)
+    elif name == "playlist-play-index":
+        play.update(index=int(cmd[1]), pos=0.0)
+    elif name == "seek":
+        play["pos"] = min(float(cmd[1]), lengths[play["index"]])
+    elif name == "quit":
+        report()
+        os._exit(0)
+    return None
+
+
+conn = socket.socket(fileno=os.dup(0))
+buf, count = b"", 0
+while True:
+    chunk = conn.recv(4096)
+    if not chunk:
+        break
+    buf += chunk
+    while b"\n" in buf:
+        line, buf = buf.split(b"\n", 1)
+        msg = json.loads(line)
+        cmd = msg["command"]
+        with open(os.path.join(here, "mpv-commands"), "a") as f:
+            f.write(json.dumps(cmd) + "\n")
+        count += 1
+        if die and count >= die:
+            os._exit(1)
+        data = answer(cmd)
+        reply = {"request_id": msg["request_id"], "error": "success", "data": data}
+        if data is UNAVAILABLE:
+            reply = {"request_id": msg["request_id"], "error": "property unavailable"}
+        conn.sendall((json.dumps(reply) + "\n").encode())
