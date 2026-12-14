@@ -1,6 +1,6 @@
 # Ops Bench
 
-*Design for review · 13 December 2026* · [North Star](NORTH_STAR.md) ·
+**[Capabilities and requests](CAPABILITIES.md)** · [North Star](NORTH_STAR.md) ·
 [Design philosophy](WORKSPACE.md) · [Review North Star](REVIEW.md) · [Data model](MODEL.md) · [Prior art](PRIOR_ART.md) · [Open cases](#current-progress)
 
 **Why did the reader keep portable Rust when the ARM64 kernel was faster?**
@@ -82,8 +82,8 @@ or automatic chat relay. A local tool can read `GET /state`, subscribe to
 the [same message contract](tests/review-server.mjs). Each submission
 has a unique ID for safe retries. Browser speech may send audio to its
 provider. The service receives posted text, target metadata and any authored steps.
-This version offers explicit posting, private staging and manual walkthrough
-capture. It does not record audio or video. A walk stays a private draft
+Walkthroughs use explicit marks, optional label captions and timed gestures.
+The room does not record audio or video. A walk stays a private draft
 until posted. Select a different mode of dictation between phrases. A
 recogniser may revisit earlier wording, so read the result before posting.
 
@@ -447,7 +447,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two interpretations](examples/claims/conflict.rs) remain visible alongside a simulated ruling that names the reviewer and both input versions. Changing either input invalidates that ruling. | Open | Before accepting concurrent rulings, deliver opposing decisions from equally authorised reviewers in both orders. Keep the disagreement visible regardless of arrival order. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) rejects [saved cursors](MODEL.md#time-belongs-in-the-navigation) after pruning, replacing or restoring either simulated origin. A fresh selection matches a permitted rebuild. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. | Open | Before sync, reopen after process restart without borrowing the original records. Reject an edited earlier review even when the last record and source ID match. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) check the launcher through both layouts, edge dismissal after a nudge, the aligned revision pair and group pen, correct provisional dictation, combine private notes across proposals, resize a docked split and exchange [walks](REVIEW.md) anchored to the original question. The [service test](tests/review-server.mjs) checks persistence and invalid references. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [capability index](CAPABILITIES.md#toolbar-and-panel) maps the detailed requests. The [workspace](#open-the-workspace) links five views. [Two browsers](tests/live.mjs) check the launcher through both layouts, edge dismissal after a nudge, the aligned revision pair and group pen, correct provisional dictation, combine private notes across proposals, resize a docked split and exchange [walks](REVIEW.md) anchored to the original question. The [service test](tests/review-server.mjs) checks persistence and invalid references. The [narration example](#follow-a-spoken-comparison) checks reordered marks and stale playback events. | Open | With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
 
 The next useful slice is the B1 reviewer trial. The local room tests
 one review workflow. Storage and transport for the wider project remain open.

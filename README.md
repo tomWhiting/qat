@@ -353,6 +353,7 @@ the old name. Examples there are hypotheses unless adopted in the ledger.
 | Question | Record |
 |---|---|
 | How does the implementation compare with the original goals? | [North Star review](docs/design.md#north-star-review) |
+| What have we asked for in the workspace and review app? | [Ops Bench capabilities](ops-bench/CAPABILITIES.md) |
 | How can I follow a performance result into the reader? | [Ops Bench · local review and design](ops-bench/README.md) |
 | What should an interface help people see, hear and remember? | [Keep your place · design philosophy](ops-bench/WORKSPACE.md) |
 | What CPU and memory should a change be compared against? | [Baseline](docs/research/runtime.md#experiment-r13) and [interactive comparisons](docs/research/interactive.md#experiment-r20) |

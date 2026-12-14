@@ -2,7 +2,7 @@
 
 *13 December 2026 · Design proposal. No service, schema or integration has been adopted.*
 
-[Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
+[Capabilities](CAPABILITIES.md) · [Local review](README.md) · [Two strands](#two-strands-of-one-project) ·
 [Frames of reference](#change-the-frame-of-reference) · [Chronicle](#the-chronicle) ·
 [Design philosophy](WORKSPACE.md) · [Review North Star](REVIEW.md)
 

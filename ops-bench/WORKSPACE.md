@@ -2,7 +2,7 @@
 
 *The design philosophy behind Ops Bench · 14 December 2026*
 
-[Principles](#design-principles) · [Walkthrough](#first-interaction) ·
+[Capabilities](CAPABILITIES.md) · [Principles](#design-principles) · [Walkthrough](#first-interaction) ·
 [Atlas](#atlas) · [Design review](#review-it-together) · [What runs today](README.md#what-runs-today)
 
 **Can I follow a surprising result as far as I want and come back to
