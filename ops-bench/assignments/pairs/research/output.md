@@ -2,6 +2,8 @@
 
 Research
 
+Identify which terminals can copy a selection and under what conditions.
+
 Worker report · Independent acceptance pending
 
 **Open** · Q2

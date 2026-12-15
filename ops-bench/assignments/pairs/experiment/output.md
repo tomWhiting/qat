@@ -2,6 +2,8 @@
 
 Experiment
 
+Compare the time to the first search result under both conditions.
+
 Worker report · Independent acceptance pending
 
 **Open** · C1, Q1

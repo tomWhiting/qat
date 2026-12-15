@@ -2,6 +2,8 @@
 
 Review repetition
 
+Find duplicated instructions and explain which repetitions help.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V1, V3

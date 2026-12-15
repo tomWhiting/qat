@@ -1,6 +1,7 @@
 {
   "kind": "review-adversarial",
   "title": "Example adversarial review of a byte preservation claim",
+  "description": "Find the smallest input that disproves byte preservation.",
   "context": [
     {
       "source": "Fictional exhibit",

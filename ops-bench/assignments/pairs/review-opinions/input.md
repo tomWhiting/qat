@@ -2,6 +2,8 @@
 
 Review opinions
 
+Separate requested defaults from assumptions about the user.
+
 **Target** · The defaults proposal in the exhibit.
 
 ## Context

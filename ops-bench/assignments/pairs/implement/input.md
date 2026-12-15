@@ -2,6 +2,8 @@
 
 Implement
 
+Restore the expected behaviour of the close keys in help.
+
 ## Context
 
 **Fictional exhibit**

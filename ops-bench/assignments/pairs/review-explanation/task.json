@@ -1,6 +1,7 @@
 {
   "kind": "review-explanation",
   "title": "Example explanation review of follow mode help",
+  "description": "Decide how much guidance a reader needs when following playback.",
   "context": [
     {
       "source": "Fictional exhibit",

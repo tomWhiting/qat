@@ -43,7 +43,7 @@ in {
   open_items = openItems;
   findings = if report then builtins.length (concatMap (r: r.value.findings or []) rows) else 0;
   markdown = concatStringsSep "\n\n" (
-    [ "# ${escape task.title}" (title task.kind) ]
+    [ "# ${escape task.title}" (title task.kind) (escape task.description) ]
     ++ (if report then [ "Worker report · Independent acceptance pending" ] else [])
     ++ summary "Open" openItems ++ summary "Findings" issues
     ++ map (k: "**${title k}** · ${escape task.${k}}" ) metadata

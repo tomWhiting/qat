@@ -2,6 +2,8 @@
 
 Review labels
 
+Identify what each visible label contributes to the reader.
+
 **Target** · The status bar in the exhibit.
 
 ## Context

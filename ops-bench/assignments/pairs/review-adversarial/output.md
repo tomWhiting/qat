@@ -2,6 +2,8 @@
 
 Review adversarial
 
+Find the smallest input that disproves byte preservation.
+
 Worker report · Independent acceptance pending
 
 **Open** · V1, V2, V3, V4

@@ -2,6 +2,8 @@
 
 Review opinions
 
+Separate requested defaults from assumptions about the user.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V1, V2

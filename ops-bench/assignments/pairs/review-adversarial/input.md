@@ -2,6 +2,8 @@
 
 Review adversarial
 
+Find the smallest input that disproves byte preservation.
+
 **Target** · The byte preservation note in the exhibit.
 
 ## Context

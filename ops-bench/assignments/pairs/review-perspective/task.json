@@ -1,6 +1,7 @@
 {
   "kind": "review-perspective",
   "title": "Example perspective review of a first run screen",
+  "description": "Describe the first actions a new reader can discover unaided.",
   "context": [
     {
       "source": "Fictional exhibit",

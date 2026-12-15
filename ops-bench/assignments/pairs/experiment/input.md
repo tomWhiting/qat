@@ -2,6 +2,8 @@
 
 Experiment
 
+Compare the time to the first search result under both conditions.
+
 **Hypothesis** · The index keeps the first keystroke under 50 ms on a 10,000 line log.
 
 ## Context

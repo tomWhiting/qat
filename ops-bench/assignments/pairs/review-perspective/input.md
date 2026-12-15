@@ -2,6 +2,8 @@
 
 Review perspective
 
+Describe the first actions a new reader can discover unaided.
+
 **Target** · The first run mockup in the exhibit.
 
 **Perspective** · Someone who has never used a terminal pager.

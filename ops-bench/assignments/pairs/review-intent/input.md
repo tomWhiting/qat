@@ -2,6 +2,8 @@
 
 Review intent
 
+Trace the proposal to the request and identify unsupported additions.
+
 **Target** · The three step plan in the exhibit.
 
 ## Context

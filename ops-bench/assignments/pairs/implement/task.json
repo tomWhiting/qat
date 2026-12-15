@@ -1,6 +1,7 @@
 {
   "kind": "implement",
   "title": "Example fix so q in help closes help",
+  "description": "Restore the expected behaviour of the close keys in help.",
   "context": [
     {
       "source": "Fictional exhibit",

@@ -12,12 +12,13 @@ let
 in (pairs.fromFile ./plan.nix).request
 ```
 
-Keep the brief in Nix beside its source material. Existing JSON briefs work unchanged. With an in-memory Nix attribute set use `(pairs.bind brief).request`. Import only trusted Nix files. For example, a project can keep its original requirements in a shared file and refer to them directly in `plan.nix`.
+Keep the brief in Nix beside its source material. For older JSON or Nix briefs, add a nonempty `description` field. With an in-memory Nix attribute set use `(pairs.bind brief).request`. Import only trusted Nix files. For example, a project can keep its original requirements in a shared file and refer to them directly in `plan.nix`.
 
 ```nix
 {
   kind = "plan";
   title = "Resume a saved item after restart";
+  description = "Plan recovery using the original receipt.";
   context = [{ source = "Caller"; content = builtins.readFile ./requirements.md; }];
   stories = [{ id = "S1"; text = "I can recover my saved item after both processes exit."; }];
   milestones = [{ id = "M1"; text = "Specify what must be durable before reporting success."; }];
@@ -124,7 +125,7 @@ The 13 pairs above are the shared starting points. To opt in, pick the existing 
 
 ## Write a brief
 
-Use a title, a fixed kind and an array of context entries, each with `source` and `content`. An empty context is `[]`. Use the relevant lists from the example, with one independently answerable obligation per `{id, text}`. IDs begin with a letter and may contain letters, digits, underscores and hyphens. Keep them unique across the brief. An empty assignment, duplicate keys and unsupported fields stop the run before submission.
+Supply a title, a dedicated `description` of the work, a fixed kind and an array of context entries, each with `source` and `content`. An empty context is `[]`. Use the relevant lists from the example, with one independently answerable obligation per `{id, text}`. IDs begin with a letter and may contain letters, digits, underscores and hyphens. Keep them unique across the brief. An empty assignment, duplicate keys and unsupported fields stop the run before submission.
 
 ```sh
 assignments input implement

@@ -2,6 +2,8 @@
 
 Implement
 
+Restore the expected behaviour of the close keys in help.
+
 Worker report · Independent acceptance pending
 
 **Open** · S1, C1, C2, T1

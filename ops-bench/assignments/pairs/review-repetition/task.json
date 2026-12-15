@@ -1,6 +1,7 @@
 {
   "kind": "review-repetition",
   "title": "Example repetition review of the help screen",
+  "description": "Find duplicated instructions and explain which repetitions help.",
   "context": [
     {
       "source": "Fictional exhibit",

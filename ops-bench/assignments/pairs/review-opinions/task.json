@@ -1,6 +1,7 @@
 {
   "kind": "review-opinions",
   "title": "Example opinions review of a defaults proposal",
+  "description": "Separate requested defaults from assumptions about the user.",
   "context": [
     {
       "source": "Fictional exhibit",

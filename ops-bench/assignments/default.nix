@@ -39,9 +39,10 @@ let
       extras = (if reviewing then { target = text; } else {}) // (stage.extra or {});
       metadata = (if reviewing then [ "target" ] else []) ++ attrNames (stage.extra or {});
       item = object [ "id" "text" ] { id = text; text = text; };
-      input = object ([ "kind" "title" "context" ] ++ metadata) ({
+      input = object ([ "kind" "title" "description" "context" ] ++ metadata) ({
         kind = text // { enum = [ kind ]; };
         title = text;
+        description = text;
         context = array (object [ "source" "content" ] { source = text; content = text; });
       } // extras // listToAttrs (map (g: { name = g.group; value = array item; }) groups));
     in { inherit stage reviewing groups input metadata; };
@@ -73,7 +74,7 @@ let
       nonempty = v: builtins.isString v && match "[[:space:]]*" v == null;
       # Reject lost obligations before launch. The harness owns the returned shape.
       briefOK = builtins.all (k: builtins.hasAttr k input.properties) (attrNames task)
-        && nonempty task.title
+        && nonempty task.title && nonempty task.description
         && builtins.all (k: nonempty task.${k} &&
            builtins.elem task.${k} (input.properties.${k}.enum or [ task.${k} ])) metadata
         && builtins.all (c: nonempty c.source && nonempty c.content) task.context

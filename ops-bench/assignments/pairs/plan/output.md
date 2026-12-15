@@ -2,6 +2,8 @@
 
 Plan
 
+Break multi-line copying into independently deliverable steps.
+
 Worker report · Independent acceptance pending
 
 **Open** · S1

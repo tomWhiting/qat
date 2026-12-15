@@ -2,6 +2,8 @@
 
 Plan
 
+Break multi-line copying into independently deliverable steps.
+
 ## Context
 
 **Fictional exhibit**

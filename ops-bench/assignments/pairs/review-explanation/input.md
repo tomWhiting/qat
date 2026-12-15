@@ -2,6 +2,8 @@
 
 Review explanation
 
+Decide how much guidance a reader needs when following playback.
+
 **Target** · The F help entry in the exhibit.
 
 **Audience** · A reader watching a log that is still being written.

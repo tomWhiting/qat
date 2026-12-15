@@ -1,6 +1,7 @@
 {
   "kind": "review-intent",
   "title": "Independently check a linked reader plan",
+  "description": "Identify where the proposed links could silently point at the wrong source.",
   "target": "The worker's plan in the attached exhibit",
   "context": [
     {

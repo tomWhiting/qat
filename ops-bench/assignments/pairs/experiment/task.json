@@ -1,6 +1,7 @@
 {
   "kind": "experiment",
   "title": "Example experiment on first search keystroke latency",
+  "description": "Compare the time to the first search result under both conditions.",
   "context": [
     {
       "source": "Fictional exhibit",

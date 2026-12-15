@@ -6,6 +6,7 @@
       example = {
         kind = "review-portability";
         title = "Share a review definition";
+        description = "Assess who can change and share a question.";
         target = "Changing a question in an existing review";
         context = [{
           source = "Team practice";

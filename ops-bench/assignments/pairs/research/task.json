@@ -1,6 +1,7 @@
 {
   "kind": "research",
   "title": "Example research on clipboard copy across terminals",
+  "description": "Identify which terminals can copy a selection and under what conditions.",
   "context": [
     {
       "source": "Fictional internal help, line 4",

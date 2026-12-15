@@ -2,6 +2,8 @@
 
 Review repetition
 
+Find duplicated instructions and explain which repetitions help.
+
 **Target** · The help screen in the exhibit.
 
 ## Context

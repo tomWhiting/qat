@@ -1,6 +1,7 @@
 {
   "kind": "plan",
   "title": "Example plan for copying a multi-line selection",
+  "description": "Break multi-line copying into independently deliverable steps.",
   "context": [
     {
       "source": "Fictional exhibit",

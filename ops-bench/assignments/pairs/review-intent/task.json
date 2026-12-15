@@ -1,6 +1,7 @@
 {
   "kind": "review-intent",
   "title": "Example intent review of a reopen position plan",
+  "description": "Trace the proposal to the request and identify unsupported additions.",
   "context": [
     {
       "source": "Fictional exhibit",

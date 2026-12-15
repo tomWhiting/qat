@@ -2,6 +2,8 @@
 
 Review perspective
 
+Describe the first actions a new reader can discover unaided.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V2, V3

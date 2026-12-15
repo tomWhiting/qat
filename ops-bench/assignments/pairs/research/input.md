@@ -2,6 +2,8 @@
 
 Research
 
+Identify which terminals can copy a selection and under what conditions.
+
 **Direction** · mixed
 
 ## Context

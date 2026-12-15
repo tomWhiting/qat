@@ -2,6 +2,8 @@
 
 Review explanation
 
+Decide how much guidance a reader needs when following playback.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V2

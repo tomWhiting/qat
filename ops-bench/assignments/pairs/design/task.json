@@ -1,6 +1,7 @@
 {
   "kind": "design",
   "title": "Example design for opening help inside the reader",
+  "description": "Design a help view that preserves the reader’s place.",
   "context": [
     {
       "source": "Fictional exhibit",

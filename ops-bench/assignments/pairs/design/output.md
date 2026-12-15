@@ -2,6 +2,8 @@
 
 Design
 
+Design a help view that preserves the reader’s place.
+
 Worker report · Independent acceptance pending
 
 ## Context

@@ -1,6 +1,7 @@
 {
   "kind": "review-standards",
   "title": "Example standards review of a status line design note",
+  "description": "Compare the proposed status line against the supplied conventions.",
   "context": [
     {
       "source": "Fictional exhibit",

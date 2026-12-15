@@ -1,6 +1,7 @@
 {
   "kind": "review-labels",
   "title": "Example label review of a status bar",
+  "description": "Identify what each visible label contributes to the reader.",
   "context": [
     {
       "source": "Fictional exhibit",

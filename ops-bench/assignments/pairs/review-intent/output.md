@@ -2,6 +2,8 @@
 
 Review intent
 
+Trace the proposal to the request and identify unsupported additions.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V2, V3, V4, V5, V6

@@ -10,6 +10,9 @@
     "title": {
       "type": "string"
     },
+    "description": {
+      "type": "string"
+    },
     "context": {
       "type": "array",
       "items": {
@@ -150,6 +153,7 @@
   "required": [
     "kind",
     "title",
+    "description",
     "context",
     "hypothesis"
   ],

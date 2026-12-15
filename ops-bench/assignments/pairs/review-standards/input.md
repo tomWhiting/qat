@@ -2,6 +2,8 @@
 
 Review standards
 
+Compare the proposed status line against the supplied conventions.
+
 **Target** · The status line design note in the exhibit.
 
 ## Context

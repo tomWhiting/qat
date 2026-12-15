@@ -1,6 +1,7 @@
 {
   "kind": "plan",
   "title": "Plan linked reading without hard-coded modes",
+  "description": "Plan durable links between source material and generated renditions.",
   "context": [
     {
       "source": "Owner requirement",

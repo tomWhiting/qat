@@ -2,6 +2,8 @@
 
 Review standards
 
+Compare the proposed status line against the supplied conventions.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V1, V2

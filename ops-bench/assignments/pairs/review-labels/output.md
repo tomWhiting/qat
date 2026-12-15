@@ -2,6 +2,8 @@
 
 Review labels
 
+Identify what each visible label contributes to the reader.
+
 Worker report · Independent acceptance pending
 
 **Findings** · V4, V5
