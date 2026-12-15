@@ -22,6 +22,7 @@
 /ui/listen.ts
 /ui/match.ts
 /ui/mist.css
+/ui/narration.ts
 /ui/palette.css
 /ui/palette.ts
 /ui/peers.ts

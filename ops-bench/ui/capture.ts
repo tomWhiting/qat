@@ -5,12 +5,22 @@ import { frames } from './frames.ts'
 import { type GlyphName, setIconAction } from './glyph.ts'
 import type { Target } from './collection.ts'
 import type { Cue } from './steps.ts'
+import { browserSpeech, engine, labels, narration, type Phase, press } from './narration.ts'
 
 type Span = { text: string; start_ms: number; end_ms: number; confidence: number }
 type Word = { text: string; at: number; span?: Span }
 export type LiveCue = { target: Target; text: string; partial: string }
 type Point = Evidence & { target: Target; text?: string; advanced?: boolean }
-type Evidence = { at: number; image?: string; words: Word[]; unplaced?: Word[] }
+type Evidence = {
+  at: number
+  image?: string
+  words: Word[]
+  unplaced?: Word[]
+  // Provisional words left when a take ended before confirming them.
+  unconfirmed?: string[]
+  // Heard by browser speech. Audio may have left this device.
+  browser?: true
+}
 const evidence = new WeakMap<Target, Evidence[]>()
 const captionLimit = 4096
 
@@ -50,10 +60,12 @@ export class Transcript {
   private previous = ''
   private lastPartial = ''
   private chars = 0
+  private readonly browser: boolean
 
-  constructor(page: Target, space: number) {
+  constructor(page: Target, space: number, browser = false) {
     this.page = page
     this.space = space
+    this.browser = browser
   }
 
   mark(target: Target, at: number): boolean {
@@ -86,7 +98,10 @@ export class Transcript {
     return this.points.map((point) => ({
       target: point.target,
       text: point.text ?? '',
-      partial: this.pending?.point === point ? this.pending.text : '',
+      partial: [
+        ...(point.unconfirmed ?? []),
+        ...(this.pending?.point === point ? [this.pending.text] : []),
+      ].join(' '),
     }))
   }
 
@@ -102,7 +117,7 @@ export class Transcript {
     // No utterance ID on the wire. Ignore exact repeats for preview only.
     // A second identical final is still a real occurrence.
     if (text === (this.pending?.text ?? '') || text.length > 65536) return false
-    if (text && (text === this.previous || text === this.lastPartial)) return false
+    if (text && !this.browser && (text === this.previous || text === this.lastPartial)) return false
     if (text) {
       const point = this.pending?.point ?? this.points.at(-1) ?? this.general()
       if (!point) return false
@@ -119,9 +134,27 @@ export class Transcript {
     this.previous = this.lastPartial = ''
   }
 
+  // Keep the provisional phrase where it appeared instead of discarding it.
+  // It never becomes caption text without the reviewer's edit.
+  hold(): boolean {
+    const pending = this.pending
+    this.pending = undefined
+    this.previous = this.lastPartial = ''
+    if (!pending) return false
+    this.chars += pending.text.length
+    ;(pending.point.unconfirmed ??= []).push(pending.text)
+    return true
+  }
+
+  get full() {
+    return this.chars >= 32 * captionLimit
+  }
+
   private removeEmptyPage() {
     const first = this.points[0]
-    if (first?.target === this.page && first.text === undefined) this.points.shift()
+    if (first?.target === this.page && first.text === undefined && !first.unconfirmed) {
+      this.points.shift()
+    }
   }
 
   settle(
@@ -216,8 +249,11 @@ export class Transcript {
 
   result() {
     const targets: Target[] = [], cues: Cue[] = []
-    for (const { target, at, text, words, image, advanced, unplaced } of this.points) {
-      if ((target === this.page || advanced) && text === undefined && !unplaced) continue
+    for (const point of this.points) {
+      const { target, at, text, words, image, advanced, unplaced, unconfirmed } = point
+      if ((target === this.page || advanced) && text === undefined && !unplaced && !unconfirmed) {
+        continue
+      }
       targets.push(target)
       cues.push({ text: text ?? (advanced ? '' : target.label) })
       evidence.set(target, [{
@@ -225,6 +261,8 @@ export class Transcript {
         ...(image ? { image } : {}),
         words,
         ...(unplaced ? { unplaced } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
+        ...(this.browser && (words.length || unplaced || unconfirmed) ? { browser: true as const } : {}),
       }])
     }
     return { targets, cues }
@@ -244,15 +282,23 @@ export function showEvidence(view: HTMLElement, targets: Target[]) {
       const detail = document.createElement('details')
       const title = document.createElement('summary')
       const timed = item.words.filter((w) => w.span)
-      title.textContent = (item.at / 1000).toFixed(2) + ' s · Private' +
+      title.textContent = (item.at / 1000).toFixed(2) + ' s · ' +
+        (item.browser ? 'Browser speech · no word timing' : 'Private') +
         (item.image ? ' · Snapshot' : '') +
         (item.unplaced ? ' · Unplaced words' : '') +
+        (item.unconfirmed ? ' · Unconfirmed words' : '') +
         (timed.length ? ' · ' + timed.length + ' timed words' : '')
       detail.append(title)
       if (item.unplaced) {
         const held = document.createElement('p')
         held.textContent = 'No room for an introduction. Unassigned speech · ' +
           item.unplaced.map((word) => word.text).join(' ')
+        detail.append(held)
+      }
+      if (item.unconfirmed) {
+        const held = document.createElement('p')
+        held.textContent = 'Dictation ended before these words were confirmed · ' +
+          item.unconfirmed.join(' ')
         detail.append(held)
       }
       if (item.image) {
@@ -263,8 +309,9 @@ export function showEvidence(view: HTMLElement, targets: Target[]) {
         detail.append(image)
       }
       const copy = document.createElement('small')
-      copy.textContent =
-        'Only in this tab until reload. Original words and approximate positions. ' +
+      copy.textContent = 'Only in this tab until reload. ' +
+        (item.browser ? 'Audio may have gone to the browser speech provider. ' : '') +
+        'Original words and approximate positions. ' +
         item.words.map((w) =>
           w.span
             ? w.text + ' ≈' + (Math.max(0, w.at) / 1000).toFixed(2) + 's'
@@ -291,6 +338,11 @@ export function capture(host: Host) {
   const screen = get('walkScreen'), point = get('walkPoint'), pause = get('walkPause')
   const stop = get('walkStop'), discard = get('walkCancel')
   const port = document.documentElement.dataset.voicecorePort
+  // Configured local speech wins. Browser speech is a choice only without it.
+  const Engine = engine(globalThis)
+  const choice = narration(port, !!Engine)
+  rail.dataset.source = choice.kind
+  let phase: Phase = 'idle', reason = ''
   let script: Transcript | undefined
   let start = 0
   let active = false, paused = false, pointing = false, draining = false
@@ -320,12 +372,13 @@ export function capture(host: Host) {
     }
     const points = script?.points ?? []
     const name = points.at(-1)?.target.label ?? 'Click in the design'
-    const waiting = draining || stopped !== undefined || !!script?.waiting
+    const waiting = draining || stopped !== undefined
     const mode = paused || !recording ? 'off' : waiting ? 'waiting' : live ? 'listening' : 'opening'
+    const text = labels(choice, phase, reason)
     const state = paused
       ? 'Paused'
       : mode === 'off'
-      ? 'Notes · mic off'
+      ? text.state
       : mode === 'waiting'
       ? 'Waiting for words…'
       : mode === 'opening'
@@ -334,14 +387,17 @@ export function capture(host: Host) {
     rail.dataset.mic = mode
     if (mode !== 'listening') rail.style.removeProperty('--input-level')
     stateLabel.textContent = state
-    stateLabel.title = port && !paused && !recording ? 'Local Voicecore · ' + port : state
-    status.toggleAttribute('data-warning', !!hint)
-    status.textContent = hint || state + ' · ' + (points.length ? points.length + ' · ' : '') + name
-    mic.hidden = !port || paused || draining
+    stateLabel.title = !paused && (!recording || choice.kind === 'browser') ? text.title : state
+    // A failure or disclosure stays until the reviewer acts on it.
+    const note = paused || draining ? '' : text.note
+    status.toggleAttribute('data-warning', !!hint || !!note)
+    status.textContent = [note, hint].filter(Boolean).join(' · ') ||
+      state + ' · ' + (points.length ? points.length + ' · ' : '') + name
+    mic.hidden = text.hidden || paused || draining
     // Keep focus on the same control while a final phrase drains.
     mic.ariaDisabled = String(stopped !== undefined)
     mic.ariaPressed = String(!!recording)
-    const label = recording ? 'Stop mic' : 'Start local mic'
+    const label = choice.kind === 'browser' ? text.mic : recording ? 'Stop mic' : 'Start local mic'
     if (micLabel) micLabel.textContent = label
     action(mic, 'mic', recording ? label : label + ' · ' + stateLabel.title)
     screen.hidden = !navigator.mediaDevices?.getDisplayMedia || paused || draining
@@ -487,6 +543,7 @@ export function capture(host: Host) {
     if (!active || paused || draining) return
     const returnFocus = rail.contains(document.activeElement)
     paused = true
+    if (phase === 'consent') phase = 'idle'
     releaseScreen()
     paint()
     if (returnFocus) pause.focus({ preventScroll: true })
@@ -509,8 +566,81 @@ export function capture(host: Host) {
   globalThis.addEventListener('beforeunload', (event) => {
     if (active && (script?.points.length || recording)) event.preventDefault()
   })
-  mic.onclick = () => {
-    if (!port || !active || paused || draining || stopped !== undefined) return
+  function startBrowser() {
+    if (!Engine || !script) return
+    live = false
+    stopped = undefined
+    const attempt = browserSpeech(Engine, script, navigator.language, {
+      now,
+      stopped: () => stopped,
+      ...(host.insert ? { insert: host.insert } : {}),
+      started() {
+        if (recording !== attempt) return
+        live = true
+        phase = 'listening'
+        paint()
+      },
+      update({ changed, warning }) {
+        if (recording !== attempt) return
+        if (changed) {
+          preview()
+          paint()
+          host.redraw()
+        }
+        if (warning) {
+          host.notify(warning)
+          review()
+        }
+      },
+      ended(failure) {
+        if (recording !== attempt) return
+        recording = undefined
+        stopped = undefined
+        // Never restart on resume. Another take needs the choice again.
+        live = false
+        phase = failure ? 'failed' : 'idle'
+        reason = failure ?? ''
+        if (failure) host.notify(failure)
+        if (draining) return finish(true)
+        preview()
+        paint()
+        host.redraw()
+      },
+    })
+    recording = attempt
+    phase = 'opening'
+    paint()
+  }
+  // A held Enter produces several clicks with detail 0. Only a new
+  // press may accept the disclosure or stop a recording.
+  mic.onkeydown = (event) => {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
+  }
+  mic.onclick = (event) => {
+    if (!active || paused || draining || stopped !== undefined) return
+    if (!recording && script?.full) {
+      host.notify('Speech history full · review the retained words')
+      return
+    }
+    if (choice.kind === 'browser') {
+      const step = press(phase, event.detail)
+      if (step === 'disclose') phase = 'consent'
+      else if (step === 'start') {
+        try {
+          startBrowser()
+        } catch {
+          recording = undefined
+          phase = 'failed'
+          reason = 'Could not start browser dictation'
+        }
+      } else if (step === 'stop' && recording) {
+        live = false
+        stopped = now()
+        recording.stop()
+      }
+      return paint()
+    }
+    if (!port) return
     if (recording) {
       live = false
       stopped = now()
@@ -530,6 +660,7 @@ export function capture(host: Host) {
         stopped = undefined
         if (error) {
           live = false
+          script?.hold()
           host.notify(error)
         }
         if (draining) finish(true)
@@ -590,8 +721,10 @@ export function capture(host: Host) {
     },
     begin(space: number, page: Target) {
       if (active) return
-      script = new Transcript(page, space)
+      script = new Transcript(page, space, choice.kind === 'browser')
       stopped = undefined
+      phase = 'idle'
+      reason = ''
       active = true
       paused =
         draining =
@@ -603,8 +736,8 @@ export function capture(host: Host) {
       preview()
       paint()
       host.redraw()
-      if (port) mic.focus()
-      else point.focus()
+      if (choice.kind === 'none') point.focus()
+      else mic.focus()
     },
     mark(target: Target) {
       add(target)

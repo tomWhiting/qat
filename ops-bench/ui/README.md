@@ -9,6 +9,15 @@ archive. The manual trial still needs a real speaker and listener.
 
 ## Boundaries
 
+For reuse outside the room, exercise the same control in a second
+application with its own actions, wording, focus order and colours.
+Import it directly, without a room, archive, network connection or
+global shortcuts. Use the same glyph for the same action and give each
+button a name that makes sense in its host. Check two instances, keyboard
+focus, narrow layout and reduced motion. Two callers in the review room
+establish reuse within that room. Cross-application use needs its own
+evidence.
+
 | Module | Give it | It owns | Keep with the caller |
 |---|---|---|---|
 | [Room scope](room-scope.ts) | The page URL | Recording identity, storage keys, server paths, shared links and tagged return state | Storage access, locks, delivery and the choice of address |
@@ -47,9 +56,20 @@ adds and removes a module and a stylesheet in a disposable room.
 Refresh the page after adding a listed asset. Changes to the server code
 itself require a restart. Type checking runs in `just ui` and `just review`.
 The existing server and the sandbox bridge shared with the offline file
-remain JavaScript. The room is the only integration so far. Some controls
-still expect room-specific selectors and [styles](../review/room.css).
-Do a second host trial before promising a general public component API.
+remain JavaScript. The [offline trace viewer](trace.ts) is the only
+other host. It imports [glyphs](glyph.ts) alone and needs no room module,
+but it copies room tokens into [its styles](trace.css) and publishes
+`reviewState` for the room bridge. Glyph buttons add no globals or
+listeners and create elements in the document the caller passes, or the
+global one. [Their styles](glyph.css)
+still read unprefixed `--accent`, `--button`, `--glyph-size` and
+`--glyph-accent`, any ancestor's `data-edge` and the root's `data-motion`.
+[Choices](choices.ts) reports an empty or truncated list as elements,
+assigns `on*` handlers to the field and list, clears the field and takes
+focus when bound. Some controls still expect room-specific selectors and
+[styles](../review/room.css). Two room callers or a viewer from this
+project do not establish cross-application use. Try a host with its own
+meanings for those names before promising a general public component API.
 
 ## Recording rooms
 

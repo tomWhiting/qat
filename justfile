@@ -85,6 +85,7 @@ review chromium: ui
     node ops-bench/tests/toolbar.mjs "{{chromium}}"
     node ops-bench/tests/private-voice.mjs "{{chromium}}"
     node ops-bench/tests/walk-controls.mjs "{{chromium}}"
+    node ops-bench/tests/walk-browser.mjs "{{chromium}}"
     node ops-bench/tests/live.mjs "{{chromium}}"
 
 # Require ordinary controlling-terminal access for the shipping executable.

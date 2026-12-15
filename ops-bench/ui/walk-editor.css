@@ -36,6 +36,10 @@
 #walkCapture[data-mic=off]:has(#walkStart:not([hidden])) #walkState[title*="Voicecore"]::after {
   content:attr(title);
 }
+/* The microphone already names the browser. Show the disclosure once, in the status row. */
+#walkCapture[data-source=browser][data-mic=off]:has(#walkStart:not([hidden])) #walkState::after {
+  content:none;
+}
 /* A stationary level meter reflects actual input only. Quiet is still listening. */
 #walkCapture[data-mic=listening] #walkState::before {
   content:"";flex:none;width:19px;height:10px;

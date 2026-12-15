@@ -103,7 +103,13 @@ provider. The service receives posted text, target metadata and any authored ste
    required. Click through the page as usual. Choose **Point** to mark
    without activating a control, or Shift-drag in Point mode to draw.
 2. **Notes · mic off** means you can mark things silently. Check the local
-   Voicecore port and choose **Start local mic** to narrate. Watch for
+   Voicecore port and choose **Start local mic** to narrate. Without a
+   port, the mic offers **Browser dictation…** where supported. Its first
+   press explains that the browser may send audio to its speech provider.
+   Press **Start browser dictation** to begin. **No dictation here** means
+   neither engine is available. Keep typing and marking. A failure keeps
+   its reason beside the mic and leaves unconfirmed words lighter at their
+   step. A configured room never switches to browser speech. Watch for
    **Listening** and the input level. **Waiting for words** means a phrase
    or the end of the stream is pending. Click to change subjects, or use
    **Next step** to continue on the same mark without interrupting speech.
@@ -166,7 +172,9 @@ what from an earlier unlabelled recording.
 ears service supports private streams, add `--voicecore-port PORT` to the
 room command, replacing PORT with the ears port. This option applies to
 narrated capture, step captions and questions. Other fields retain
-browser speech.
+browser speech. Rooms without the port offer browser dictation for
+narration only after an explicit choice. Its words have no timing, and
+Review labels them as browser speech.
 
 Focus a step field, select any words to replace, then choose the microphone.
 Check the displayed destination before pressing **Start**. Each final
@@ -654,7 +662,7 @@ the work it leads to changes. A useful interface should make both visible.
 | B2 · Challenge a claim | [Replay](#challenge-two-claims-about-one-row) keeps the review on B@2. [Two simulated ledgers](examples/claims/conflict.rs) reject foreign parents and substituted readings under identical local IDs. Withdrawing one designation leaves the other ledger unchanged. | Open | Before replaying past authority, withdraw a designation between an original and an amendment. Compare the saved ruling and current view in both delivery orders. |
 | B3 · Rebuild a view | [D42 replay](examples/claims/history.rs) detects pruning and replacement. [Interrupted moves](examples/claims/moves.rs) keep the last complete view. [Restart](tests/restart.py) keeps a public append outside the saved pair. [Haematite](haematite/check.py) rejects a changed predecessor behind an identical tail. A [silent notice loss](liminal/test-exchange.md#missing-change-notice) exposed a revoked link even after relay acknowledgement. | Open | Before cross-host use, stop the operator after a permit change but before notification. Keep the client connected and compare each visible view with a fresh authorised read. |
 | B4 · Follow the learning | [Replay check](tests/chronicle.py) follows the links on four generated pages and checks each source range against Git. | Guard | On changes to the [two-cut replay](#replay-the-chronicle), require 1, 0, 1 follow-up links in both perspectives, no early R52 and one later R52 with its losing case and reopening condition. |
-| B5 · Keep your place | The [toolbar test](tests/toolbar.mjs) checks four edges, touch cancellation and both scroll positions in a split. Returning from Quick restores a paused question, the selected answer text and the original save even after a revert. [Two browsers](tests/live.mjs) exchange walks and replies with reviewer labels on individual phrases. [Simulated private dictation](tests/private-voice.mjs) checks the meter, Next step, transcript and editing during dictation. [Model checks](tests/voice-host.mjs) separate loading from active. [Tab frames](tests/frames.ts) use a simulated track. See [persistence](tests/review-server.mjs), [spoken comparisons](#follow-a-spoken-comparison) and the [capability index](CAPABILITIES.md#toolbar-and-panel) for coverage and limits. | Open | The 18-second stall after a revision change remains unresolved. If it recurs, use the [diagnostic](tests/browser-stall.mjs) to identify the pending command. Measure [first visible words](ROADMAP.md#decide-where-a-voice-setting-belongs) during a real take. With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. |
+| B5 · Keep your place | The [toolbar test](tests/toolbar.mjs) checks four edges, touch cancellation and both scroll positions in a split. Returning from Quick restores a paused question, the selected answer text and the original save even after a revert. [Two browsers](tests/live.mjs) exchange walks and replies with reviewer labels on individual phrases. [Simulated private dictation](tests/private-voice.mjs) checks the meter, Next step, transcript and editing during dictation. [Browser narration](tests/narration.ts) uses substitute recognisers to check the explicit choice without a port, single placement, kept unconfirmed words, stale events and the stop deadline. [Model checks](tests/voice-host.mjs) separate loading from active. [Tab frames](tests/frames.ts) use a simulated track. See [persistence](tests/review-server.mjs), [spoken comparisons](#follow-a-spoken-comparison) and the [capability index](CAPABILITIES.md#toolbar-and-panel) for coverage and limits. | Open | The 18-second stall after a revision change remains unresolved. If it recurs, use the [diagnostic](tests/browser-stall.mjs) to identify the pending command. Measure [first visible words](ROADMAP.md#decide-where-a-voice-setting-belongs) during a real take. With a real local voice, read the nested loss while changing selection, docking its citation and narrowing the window. Verify the spoken mark, keyboard focus and draft separately. In a real browser without a port, check that the first press of Browser dictation requests no permission, then dictate, deny access and stop silently. |
 
 Run [`just station`](liminal/test-exchange.md) to exercise public evidence
 through a separate Haematite store and Liminal exchange. The [station

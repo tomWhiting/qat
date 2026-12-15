@@ -462,7 +462,12 @@ try {
   assert.equal(await inside('typeof w.reviewRestore'), 'function')
   await click('#restore')
   await click('#recordWalk')
-  await until('!$("walkCapture").hidden && $("walkStart").hidden')
+  // No port. The mic appears only as an explicit browser choice, and
+  // showing it constructs no recogniser.
+  await until(
+    '!$("walkCapture").hidden && $("walkStart").hidden === !(window.SpeechRecognition || window.webkitSpeechRecognition)',
+  )
+  assert.equal(await read('$("walkStart").hidden || $("walkStart").textContent.includes("Browser dictation")'), true)
   await waitFrame('w.traceChecks.recording')
   await click('#walkPoint')
   await waitFrame('d.documentElement.hasAttribute("data-picking")')
