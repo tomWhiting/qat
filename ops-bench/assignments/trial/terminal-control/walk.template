@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';connect-src 'none';base-uri 'none'">
+<title>One assignment · Terminal control</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#182e31;background:#f5f6f2;--teal:#006b59;--edge:#d5dfda;--muted:#55696b;--mono:ui-monospace,'SF Mono',Menlo,monospace}
+button,select{border:1px solid #ccd6d1;background:white;border-radius:6px;color:inherit;font:inherit;font-size:13px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#358578;background:#f3fbf9}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,summary:focus-visible,pre:focus-visible{outline:3px solid #e49d50;outline-offset:2px}
+strong,b{font-weight:610}header{background:#102f33;color:white}header .wrap{min-height:61px}header strong{font-size:17px;letter-spacing:-.3px}header select{background:#194146;color:white;border-color:#466469;min-width:205px}header select:hover{background:#194146}
+.wrap{width:min(1480px,95%);margin:auto}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}.push{margin-left:auto}
+.line{display:flex;align-items:flex-start;gap:0;padding:17px 0 12px;overflow-x:auto;scrollbar-width:thin}.line button{color:#68787a;flex:1;background:transparent;position:relative;border:0;padding:0 2px;min-width:88px;display:grid;gap:5px;justify-items:center;font-size:12px;font-weight:500}
+.line button:before{content:"";position:absolute;left:-50%;top:13px;height:2px;width:100%;background:#d7dedb}
+.line button:first-child:before{display:none}.line i{z-index:1;background:white;display:grid;place-items:center;border-radius:50%;border:1px solid #d0d9d4;width:28px;height:28px;font:12px var(--mono)}
+.line .done:before,.line .on:before{background:#68aa99}.line .done i{background:#d9eee6;color:#006556;border-color:#98c3b5}
+.line .on,.line button:hover{color:var(--teal);font-weight:650}.line .on i{background:var(--teal);border-color:var(--teal);color:white;box-shadow:0 0 0 4px #d6eae3}
+main{padding:5px 0 20px}.actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.next,.next:hover{color:white;background:#006958;border-color:#006958;min-width:88px}.play{min-width:70px}
+h1{font-size:clamp(21px,2vw,29px);font-weight:620;line-height:1.22;letter-spacing:-.65px;margin:0}p{margin:6px 0;color:var(--muted);max-width:108ch}small{font-size:12px;color:var(--muted)}header small{color:#c1d9d6}
+a{color:var(--teal)}header a{color:#b9e6da;font-size:13px}
+#source{font:12px var(--mono);background:#ebefea;color:#23494a;padding:6px 10px;border-color:#d7e0da}
+#rail{margin:13px 0;display:flex;align-items:center;border:1px solid #c9ded6;border-radius:9px;background:#edf6f1;min-height:73px;gap:17px;padding:11px 15px;flex-wrap:wrap}
+#rail select{max-width:235px;font:12px var(--mono);height:34px}
+#rail .paths{flex:1;display:grid;grid-template-columns:minmax(115px,.8fr) 20px minmax(120px,1fr);gap:8px;align-items:center;min-width:0}
+.path{overflow-wrap:anywhere;font:12px/1.45 var(--mono);color:#195e52}.path small{display:block;font:11px system-ui;margin-bottom:4px}
+#spot{flex:1;min-width:180px;font-size:13px;max-height:4.6em;overflow:auto;overflow-wrap:anywhere}
+#rail .arrow{color:var(--teal);font-size:19px}
+#cards{display:grid;grid-template-columns:1fr;gap:14px}#cards.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.panel{background:#fff;border:1px solid var(--edge);border-radius:10px;overflow:hidden;min-width:0;display:flex;flex-direction:column}
+.panel .bar{background:#fcfdfb;border-bottom:1px solid var(--edge);padding:10px 13px;min-height:51px}.bar b{font-size:13px;overflow-wrap:anywhere}.bar button{font-size:12px;padding:5px 9px}
+.bar select{max-width:100%;font-size:13px}.badge{font-size:11px;background:#deeee7;color:#125e50;border-radius:5px;padding:4px 7px;font-weight:580}.badge.derived{background:#fff0d8;color:#88511e}
+pre,.tree{margin:0;font:13px/1.63 var(--mono);padding:15px 17px;tab-size:2;white-space:pre-wrap;overflow-wrap:anywhere}
+.body{height:clamp(320px,calc(100vh - 423px),76vh);min-height:300px;overflow:auto;scrollbar-color:#c7d1cd transparent;scrollbar-width:thin}
+#cards:has(.panel:only-child) .body{height:clamp(345px,calc(100vh - 391px),80vh)}
+.k{color:#62418b}.s{color:#11644c}.n{color:#9c4418}mark{background:#ffdf94;color:#352e16;border-radius:3px;box-shadow:0 0 0 1px #f7d888}
+summary{cursor:pointer;color:#5b467d;overflow-wrap:anywhere;padding:3px 0}.tree details[open]>div{margin-left:10px;border-left:1px solid #d2ded8;padding-left:15px}.tree small{font:11px var(--mono)}
+.tree .leaf{display:grid;grid-template-columns:minmax(60px,20%) 1fr;gap:12px;padding:6px 1px;border-bottom:1px solid #eff2ef}.tree .leaf:hover{background:#f0f7f3}
+.section{border-bottom:1px solid #dae3df}.section:last-child{border:0}.section summary{padding:11px 15px;font-family:var(--mono);font-size:12px}.section pre{padding-top:4px}
+.segment{display:inline-flex;gap:0}.segment button{border-radius:0;padding:6px 11px}.segment button:first-child{border-radius:6px 0 0 6px}.segment button:last-child{border-radius:0 6px 6px 0;margin-left:-1px}.segment button.chosen{background:#183f42;color:white;border-color:#183f42;z-index:1}
+#below{margin-top:10px}.hint{font-size:12px;color:var(--muted)}dialog{width:min(940px,95vw);border:1px solid var(--edge);border-radius:12px;padding:0;max-height:88vh;color:inherit}dialog::backdrop{background:#0c292e66}dialog .row{padding:12px 18px;position:sticky;top:0;background:#f5f8f6;border-bottom:1px solid var(--edge)}
+#extra{margin:10px 0}.control{gap:6px}#toast{color:var(--teal);font-size:12px}
+.fade{animation:arrive .31s ease-out}@keyframes arrive{from{opacity:.2;transform:translateX(12px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.fade{animation:none}}
+@media(max-width:950px){header .wrap{padding:10px 0}#cards.two{grid-template-columns:1fr}#rail .paths{flex-basis:100%}#rail{gap:9px}.body{height:365px}.wrap{width:94%}.line button{min-width:82px}.push{margin-left:0}header small{display:none}#spot{max-height:8em}.bar select{width:100%}#rail select{max-width:100%}#rail .paths{grid-template-columns:minmax(0,1fr) 14px minmax(0,1fr)}.bar{gap:5px}.panel pre,.tree{font-size:12px;padding:12px}#head{gap:8px}.actions{gap:4px}button{padding:7px 10px}}
+</style>
+<body><header><div class="wrap row"><strong>Assignment replay</strong><select id="run" aria-label="Assignment"></select><small id="model"></small><span class="push"></span><a href="Terminal%20assignments.html" target="_blank" rel="noopener">Original report ↗</a></div></header>
+<main class="wrap">
+<div class="line" id="line"></div>
+<div class="row spread" id="head"><h1 id="title"></h1><div class="actions"><button id="back">← Back</button><button id="play" class="play">▶ Play</button><select id="speed" aria-label="Time per step"><option value="3">3 sec</option><option value="6" selected>6 sec</option><option value="12">12 sec</option></select><button id="next" class="next">Next →</button></div></div>
+<div class="row spread"><p id="explain"></p><button id="source"></button></div>
+<div id="rail"><label for="track"><b>Follow</b></label><select id="track"></select><div class="paths" id="paths"></div><div id="spot"></div></div>
+<div class="row spread" id="extra"><div id="options" class="row control"></div><span id="toast" role="status"></span><div class="segment"><button id="raw">Raw</button><button id="nodes">Nodes</button></div></div>
+<div id="cards"></div>
+<div id="below" class="row spread"></div>
+</main>
+<dialog><div class="row spread"><b id="ref"></b><button id="close">Close ✕</button></div><pre id="details"></pre></dialog>
+<script id="data" type="application/json">DATA_GOES_HERE</script>
+<script>
+'use strict'
+const $=s=>document.querySelector(s),{list,src}=JSON.parse($('#data').textContent)
+const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const pretty=x=>JSON.stringify(x,null,2),parse=x=>{try{return JSON.parse(x)}catch{return undefined}}
+const bytes=s=>new TextEncoder().encode(s).length.toLocaleString()+' B'
+const quote=s=>/^[a-z0-9./_:-]+$/i.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'"
+const cmd=args=>args.map(quote).join(' ')
+const fns=['Submit','Bind','Schema','Prompt','Dispatch','Claude Code','Agent input','Tool call','Return','Handoff']
+let a,n=0,step=0,sel=0,fields,tree=false,clock=null,timer=null,view=0,stages=[],active=[],pick=''
+const flag=s=>'<span class="badge '+(s.includes('Error')||s==='Reconstructed'||s==='Derived'||s==='Source equivalent'?'derived':'')+'">'+esc(s)+'</span>'
+const file=(name,raw,origin='Recorded')=>({name,raw,origin})
+const both=(name,...files)=>({name,files})
+const option=(s,i)=>'<option value="'+i+'">'+esc(s)+'</option>'
+const btn=(s,i)=>'<button data-v="'+i+'">'+esc(s)+'</button>'
+function setup(){
+ a=list[n]
+ a.o=parse(a.original);a.t=parse(a.bound);a.r=parse(a.receipt);a.req=parse(a.request);a.res=parse(a.output).responses
+ const items=Object.entries(a.o).filter(([k,v])=>k!=='context'&&Array.isArray(v)).flatMap(([g,v])=>v.map((x,i)=>({path:g+'['+i+']',item:x.id,name:x.id+' · '+g+'['+i+']',val:x.text})))
+ fields=items.concat(a.t.context.map((x,i)=>({name:'context['+i+'] · '+x.source,path:'context['+i+'].content',val:x.content,added:i>=a.o.context.length})),Object.keys(a.o).filter(k=>typeof a.o[k]==='string').map(k=>({path:k,name:k,val:a.o[k]})))
+ $('#track').innerHTML=fields.map((x,i)=>option(x.name,i)).join('')
+ $('#track').value=sel
+ $('#model').textContent=a.model+'  /  '+a.mode+'  /  '+a.r.elapsed_seconds+' s'
+ $('#run').value=n
+ build()
+}
+const sorted=x=>JSON.stringify(x,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v)
+function build(){
+ const p=a.req.prompt, r=a.r, plus=a.t.context.length-a.o.context.length
+ const schema=file('output.schema.json',a.schema),initial=file(a.source,a.original),bound=file('task.json',a.bound),req=file('request.json',a.request)
+ const profile=file('assignments-claude.nix',src['assignments-claude.nix'],'Disk snapshot')
+ const field=fields[sel],id=field.item
+ const schemaText=JSON.stringify(a.req.schema)
+ const line=cmd(a.argv)
+ const cl=['claude','--print','--input-format=stream-json','--output-format=stream-json','--verbose','--include-partial-messages','--model','opus',...(r.auto?['--permission-mode','auto']:[]),'--json-schema',a.argv[a.argv.indexOf('--schema')+1]]
+ const stdin=JSON.stringify({type:'user',message:{role:'user',content:a.prompt},parent_tool_use_id:null})+'\n'
+ const runtime=pretty({session:r.session,profile:r.profile,label:r.label,model:a.model,requestedModel:a.requested,effort:a.effort,permissionMode:a.mode,version:a.version,entrypoint:a.entry,cwd:r.cwd})
+ const result=file('result.json',a.result)
+ const schemaPath='properties.responses.properties.'+id
+ const upstream=list.flatMap((x,i)=>{const ctx=parse(x.bound).context;return ctx.flatMap((c,j)=>{
+ let v=parse(c.content)
+ if(c.content===a.result)return [{i,j,x,mode:'Answer copied into the brief',text:c.content}]
+ if(v?.result&&v?.task&&sorted(v.result)===sorted(parse(a.result)))return [{i,j,x,mode:'Task and answer appended by Nix',text:c.content}]
+ return []
+ })})
+ a.nexts=upstream
+ const lastBlock=file('StructuredOutput · final call',a.block,'Indented')
+ const rawAnswer=file('StructuredOutput.input',a.raw)
+ const runtimeFile=file('Recorded runtime fields',runtime,'Extracted')
+ const cfile=file('Claude Code · source equivalent',cmd(cl),'Source equivalent')
+ const user=file('User prompt · verbatim',a.prompt)
+ const rawreq=file('Lyx request · prompt and schema',a.request)
+ const paired=plus?both('Added context',file('Original context',pretty(a.o.context),'Indented'),file('Appended entry',pretty(a.t.context.at(-1)),'Indented')):null
+ stages=[
+ ['The JSON I submitted','This is the original file passed to assignments dispatch. Select a question or a field to follow it through the run.','assignments',
+ [both('Original file',initial),both('Input contract',initial,file('input.schema.json',a.inputSchema))]],
+ ['Nix reads the brief',plus?'The review launcher supplies a parent directory. Nix reads the previous task and answer, serialises them together, then appends one context entry.':'The launcher parses the file as JSON. Nix selects the kind and reorders object keys when it serialises the task. No parent is attached here.','cli.nix',
+ [both('Before and after',initial,bound),...(paired?[paired]:[]),both('Kind definition',file('catalogue.nix',src['catalogue.nix'],'Disk snapshot'))]],
+ ['Each ID becomes a required answer','Nix takes each item ID as a required property name. The item text becomes its description. The kind determines the fields and the questions inside that property.','default.nix',
+ [both('ID to schema',bound,schema),both('Both contracts',file('input.schema.json',a.inputSchema),schema),both('Kind definition',file('catalogue.nix',src['catalogue.nix'],'Disk snapshot'))]],
+ ['Nix builds the user prompt','The instructions below are prepended to the compact task JSON. The response schema travels separately. It is not included in the user prompt.','default.nix',
+ [both('Instructions and result',file('Added text · including line breaks',a.prefix,'Extracted'),file('request.prompt',p)),both('Whole request',req),both('Before and after',bound,file('request.prompt',p))]],
+ ['The launcher calls Lyx','The shell reads the prompt and compact schema separately, sets the profile and passes the working directory. This command is reconstructed from the launcher and recorded values.','assignments',
+ [both('Command',file('Shell equivalent · lyx',line,'Reconstructed')),both('Argument list',file('lyx argv',pretty(a.argv),'Reconstructed'),file('run.json',a.receipt)),both('Request',rawreq)]],
+ ['Lyx prepares Claude Code','The profile selects Claude Code and the opus alias. The command shows the supported headless flags from Lyx source. The prompt goes to standard input. The complete process command, generated hooks and MCP settings were not captured.','command.rs · 1–15, 74–155',
+ [both('Settings',profile,runtimeFile),both('Command',cfile,file('stdin · one JSON line',stdin,'Source equivalent')),both('Runtime log',file('Selected Lyx log lines',a.log,'Extracted'),file('run.json',a.receipt))]],
+ ['What reached the agent','The recorded user message and the fitted output contract are separate. The installed Nix profile contains no system prompt override. The full effective system prompt and provider request were not captured.','input.rs · 22–85',
+ [both('Prompt and contract',user,schema),both('User message',file('Claude user message',a.user,'Extracted')),both('Profile',profile)]],
+ ['Claude calls StructuredOutput','The left side is the contract. The right side is the final tool input. Select the tool call to see its name and call ID. Earlier attempts are listed only where the harness recorded them.','default.nix',
+ [both('Contract and answer',schema,rawAnswer),both('Final call',lastBlock),both('Attempt order',file('StructuredOutput · recorded events',pretty(a.stages),'Extracted'))]],
+ ['Lyx returns the answer','Lyx puts the structured answer under result alongside a session ID. The launcher then extracts .result with jq and writes result.json.','assignments',
+ [both('Tool input to stdout',rawAnswer,file('lyx.json · stdout',a.returned)),both('Extracted result',file('lyx.json · stdout',a.returned),result)]],
+ ['Where the answer went',upstream.length?'Select a receiving assignment to see its exact context value. Continue into that run to follow the same material through another transformation.':'No later brief in the captured runs directly includes this result. The record ends here.','cli.nix',
+ upstream.length?upstream.map(z=>both(z.x.title,result,file('context['+z.j+'].content · '+z.mode,z.text))):[both('Result',result)]]
+ ]
+}
+
+
+function needle(){
+ const f=fields[sel]
+ return f.item||String(f.val).slice(0,Math.min(42,String(f.val).length)).trim()
+}
+function marked(v){
+ const s=String(v),q=needle()
+ if(!q)return esc(s)
+ let found=q
+ if(!s.includes(found)&&found.length>6)found=JSON.stringify(q).slice(1,-1)
+ if(!s.includes(found)&&found.length>6)found=found.slice(0,12)
+ if(!s.includes(found))return esc(s)
+ return s.split(found).map(esc).join('<mark>'+esc(found)+'</mark>')
+}
+function highlight(s){
+ let out='',last=0
+ if(!/^\s*[\[{]/.test(s))return marked(s)
+ const re=/"(?:[^"\\]|\\.)*"(?=\s*:)|"(?:[^"\\]|\\.)*"|\b(?:true|false|null|\d+)\b/g
+ for(const m of s.matchAll(re)){
+ const end=m.index+m[0].length
+ const isKey=m[0][0]==='"'&&/^\s*:/.test(s.slice(end,end+15))
+ out+=esc(s.slice(last,m.index))+'<span class="'+(isKey?'k':m[0][0]==='"'?'s':'n')+'">'+marked(m[0])+'</span>'
+ last=end
+ }
+ return out+esc(s.slice(last))
+}
+function nodes(x,key='',level=0){
+ if(!x||typeof x!=='object'){
+ const raw=typeof x==='string'?x:String(x)
+ const inside=typeof x==='string'&&/^\s*[\[{]/.test(x)?parse(x):null
+ const leaf='<div class="leaf"><span class="k">'+marked(key)+'</span><span class="'+(typeof x==='string'?'s':'n')+'">'+marked(raw)+'</span></div>'
+ if(inside&&level<7)return '<details><summary>'+esc(key)+' · JSON string · '+bytes(raw)+'</summary><div>'+leaf+'<details><summary>Read as JSON</summary>'+nodes(inside,'decoded',level+1)+'</details></div></details>'
+ if(raw.length>1000)return '<details '+(raw.includes(needle())?'open':'')+'><summary>'+esc(key)+' · '+bytes(raw)+'</summary>'+leaf+'</details>'
+ return leaf
+ }
+ const pairs=Object.entries(x)
+ const open=level<2||key===fields[sel].item||JSON.stringify(x).includes(needle())
+ return '<details '+(open?'open':'')+'><summary>'+marked(key)+' <small>'+(Array.isArray(x)?'['+pairs.length+']':'{'+pairs.length+'}')+'</small></summary><div>'+pairs.map(([k,v])=>nodes(v,k,level+1)).join('')+'</div></details>'
+}
+function asNodes(s){
+ const obj=parse(s)
+ if(obj!==undefined)return nodes(obj,'$')
+ const split=s.lastIndexOf('\n{')
+ if(split>0&&parse(s.slice(split+1)))return nodes({instructions:s.slice(0,split+1),task:parse(s.slice(split+1))},'Prompt · decoded')
+ return s.split('\n').map((line,i)=>nodes(line,String(i+1))).join('')
+}
+function drawRail(){
+ const f=fields[sel],id=f.item,prop=f.path,answer='responses.'+id
+ const val=id?a.res[id]:undefined,desc=id?'properties.responses.properties.'+id:prop
+ const pair=[
+ ['Submitted JSON',f.added?'Added at the next step':prop],
+ [f.added?'Parent task + answer':prop,'task.'+prop],
+ [prop+(id?'.id':''),id?desc:'Retained in task only'],
+ ['task.'+prop,'prompt → JSON → '+prop],
+ ['request.prompt'+(id?' + schema':''),'--prompt'+(id?' and --schema':'')],
+ ['--prompt'+(id?' + --schema':''),'stdin.message.content'+(id?' + --json-schema':'')],
+ ['stdin.message.content','user.content → '+prop],
+ [id?desc:prop,id?'input.'+answer:'No required output mapping'],
+ [id?'input.'+answer:'No required mapping',id?'result.'+answer:'No automatic forwarding'],
+ [id?answer:'Task context',a.nexts[view]?(id?'context['+a.nexts[view].j+'].content':a.nexts[view].mode):'No direct handoff']
+ ][step]
+ $('#paths').innerHTML='<div class="path"><small>From</small>'+esc(pair[0])+'</div><div class="arrow">→</div><div class="path"><small>To</small>'+esc(pair[1])+'</div>'
+ $('#spot').textContent=(step>=7&&val)?(id+' · '+(val.answer||val.how||val.assessment)):f.val
+ $('#spot').scrollTop=0
+}
+function render(anim=true){
+ const st=stages[step]
+ $('#title').textContent=st[0];$('#explain').textContent=st[1];$('#source').textContent=st[2]+' ↗'
+ $('#line').innerHTML=fns.map((x,i)=>'<button data-step="'+i+'" class="'+(i===step?'on':i<step?'done':'')+'"><i>'+String(i+1).padStart(2,'0')+'</i>'+x+'</button>').join('')
+ const b=$('.line .on')
+ $('#line').scrollLeft=b.offsetLeft-$('#line').offsetLeft-$('#line').clientWidth/2+b.offsetWidth/2
+ $('#next').textContent=step===9?'Restart ↺':'Next →'
+ $('#back').disabled=!step
+ $('#raw').className=tree?'':'chosen';$('#nodes').className=tree?'chosen':''
+ $('#options').innerHTML=step===9&&a.nexts.length?'<label>Sent to <select id="to">'+a.nexts.map((x,i)=>option(x.x.title,i)).join('')+'</select></label> <button id="go">Continue →</button>':st[3].map((x,i)=>'<button data-v="'+i+'" '+(i===view?'style="border-color:#238475;color:#066450;background:#d9efe5"':'')+'>'+esc(x.name)+'</button>').join('')
+ if($('#to'))$('#to').value=view
+ if(step===7)$('#options').innerHTML+=' '+a.stages.map((t,i)=>flag((i+1)+' · '+t.status)).join('')
+ active=st[3][view].files
+ drawRail()
+
+ $('#cards').className=active.length>1?'two':''
+ $('#cards').innerHTML=active.map((f,i)=>'<section class="panel"><div class="row bar"><b>'+esc(f.name)+'</b>'+flag(f.origin)+'<span class="push"></span><small>'+bytes(f.raw)+'</small><button data-copy="'+i+'">Copy</button><button data-show="'+i+'">Open</button></div><div class="body" tabindex="0">'+(tree?'<div class="tree">'+asNodes(f.raw)+'</div>':'<pre>'+highlight(f.raw)+'</pre>')+'</div></section>').join('')
+ if(anim)for(const node of [$('#paths'),$('#cards .panel:last-child')]){node.classList.remove('fade');void node.offsetWidth;node.classList.add('fade')}
+ for(const p of document.querySelectorAll('.body')){
+ const focus=p.querySelector('mark')
+ if(focus&&step!==0&&!(step===3&&p===$('.body'))){
+ const dy=focus.getBoundingClientRect().top-p.getBoundingClientRect().top
+ if(dy>p.clientHeight*.77)p.scrollTop=dy-65
+ }
+ }
+ if(anim&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+ for(const mark of document.querySelectorAll('.panel:last-child mark'))mark.animate([{backgroundColor:'#eda734'},{backgroundColor:'#ffdf94'}],{duration:650})
+ }
+ $('#below').innerHTML='<span class="hint">Step '+(step+1)+' of 10 · ← → to step · Recorded replay · No live calls</span><span class="hint">'+esc(a.r.label)+' · '+esc(a.r.session)+'</span>'
+ history.replaceState(null,'','#'+[a.id,step+1,sel,view,tree?'nodes':'raw'].join('/'))
+}
+function pause(){clearInterval(clock);clock=null;$('#play').textContent='▶ Play'}
+function go(stepNo,stop=true){if(stop)pause();step=(stepNo+10)%10;view=0;render()}
+function autoplay(){if(clock){pause();return}if(step===9)go(0);$('#play').textContent='Ⅱ Pause';clock=setInterval(()=>{go(step+1,false);if(step===9)pause()},Number($('#speed').value)*1000)}
+function show(t,x){pause();$('#ref').textContent=t;$('#details').textContent=x;$('dialog').showModal();$('dialog').scrollTop=0}
+function run(i){pause();n=i;step=0;sel=0;view=0;setup();render()}
+$('#run').innerHTML=list.map((a,i)=>option(String(i+1).padStart(2,'0')+' · '+a.title,i)).join('')
+$('#run').onchange=ev=>run(Number(ev.target.value))
+$('#track').onchange=ev=>{pause();sel=Number(ev.target.value);build();render()}
+$('#back').onclick=()=>go(step-1);$('#next').onclick=()=>go(step+1)
+$('#play').onclick=autoplay
+$('#speed').onchange=()=>{if(clock){pause();autoplay()}}
+$('#source').onclick=()=>show(stages[step][2]+' · source at export',src[stages[step][2]])
+$('#close').onclick=()=>$('dialog').close()
+$('#raw').onclick=()=>{tree=false;render(false)};$('#nodes').onclick=()=>{tree=true;render(false)}
+$('#options').onchange=ev=>{pause();view=Number(ev.target.value);render()}
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('button');if(!b)return
+ if(b.dataset.step!==undefined)go(Number(b.dataset.step))
+ if(b.dataset.v!==undefined){pause();view=Number(b.dataset.v);render(false)}
+ if(b.dataset.show!==undefined){const f=active[Number(b.dataset.show)];show(f.name,f.raw)}
+ if(b.id==='go'){
+ const z=a.nexts[view];n=z.i;step=1;view=0;sel=0;setup();sel=fields.findIndex(f=>f.path==='context['+z.j+'].content');$('#track').value=sel;build();render();return
+ }
+ if(b.dataset.copy!==undefined){
+ const x=active[Number(b.dataset.copy)].raw
+ try{await navigator.clipboard.writeText(x);$('#toast').textContent='Copied';clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',1600)}catch{show('Copy this text',x)}
+ }
+})
+document.addEventListener('keydown',ev=>{if($('dialog').open||ev.target.tagName==='SELECT'||ev.metaKey||ev.ctrlKey||ev.altKey)return;if(ev.key==='ArrowRight'||ev.key==='ArrowLeft'){ev.preventDefault();if(step===0&&ev.key==='ArrowLeft')return;go(step+(ev.key==='ArrowRight'?1:-1))}})
+const loc=location.hash.slice(1).split('/')
+n=Math.max(0,list.findIndex(a=>a.id===loc[0]));setup()
+step=Math.min(9,Math.max(0,(Number(loc[1])||1)-1));sel=fields[+loc[2]]?+loc[2]:0;view=stages[step][3][+loc[3]]?+loc[3]:0
+tree=loc[4]==='nodes';$('#track').value=sel;build();render(false)
+</script></body></html>

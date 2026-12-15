@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en-AU"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';img-src data:;connect-src 'none';object-src 'none';base-uri 'none'">
+<title>Terminal control · Assignment record</title>
+<style>
+*{box-sizing:border-box} :root{--ink:#1e2d31;--muted:#5e6b71;--rule:#d9dedb;--sheet:#fff;--paper:#f5f6f2;--green:#00685c;--wash:#e0f2eb;--brown:#8d4c18;--sand:#fff2dd;--blue:#325690;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.54 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,select,input{font:inherit;color:inherit}button,a,select,summary{cursor:pointer}button{background:none;text-align:left;border:0;padding:0}a{color:var(--green);text-decoration:none}a:hover,button:hover{color:var(--green);text-decoration:underline;text-underline-offset:3px}button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible{outline:3px solid #ed9862;outline-offset:3px}
+nav{position:fixed;left:0;top:0;bottom:0;background:#102c31;color:#e9f2ef;width:246px;padding:24px 12px 22px;overflow:auto;z-index:4;scrollbar-width:thin;scrollbar-color:#3c585d transparent}
+nav a{color:inherit;display:flex;align-items:center;gap:11px;font-size:14px;line-height:1.3;padding:10px 9px;border-radius:6px}
+nav a:hover{color:white;background:#204146;text-decoration:none}nav a.on{background:#d0eee2;color:#123937;font-weight:650}
+nav small{color:#9cbbb7;font:11px var(--mono);letter-spacing:.04em}nav .on small{color:#265c53}
+nav .group,.tag{font:600 10.5px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+nav .group{color:#8babac;margin:22px 10px 7px}nav .brand{padding:0 10px 19px;line-height:1.3}
+.brand b{font-size:19px;font-weight:650;letter-spacing:-.4px}.brand div{color:#b3d2ce;font-size:12px;margin:5px 0 0}
+.symbol{display:inline-grid;grid-template-columns:repeat(3,4px);gap:3px;vertical-align:middle;margin-right:8px;align-items:end;height:20px}.symbol i{background:#82d4b6;border-radius:3px;height:16px}.symbol i:first-child{height:10px}.symbol i:last-child{height:13px}
+.dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:#e0a368;flex:none}
+main{margin-left:246px;padding:26px clamp(20px,3vw,50px) 64px;max-width:2050px}header,.row,.flex,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}header{color:var(--muted);font-size:13px}.flex{flex-wrap:nowrap}.right{margin-left:auto}.compact{gap:6px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,2.15vw,37px);font-weight:650;letter-spacing:-.036em;line-height:1.2;margin:22px 0 10px}h2{font-size:19px;font-weight:650;letter-spacing:-.02em;margin:22px 0 9px}h3{font-size:15px;letter-spacing:-.01em;font-weight:620}p{max-width:85ch;margin:5px 0 12px}small,.muted{color:var(--muted);font-size:13px}
+code,.mono{font:12px/1.5 var(--mono);overflow-wrap:anywhere}code{background:#e9eeea;padding:2px 5px;border-radius:4px}
+.pill,.btn,select{border-radius:6px;font-size:12px;padding:5px 10px}.btn,select{border:1px solid #c8d0cc;background:var(--sheet);font-weight:500}
+.pill{background:var(--wash);color:var(--green);font:600 11px/1.4 var(--mono);display:inline-block}.warm{color:var(--brown);background:var(--sand)}
+.tabs{display:flex;gap:23px;overflow:auto;border-bottom:1px solid #ccd4cf;margin:19px 0 20px;font-size:14px;white-space:nowrap;scrollbar-width:thin}
+.tabs a{padding:10px 0 11px;color:#53636b;border-bottom:3px solid transparent}.tabs a.active{color:var(--green);border-color:var(--green);font-weight:650}.tabs a:hover{text-decoration:none;color:var(--green)}
+.card,.pane,details{background:var(--sheet);border:1px solid var(--rule);border-radius:10px;min-width:0;overflow:hidden}
+.card{padding:17px 19px}.card p:last-child{margin-bottom:0}
+.callout{border-left:3px solid #be7e3e;padding:10px 15px;background:var(--sand);font-size:13px;margin:16px 0;line-height:1.6;border-radius:0 5px 5px 0}
+.split{display:grid;gap:15px;grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
+.pane .bar{background:#f9faf8;border-bottom:1px solid var(--rule);padding:11px 14px;gap:6px;min-height:52px}.pane .bar strong{font-size:13px}.pane .bar small{font-size:11px}.pane .bar button{font-size:12px;color:var(--green);padding:3px 5px}.pane .info{padding:8px 14px 0;font-size:12px;color:var(--muted)}
+pre{margin:0;padding:15px 17px;font:12.4px/1.62 var(--mono);tab-size:2;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:64vh;scrollbar-width:thin;scrollbar-color:#b9c8c0 transparent}
+pre.unwrapped{white-space:pre;overflow-wrap:normal}pre.expanded{max-height:none}pre .k{color:#524495;font-weight:550}pre .s{color:#126252}pre .v{color:#984218}
+.foot{font:11px/1.5 var(--mono);padding:10px 14px;color:var(--muted);overflow-wrap:anywhere;border-top:1px solid var(--rule)}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:19px;margin:18px 0;overflow-x:auto;padding:2px 1px 5px}
+.stage{display:block;position:relative;background:var(--sheet);border:1px solid #cbd6d0;border-radius:9px;padding:12px 13px;line-height:1.3;color:var(--ink)}
+.stage small,.stage b{display:block}.stage b{margin:6px 0}.stage small{font-size:12px}.stage:after{content:"→";position:absolute;top:35%;right:-17px;color:#778c86}
+.stage:last-child:after{display:none}.stage.active{background:var(--wash);border-color:#79b5a4}.stage:hover{border-color:var(--green);text-decoration:none}
+.grid{display:grid;grid-template-columns:1fr .78fr 1fr;gap:28px;position:relative;padding:2px 1px;align-items:center}
+.column{display:flex;flex-direction:column;gap:6px;min-width:0}
+.node{display:flex;align-items:center;gap:8px;position:relative;background:white;color:var(--ink);border:1px solid var(--rule);border-radius:7px;padding:9px 10px;line-height:1.3;font-size:13px;overflow-wrap:anywhere}
+.node .mono{font-size:11px;color:var(--green)}.node small{font-size:11px;margin-left:auto}.node:hover{border-color:var(--green);text-decoration:none}
+.centre{padding:17px;background:#164348;border-radius:9px;color:#fff;position:relative;overflow-wrap:anywhere}
+.centre .tag{color:#a0d5c8}.centre h3{font-size:18px;margin:8px 0}.centre a{color:white;text-decoration:underline;text-underline-offset:3px;font-size:12px}.centre .row{margin-top:12px}
+.grid svg{position:absolute;width:100%;height:100%;z-index:0;pointer-events:none}
+details{margin:10px 0}summary{padding:13px 16px;font-size:14px;font-weight:550}details[open]>summary{border-bottom:1px solid var(--rule)}details>div{padding:14px 16px}
+.token{display:inline-flex;align-items:center;justify-content:center;background:#e6eee9;font:12px/1.5 var(--mono);padding:4px 8px;border-radius:5px;color:#225a51}.token.active{background:var(--green);color:white}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:13px}th{font-weight:550;color:var(--muted);white-space:nowrap}td,th{padding:10px 13px;border-bottom:1px solid var(--rule);vertical-align:top}td{overflow-wrap:anywhere}tbody tr:last-child td{border-bottom:0}
+.scroller{overflow:auto;background:white;border:1px solid var(--rule);border-radius:9px;margin:13px 0}
+.matrix td,.matrix th{vertical-align:middle;text-align:center;padding:6px}.matrix td:first-child,.matrix th:first-child{text-align:left;white-space:nowrap;padding-left:13px;position:sticky;left:0;background:white;z-index:1}.matrix td:first-child a{color:var(--ink)}
+.cell{display:grid;place-items:center;margin:auto;border-radius:5px;font:12px var(--mono);height:28px;min-width:27px;color:#a8b5b1}.linked{background:#d9f0e7;color:#006553}.attached{background:#ffe4bd;color:#713600}.diag{background:#e9eceb}.matrix tr:hover td{background:#f4f9f7}.matrix .cell:hover{outline:2px solid var(--green);text-decoration:none}
+.rule{border-top:1px solid var(--rule);margin:18px 0}.field{padding:15px 16px;display:grid;grid-template-columns:75px 1fr 23px 1fr;gap:10px;border-bottom:1px solid var(--rule);align-items:start;background:white;color:var(--ink);font-size:13px}
+.field:last-child{border:0}.field:hover{background:#edf6f2;text-decoration:none}.field .answer{color:#496162;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.crumb{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mob{display:none}#toast{position:fixed;bottom:16px;right:22px;color:white;background:#133b39;border-radius:6px;padding:10px 14px;z-index:7}#toast:empty{display:none}
+@media(max-width:1080px){nav{width:214px}main{margin-left:214px;padding:21px}.grid{gap:19px}.stage{padding:10px}.tabs{gap:17px}.node{flex-wrap:wrap}.node small{margin:0}.flow{gap:17px}.stage:after{right:-15px}}
+@media(max-width:850px){nav{display:none}main{margin:0;padding:15px}.mob{display:block;width:100%;padding:10px;font-size:14px}.split{grid-template-columns:1fr}.grid{grid-template-columns:1fr;gap:12px}.grid svg{display:none}.node{flex-wrap:nowrap}.node small{margin-left:auto}.flow{grid-template-columns:repeat(5,140px)}.field{grid-template-columns:1fr}.field .answer{-webkit-line-clamp:4}.field .arrow{display:none}h1{margin-top:14px}.bar{gap:6px}.pane .bar{flex-wrap:wrap}.tabs{gap:17px}.matrix td:first-child a{white-space:normal;display:block;width:104px}.matrix th:first-child{white-space:normal}}
+@media print{nav,.tabs,button,select{display:none}main{margin:0}pre{max-height:none}.split{grid-template-columns:1fr}.card,.pane{overflow:visible}}
+mark{background:#ffe0ac;color:#3c2405;border-radius:2px}
+.searchbox{display:flex;gap:8px;margin:19px 0 10px;max-width:760px}.searchbox input{padding:11px 13px;background:#fff;border:1px solid #91a5a0;border-radius:7px;min-width:0;flex:1}.searchbox button{background:#00685c;color:white}.hit{display:block;max-width:92ch;overflow-wrap:anywhere;color:var(--ink);line-height:1.6}.hit b{font:12px var(--mono);color:var(--green);display:block;margin-bottom:3px}.res{margin-top:22px}.res .bar{border-bottom:1px solid var(--rule);padding-bottom:8px}.res .item{padding:11px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:128px 1fr;gap:14px;align-items:start}
+@media(max-width:670px){.res .item{grid-template-columns:1fr;gap:4px}}
+</style>
+<body><nav id="rail"></nav><main><select id="mobile" class="mob" aria-label="Select run"></select><div id="page"></div></main><div id="toast" role="status"></div>
+<script type="application/json" id="data">DATA_GOES_HERE</script>
+<script>
+'use strict'
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s))
+const {list,src,installed,mtime,built,root}=JSON.parse($('#data').textContent)
+const e=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const fmt=x=>JSON.stringify(x,null,2),parse=x=>{try{return JSON.parse(x)}catch{return null}}
+const num=x=>String(x).padStart(2,'0'),nbytes=s=>new TextEncoder().encode(s).length
+const size=x=>x.toLocaleString('en-AU')+' B',time=s=>new Date(s).toLocaleTimeString('en-AU',{timeZone:'Australia/Melbourne',hour12:false})
+const when=s=>new Date(s).toLocaleString('en-AU',{timeZone:'Australia/Melbourne',hour12:false}),dur=n=>n==null?'pending':n<60?n+'s':Math.floor(n/60)+'m '+num(n%60)+'s'
+const link=(href,label,cls='')=>'<a href="#'+href+'" class="'+cls+'">'+label+'</a>'
+const tag=x=>'<span class="tag">'+e(x)+'</span>',chip=(x,w=false)=>'<span class="pill'+(w?' warm':'')+'">'+e(x)+'</span>'
+const row=(...xs)=>'<div class="row">'+xs.join('')+'</div>',note=x=>'<div class="callout">'+x+'</div>'
+const table=(heads,rows,cls='')=>'<div class="scroller"><table class="'+cls+'"><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const runs=Object.fromEntries(list.map((a,i)=>{
+ a.num=num(i+1);a.r=parse(a.receipt);a.task=parse(a.bound);a.o=parse(a.original);a.req=parse(a.request);a.resultObj=parse(a.output)?.responses||{}
+ a.items=Object.entries(a.task).filter(([k,v])=>k!=='context'&&Array.isArray(v)).flatMap(([g,v])=>v.map((item,index)=>({g,index,...item})))
+ a.incoming=[];a.outgoing=[]
+ return [a.id,a]
+}))
+const same=(a,b)=>a&&b&&JSON.stringify(a,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([i],[j])=>i.localeCompare(j))):v)===JSON.stringify(b,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([i],[j])=>i.localeCompare(j))):v)
+for(const a of list){
+ a.contexts=a.task.context.map((c,i)=>{
+ const x=parse(c.content),attach=i>=a.o.context.length
+ const p=list.find(p=>p!==a&&p.output&&(p.result===c.content||(x&&same(x.result||x,parse(p.result))&&(!x.task||same(x.task,p.task)))))
+ const obj={...c,i,parent:p,attach,bytes:nbytes(c.content),raw:p?.result===c.content}
+ if(p){a.incoming.push(obj);p.outgoing.push({child:a,...obj})}
+ return obj
+ })
+}
+let current,buf=[],resizeObserver,toastId
+const code=s=>e(s).replace(/(&quot;(?:(?!&quot;)[^\\]|\\(?:&quot;|.))*?&quot;)(\s*:)?|\b(true|false|null)\b/g,(m,str,key,val)=>'<span class="'+(key?'k':val?'v':'s')+'">'+m+'</span>')
+function pane(title,value,opts={}){
+ const id=buf.push({title,value})-1,meta=opts.meta
+ const body=opts.plain||value.length>85000?e(value):code(value)
+ return '<section class="pane"><div class="bar"><strong>'+e(title)+'</strong><small>'+size(nbytes(value))+'</small><div class="row compact right"><button data-op="wrap" data-i="'+id+'">Unwrap</button><button data-op="expand" data-i="'+id+'">Expand</button><button data-op="copy" data-i="'+id+'">Copy</button><button data-op="save" data-i="'+id+'">Save</button></div></div>'+(opts.info?'<div class="info">'+opts.info+'</div>':'')+'<pre tabindex="0" id="p'+id+'">'+body+'</pre>'+(meta?'<div class="foot">SHA-256 '+e(meta.hash)+'</div>':'')+'</section>'
+}
+const show=(a,k,t,info)=>pane(t,a[k]||'No recorded output yet.',{meta:a.files[k],info,plain:['prompt','flags','log'].includes(k)})
+const split=(a,b)=>'<div class="split">'+a+b+'</div>'
+const name=a=>a.num+' · '+a.title
+const tab=(a,t)=>a.id+'/'+t
+const gotoRun=(a,t='flow')=>link(tab(a,t),e(name(a)))
+
+
+
+function searchRecord(part){
+ let q
+ try{q=decodeURIComponent(part||'Resize')}catch{q='Resize'}
+ const needle=q.toLowerCase().trim()
+ let hits='',seen=0
+ const summary=[]
+ for(const a of list){
+ let rows=[],tags=new Set()
+ function collect(s,category,path,href){
+  if(typeof s!=='string'||!needle)return
+  const pos=s.toLowerCase().indexOf(needle)
+  if(pos<0)return
+  const before=s.slice(Math.max(0,pos-72),pos),after=s.slice(pos+needle.length,pos+needle.length+120)
+  tags.add(category)
+  const clip=(pos>72?'…':'')+e(before)+'<mark>'+e(s.slice(pos,pos+needle.length))+'</mark>'+e(after)+(pos+needle.length+120<s.length?'…':'')
+  rows.push('<div class="item"><div>'+chip(category,category==='Answer')+'</div>'+link(a.id+'/'+href,'<b>'+e(path)+'</b>'+clip,'hit')+'</div>')
+ }
+ for(const [k,v] of Object.entries(a.o))if(typeof v==='string')collect(v,'Brief',k,'pair')
+ collect(a.prefix,'Instructions','Nix prompt prefix','prompt')
+ for(const c of a.contexts)collect(c.content,c.attach?'Attachment':c.parent?'Copied answer':'Brief','context['+c.i+'] · '+c.source,'context/'+c.i)
+ function drill(obj,category,path,href){
+  if(typeof obj==='string')collect(obj,category,path,href)
+  else if(obj&&typeof obj==='object')for(const [k,v] of Object.entries(obj))drill(v,category,path+'.'+k,href)
+ }
+ for(const i of a.items){
+  drill({id:i.id,text:i.text},'Brief',i.g+'['+i.index+']','items/'+i.id)
+  drill(a.resultObj[i.id],'Answer','responses.'+i.id,'items/'+i.id)
+ }
+ drill(a.req.schema,'Contract','schema','schemas')
+ if(rows.length){
+  seen++
+  summary.push('<button class="btn" data-jump="match-'+a.id+'">'+e(a.num+' '+a.title)+'</button>')
+  hits+='<div id="match-'+a.id+'" class="res card"><div class="bar"><h3>'+gotoRun(a)+'</h3>'+tag(time(a.r.attempted_at)+' · '+rows.length+' fields')+'</div>'+rows.join('')+'</div>'
+ }
+ }
+ return '<header>'+link('map','← Handoff map')+tag('Text trace')+'</header><h1>Follow a phrase</h1><p>Search the supplied briefs, context strings, generated contracts and final answers. A matching field shows where the words appear. Only the handoff map establishes a direct copy.</p>'+
+ '<form id="phrase" class="searchbox"><input type="search" name="q" aria-label="Find a phrase across all runs" value="'+e(q)+'" required><button class="btn" type="submit">Trace phrase</button></form>'+
+ row(...['Resize','no payload','Pager','mouse pair','no new','5g','none supplied'].map(s=>link('trace/'+encodeURIComponent(s),e(s),'token')))+
+ '<h2>'+seen+' of '+list.length+' runs</h2><p class="muted">First occurrence in each matching text field. Select a passage to open its source. A review attachment is one JSON string.</p>'+
+ row(...summary)+hits
+}
+function overview(){
+ let links=list.reduce((x,a)=>x+a.incoming.length,0)
+ let title='<header><b>QAT &nbsp; / &nbsp; TERMINAL CONTROL</b><span>16 Dec 2026 · Melbourne</span></header><h1>What reached each agent?</h1>'
+ let intro='<p class="muted">Read down a column to see who received an answer. Read across a row to see where that run got its context. Select a connection to open the exact text that crossed it.</p>'
+ let matrix=table(['Received by ↓',...list.map(x=>link(x.id,e(x.num))), 'Prompt'],list.map(a=>[gotoRun(a),...list.map(p=>{
+ const x=a.contexts.find(c=>c.parent===p)
+ if(a===p)return '<span class="cell diag">·</span>'
+ if(!x)return '<span class="cell"></span>'
+ return '<a class="cell '+(x.attach?'attached':'linked')+'" href="#'+a.id+'/context/'+x.i+'" title="'+e(p.title+' → '+a.title+' · '+size(x.bytes))+'" aria-label="'+e(p.title+' into '+a.title)+'">'+(x.attach?'+':'↳')+'</a>'
+ }),link(a.id+'/prompt',size(nbytes(a.prompt)),'mono')]),'matrix')
+ let tips=row(chip('↳  Copied answer'),chip('+  Task and answer added by Nix',true),'<small>Columns are run numbers. Empty cells have no direct answer attached.</small>')
+ const all=table(['Run','Kind','Local start','Elapsed','Model','Permission','Items','Findings','Open IDs'],list.map(a=>[gotoRun(a),e(a.r.kind),time(a.r.attempted_at),dur(a.r.elapsed_seconds),e(a.model||'Pending'),e(a.mode||'—'),link(a.id+'/items',a.items.map(i=>i.id).join(' · ')),a.r.findings>0?link(a.id+'/items',chip(a.r.findings,true)):a.r.findings??'—',e(a.r.open_items?.join(', ')||'—')]))
+ return title+intro+tips+matrix+
+ '<div class="bar"><p class="muted">Gold dots in the sidebar mark open items in the original receipt. These are historical flags.</p>'+link('trace/Resize','Follow “Resize” across the runs →','btn')+'</div>'+
+ '<div class="split"><div class="card">'+tag('Original input')+'<h3 style="margin:6px 0">The source excerpt</h3><p>'+e(list[0].o.context[0].content)+'</p>'+link('investigation/context/0','View the excerpt and its destinations →')+'</div>'+
+ '<div class="card">'+tag('Read the gaps')+'<p>Investigation and specification started separately. The spec had no investigation result attached. Both first reached the design together.</p><p>In the review calls the original task contains earlier answers already supplied to the reviewer. Follow a gold square to inspect the duplication.</p>'+link('design-intent/context/4','Inspect the design review attachment →')+'</div></div>'+
+ '<h2>Run records</h2><p class="muted">A returned answer can contain objections. Open IDs and finding counts come from separate fields in the run receipt. Neither represents acceptance.</p>'+all+
+ '<p class="muted">The map shows supplied data, not the influence of a source on a decision. Workers with tools could also read the shared checkout. The HTML is a private, offline snapshot from '+when(built)+'.</p>'
+}
+const tabs=[['flow','Flow'],['items','Items'],['pair','Input & output'],['schemas','Schemas'],['prompt','Prompt'],['runtime','Runtime'],['final','Last output'],['source','Nix & dispatch']]
+function heading(a,t){
+ return '<header><div class="crumb">'+link('map','All runs')+' <span>/</span> '+e(a.r.kind)+' <span>/</span> '+e(a.num)+'</div>'+row('<span class="mono">'+time(a.r.attempted_at)+' AEDT</span>',chip(dur(a.r.elapsed_seconds)),chip(a.r.status,a.r.status!=='returned'))+'</header>'+
+ '<h1>'+e(a.title)+'</h1>'+row('<span>'+e(a.task.title)+'</span>','<span class="mono muted">'+e(a.model||a.r.profile)+'</span>',a.r.findings?link(a.id+'/items',chip(a.r.findings+' findings',true)):'',a.r.open_items?.length?link(a.id+'/items',chip('Open '+a.r.open_items.join(', '),true)):'')+
+ '<div class="tabs">'+tabs.map(([s,label])=>link(a.id+'/'+s,label,(t==='context'?'flow':t)===s?'active':'')).join('')+'</div>'
+}
+function flowline(a,t){
+ const stages=[['pair','Brief',size(nbytes(a.original))],['schemas','Nix binding',a.items.length+' required keys'],['prompt','Lyx prompt',size(nbytes(a.prompt))],['runtime','Claude Code',a.mode||'Requested'],['final','Final answer',a.output?size(nbytes(a.raw||a.output)):'Pending']]
+ return '<div class="flow">'+stages.map(([id,label,detail],i)=>link(a.id+'/'+id,tag(num(i+1))+'<b>'+label+'</b><small>'+e(detail)+'</small>','stage '+(t===id?'active':''))).join('')+'</div>'
+}
+const repeats=(a,c)=>{
+ if(!c.attach)return []
+ const payload=parse(c.content)
+ return payload.task.context.filter(x=>a.o.context.some(y=>y.content===x.content)).map(x=>x.source)
+}
+function trace(a){
+ let extra=a.contexts.filter(c=>c.attach)
+ let left=a.contexts.map(c=>link(a.id+'/context/'+c.i,'<span class="mono">'+(c.parent?.num||'·')+'</span><span>'+e(c.attach?'Attached '+c.parent?.title.toLowerCase()+' task + result':c.source)+'</span><small>'+size(c.bytes)+'</small>','node'+(c.attach?' warm':''))).join('')
+ let right=a.outgoing.map(c=>link(c.child.id+'/context/'+c.i,'<span class="mono">'+c.child.num+'</span>'+e(c.child.title)+'<small>'+(c.attach?'Task + result':'Result')+'</small>','node'+(c.attach?' warm':''))).join('')
+ const message=extra.length?note('<b>Nix appended one review attachment.</b> It contains a complete task and result. Repeated context inside it includes '+repeats(a,extra[0]).map(x=>'<code>'+e(x)+'</code>').join(' ')+'. '+link(a.id+'/context/'+extra[0].i,'See the exact attachment →')):''
+ const middle='<div class="centre">'+tag('Run '+a.num)+'<h3>'+e(a.title)+'</h3><div class="mono">'+e(a.r.kind)+'</div><div class="row compact">'+a.items.map(it=>link(a.id+'/items/'+it.id,e(it.id))).join('')+'</div></div>'
+ return flowline(a,'')+message+'<div class="bar"><h2>Context and handoffs</h2>'+link('map','All connections ↗')+'</div>'+
+ '<div class="grid"><svg aria-hidden="true"></svg><div class="column" id="in">'+tag('Received · '+a.contexts.length)+left+'</div>'+middle+'<div class="column" id="out">'+tag('Passed to · '+a.outgoing.length)+(right||'<div class="node muted">No later brief contains this answer.</div>')+'</div></div>'+
+ '<h2>What was asked and answered</h2><div class="scroller">'+a.items.map(i=>{
+ let r=a.resultObj[i.id]||{}
+ return link(a.id+'/items/'+i.id,'<div><span class="token">'+e(i.id)+'</span></div><span>'+e(i.text)+'</span><span class="arrow">→</span><span class="answer">'+e(r.answer||r.how||r.assessment||'Pending')+'</span>','field')
+ }).join('')+'</div><p class="muted">Choose an ID to see the exact item, its required output fields, evidence and findings. The previews above are clipped.</p>'
+}
+function draw(){
+ const g=$('.grid'),svg=$('.grid svg');if(!svg)return
+ const box=g.getBoundingClientRect(),m=$('.centre').getBoundingClientRect()
+ const y=m.y+m.height/2-box.y
+ svg.innerHTML=$$('.grid .node').map(el=>{
+ const b=el.getBoundingClientRect(),left=el.parentElement.id==='in'
+ const x=(left?b.right:b.left)-box.x,end=(left?m.left:m.right)-box.x,mid=(x+end)/2,start=b.y+b.height/2-box.y
+ return '<path d="M'+x+' '+start+' C '+mid+' '+start+' '+mid+' '+y+' '+end+' '+y+'" fill="none" stroke="'+(el.classList.contains('warm')?'#c08037':'#96b6ab')+'" stroke-width="1.4"/>'
+ }).join('')
+}
+function contextView(a,index){
+ const c=a.contexts[Number(index)]||a.contexts[0],p=c.parent,nested=parse(c.content)
+ let top='<div class="crumb">'+link(a.id,'← '+name(a))+' / context['+c.i+']</div><h2>'+e(c.source)+'</h2>'
+ const other=list.flatMap(q=>q.contexts.filter(x=>x.content===c.content).map(x=>({q,x})))
+ top+='<div class="card">'+row(p?gotoRun(p,'final'):tag('Lead-supplied text'),'→',chip(c.attach?'Nix review attachment':c.raw?'Copied result.json':'Supplied in the JSON brief',c.attach),'→',gotoRun(a,'prompt'))+'<p>'+e(c.attach?'The launcher supplied a parent directory. cli.nix read task.json and result.json, serialised both as one JSON string and appended it to the context array before binding.':p?'The lead placed an earlier answer in context as a string. It was already in the submitted brief when Nix read it.':'This entry was in the submitted input. No prior worker result was matched. The “Owner, verbatim” entry is a selected excerpt of a longer request.')+'</p></div>'
+ if(c.attach)top+=note('These entries also appear directly in this review brief and inside the worker task — '+repeats(a,c).map(x=>'<code>'+e(x)+'</code>').join(' ')+'.')
+ if(other.length>1)top+='<h2>Same text in other briefs</h2>'+row(...other.filter(z=>z.q!==a).map(({q,x})=>link(q.id+'/context/'+x.i,e(name(q)),'btn')))
+ if(c.attach&&p)top+='<h2>Inside the attached task</h2>'+row(...p.contexts.map(x=>link(p.id+'/context/'+x.i,e(x.source),'btn')))
+ return top+'<h2>Exact context value</h2>'+pane('context['+c.i+'].content',c.content,{plain:!nested})+
+ (nested?'<h2>Decoded view</h2>'+pane('Parsed JSON for reading',fmt(nested)):'')+'<h2>Encoding in the prompt</h2>'+pane('context['+c.i+']',JSON.stringify(a.task.context[c.i]))+row(link(a.id+'/prompt','Open full prompt →'))
+}
+function items(a,id){
+ const item=a.items.find(i=>i.id===id)||a.items[0],key=item.id,ans=a.resultObj[key],def=a.req.schema.properties.responses.properties[key]
+ const q=a.o[item.g][item.index]
+ const set=a.outgoing.map(c=>link(c.child.id+'/context/'+c.i,e(name(c.child))+' · '+(c.attach?'result.':'')+'responses.'+e(key),'btn'))
+ return row(...a.items.map(i=>link(a.id+'/items/'+i.id,e(i.id)+' · '+e(i.g),'token'+(i.id===key?' active':''))))+
+ '<h2>'+e(item.text)+'</h2>'+row(tag(item.g+'['+item.index+'].id'),'→',chip('required key '+key),'→',tag('responses.'+key),...[...Object.entries(ans||{})].filter(([k,v])=>typeof v==='boolean').map(([k,v])=>chip(k+' = '+v,!v)))+
+ split('<div>'+pane('Input · '+item.g+'['+item.index+']',fmt(q))+'<h2>Bound response schema</h2>'+pane('properties.responses.properties.'+key,fmt(def))+'</div>',
+ '<div>'+pane('Final output · responses.'+key,ans?fmt(ans):'Pending')+'<h2>Next use</h2>'+ (set.length?row(...set):'<p class="muted">No direct handoff recorded.</p>')+'</div>')+
+ '<p class="muted">IDs are local to a brief. Reusing an ID in a different task does not establish a connection. Follow the supplied result to see where the answer travelled.</p>'
+}
+function paired(a){
+ return '<p>Left is the original JSON supplied to the assignment command. Right is the final StructuredOutput payload with indentation for reading. The raw version is under '+link(a.id+'/final','Last output')+'.</p>'+split(show(a,'original',a.source),show(a,'output','StructuredOutput · input'))+
+ '<h2>What changed at binding?</h2>'+ (a.o.context.length===a.task.context.length?'<p>The original brief was parsed and re-serialised. No parent task was appended.</p>':note('The automatic reviewer received an additional context entry. '+link(a.id+'/context/'+a.o.context.length,'Inspect it →')))+show(a,'bound','task.json · after Nix')
+}
+function schemas(a){
+ return '<p>The input contract describes the '+e(a.r.kind)+' brief. Nix turns the actual item IDs into required output keys. The output schema is passed separately to the harness.</p>'+
+ row(...a.items.map(i=>link(a.id+'/items/'+i.id,e(i.id)+' → responses.'+e(i.id),'token')))+
+ split(show(a,'inputSchema','input.schema.json'),show(a,'schema','output.schema.json'))+
+ row(link(a.id+'/source/catalogue.nix','Kind definitions →'),link(a.id+'/source/default.nix','Binding logic →'))
+}
+function prompt(a){
+ const prefix=a.req.prompt.slice(0,a.req.prompt.lastIndexOf('\n{')+1)
+ const meta=Object.keys(a.task).filter(k=>k!=='context'&&!Array.isArray(a.task[k]))
+ return '<h2>Instructions added by Nix</h2>'+pane('Prompt prefix',prefix,{plain:true})+
+ '<h2>Task fields</h2>'+table(['Path','Value received','Use'],meta.map(k=>['<code>'+e(k)+'</code>',e(a.task[k]),e(k==='kind'?'Selects the contract and is included in the prompt':'Included in task JSON')]).concat(a.contexts.map(c=>[link(a.id+'/context/'+c.i,'context['+c.i+']'),e(c.source),c.attach?'Task + answer added by Nix':c.parent?'Earlier result supplied as text':'Lead supplied'])).concat(a.items.map(i=>[link(a.id+'/items/'+i.id,i.g+'['+i.index+']'),e(i.text),'Required response '+e(i.id)])))+
+ '<h2>Exact prompt</h2><p class="muted">'+(a.observed?'The user message captured by Claude Code. This is the assignment prompt, not a dump of system instructions or files later read with tools.':'Only the requested prompt is available in this snapshot.')+'</p>'+show(a,'prompt',a.observed?'Claude Code · user message':'Requested prompt')+
+ '<h2>Lyx request</h2>'+show(a,'request','request.json · profile, prompt, schema')+
+ '<h2>Bound task</h2>'+show(a,'bound','task.json')
+}
+
+
+function runtime(a){
+ const r=a.r
+ return '<h2>Run settings</h2>'+
+ table(['Setting','Value','Source'],[
+ ['Profile',e(r.profile),'run.json'],
+ ['Invocation','<code>lyx dispatch --headless</code> with <code>--as</code>, <code>--cwd</code>, <code>--prompt</code>, <code>--schema</code>'+(r.auto?' and <code>--permission-mode auto</code>':''),'Dispatch script and receipt'],
+ ['Harness','Claude Code','Installed Nix profile'],
+ ['Model',e(a.model||'Pending'),'Final assistant message'],
+ ['Requested model',e(a.requested||'—'),'Claude Code session'],
+ ['Effort',e(a.effort||'—'),'Claude Code session'],
+ ['CLI version · entry',e(a.version||'—')+' · '+e(a.entry||'—'),'Claude Code session'],
+ ['Permission mode',e(a.mode||'unrecorded'),r.auto?'--permission-mode auto':'No explicit permission override'],
+ ['Model override',e(r.requested_model||'None'),'run.json'],
+ ['Working directory','<span class="mono">'+e(r.cwd)+'</span>','--cwd overrides the profile default'],
+ ['Assignment',e(r.label),'--as'],
+ ['Session','<span class="mono">'+e(r.session||'Pending')+'</span>','Lyx stdout'],
+ ['Started',when(r.attempted_at)+' AEDT','run.json'],
+ ['Final message',a.finish?when(a.finish)+' AEDT':'—','Claude Code record']])+
+ '<h2>Installed Nix profile</h2>'+pane('assignments-claude.nix',src['assignments-claude.nix'],{plain:true,info:e(installed)+' · last modified '+when(mtime)+'. Read from disk at export. The receipt records its name, not a file snapshot.'})+
+ '<h2>Recorded launch settings</h2>'+pane('lyx.log · relevant lines',a.log,{plain:true})+
+ '<h2>Dispatch flags</h2>'+note('Reconstructed Lyx argument list from the dispatch script, request and receipt. The full operating-system invocation, internal harness defaults and environment were not archived. No permission bypass is inferred.')+
+ show(a,'flags','Lyx arguments · reconstructed')+'<h2>Original receipt</h2>'+show(a,'receipt','run.json')
+}
+function finalView(a){
+ if(!a.output)return note('No final structured answer was available at export.')
+ return '<p>Claude Code finished with a <code>StructuredOutput</code> call. The object in its <code>input</code> field is the answer. Lyx returned that answer in a <code>result</code> envelope alongside the session ID.</p>'+
+ row(chip(a.model),'<span class="mono">'+e(a.messageID)+'</span>')+
+ '<h2>Final answer</h2>'+show(a,'output','StructuredOutput.input · indented')+
+ '<h2>Recorded JSON</h2>'+split(show(a,'raw','StructuredOutput.input · exact bytes'),show(a,'returned','lyx.json · exact stdout'))+
+ '<h2>Last output block</h2>'+show(a,'block','StructuredOutput call · indented')+
+ '<h2>Result extracted for later stages</h2>'+show(a,'result','result.json · jq .result')+
+ '<h2>Result destinations</h2>'+ (a.outgoing.length?row(...a.outgoing.map(c=>link(c.child.id+'/context/'+c.i,e(name(c.child)),'btn'))):'<p>No later supplied brief carries this result.</p>')
+}
+const sources={'assignments-claude.nix':'Installed profile selected by every run. Only the profile name was saved with each request.','profile.nix':'Repository template. The local profile also sets CLAUDE_CONFIG_DIR.','setup.nix':'Installer for the local configuration directory.','catalogue.nix':'Kind, group, response question and review settings.','default.nix':'Input schema, item IDs, output schema, harness prompt and assignment revision.','cli.nix':'Loads the source, appends parent material on a paired review and binds the final request.','assignments':'Dispatch script, options and output extraction.','render.nix':'Markdown projection generated from the bound task and the result.'}
+function sourcePage(a,s){
+ const k=Object.hasOwn(sources,s)?s:'assignments-claude.nix'
+ return row(...Object.keys(sources).map(f=>link(a.id+'/source/'+f,e(f),'token'+(f===k?' active':''))))+
+ '<h2>'+e(k)+'</h2><p>'+e(sources[k])+'</p>'+pane(k,src[k],{plain:true,info:e(k==='assignments-claude.nix'?installed:'ops-bench/assignments/'+k)})+
+ '<p class="muted">Source at export. The run’s exact generated schemas and prompt are available under Schemas and Prompt.</p>'
+}
+function render(){
+ const [id,t='flow',q]=location.hash.slice(1).split('/')
+ const a=runs[id]
+ current=a;buf=[];resizeObserver?.disconnect()
+ const page=$('#page')
+ let rail='<div class="brand"><b><span class="symbol"><i></i><i></i><i></i></span>Terminal control</b><div>Assignment record · 16 Dec</div></div>'+link('map','<small>↗</small> Handoff map',!a&&id!=='trace'?'on':'')+link('trace/Resize','<small>⌕</small> Follow a phrase',id==='trace'?'on':'')
+ const groups={0:'Investigation & design',4:'Planning',6:'Implementation',11:'Review & corrections'}
+ list.forEach((x,i)=>{
+ if(groups[i])rail+='<div class="group">'+groups[i]+'</div>'
+ const here=x===a
+ rail+=link(x.id+'/'+(t==='context'?'flow':t)+(t==='source'&&q?'/'+q:''),'<small>'+x.num+'</small>'+e(x.title)+(x.r.open_items?.length?'<span class="dot" title="Open item"></span>':''),here?'on':'')
+ })
+ rail+='<div class="group">Snapshot · '+time(built)+'</div>'
+ const y=$('#rail').scrollTop;$('#rail').innerHTML=rail;$('#rail').scrollTop=y
+ $('#mobile').innerHTML='<option value="map">All runs · Handoff map</option><option value="trace/Resize" '+(id==='trace'?'selected':'')+'>Follow a phrase</option>'+list.map(x=>'<option value="'+x.id+'" '+(x===a?'selected':'')+'>'+e(name(x))+'</option>').join('')
+ if(id==='trace')page.innerHTML=searchRecord(t==='flow'?'Resize':t)
+ else if(!a)page.innerHTML=overview()
+ else{
+ const actions={flow:trace,context:contextView,items,pair:paired,schemas,prompt,runtime,final:finalView,source:sourcePage}
+ page.innerHTML=heading(a,t)+(actions[t]||trace)(a,q)
+ }
+ document.title=(a?name(a)+' · '+t:'Handoff map')+' | Terminal control'
+ if($('.grid')){resizeObserver=new ResizeObserver(draw);resizeObserver.observe($('.grid'));draw()}
+ const active=$('.tabs .active');if(active)active.scrollIntoView({inline:'nearest',block:'nearest'})
+ window.scrollTo(0,0)
+}
+function toast(s){$('#toast').textContent=s;clearTimeout(toastId);toastId=setTimeout(()=>$('#toast').textContent='',2100)}
+document.addEventListener('submit',ev=>{if(ev.target.id==='phrase'){ev.preventDefault();location.hash='trace/'+encodeURIComponent(new FormData(ev.target).get('q'))}})
+document.addEventListener('click',async ev=>{
+ const jump=ev.target.closest('[data-jump]');if(jump){document.getElementById(jump.dataset.jump)?.scrollIntoView();return}
+ const b=ev.target.closest('button[data-op]');if(!b)return
+ const i=Number(b.dataset.i),pre=$('#p'+i),{value,title}=buf[i]
+ if(b.dataset.op==='wrap')b.textContent=pre.classList.toggle('unwrapped')?'Wrap':'Unwrap'
+ if(b.dataset.op==='expand')b.textContent=pre.classList.toggle('expanded')?'Collapse':'Expand'
+ if(b.dataset.op==='save'){
+ const x=document.createElement('a')
+ x.href=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'}))
+ x.download=(current?.id||'record')+'-'+title.split(' · ')[0].replace(/[^a-z0-9._-]/gi,'-')
+ x.click();setTimeout(()=>URL.revokeObjectURL(x.href),5000)
+ }
+ if(b.dataset.op==='copy'){
+ try{await navigator.clipboard.writeText(value);toast('Copied '+size(nbytes(value)))}
+ catch{const sel=window.getSelection(),range=document.createRange();range.selectNodeContents(pre);sel.removeAllRanges();sel.addRange(range);toast('Text selected. Use copy.')}
+ }
+})
+$('#mobile').onchange=ev=>location.hash=ev.target.value
+window.addEventListener('hashchange',render)
+render()
+</script></body></html>
