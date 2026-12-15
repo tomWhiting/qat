@@ -86,13 +86,16 @@ let
       '' + (if reviewing then "Set reviewed true for a review performed even when it found defects. Record them in findings.\n" else "")
         + (stage.instructions or "") + "\n" + toJSON task;
     in if !briefOK then throw "Check the brief fields, text and unique item IDs for ${task.kind}" else {
-      inherit input schema reviewing;
+      inherit task input schema reviewing;
       request = { inherit prompt schema; profile = stage.profile or profile; };
       revision = builtins.hashString "sha256" (toJSON task);
       render = import ./render.nix { inherit task groups metadata; };
     };
 in {
   inherit kinds bind nativeHarnesses;
+  # A caller can supply a Nix brief directly or keep an existing JSON brief.
+  fromFile = path: bind (if match ".*[.]nix" (toString path) != null
+    then import path else builtins.fromJSON (builtins.readFile path));
   input = kind: (definition kind).input;
   example = kind:
     let s = kinds.${kind} or (throw "Unknown assignment kind");

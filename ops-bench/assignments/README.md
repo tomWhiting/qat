@@ -9,9 +9,22 @@ The [catalogue](catalogue.nix) holds the questions. [The library](default.nix) g
 ```nix
 let
   pairs = import ./ops-bench/assignments {};
-  brief = builtins.fromJSON (builtins.readFile ./plan.json);
-in (pairs.bind brief).request
+in (pairs.fromFile ./plan.nix).request
 ```
+
+Keep the brief in Nix beside its source material. Existing JSON briefs work unchanged. With an in-memory Nix attribute set use `(pairs.bind brief).request`. Import only trusted Nix files. For example, a project can keep its original requirements in a shared file and refer to them directly in `plan.nix`.
+
+```nix
+{
+  kind = "plan";
+  title = "Resume a saved item after restart";
+  context = [{ source = "Caller"; content = builtins.readFile ./requirements.md; }];
+  stories = [{ id = "S1"; text = "I can recover my saved item after both processes exit."; }];
+  milestones = [{ id = "M1"; text = "Specify what must be durable before reporting success."; }];
+}
+```
+
+Use `assignments request plan.nix` for a native Lyx request or `assignments dispatch plan.nix run-01` to run it from the terminal. A host that already calls Lyx can import the library alone, with no Bash or jq adapter.
 
 Pass the resulting `profile`, `prompt` and `schema` to native headless Lyx dispatch. Keep the schema in the call. Lyx profiles already own the harness, model, working defaults and tools. Lyx supplies the session and result. A lead inspects the actual work.
 

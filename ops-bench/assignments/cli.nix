@@ -2,7 +2,8 @@
 let
   library = import ./default.nix (if config == "" then {} else import (builtins.toPath config));
   read = file: builtins.fromJSON (builtins.readFile file);
-  source = read path;
+  original = library.fromFile (builtins.toPath path);
+  source = original.task;
   task = if parent == "" then source else source // {
     context = source.context ++ [{
       source = "Original assignment and worker response for review";
@@ -12,7 +13,7 @@ let
       };
     }];
   };
-  bound = library.bind task;
+  bound = if parent == "" then original else library.bind task;
   # Only inspect the selected harness. Lyx still owns the profile and its flags.
   selected = if override == "" then bound.request.profile else override;
   userHome = builtins.getEnv "HOME";
