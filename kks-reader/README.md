@@ -129,11 +129,19 @@ Kokoro model, from this directory run
 
 ```sh
 cargo build --release --locked
+python3 -IB tests/owner_pty.py --exe target/release/kks-reader
 python3 -IB tests/held_pty.py
 python3 -IB tests/native_pty.py run
 python3 -IB tests/native.py pcm
 python3 -IB tests/native.py long
 ```
+
+The owner test needs no model or player: it uses the offline stand-ins
+in `tests/stubs2`. It checks that Ctrl-Z leaves mouse reports off in the
+shell and resume turns them on again, that every key, wheel and click
+reaches its command, and that the terminal is restored after a renderer
+kill or Ctrl-C. A build whose terminal profile does not turn mouse
+reports off fails it.
 
 The held-place test saves two renditions with synthetic speech, opens
 them in a foreground terminal and checks the first visible word across
@@ -150,7 +158,7 @@ The tests supply synthetic clipboard content. No model account is needed.
 | File | Holds |
 |---|---|
 | `src/native.rs` | `Kokoro`, `ExecSpeech`, the mpv `Queue`, job cancellation |
-| `src/main.rs`, `src/tui.rs` | command line and choices · the terminal host (binary only) |
+| `src/main.rs`, `src/tui.rs` | command line and choices · the terminal host, its `Host` profile and key table (binary only) |
 | `src/document.rs` | original bytes, blocks, `Segmenter`, the Markdown subset |
 | `src/transform.rs` | `Direct` (sentences, table rows), `Model`, prompts, `produce` |
 | `src/protocol.rs`, `src/sentence.rs` | tag contract and parser · sentence buffer |
@@ -163,7 +171,10 @@ The tests supply synthetic clipboard content. No model account is needed.
 
 The library forbids unsafe code. The binary has one unsafe
 block: the call to `qat_terminal::Terminal::run`, made before any thread or
-child process exists. The clipboard is read before that. koko, mpv and the
+child process exists. The `Host` profile declares the alternate screen,
+hidden cursor and SGR mouse reports, so the terminal owner switches all of
+them off on exit and suspend and on again on resume. Keys are decoded by
+`qat_terminal::input::Decoder`. The clipboard is read before that. koko, mpv and the
 rewrite start inside the renderer.
 
 ## Limits

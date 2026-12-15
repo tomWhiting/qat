@@ -101,6 +101,8 @@ release-pty:
     for suite in pager search table records pretty detail; do
         python3 -IB "tests/$suite.py" "$output/release/qat" --require-device
     done
+    cargo build --release --locked --target-dir "$output" -p qat-terminal --example prompt
+    python3 -IB tests/prompt.py "$output/release/examples/prompt" --require-device
 
 prove: kani verus
 

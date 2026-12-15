@@ -418,7 +418,7 @@ fn main() -> ExitCode {
 
 fn interactive(args: &Args) -> io::Result<ExitCode> {
     let mut plan = plan(args)?;
-    let Some(terminal) = qat_terminal::probe()? else {
+    let Some(terminal) = qat_terminal::probe_with::<tui::Host>()? else {
         return Err(fail(
             "this needs a foreground terminal. Without one, use `kks-reader check`, \
              `blocks` or `prompt`, or the library directly.",
@@ -433,12 +433,6 @@ fn interactive(args: &Args) -> io::Result<ExitCode> {
     // on stdout is held. Signal dispositions are the defaults.
     let outcome = unsafe { terminal.run(|control| tui::interact(control, plan, &mut reporter)) };
     drop(reporter);
-    // The renderer may have died before turning mouse reports off.
-    {
-        let mut out = io::stdout().lock();
-        drop(out.write_all(tui::MOUSE_OFF));
-        drop(out.flush());
-    }
     let mut said = String::new();
     drop(report.read_to_string(&mut said));
     eprint!("{said}");

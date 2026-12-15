@@ -382,6 +382,63 @@ Run `just claims` separately with the [pinned Git history](ops-bench/README.md#c
 available locally. It checks competing interpretations and reopens
 synthetic review history in fresh processes.
 
+### Terminal library
+
+[`qat-terminal`](crates/qat-terminal/src/lib.rs) gives another full-screen
+application the ownership and restoration that the pager has. It uses only
+the standard library.
+
+```rust
+let Some(terminal) = qat_terminal::probe_with::<MyProfile>()? else {
+    return plain_output(); // Not a usable foreground terminal.
+};
+// SAFETY: single-threaded through fork, default signal dispositions, no
+// outstanding stdout borrow and no external child reaper.
+let finished = unsafe { terminal.run(|control| app(control)) }?;
+```
+
+- **Choices.** `Profile` constants declare `ENTER` and `LEAVE` bytes for
+  every mode the application enables, `END` keys, an optional `SUSPEND`
+  key, `MIN` size and `DEADLINE_MS`. `probe()` uses
+  [`Pager`](crates/qat-terminal/src/lib.rs), qat's own choices. The reader's
+  [`tui::Host`](kks-reader/src/tui.rs) is the pager plus SGR mouse modes. An
+  invalid profile fails to build. Key bindings, frames, colour, the `TERM`
+  check and fallback output stay with the application. The optional
+  `input::Decoder` names keys, SGR mouse reports and bracketed paste.
+- **Lifecycle.** Probing changes nothing. `run` sets the keyboard mode and
+  writes `ENTER`, then forks a renderer whose stdout reaches the terminal
+  through the owner. `Control::poll` returns `Key`, `Resize(size)`,
+  `Document` (the auxiliary descriptor is readable) or `Timeout`, and
+  forwards one key per acknowledgement. `Ok(None)` means setup was refused.
+  - *Pause.* `SUSPEND` or `SIGTSTP` stops the renderer without reaping it,
+    writes `LEAVE`, restores the attributes and stops the owner. In the
+    foreground again, the owner takes a fresh snapshot, rewrites `ENTER`,
+    continues the renderer and sends `Resize`. Woken in the background, it
+    stops the renderer again and waits. A renderer that exits during the
+    pause fails the session.
+  - *Final exit.* When the renderer returns `Ok(flag)`, the owner reaps it,
+    writes `LEAVE` and restores the attributes. `run` returns
+    `Ok(Some(flag))`.
+  - *Failure.* A worker error or a renderer killed by a signal is reaped
+    and reported as an error. An `END` key, `SIGHUP`, `SIGINT`, `SIGQUIT`,
+    `SIGTERM` or an expired write deadline makes the owner kill and reap
+    the renderer. Restoration follows in each case.
+  - *Background.* An owner that loses the foreground kills and reaps the
+    renderer but writes no `LEAVE` and leaves the attributes alone, since
+    another job owns the terminal.
+- **Limits.** Native support covers macOS and Linux on x86-64 and Arm64.
+  Elsewhere `probe` returns `None`. A process can have only one owner,
+  because the signal handlers are process-wide. The keyboard mode is fixed.
+  Byte `0xff` is reserved. Each poll can watch only one auxiliary
+  descriptor. A mode enabled inside a frame is not restored. With a full
+  output queue, `LEAVE` gets only the remaining write deadline and may be
+  cut short, though the owner still tries to restore the attributes.
+  `SIGKILL` or `SIGSTOP` of the owner bypasses restoration. The owner does
+  not notice an external `SIGSTOP` of the renderer.
+- **Open.** [N3](docs/design.md#current-progress) has one untested case: an
+  interrupt after keyboard setup and before the first screen byte, with a
+  shell key ready. See [D64](docs/decisions.md#2026-12-16--d64--terminal-profiles-for-other-applications).
+
 Start with [engineering practice](AGENTS.md) and the relevant [product
 outcome](SPEC.md). The [decision ledger](docs/decisions.md) records the rationale.
 [The original discussion](NORTH_STAR.md) is preserved verbatim, including

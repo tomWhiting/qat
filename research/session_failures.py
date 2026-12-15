@@ -56,8 +56,9 @@ AFTER = r'''
 def instrument(root, working):
     src = Path("crates/qat-terminal/src")
     if working:
-        for name in ("owner.rs", "sys.rs"):
-            shutil.copyfile(HERE.parent / src / name, root / src / name)
+        # The owner's modules depend on the profile in lib.rs.
+        for path in (HERE.parent / src).glob("*.rs"):
+            shutil.copyfile(path, root / src / path.name)
     syscall = root / src / "sys.rs"
     anchor = "// SAFETY: self has native termios layout and lives through TCSANOW."
     key_replay.replace(syscall, anchor, BEFORE + anchor)

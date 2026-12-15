@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1011,3 +1011,29 @@ a late error before emitting any rows.
 
 Reopen when a caller needs a computed Boolean, a dynamic key or an array
 index. Those need their own result and error rules.
+
+## 2026-12-16 · D64 · Terminal profiles for other applications
+
+Other full-screen applications need the same ownership and restoration
+as qat but declare different modes and session keys. A second caller
+wrote its mouse modes from the renderer, so suspend and restore could
+not undo them. Options were a new crate, runtime settings or
+compile-time choices within `qat-terminal`. A new crate adds only a
+compatibility wrapper. Runtime settings add branches to the owner loop.
+
+Keep the standard-library-only `qat-terminal`. A `Profile` declares
+enter and leave bytes, end keys, an optional suspend key, a minimum size
+and a write deadline as constants. `probe` and `run` keep their
+signatures through the `Pager` default. `probe_with` takes another
+profile, and an invalid one fails to build. `Event` is unchanged.
+`Document` now means any readable auxiliary descriptor. An optional
+`input::Decoder` names keys, SGR mouse reports and bracketed paste, but
+qat does not call it. Bindings, frames, colour and the `TERM` check stay
+with each application. [Unit tests](../crates/qat-terminal/src/lib.rs)
+pin the pager's constants to 20e292b. Preservation of performance relies
+on the constants alone: R10, R11 and R13 were not re-run.
+
+Reopen if a caller needs runtime choices, more than one auxiliary
+descriptor, a different keyboard mode or no fork. Also reopen if the
+caller PTY tests or the [fault driver](../research/session_failures.py)
+show changed restoration.

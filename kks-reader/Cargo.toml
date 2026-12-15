@@ -15,6 +15,5 @@ name = "kks-reader"
 path = "src/main.rs"
 
 [dependencies]
-qat-session = { path = "../crates/qat-session" }
 qat-terminal = { path = "../crates/qat-terminal" }
 qat-view = { path = "../crates/qat-view" }

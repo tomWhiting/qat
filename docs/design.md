@@ -67,7 +67,7 @@ A library test alone cannot close a reader interaction.
 | P4 · Live progress | [Search](../tests/search.py) exercises expiry and backpressure. [PTY tests](../tests/pager.py) cover quit under output pressure and permanent blockage on an independent terminal. | Guard | On producer or owner changes, stall both directions. Verify modes, typeahead, group exit and writer closure separately. |
 | N1 · Position | [R12](research/syntax.md#experiment-r12) covers reverse syntax recovery. [R15](research/navigation.md#experiment-r15) separates rank from position. [R59](research/navigation.md#experiment-r59) checks backward cache fills with and without row reads. | Open | Before another view, exercise lazy rank lookup, eviction, resize and gutter changes across the [restart traces](#hand-labelled-traces-for-the-first-reference). Compare the original source selection and final cells. |
 | N2 · Source search | [Search tests](../tests/search.py) cover repeat and expiry. [R60](research/interactive.md#experiment-r60) separates scan distance, recovery and frame cost on greedy failures. | Open | Before specialising backward search, move a failing candidate across a reverse window boundary at fixed distance. Compare grants, bytes and paired CPU with forward. |
-| N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover foreground handoff and renderer loss. [R66](research/terminal.md#experiment-r66) injects setup and restoration failures. | Open | Interrupt after keyboard setup and before the first screen byte with a shell key ready. Require termination without consuming the key. Check actual modes, exit and reaping separately. |
+| N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover foreground handoff and renderer loss. [R66](research/terminal.md#experiment-r66) injects setup and restoration failures. [Profile unit tests](../crates/qat-terminal/src/lib.rs) pin the pager's choices ([D64](decisions.md#2026-12-16--d64--terminal-profiles-for-other-applications)). | Open | Interrupt after keyboard setup and before the first screen byte with a shell key ready. Require termination without consuming the key. Check actual modes, exit and reaping separately. Repeat for a profile with no suspend key and its own leave bytes. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
 | F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) and [D54](decisions.md#2026-12-14--d54--refresh-the-displayed-selection) cover replay and stale selections after rewrites. R58 covers [cancellation](research/interactive.md#cancelling-a-retry), [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) and [warm key repeats](research/interactive.md#warm-json-repeats). | Open | Before extending reuse, [test Ctrl-K before revalidation](#next-work) after a valid rename with unchanged stamps. |
 | F2 · JSON navigation | [Member spans](../lodestone/crates/lodestone-json/tests/members.rs) and [terminal cases](../tests/search.py) follow the second duplicate to its value, expand just that span, collapse, return and reject stale state. | Open | From the expanded second duplicate object, enter its first child and return to that parent without revisiting the first duplicate. Check eviction and a rewrite while inside. |
@@ -317,6 +317,12 @@ Only jq also enters the reader, as a predicate over one JSONL record.
   [Syntax checkpoints](../src/pager/syntax.rs) stay beside the root
   highlighter and Markdown reader. See the [session](session.md#implementation-status)
   for operational bounds and fallback.
+- The [terminal library](../crates/qat-terminal/src/lib.rs) serves other
+  full-screen applications through a compile-time `Profile`
+  ([D64](decisions.md#2026-12-16--d64--terminal-profiles-for-other-applications)).
+  qat uses the `Pager` default. The optional [input decoder](../crates/qat-terminal/src/input.rs)
+  names keys, SGR mouse reports and bracketed paste. qat still decodes keys
+  in `qat-session`.
 
 **Target.** Each row names the modules to grow together and the dependencies
 they may take.
@@ -336,7 +342,7 @@ Introduce another package when a caller and an independent test need it.
 | `lodestone-regex` | Compile and scan a slice or stream, independently of the pager | Standard library |
 | `qat-view` | `cells`, `wrap`, `gutter`, `overlay` map styled spans and anchors to rows | source |
 | `qat-session` | `action`, `navigation`, `selection`, `budget` schedule work and reject stale results | source, index, search, view |
-| `qat-terminal` | `device`, `owner`, `input`, `paint` isolate OS calls, restoration and terminal encoding | view for painting only |
+| `qat-terminal` | `device`, `owner`, `input`, `paint` isolate OS calls, restoration and terminal encoding. Application choices enter only through `Profile` | view for painting only |
 | Root binary | `args`, `config`, `policy`, `copy`, `reader` select the path and connect the libraries | All of the above |
 
 Keep the copy path short. Decide on byte copy before configuration, probing,

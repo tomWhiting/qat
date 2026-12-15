@@ -6,14 +6,9 @@ version = 4
 name = "kks-reader"
 version = "0.1.0"
 dependencies = [
- "qat-session",
  "qat-terminal",
  "qat-view",
 ]
-
-[[package]]
-name = "qat-session"
-version = "0.1.0"
 
 [[package]]
 name = "qat-terminal"

@@ -2,17 +2,20 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
+use std::marker::PhantomData;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::{fs::OpenOptionsExt, net::UnixStream};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use super::sys::{self, Attributes, BAD, IN, OUT, Watch};
-use super::{Event, Size, io};
+use super::{Checked, Event, Pager, Profile, REDRAW, Size, io};
 
-const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
-const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
-const REDRAW: u8 = 0xff; // Not a UTF-8 input byte.
+// The default profile's transitions, kept by name for fault injection.
+#[cfg_attr(not(test), expect(dead_code, reason = "named for patched builds"))]
+const ENTER: &[u8] = Pager::ENTER;
+#[cfg_attr(not(test), expect(dead_code, reason = "named for patched builds"))]
+const LEAVE: &[u8] = Pager::LEAVE;
 
 // Only a double failure needs this allocation. Keep both original errors
 // for the caller and defer formatting until the supervisor is finished.
@@ -57,12 +60,13 @@ fn restored<T>(result: io::Result<T>, cleanup: io::Result<()>) -> io::Result<T> 
 }
 
 /// The candidate controlling terminal. Probing never changes its modes.
-pub struct Terminal {
+pub struct Terminal<P: Profile = Pager> {
     tty: File,
     size: Size,
     original: Option<Attributes>,
     screen: bool,
     stalled: Option<Instant>,
+    profile: PhantomData<fn() -> P>,
 }
 
 /// Try opening the controlling terminal for a foreground stdout.
@@ -70,6 +74,17 @@ pub struct Terminal {
 /// # Errors
 /// An unavailable terminal is a normal streaming fallback.
 pub fn probe() -> io::Result<Option<Terminal>> {
+    probe_with::<Pager>()
+}
+
+/// Probe for an application profile. Changes no mode, writes nothing and
+/// reads no input. `None` covers a background or redirected stdout, no
+/// pollable device, a size mismatch or a size below `P::MIN`.
+///
+/// # Errors
+/// An unavailable terminal is a normal streaming fallback.
+pub fn probe_with<P: Profile>() -> io::Result<Option<Terminal<P>>> {
+    const { Checked::<P>::VALID };
     if !sys::foreground(1) {
         return Ok(None);
     }
@@ -111,7 +126,7 @@ pub fn probe() -> io::Result<Option<Terminal>> {
     let Ok(size) = sys::size(fd) else {
         return Ok(None);
     };
-    if !size.usable() || sys::size(1).ok() != Some(size) {
+    if !size.usable(P::MIN) || sys::size(1).ok() != Some(size) {
         return Ok(None);
     }
     Ok(Some(Terminal {
@@ -120,10 +135,11 @@ pub fn probe() -> io::Result<Option<Terminal>> {
         original: None,
         screen: false,
         stalled: None,
+        profile: PhantomData,
     }))
 }
 
-/// Poll a document descriptor before promotion. EOF counts as ready.
+/// Poll a descriptor, such as a document before promotion. EOF counts as ready.
 ///
 /// # Errors
 /// Reports system polling failures.
@@ -134,21 +150,23 @@ pub fn readable(fd: i32, timeout_ms: i32) -> io::Result<bool> {
 }
 
 /// Renderer-side endpoint. Only the supervisor touches the keyboard.
-pub struct Control {
+pub struct Control<P: Profile = Pager> {
     socket: UnixStream,
     ack: io::PipeWriter,
     received_key: bool,
     tty: i32,
     size: Size,
+    profile: PhantomData<fn() -> P>,
 }
 
-impl Control {
+impl<P: Profile> Control<P> {
     #[must_use]
     pub const fn size(&self) -> Size {
         self.size
     }
 
-    /// Prefer keys to document readiness. Negative timeouts wait indefinitely.
+    /// Prefer keys to auxiliary readiness. Negative timeouts wait indefinitely.
+    /// An interrupted wait returns `Timeout`.
     ///
     /// # Errors
     /// Reports polling failures, a lost owner or a failed size query.
@@ -172,7 +190,7 @@ impl Control {
             self.socket.read_exact(&mut key)?;
             if key[0] == REDRAW {
                 let size = sys::size(self.tty)?;
-                if size.usable() {
+                if size.usable(P::MIN) {
                     self.size = size;
                 }
                 return Ok(Event::Resize(self.size));
@@ -187,7 +205,7 @@ impl Control {
     }
 }
 
-impl Terminal {
+impl<P: Profile> Terminal<P> {
     #[must_use]
     pub const fn size(&self) -> Size {
         self.size
@@ -200,10 +218,13 @@ impl Terminal {
 
     fn timeout(&mut self) -> io::Result<i32> {
         let elapsed = self.stalled.get_or_insert_with(Instant::now).elapsed();
-        if elapsed >= Duration::from_secs(2) {
+        if elapsed >= Duration::from_millis(u64::from(P::DEADLINE_MS)) {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        Ok(2000 - i32::try_from(elapsed.as_millis()).expect("under two seconds"))
+        Ok(
+            Checked::<P>::DEADLINE
+                - i32::try_from(elapsed.as_millis()).expect("under the deadline"),
+        )
     }
 
     // Quit can arrive with a full terminal queue. Finish even a partial
@@ -245,7 +266,7 @@ impl Terminal {
             return Ok(false);
         }
         self.size = sys::size(fd)?;
-        if !self.size.usable() {
+        if !self.size.usable(P::MIN) {
             return Ok(false);
         }
         let original = Attributes::get(fd)?;
@@ -255,7 +276,7 @@ impl Terminal {
             return Ok(false);
         }
         self.screen = true;
-        self.transition(ENTER)?;
+        self.transition(P::ENTER)?;
         Ok(true)
     }
 
@@ -275,7 +296,7 @@ impl Terminal {
         };
         check()?;
         let screen = if std::mem::take(&mut self.screen) {
-            self.transition(LEAVE)
+            self.transition(P::LEAVE)
         } else {
             Ok(())
         };
@@ -304,7 +325,7 @@ impl Terminal {
     /// Reports setup, worker, job control and restoration failures.
     pub unsafe fn run(
         mut self,
-        worker: impl FnOnce(&mut Control) -> io::Result<bool>,
+        worker: impl FnOnce(&mut Control<P>) -> io::Result<bool>,
     ) -> io::Result<Option<bool>> {
         let (mut receipt, ack) = io::pipe()?;
         let (mut owner, socket) = UnixStream::pair()?;
@@ -335,6 +356,7 @@ impl Terminal {
                     received_key: false,
                     tty: self.tty.as_raw_fd(),
                     size: self.size,
+                    profile: PhantomData,
                 };
                 let result = worker(&mut control);
                 if io::stdout().flush().is_err() {
@@ -408,7 +430,7 @@ impl Terminal {
                 return Err(io::Error::other("lost terminal foreground"));
             }
             let now = sys::size(fd)?;
-            if now.usable() && self.size != now {
+            if now.usable(P::MIN) && self.size != now {
                 self.size = now;
                 redraw = true;
             }
@@ -421,7 +443,7 @@ impl Terminal {
                 }
             }
             // Sleep indefinitely at rest. Only undelivered terminal bytes
-            // have a deadline. Progress starts a new two-second interval.
+            // have a deadline. Progress starts a new deadline interval.
             let timeout = if bytes.is_empty() {
                 -1
             } else {
@@ -496,9 +518,11 @@ impl Terminal {
         let mut key = [0];
         match self.tty.read(&mut key) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            // Profile bytes are constants; a valid profile excludes REDRAW
+            // and keeps END and SUSPEND disjoint, so the order is immaterial.
             Ok(_) => match key[0] {
-                3 | 28 => return Err(io::ErrorKind::Interrupted.into()),
-                26 => sys::PAUSE.store(true, Ordering::Relaxed),
+                byte if P::END.contains(&byte) => return Err(io::ErrorKind::Interrupted.into()),
+                byte if P::SUSPEND == Some(byte) => sys::PAUSE.store(true, Ordering::Relaxed),
                 REDRAW => (),
                 _ => {
                     socket.write_all(&key)?;
@@ -512,7 +536,7 @@ impl Terminal {
     }
 }
 
-impl Drop for Terminal {
+impl<P: Profile> Drop for Terminal<P> {
     fn drop(&mut self) {
         drop(self.restore());
     }
@@ -536,5 +560,141 @@ impl Drop for Child {
             drop(sys::send(self.0, sys::KILL));
             drop(sys::wait(self.0, 0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ENTER, LEAVE, PhantomData, Terminal, both};
+    use crate::{Pager, Profile, Size};
+    use std::io::{self, Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn default_transitions_keep_their_names() {
+        assert_eq!(ENTER, b"\x1b[?1049h\x1b[?25l");
+        assert_eq!(LEAVE, b"\x1b[0m\x1b[?25h\x1b[?1049l");
+    }
+
+    #[test]
+    fn double_failure_text_is_unchanged() {
+        let error = both(
+            io::Error::other("terminal mode readback failed"),
+            io::Error::other("refused set"),
+        );
+        assert_eq!(
+            error.to_string(),
+            "terminal mode readback failed (terminal restoration also failed: refused set)"
+        );
+        let source = std::error::Error::source(error.get_ref().expect("wrapped"));
+        assert_eq!(
+            source.expect("primary").to_string(),
+            "terminal mode readback failed"
+        );
+    }
+
+    // Disjoint from the pager's choices: Ctrl-C is a key, Ctrl-G ends, no
+    // suspend byte.
+    struct Prompt;
+    impl Profile for Prompt {
+        const ENTER: &'static [u8] = b"\x1b[?2004h";
+        const LEAVE: &'static [u8] = b"\x1b[?2004l";
+        const END: &'static [u8] = &[7];
+        const SUSPEND: Option<u8> = None;
+        const MIN: Size = Size { rows: 1, cols: 1 };
+        const DEADLINE_MS: u32 = 1;
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Seen {
+        Forwarded(u8),
+        Held,
+        Ended,
+    }
+    use Seen::{Ended, Forwarded, Held};
+
+    fn ago(elapsed: std::time::Duration) -> std::time::Instant {
+        std::time::Instant::now()
+            .checked_sub(elapsed)
+            .expect("monotonic clock past the interval")
+    }
+
+    /// Feed bytes through the owner's key path, one read each.
+    fn forward<P: Profile>(bytes: &[u8]) -> Vec<Seen> {
+        let (reader, mut writer) = io::pipe().expect("pipe");
+        writer.write_all(bytes).expect("write");
+        let mut terminal = Terminal::<P> {
+            tty: std::os::fd::OwnedFd::from(reader).into(),
+            size: Size { rows: 2, cols: 1 },
+            original: None,
+            screen: false,
+            stalled: None,
+            profile: PhantomData,
+        };
+        let (mut owner, mut renderer) = UnixStream::pair().expect("socket");
+        let mut seen = Vec::new();
+        for _ in bytes {
+            seen.push(match terminal.forward_key(&mut owner) {
+                Ok(true) => {
+                    let mut key = [0];
+                    renderer.read_exact(&mut key).expect("forwarded");
+                    Forwarded(key[0])
+                }
+                Ok(false) => Held,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => Ended,
+                Err(error) => panic!("{error}"),
+            });
+        }
+        seen
+    }
+
+    #[test]
+    fn profiles_choose_intercepted_bytes() {
+        crate::sys::PAUSE.store(false, Ordering::Relaxed);
+        assert_eq!(
+            forward::<Pager>(&[b'q', 3, 28, 0xff, 7]),
+            [Forwarded(b'q'), Ended, Ended, Held, Forwarded(7)]
+        );
+        assert!(!crate::sys::PAUSE.load(Ordering::Relaxed));
+        assert_eq!(forward::<Pager>(&[26]), [Held]);
+        assert!(crate::sys::PAUSE.swap(false, Ordering::Relaxed));
+        assert_eq!(
+            forward::<Prompt>(&[3, 28, 26, 0xff, 7]),
+            [Forwarded(3), Forwarded(28), Forwarded(26), Held, Ended]
+        );
+        assert!(!crate::sys::PAUSE.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn profiles_choose_the_deadline() {
+        let mut terminal = Terminal::<Prompt> {
+            tty: std::os::fd::OwnedFd::from(io::pipe().expect("pipe").0).into(),
+            size: Size { rows: 1, cols: 1 },
+            original: None,
+            screen: false,
+            stalled: Some(ago(std::time::Duration::from_millis(1))),
+            profile: PhantomData,
+        };
+        assert_eq!(
+            terminal.timeout().expect_err("expired").kind(),
+            io::ErrorKind::TimedOut
+        );
+        // The pager keeps its two-second interval from a fresh start.
+        let mut pager = Terminal::<Pager> {
+            tty: terminal.tty.try_clone().expect("clone"),
+            size: Size { rows: 2, cols: 1 },
+            original: None,
+            screen: false,
+            stalled: Some(ago(std::time::Duration::from_secs(2))),
+            profile: PhantomData,
+        };
+        pager.stalled = Some(ago(std::time::Duration::from_secs(2)));
+        assert_eq!(
+            pager.timeout().expect_err("expired").kind(),
+            io::ErrorKind::TimedOut
+        );
+        pager.stalled = None;
+        assert!(matches!(pager.timeout(), Ok(1..=2000)));
     }
 }

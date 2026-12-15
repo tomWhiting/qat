@@ -18,16 +18,29 @@ use kks_reader::rendition::{PromptMode, Rendition};
 use kks_reader::speech::SpeechEngine;
 use kks_reader::store::{self, DirStore, Saved, SessionStore};
 use kks_reader::transform::{Produced, Transformer, produce};
-use qat_session::{Action, Bindings, Keys};
-use qat_terminal::{Control, Event};
+use qat_terminal::input::{Button, Decoder, Input, Key, Mouse, MouseKind};
+use qat_terminal::{Control, Event, Profile, Size};
 use qat_view::screen::Screen;
 
 /// Worker threads started by this process image. Read before the terminal
 /// owner forks, to show it is still zero.
 pub static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
-pub const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
-pub const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
+/// The reader's terminal: alternate screen, hidden cursor and SGR mouse
+/// reports, so the owner turns the mouse off on every exit and suspend, and
+/// on again on resume. Ctrl-C and Ctrl-\ end the session, Ctrl-Z suspends
+/// it, and the reader needs two rows. Written out here, so a change to
+/// another application's profile never changes the reader.
+pub struct Host;
+
+impl Profile for Host {
+    const ENTER: &'static [u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h";
+    const LEAVE: &'static [u8] = b"\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l";
+    const END: &'static [u8] = &[3, 28];
+    const SUSPEND: Option<u8> = Some(26);
+    const MIN: Size = Size { rows: 2, cols: 1 };
+    const DEADLINE_MS: u32 = 2000;
+}
 
 pub struct Job {
     pub mode: PromptMode,
@@ -48,92 +61,97 @@ pub struct Plan {
     pub workers_before_fork: usize,
 }
 
-/// qat-session decodes the bytes. Its actions are named for the pager, so
-/// this table gives them their reader meaning.
-const fn bindings() -> Bindings {
-    Bindings {
-        toggle: b'n',
-        forward: b'/',
-        backward: b'?',
-        next: b']',
-        previous: b'[',
-        table: b't',
-        pretty: b'p',
-        wrap: b'w',
-        decode: b'r',
-        header_row: b'a',
-        header_column: b'i',
-        filter: b'f',
-    }
-}
-
-const fn command(action: Action) -> Option<Command> {
-    Some(match action {
-        Action::Quit => Command::Quit,
-        Action::ToggleTable => Command::ToggleView,
-        Action::TogglePretty => Command::TogglePause,
-        Action::Filter => Command::Follow,
-        Action::Up => Command::LineUp,
-        Action::Down => Command::LineDown,
-        Action::PageUp => Command::PageUp,
-        Action::PageDown => Command::PageDown,
-        Action::Start => Command::Top,
-        Action::End => Command::Bottom,
-        Action::Left => Command::PreviousSentence,
-        Action::Right => Command::NextSentence,
-        Action::PreviousMatch => Command::ScrubBack,
-        Action::NextMatch => Command::ScrubForward,
-        Action::ToggleDecode => Command::ReplaySentence,
-        Action::ToggleHeaderRow => Command::Restart,
-        Action::ToggleHeaderColumn => Command::ToggleWord,
-        Action::ToggleNumbers => Command::NextRendition,
-        Action::ToggleWrap => Command::Save,
-        Action::SearchBackward => Command::Help,
+/// The reader's own meaning for each decoded input. Arrows and paging
+/// keys count only without modifiers. Pasted bytes and unrecognised
+/// sequences do nothing. Escape alone means nothing here, so the decoder
+/// is never expired: a held Escape resolves with the next byte.
+fn command(input: Input) -> Option<Command> {
+    Some(match input {
+        Input::Byte(byte) => match byte {
+            b' ' | b'p' => Command::TogglePause,
+            b'q' | b'Q' => Command::Quit,
+            b'j' | b'\n' | b'\r' => Command::LineDown,
+            b'k' => Command::LineUp,
+            // Ctrl-F, Ctrl-B.
+            6 => Command::PageDown,
+            b'b' | 2 => Command::PageUp,
+            b'g' => Command::Top,
+            b'G' => Command::Bottom,
+            b'h' => Command::PreviousSentence,
+            b'l' => Command::NextSentence,
+            b'[' => Command::ScrubBack,
+            b']' => Command::ScrubForward,
+            b'r' => Command::ReplaySentence,
+            b'a' => Command::Restart,
+            b'i' => Command::ToggleWord,
+            b't' => Command::ToggleView,
+            b'f' => Command::Follow,
+            b'n' => Command::NextRendition,
+            b'w' => Command::Save,
+            b'?' => Command::Help,
+            _ => return None,
+        },
+        Input::Key(key, mods) if mods.is_empty() => match key {
+            Key::Up => Command::LineUp,
+            Key::Down => Command::LineDown,
+            Key::Left => Command::PreviousSentence,
+            Key::Right => Command::NextSentence,
+            Key::PageUp => Command::PageUp,
+            Key::PageDown => Command::PageDown,
+            Key::Home => Command::Top,
+            Key::End => Command::Bottom,
+            _ => return None,
+        },
+        // Held modifiers do not change a press.
+        Input::Mouse(Mouse {
+            kind: MouseKind::Press,
+            button,
+            col,
+            row,
+            ..
+        }) => match button {
+            Button::Left => Command::Click {
+                row: usize::from(row),
+                col: usize::from(col),
+            },
+            Button::WheelUp => Command::WheelUp,
+            Button::WheelDown => Command::WheelDown,
+            _ => return None,
+        },
         _ => return None,
     })
 }
 
-/// SGR mouse reports: `ESC [ < button ; column ; row M`. qat-session
-/// discards these bytes as an unknown sequence, so this reads them too.
+/// Typed input with the reader's meaning, one byte at a time.
 #[derive(Default)]
-struct Mouse {
-    stage: u8,
-    fields: [usize; 3],
-    field: usize,
+struct Keys {
+    decoder: Decoder,
+    /// Digits were typed. A count before `g` runs nothing, as it did under
+    /// qat-session. Any other input ends the count.
+    counted: bool,
 }
 
-impl Mouse {
-    fn feed(&mut self, byte: u8) -> Option<Command> {
-        match (self.stage, byte) {
-            (_, 0x1b) => self.stage = 1,
-            (1, b'[') => self.stage = 2,
-            (2, b'<') => {
-                self.stage = 3;
-                self.fields = [0; 3];
-                self.field = 0;
-            }
-            (3, b'0'..=b'9') => {
-                self.fields[self.field] = self.fields[self.field]
-                    .saturating_mul(10)
-                    .saturating_add(usize::from(byte - b'0'));
-            }
-            (3, b';') if self.field < 2 => self.field += 1,
-            (3, b'M') => {
-                self.stage = 0;
-                // Bit 6 marks the wheel. Bits 2 to 4 are held modifiers.
-                return match self.fields[0] & !0b1_1100 {
-                    0 => Some(Command::Click {
-                        row: self.fields[2],
-                        col: self.fields[1],
-                    }),
-                    64 => Some(Command::WheelUp),
-                    65 => Some(Command::WheelDown),
-                    _ => None,
-                };
-            }
-            _ => self.stage = 0,
+impl Keys {
+    /// The reader never enables bracketed paste, so a paste start is a
+    /// stray sequence. Forget it at once: the keys after it keep working.
+    fn feed(&mut self, byte: u8) -> impl Iterator<Item = Command> + '_ {
+        let inputs = self.decoder.feed(byte);
+        if self.decoder.in_paste() {
+            self.decoder.reset();
         }
-        None
+        inputs.filter_map(move |input| self.command(input))
+    }
+
+    fn command(&mut self, input: Input) -> Option<Command> {
+        let counted = std::mem::take(&mut self.counted);
+        match input {
+            Input::Byte(b'0'..=b'9') => {
+                self.counted = true;
+                None
+            }
+            Input::Byte(b'g') if counted => None,
+            _ => command(input),
+        }
     }
 }
 
@@ -145,7 +163,11 @@ fn trace(file: &mut Option<File>, line: &str) {
 
 /// # Errors
 /// Terminal, pipe or trace failures. The owner restores the terminal.
-pub fn interact(control: &mut Control, plan: Plan, report: &mut impl Write) -> io::Result<bool> {
+pub fn interact(
+    control: &mut Control<Host>,
+    plan: Plan,
+    report: &mut impl Write,
+) -> io::Result<bool> {
     let size = control.size();
     let mut log = match &plan.trace {
         Some(path) => Some(File::create(path)?),
@@ -209,11 +231,6 @@ pub fn interact(control: &mut Control, plan: Plan, report: &mut impl Write) -> i
         );
     }
     reader.message = plan.note;
-    {
-        let mut out = io::stdout().lock();
-        out.write_all(MOUSE_ON)?;
-        out.flush()?;
-    }
     let mut events = Events {
         wake: &mut wake,
         rx: &rx,
@@ -236,11 +253,6 @@ pub fn interact(control: &mut Control, plan: Plan, report: &mut impl Write) -> i
             started.elapsed().as_millis()
         ),
     );
-    {
-        let mut out = io::stdout().lock();
-        out.write_all(MOUSE_OFF)?;
-        out.flush()?;
-    }
     ran?;
     if let Some((stage, reason)) = &reader.failure {
         writeln!(report, "{stage} failed: {reason}")?;
@@ -286,14 +298,13 @@ fn save(reader: &Reader, session: &mut Option<PathBuf>) -> io::Result<String> {
 
 /// Paint, wait, act, until the listener quits.
 fn turn(
-    control: &mut Control,
+    control: &mut Control<Host>,
     reader: &mut Reader,
     events: &mut Events,
     log: &mut Option<File>,
 ) -> io::Result<()> {
     let mut screen = Screen::default();
-    let mut keys = Keys::new(bindings());
-    let mut mouse = Mouse::default();
+    let mut keys = Keys::default();
     let mut frames = 0_u64;
     loop {
         reader.tick();
@@ -314,33 +325,24 @@ fn turn(
             .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX));
         match control.poll(Some(events.wake.as_raw_fd()), timeout)? {
             Event::Key(byte) => {
-                let pointed = mouse.feed(byte);
-                let pressed = if byte == b' ' {
-                    Some(Command::TogglePause)
-                } else {
-                    pointed.or_else(|| keys.feed(byte).and_then(command))
-                };
-                if pointed.is_some() {
-                    // Keep the decoder in step with the bytes it did not act on.
-                    let _ = keys.feed(byte);
-                }
-                let Some(pressed) = pressed else { continue };
-                // Read the player first, so the trace compares like with like.
-                reader.tick();
-                let before = reader.pos_ms;
-                let effect = reader.apply(pressed);
-                trace(
-                    log,
-                    &format!("cmd {pressed:?} before={before} after={}", reader.pos_ms),
-                );
-                match effect {
-                    Effect::Quit => return Ok(()),
-                    Effect::Save => {
-                        reader.message = save(reader, &mut events.session)
-                            .unwrap_or_else(|error| format!("not saved: {error}"));
-                        trace(log, &format!("save {}", reader.message));
+                for pressed in keys.feed(byte) {
+                    // Read the player first, so the trace compares like with like.
+                    reader.tick();
+                    let before = reader.pos_ms;
+                    let effect = reader.apply(pressed);
+                    trace(
+                        log,
+                        &format!("cmd {pressed:?} before={before} after={}", reader.pos_ms),
+                    );
+                    match effect {
+                        Effect::Quit => return Ok(()),
+                        Effect::Save => {
+                            reader.message = save(reader, &mut events.session)
+                                .unwrap_or_else(|error| format!("not saved: {error}"));
+                            trace(log, &format!("save {}", reader.message));
+                        }
+                        Effect::None => {}
                     }
-                    Effect::None => {}
                 }
             }
             Event::Resize(size) => {
@@ -369,5 +371,40 @@ fn turn(
             }
             Event::Timeout => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Keys};
+
+    #[expect(
+        clippy::disallowed_types,
+        reason = "test only: a few commands, compared whole"
+    )]
+    fn typed(bytes: &[u8]) -> Vec<Command> {
+        let mut keys = Keys::default();
+        bytes
+            .iter()
+            .flat_map(|&b| keys.feed(b).collect::<Vec<_>>())
+            .collect()
+    }
+
+    #[test]
+    fn a_count_before_g_runs_nothing_and_ends_at_the_next_key() {
+        assert_eq!(typed(b"g"), [Command::Top]);
+        assert_eq!(typed(b"5g"), []);
+        assert_eq!(typed(b"12gg"), [Command::Top]);
+        assert_eq!(typed(b"5jg"), [Command::LineDown, Command::Top]);
+        assert_eq!(typed(b"5\x1b[Bg"), [Command::LineDown, Command::Top]);
+        assert_eq!(typed(b"5G"), [Command::Bottom]);
+    }
+
+    #[test]
+    fn a_stray_paste_start_leaves_later_keys_working() {
+        assert_eq!(typed(b"\x1b[200~jq"), [Command::LineDown, Command::Quit]);
+        assert_eq!(typed(b"\x1b[200~\x1b[A"), [Command::LineUp]);
+        assert_eq!(typed(b"\x1b[201~k"), [Command::LineUp]);
+        assert_eq!(typed(b"\x1b[200~\x1b[201~q"), [Command::Quit]);
     }
 }
