@@ -81,6 +81,15 @@ A repeated original cannot undo the amendment. Two different bodies for
 the same amendment are both visible as conflicts. Neither substitutes
 for a missing parent or decides which interpretation to adopt.
 
+**Which ledger issued the ruling?** A ruling and its parent name their
+issuing ledger. Each ledger resolves local question, reading and reviewer
+IDs independently. A foreign parent is refused before it can occupy the
+local amendment's key. Check each reading, including its answer and
+grounds, against the issuing ledger's records. Resolve reviewer authority
+from that ledger's designations for this projection. The simulation
+trusts the local records and the origin label on the ruling. It does
+not authenticate the sender or model when a withdrawal takes effect.
+
 ## Domains supply meaning
 
 Use domains to offer starting perspectives on the same entities. Each

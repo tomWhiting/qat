@@ -262,8 +262,10 @@ fn revoke_after_snapshot_before_delivery() -> Result<()> {
         }
     }
 
-    // The trial driver gives this binary a fresh disposable workspace.
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("pending");
+    // Cargo may reuse the test binary after the previous workspace was removed.
+    // Each invocation supplies its own disposable directory at run time.
+    let workspace = std::env::var_os("CARGO_MANIFEST_DIR").ok_or("missing trial workspace")?;
+    let dir = Path::new(&workspace).join("pending");
     seed(&dir, true)?;
     let tools = Pending::prepare(&dir, Focus::Tools, false)?;
     let philosophy = Pending::prepare(&dir, Focus::Philosophy, true)?;

@@ -1,18 +1,45 @@
 //! Two independent interpretations address the review of B's second version.
 //! All readings, origins, reviewers and rulings are simulated. R52 reports no
 //! energy data.
+//!
+//! Three things about a ruling stay distinct. Its **origin** is the ledger
+//! that issued it. The question, readings, reviewer IDs and ruling versions
+//! are local IDs that name something only within that origin. Its **author**
+//! is the local reviewer ID that wrote it. Its **authority** is that origin's
+//! own designation of the author. The same name in another ledger confers
+//! none, and a ledger amends only rulings it issued.
+//!
+//! A ledger's readings and designations come from its own record, never from
+//! the input. A supplied reading counts only if it equals in full a reading
+//! that ledger issued. A copied origin, key or author certifies nothing.
+//!
+//! Trust boundary: each ruling's origin label is taken as given. Each
+//! ledger's record of its issued readings and designations is assumed to be
+//! intact local state. Nothing here authenticates a sender or proves service,
+//! transport, signature, storage or durability behaviour.
 use super::{Body, Log};
 
 type Key = (&'static str, u32);
+/// The ledger that issued a record and scopes its local IDs.
+type Origin = &'static str;
+/// Two synthetic ledgers that issue identical local IDs.
+const HOME: Origin = "home ledger";
+const PEER: Origin = "peer ledger";
 const QUESTION: Key = ("R", 1);
-/// Equally authorised. Neither seniority nor arrival breaks a tie.
+/// Both ledgers use the same local reviewer IDs. Within one ledger the
+/// designated reviewers are equally authorised. Neither seniority nor arrival
+/// breaks a tie.
 const REVIEWERS: [&str; 2] = ["first designated reviewer", "second designated reviewer"];
+const DESIGNATED: [Option<&str>; 2] = [Some(REVIEWERS[0]), Some(REVIEWERS[1])];
 const ORIGINAL: [u32; 2] = [1, 1];
+/// One delivery stream carries both ledgers' rulings.
+const CAPACITY: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reading {
+    origin: Origin,
     key: Key,
-    origin: &'static str,
+    author: &'static str,
     review: Key,
     answer: bool,
     grounds: &'static str,
@@ -20,35 +47,77 @@ struct Reading {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Decision {
+    origin: Origin,
     review: Key,
-    authority: &'static str,
+    author: &'static str,
     parent: Option<RulingKey>,
     adopted: Key,
     opposed: Key,
 }
 
 // The two roles can be reversed under one key, which is a replay conflict.
-// A different question or input version owns a different ruling history.
+// A different origin, question or input version owns a different history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RulingKey {
+    origin: Origin,
     review: Key,
     inputs: [Key; 2],
-    authority: &'static str,
+    author: &'static str,
     version: u32,
 }
 
 impl Decision {
-    // Within this question and input pair each peer has one original and
+    // Within this question and input pair each reviewer has one original and
     // at most one amendment. The amendment must name its own original.
     fn key(self) -> RulingKey {
         let mut inputs = [self.adopted, self.opposed];
         inputs.sort_unstable();
         RulingKey {
+            origin: self.origin,
             review: self.review,
             inputs,
-            authority: self.authority,
+            author: self.author,
             version: if self.parent.is_some() { 2 } else { 1 },
         }
+    }
+
+    /// Only the issuing ledger can hold this ruling's parent.
+    fn foreign_parent(self) -> bool {
+        self.parent
+            .is_some_and(|parent| parent.origin != self.origin)
+    }
+}
+
+type Local = (Key, [Key; 2], &'static str, u32);
+
+impl RulingKey {
+    /// The rejected alternative: local IDs without their origin.
+    const fn local(self) -> Local {
+        (self.review, self.inputs, self.author, self.version)
+    }
+}
+
+/// One ledger's own record. Reviewer slot `i` resolves `heads[i]`, and `None`
+/// is a withdrawn designation.
+#[derive(Clone, Copy, Debug)]
+struct Ledger<'a> {
+    origin: Origin,
+    issued: &'a [Reading],
+    reviewers: [Option<&'static str>; 2],
+}
+
+impl Ledger<'_> {
+    /// The single pair a test ledger issued.
+    fn pair(self) -> [Reading; 2] {
+        self.issued.try_into().expect("one issued pair")
+    }
+}
+
+const fn home(issued: &[Reading]) -> Ledger<'_> {
+    Ledger {
+        origin: HOME,
+        issued,
+        reviewers: DESIGNATED,
     }
 }
 
@@ -63,28 +132,35 @@ enum Ruling {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Conflict {
+    origin: Origin,
     readings: [Reading; 2],
     ruling: Ruling,
     /// Keep the sender and both input versions even on rejection.
-    rejected: [Option<(Decision, &'static str)>; 4],
+    rejected: [Option<(Decision, &'static str)>; CAPACITY],
 }
 
-/// At most four rulings arrive in this example. Their senders are simulated.
+/// One ledger's account of its question. Another origin's rulings share the
+/// delivery stream but belong to a separate history. Senders are simulated.
 fn account(
+    ledger: Ledger<'_>,
     question: Key,
     mut readings: [Reading; 2],
     delivered: &[Decision],
     heads: [u32; 2],
 ) -> Result<Conflict, &'static str> {
+    if !readings.iter().all(|r| ledger.issued.contains(r)) {
+        return Err("unissued reading");
+    }
+    let origin = ledger.origin;
     readings.sort_unstable_by_key(|r| r.key);
     let [a, b] = readings;
     if a.review != question || b.review != question {
         return Err("wrong question");
     }
-    if a.key.0 == b.key.0 || a.origin == b.origin || a.answer == b.answer {
+    if a.key.0 == b.key.0 || a.author == b.author || a.answer == b.answer {
         return Err("expected independent opposing readings");
     }
-    let mut rejected = [None; 4];
+    let mut rejected = [None; CAPACITY];
     if delivered.len() > rejected.len() {
         return Err("too many rulings");
     }
@@ -92,10 +168,19 @@ fn account(
     let mut amendments = [None; 2];
     let mut disputed = [false; 2];
     for (i, &record) in delivered.iter().enumerate() {
-        if record.review != question || delivered[..i].contains(&record) {
+        if record.origin != origin || record.review != question || delivered[..i].contains(&record)
+        {
             continue;
         }
-        let Some(reviewer) = REVIEWERS.iter().position(|&name| name == record.authority) else {
+        // Identical local IDs elsewhere cannot make another ledger's ruling
+        // a parent here. The record never occupies its key.
+        if record.foreign_parent() {
+            rejected[i] = Some((record, "foreign parent"));
+            continue;
+        }
+        // Only this ledger's own designation authorises the author.
+        let designated = |name| name == Some(record.author);
+        let Some(reviewer) = ledger.reviewers.into_iter().position(designated) else {
             rejected[i] = Some((record, "unauthorised"));
             continue;
         };
@@ -107,7 +192,7 @@ fn account(
             rejected[i] = Some((record, "wrong inputs"));
         } else if delivered
             .iter()
-            .any(|&other| other != record && other.key() == key)
+            .any(|&other| other != record && other.key() == key && !other.foreign_parent())
         {
             disputed[reviewer] |= record.parent.is_some();
             rejected[i] = Some((record, "conflicting replay"));
@@ -141,6 +226,7 @@ fn account(
     };
     rejected.sort_unstable();
     Ok(Conflict {
+        origin,
         readings,
         ruling,
         rejected,
@@ -157,17 +243,30 @@ pub fn exercise(log: &Log<'_>) {
     );
     assert!(matches!(log.get(target.0, target.1), Some(Body::Claim(_))));
     assert!(matches!(log.latest(target.0), Some((3, _))));
+    // The peer ledger issues the same local IDs, even with the same bodies.
+    // Under the existing rules an ID and version name one event per ledger.
+    let mut peer = Log::default();
+    for (id, version) in [("B", 1), target, QUESTION] {
+        let body = log.get(id, version).expect("cited version");
+        assert_eq!(peer.append(id, version, body), Ok(true));
+    }
+    assert_eq!(
+        peer.get(QUESTION.0, QUESTION.1),
+        log.get(QUESTION.0, QUESTION.1)
+    );
 
     let no = Reading {
+        origin: HOME,
         key: ("I1", 1),
-        origin: "measurement review",
+        author: "measurement review",
         review: QUESTION,
         answer: false,
         grounds: "The CPU figures alone cannot establish an energy saving.",
     };
     let yes = Reading {
+        origin: HOME,
         key: ("I2", 1),
-        origin: "energy review",
+        author: "energy review",
         review: QUESTION,
         answer: true,
         grounds: "Assume fixed joules per CPU second and equal other costs.",
@@ -178,7 +277,7 @@ pub fn exercise(log: &Log<'_>) {
             ..yes
         },
         Reading {
-            origin: no.origin,
+            author: no.author,
             ..yes
         },
         Reading {
@@ -190,7 +289,8 @@ pub fn exercise(log: &Log<'_>) {
             ..yes
         },
     ] {
-        assert!(account(QUESTION, [no, invalid], &[], ORIGINAL).is_err());
+        let shown = account(home(&[no, invalid]), QUESTION, [no, invalid], &[], ORIGINAL);
+        assert!(shown.is_err_and(|e| e != "unissued reading"));
     }
 
     challenge(no, yes);
@@ -198,29 +298,32 @@ pub fn exercise(log: &Log<'_>) {
 
 fn challenge(no: Reading, yes: Reading) {
     let first = Decision {
+        origin: HOME,
         review: QUESTION,
-        authority: REVIEWERS[0],
+        author: REVIEWERS[0],
         parent: None,
         adopted: no.key,
         opposed: yes.key,
     };
     let second = Decision {
+        origin: HOME,
         review: QUESTION,
-        authority: REVIEWERS[1],
+        author: REVIEWERS[1],
         parent: None,
         adopted: yes.key,
         opposed: no.key,
     };
+    // A reading's author holds no designation to rule on it.
     let unauthorised = Decision {
-        authority: yes.origin,
+        author: yes.author,
         ..first
     };
     let reversal = Decision {
-        authority: REVIEWERS[0],
+        author: REVIEWERS[0],
         ..second
     };
     let agreed = Decision {
-        authority: REVIEWERS[1],
+        author: REVIEWERS[1],
         ..first
     };
     let pair = [no, yes];
@@ -231,6 +334,7 @@ fn challenge(no: Reading, yes: Reading) {
     check(pair, [second, first, second, first], &split, &[]);
     check(pair, [agreed, first], &Ruling::Concur([first, agreed]), &[]);
     amendment(pair, first, second, agreed);
+    origins(pair, first, second, agreed);
     for question in [("S", 1), ("R", 2)] {
         separate_questions(question, pair, first, second, agreed);
     }
@@ -241,7 +345,13 @@ fn challenge(no: Reading, yes: Reading) {
         &[(unauthorised, "unauthorised")],
     );
     assert_eq!(
-        account(QUESTION, pair, &[first; 5], ORIGINAL),
+        account(
+            home(&pair),
+            QUESTION,
+            pair,
+            &[first; CAPACITY + 1],
+            ORIGINAL
+        ),
         Err("too many rulings")
     );
 
@@ -274,8 +384,9 @@ fn challenge(no: Reading, yes: Reading) {
         let stale = [(first, "wrong inputs"), (second, "wrong inputs")];
         check(amended, [first, second], &Ruling::Open, &stale);
         let fresh = Decision {
+            origin: HOME,
             review: QUESTION,
-            authority: REVIEWERS[1],
+            author: REVIEWERS[1],
             parent: None,
             adopted: amended[1].key,
             opposed: amended[0].key,
@@ -305,16 +416,17 @@ fn amendment(pair: [Reading; 2], first: Decision, second: Decision, agreed: Deci
         [second, second, first, change],
     ] {
         for (basis, expected) in [(ORIGINAL, split), (now, together), (ORIGINAL, split)] {
-            let shown = account(QUESTION, pair, &order, basis).expect("complete basis");
+            let shown =
+                account(home(&pair), QUESTION, pair, &order, basis).expect("complete basis");
             assert_eq!(shown.readings, pair);
             assert_eq!(shown.ruling, expected);
-            assert_eq!(shown.rejected, [None; 4]);
+            assert_eq!(shown.rejected, [None; CAPACITY]);
         }
     }
-    let current = |history: &[Decision]| account(QUESTION, pair, history, now);
+    let current = |history: &[Decision]| account(home(&pair), QUESTION, pair, history, now);
     assert_eq!(current(&[change, first]), Err("missing parent"));
     assert_eq!(current(&[first, second]), Err("missing amendment"));
-    // Neither a peer's original nor the amendment itself is its parent.
+    // Neither the other reviewer's original nor the amendment is its parent.
     for parent in [first.key(), change.key()] {
         let wrong = Decision {
             parent: Some(parent),
@@ -347,9 +459,9 @@ fn amendment(pair: [Reading; 2], first: Decision, second: Decision, agreed: Deci
             assert_eq!(refused.next(), Some((body, "conflicting replay")));
         }
         assert_eq!(refused.next(), None);
-        let earlier = account(QUESTION, pair, &order, ORIGINAL).expect("originals");
+        let earlier = account(home(&pair), QUESTION, pair, &order, ORIGINAL).expect("originals");
         assert_eq!(earlier.ruling, split);
-        assert_eq!(earlier.rejected, [None; 4]);
+        assert_eq!(earlier.rejected, [None; CAPACITY]);
     }
     // Remove only the parent link and the same reversal is a conflict.
     check(
@@ -372,9 +484,11 @@ fn check<const N: usize>(
 ) {
     let mut reversed = delivered;
     reversed.reverse();
+    let issued = [a, b];
+    let ledger = home(&issued);
     for readings in [[a, b], [b, a]] {
         for order in [delivered, reversed] {
-            let shown = account(QUESTION, readings, &order, ORIGINAL).expect("valid pair");
+            let shown = account(ledger, QUESTION, readings, &order, ORIGINAL).expect("valid pair");
             assert_eq!(shown.readings, [a, b]);
             assert_eq!(&shown.ruling, ruling);
             let mut rejected = shown.rejected.into_iter().flatten();
@@ -410,8 +524,11 @@ fn separate_questions(
     let now = [1, 2];
     let split = Ruling::Split([first, second]);
     let together = Ruling::Concur([first, change]);
+    // One ledger issued both pairs.
+    let issued = [pair[0], pair[1], other_pair[0], other_pair[1]];
+    let ledger = home(&issued);
     assert_eq!(
-        account(QUESTION, other_pair, &[], ORIGINAL),
+        account(ledger, QUESTION, other_pair, &[], ORIGINAL),
         Err("wrong question")
     );
     check(pair, [first, second, other], &split, &[]);
@@ -423,18 +540,20 @@ fn separate_questions(
         [other, second, first, change],
     ] {
         for (heads, expected) in [(ORIGINAL, split), (now, together), (ORIGINAL, split)] {
-            let shown = account(QUESTION, pair, &order, heads).expect("first question");
+            let shown = account(ledger, QUESTION, pair, &order, heads).expect("first question");
             assert_eq!(shown.ruling, expected);
             assert_eq!(
                 shown,
-                account(QUESTION, pair, &[first, second, change], heads).expect("local history")
+                account(ledger, QUESTION, pair, &[first, second, change], heads)
+                    .expect("local history")
             );
         }
-        let separate = account(question, other_pair, &order, ORIGINAL).expect("other question");
+        let separate =
+            account(ledger, question, other_pair, &order, ORIGINAL).expect("other question");
         assert_eq!(separate.ruling, Ruling::Settled(other));
         assert_eq!(
             separate,
-            account(question, other_pair, &[other], ORIGINAL).expect("local history")
+            account(ledger, question, other_pair, &[other], ORIGINAL).expect("local history")
         );
     }
 
@@ -453,10 +572,10 @@ fn separate_questions(
             (question, other_pair, other, opposite),
         ] {
             for (basis, expected) in [(ORIGINAL, original), (now, update), (ORIGINAL, original)] {
-                let shown =
-                    account(review, readings, &order, basis).expect("independent amendments");
+                let shown = account(ledger, review, readings, &order, basis)
+                    .expect("independent amendments");
                 assert_eq!(shown.ruling, Ruling::Settled(expected));
-                assert_eq!(shown.rejected, [None; 4]);
+                assert_eq!(shown.rejected, [None; CAPACITY]);
             }
         }
     }
@@ -469,18 +588,327 @@ fn separate_questions(
     };
     for order in [[wrong, first, second, other], [other, second, first, wrong]] {
         assert_eq!(
-            account(QUESTION, pair, &order, now),
+            account(ledger, QUESTION, pair, &order, now),
             Err("wrong succession")
         );
         assert_eq!(
-            account(QUESTION, pair, &order, ORIGINAL)
+            account(ledger, QUESTION, pair, &order, ORIGINAL)
                 .expect("earlier split")
                 .ruling,
             split
         );
     }
     assert_eq!(
-        account(QUESTION, pair, &[change, first, other], now),
+        account(ledger, QUESTION, pair, &[change, first, other], now),
         Err("missing parent")
     );
+}
+
+type History<'a> = (Ledger<'a>, [Decision; 3], [u32; 2], Ruling, Ruling);
+
+/// Both ledgers issue R@1, I1@1, I2@1 and the same reviewer IDs into one
+/// delivery stream. Each keeps its own readings, answers, dissent and amendment.
+fn origins(pair: [Reading; 2], first: Decision, second: Decision, agreed: Decision) {
+    let change = Decision {
+        parent: Some(second.key()),
+        ..agreed
+    };
+    let home: History = (
+        home(&pair),
+        [first, second, change],
+        [1, 2],
+        Ruling::Split([first, second]),
+        Ruling::Concur([first, change]),
+    );
+    // The peer reuses every local ID, with opposite answers and grounds.
+    let [no, yes] = pair;
+    let peer_pair = [
+        Reading {
+            origin: PEER,
+            answer: yes.answer,
+            grounds: yes.grounds,
+            ..no
+        },
+        Reading {
+            origin: PEER,
+            answer: no.answer,
+            grounds: no.grounds,
+            ..yes
+        },
+    ];
+    // In the peer ledger the first reviewer adopts I2, then changes to I1.
+    let from_peer = |ruling: Decision| Decision {
+        origin: PEER,
+        ..ruling
+    };
+    let opposite = from_peer(Decision {
+        author: first.author,
+        ..second
+    });
+    let same = from_peer(second);
+    let amended = Decision {
+        parent: Some(opposite.key()),
+        ..from_peer(first)
+    };
+    let peer: History = (
+        Ledger {
+            origin: PEER,
+            issued: &peer_pair,
+            reviewers: DESIGNATED,
+        },
+        [opposite, same, amended],
+        [2, 1],
+        Ruling::Concur([opposite, same]),
+        Ruling::Split([amended, same]),
+    );
+
+    // Keyed by local IDs alone, as before, the ledgers collide. Opposite first
+    // answers share a key, the second rulings differ only by origin and the
+    // peer amendment names the home original.
+    let local = |ruling: Decision| ruling.key().local();
+    assert_eq!(
+        (local(opposite), local(same)),
+        (local(first), local(second))
+    );
+    assert_ne!(opposite.adopted, first.adopted);
+    assert_eq!(
+        same,
+        Decision {
+            origin: PEER,
+            ..second
+        }
+    );
+    assert_eq!(amended.parent.map(RulingKey::local), Some(local(first)));
+    assert!(opposite.key() != first.key() && same.key() != second.key());
+
+    let stream = [first, opposite, second, same, change, amended];
+    let mut reversed = stream;
+    reversed.reverse();
+    for order in [stream, reversed] {
+        for (ledger, own, now, before, after) in [home, peer] {
+            let [a, b] = ledger.pair();
+            for readings in [[a, b], [b, a]] {
+                for (heads, expected) in [(ORIGINAL, before), (now, after), (ORIGINAL, before)] {
+                    let shown = account(ledger, QUESTION, readings, &order, heads).expect("shared");
+                    assert_eq!((shown.origin, shown.readings), (ledger.origin, [a, b]));
+                    assert_eq!(shown.ruling, expected);
+                    assert_eq!(shown.rejected, [None; CAPACITY]);
+                    let alone = account(ledger, QUESTION, readings, &own, heads).expect("alone");
+                    assert_eq!(shown, alone);
+                }
+            }
+        }
+    }
+
+    substitution(&home, &peer, &[&stream, &reversed]);
+    withdrawal(&home, &peer, &[&stream, &reversed]);
+    foreign_parents(&home, &peer, &stream);
+}
+
+/// Neither ledger accepts a reading it did not issue, whatever labels it
+/// carries. HOME's saved ruling keeps the answers and grounds it reviewed.
+fn substitution(&home: &History, &peer: &History, orders: &[&[Decision]]) {
+    let [no, yes] = home.0.pair();
+    let [peer_no, peer_yes] = peer.0.pair();
+    let copied = |r: Reading| Reading { origin: HOME, ..r };
+    let forged = [
+        [peer_no, peer_yes],
+        [copied(peer_no), copied(peer_yes)],
+        [copied(peer_no), yes],
+        [no, copied(peer_yes)],
+        [
+            Reading {
+                grounds: peer_no.grounds,
+                ..no
+            },
+            yes,
+        ],
+        [
+            no,
+            Reading {
+                grounds: peer_yes.grounds,
+                ..yes
+            },
+        ],
+        [no, yes],
+    ];
+    for (ledger, _, amended, ..) in [home, peer] {
+        for [a, b] in forged {
+            if [a, b] == ledger.pair() {
+                continue;
+            }
+            for readings in [[a, b], [b, a]] {
+                for &order in orders {
+                    for heads in [ORIGINAL, amended] {
+                        assert_eq!(
+                            account(ledger, QUESTION, readings, order, heads),
+                            Err("unissued reading"),
+                            "provenance: {} must refuse {readings:?} at {heads:?}",
+                            ledger.origin
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for &order in orders {
+        for readings in [[no, yes], [yes, no]] {
+            let shown = account(home.0, QUESTION, readings, order, ORIGINAL).expect("home pair");
+            assert_eq!((shown.readings, shown.ruling), ([no, yes], home.3));
+        }
+    }
+}
+
+/// PEER alone withdraws its second reviewer. HOME still designates the same
+/// local ID, and that reviewer's HOME amendment still applies.
+fn withdrawal(&home: &History, &peer: &History, orders: &[&[Decision]]) {
+    let (designated, [opposite, same, amended], now, ..) = peer;
+    let ([first, _, change], home_now) = (home.1, home.2);
+    assert_eq!((same.author, change.author), (REVIEWERS[1], REVIEWERS[1]));
+    let withdrawn = Ledger {
+        reviewers: [designated.reviewers[0], None],
+        ..designated
+    };
+    // Controls: a second body from the withdrawn reviewer and a foreign parent.
+    let flip = Decision {
+        adopted: same.opposed,
+        opposed: same.adopted,
+        ..same
+    };
+    let foreign = Decision {
+        parent: Some(first.key()),
+        ..amended
+    };
+    for &plain in orders {
+        let mut controls = [foreign; CAPACITY];
+        controls[..6].copy_from_slice(plain);
+        controls[6] = flip;
+        for (order, conflict) in [(plain, None), (&controls[..], Some(flip))] {
+            let mut expected = [None; CAPACITY];
+            expected[0] = Some((same, "unauthorised"));
+            if let Some(flip) = conflict {
+                expected[1] = Some((flip, "unauthorised"));
+                expected[2] = Some((foreign, "foreign parent"));
+            }
+            expected.sort_unstable();
+            for heads in [ORIGINAL, now, ORIGINAL] {
+                let solo = if heads == now { amended } else { opposite };
+                let shown = account(withdrawn, QUESTION, withdrawn.pair(), order, heads)
+                    .expect("withdrawn peer");
+                assert_eq!(
+                    (shown.ruling, shown.rejected),
+                    (Ruling::Settled(solo), expected),
+                    "designation: PEER alone must refuse its withdrawn reviewer"
+                );
+                // With the designation held, the same pair is a visible conflict.
+                if let Some(flip) = conflict {
+                    let held = account(designated, QUESTION, designated.pair(), order, heads)
+                        .expect("designated peer");
+                    let mut conflicts = [None; CAPACITY];
+                    conflicts[..3].copy_from_slice(&[
+                        Some((same, "conflicting replay")),
+                        Some((flip, "conflicting replay")),
+                        Some((foreign, "foreign parent")),
+                    ]);
+                    conflicts.sort_unstable();
+                    assert_eq!(
+                        (held.ruling, held.rejected),
+                        (Ruling::Settled(solo), conflicts)
+                    );
+                }
+            }
+            for heads in [ORIGINAL, home_now, ORIGINAL] {
+                let shown = account(home.0, QUESTION, home.0.pair(), order, heads);
+                let alone = account(home.0, QUESTION, home.0.pair(), &home.1, heads);
+                assert_eq!(shown, alone, "HOME is unchanged by PEER's withdrawal");
+                let ruling = if heads == home_now { home.4 } else { home.3 };
+                assert_eq!(shown.map(|c| c.ruling), Ok(ruling));
+            }
+        }
+    }
+}
+
+/// Each foreign parent has the same local IDs as a parent its issuer holds.
+/// The legitimate amendment under the same key still succeeds.
+fn foreign_parents(&home: &History, &peer: &History, stream: &[Decision; 6]) {
+    let ([first, _, change], [_, same, amended]) = (home.1, peer.1);
+    let into_home = Decision {
+        parent: Some(first.key()),
+        ..amended
+    };
+    let into_peer = Decision {
+        parent: Some(same.key()),
+        ..change
+    };
+    assert_eq!(
+        into_home.parent.map(RulingKey::local),
+        amended.parent.map(RulingKey::local)
+    );
+    assert_eq!(
+        into_peer.parent.map(RulingKey::local),
+        change.parent.map(RulingKey::local)
+    );
+    assert_eq!(
+        (into_home.key(), into_peer.key()),
+        (amended.key(), change.key())
+    );
+    for (foreign, issuer, target) in [(into_home, peer, home), (into_peer, home, peer)] {
+        let mut late = [foreign; 7];
+        late[..6].copy_from_slice(stream);
+        let mut early = late;
+        early.reverse();
+        refused(foreign, issuer, stream, &[&late, &early]);
+        untouched(target, stream, &[&late, &early]);
+        // Alone it cannot stand in for the issuer's missing amendment.
+        let originals = [foreign, issuer.1[0], issuer.1[1], target.1[0], target.1[1]];
+        let missing = account(issuer.0, QUESTION, issuer.0.pair(), &originals, issuer.2);
+        assert_eq!(missing, Err("missing amendment"));
+        let view = account(target.0, QUESTION, target.0.pair(), &originals, ORIGINAL);
+        let view = view.expect("target");
+        assert_eq!(view.ruling, target.3);
+        assert_eq!(view.rejected, [None; CAPACITY]);
+    }
+    let mut both = [into_home; CAPACITY];
+    both[1..7].copy_from_slice(stream);
+    both[7] = into_peer;
+    refused(into_home, peer, stream, &[&both]);
+    refused(into_peer, home, stream, &[&both]);
+}
+
+/// The issuer refuses the foreign parent. Its ruling matches its history
+/// without that record.
+fn refused(
+    foreign: Decision,
+    (issuer, _, now, before, after): History,
+    stream: &[Decision],
+    orders: &[&[Decision]],
+) {
+    let pair = issuer.pair();
+    for &order in orders {
+        for (heads, expected) in [(ORIGINAL, before), (now, after), (ORIGINAL, before)] {
+            let shown = account(issuer, QUESTION, pair, order, heads).expect("issuer");
+            let clean = account(issuer, QUESTION, pair, stream, heads).expect("issuer alone");
+            assert_eq!(shown.ruling, expected);
+            assert_eq!(
+                (shown.readings, shown.ruling),
+                (clean.readings, clean.ruling)
+            );
+            let mut refused = shown.rejected.into_iter().flatten();
+            assert_eq!(refused.next(), Some((foreign, "foreign parent")));
+            assert_eq!(refused.next(), None);
+        }
+    }
+}
+
+/// The named ledger's whole account is unchanged, refusals included.
+fn untouched((target, _, now, ..): History, stream: &[Decision], orders: &[&[Decision]]) {
+    let pair = target.pair();
+    for &order in orders {
+        for heads in [ORIGINAL, now, ORIGINAL] {
+            assert_eq!(
+                account(target, QUESTION, pair, order, heads),
+                account(target, QUESTION, pair, stream, heads)
+            );
+        }
+    }
 }

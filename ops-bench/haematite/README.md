@@ -1,7 +1,8 @@
 # Haematite storage trials
 
-The [B3 caller](check.py), [catalogue](check_catalog.py) and
-[focus trial](check_focus.py) start a process for each write and read.
+The [B3 caller](check.py), [catalogue](check_catalog.py),
+[focus trial](check_focus.py) and [query trial](check_query.py) start
+a process for each write and read.
 Use a separate directory for each trial. The repository owns
 the [published cell](cell.tsv). The two simulated attempts and two reviews
 make no additional claim about that measurement.
@@ -25,7 +26,61 @@ depends on the sibling Haematite path, and removes unrelated entries
 from a scratch copy of the sibling lock. It checks the resolved package
 identities against that lock before building frozen with one job.
 Use a trusted checkout. Local path contents are not locked by Cargo.
-No qat dependencies or services change.
+The three local packages added to that lock are the trial itself,
+`lodestone-json` and `lodestone-jq`. The qat dependency graph and
+services stay unchanged.
+
+## Query a pinned range
+
+Use the build above. The first command writes a new private store and
+prints its committed root. Only query stores made by this loader.
+
+```sh
+query="$scratch/target/debug/bench-query"
+rows=$(mktemp -d)/rows
+pin=$(printf '%s\n' '{"state":"done"}' '{"state":"open","tags":["a","a"]}' |
+    "$query" "$rows" load)
+"$query" "$rows" query "$pin" 1 'select(.state == "open") | .tags[]'
+```
+
+The two matches have the same spelling and different addresses.
+
+```text
+2	24..27	"a"
+2	28..31	"a"
+```
+
+The first two tabs separate the one-based record number, half-open
+byte span within its stored value and original JSON token. A computed
+null has `-` for its span. Keep the root with the result. The root
+identifies this input and confers no access.
+
+Split on LF only, then on the first two tabs. A projected object or
+array can contain tabs and carriage returns. Count offsets from the
+first byte of the stored line, including any leading spaces. Loading
+removes LF and retains the CR in a CRLF ending.
+
+[The adapter](query.rs) compiles the expression once. It opens a
+read-only snapshot, verifies its single committed root, and walks
+`row/` in key order using the first unreturned key on each page.
+Haematite supplies bytes. Lodestone validates each record and runs
+the filter. The adapter accumulates a complete answer before writing
+anything. Treat a failed write as incomplete even if bytes arrived.
+
+Load accepts up to 4,096 JSON lines and 1 MiB total. The number after
+the root is a page size from 1 to 64. Work and output counts carry
+across records and pages. An optional final argument lowers the default
+work budget. The formatted result is limited to 1 MiB. These limits
+exclude database internals and assume the private loader's store.
+The adapter checks successive keys but relies on the database to signal
+the end of the range. It has no independent row count to detect a
+missing final page.
+
+[Caller checks](check_query.py) vary page size, duplicate projections,
+exact decimals, computed nulls, a wrong root, invalid records, a late
+type error and an exact work budget versus one unit less. This is a
+single-shard trial without expiration or concurrent writers. Index
+selection, query planning and resumable client cursors remain open.
 
 ## Publish a curated snapshot
 

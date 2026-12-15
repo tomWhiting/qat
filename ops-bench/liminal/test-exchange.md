@@ -57,6 +57,20 @@ successful read. EOF between lines exits cleanly. An unterminated final
 request exits 1 without another reply. SIGINT must stop an idle reader
 while its writer stays open.
 
+At the Go [pipe boundary](pipe_test.go), cancel the parent context during
+the second read or just before the second call returns a valid answer.
+Only the first complete line may reach the writer. Cancellation during
+a read also prevents a new call or a local refusal. Checking the final
+error alone missed all three failures. This covers cancellation observed
+before publication. It cannot retract an outstanding write or wake
+blocked I/O. The CLI interrupt check above exercises a separate path.
+
+The same caller uses Go's virtual clock to return valid JSON after the
+second call's eight-second deadline, with the parent still active.
+The pipe must return the deadline error, retain exactly the first line
+and leave the third request uncalled. Previously all three replies
+reached the writer and the pipe reported success.
+
 `--lodestone` passes the original decision and empty plan replies to
 [the pipeline host](../../examples/pipeline/main.rs) as individual
 `--expr` inputs. Search `.matches[] | .text` for two newlines followed by
@@ -77,6 +91,15 @@ again. The reader must return hits for records 0 and 2 and exit with
 This checks flushing, demand and offsets without relying on EOF.
 The driver relays the exact lines between the processes so it can check
 each handoff independently.
+
+A third check connects the station's stdout to Lodestone's stdin with
+an OS pipe. The first hit must arrive before any later request. Next
+come a refused pin, a successful read with no matches and the original
+decision. Selecting successful public reads preserves hits 0 and 3
+with the same source spans and `Limit(3) reads=4 passed=[4, 2, 2, 2]`.
+The consumer must exit before the request writer closes. The station
+then exits cleanly at EOF. Removing the result filter reproduced a
+missing second hit because a refusal has no array to iterate.
 
 The caller recomputes the offsets on every run. Three scratch controls
 failed as intended when the catalogue moved only D42's byte by one,
@@ -161,3 +184,38 @@ after signalling a change to the client. The test supplies this signal.
 The lock cannot retract bytes already sent, and the exchange does not
 provide live per-user revocation here. Keep this synthetic experiment
 apart from the review room's shared feed.
+
+### Missing change notice
+
+A separate disposable trial on 15 December at `5b0d71a` with local
+station changes kept one [delivery client](../ui/focus-delivery.ts)
+alive. Hold a successful saved reply after the station call exits.
+Revoke its peer. Through a separate caller, verify that the remaining
+view equals an independent never-linked history and that the peer is
+refused. Leave the original client unaware of both reads.
+
+In both directions the original callback accepted the held reply.
+Publishing exposed the old link until refresh. A change notice processed
+before delivery blocked the reply. A notice after publication cleared
+the view but could not prevent the earlier exposure. The delay was
+outside the exchange. The test supplied every notice.
+
+Check request order separately under unchanged permissions. Begin A,
+then B for the same saved view. Stage B and try to publish A before B.
+The two answers can be byte-identical. Require a refused A callback,
+an empty view and then a successful B publication. Changing permissions
+in this test can hide a missing request identity check.
+
+A follow-up used a separate loopback relay from the permit operator to
+a running test client. In both directions a delayed or silently dropped
+notice still let the old link appear, even with an acknowledgement from
+the relay. Processing the notice or detecting a closed connection cleared
+the test view and blocked the old callbacks. Reconnecting left the view
+blank until a fresh authorised reply was published. Removing the check
+on connection loss exposed stale data in all three closure cases.
+
+This protection begins when the client invalidates its view. The room
+has no such live notification path. A remaining failure window lies
+between changing permission and sending the notice. Lose the operator
+there while keeping the client connected and compare its next visible
+view with a fresh authorised read.

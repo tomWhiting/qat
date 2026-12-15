@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from contextlib import asynccontextmanager
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -213,6 +214,51 @@ async def stream_search(home, lodestone, earlier, decision, git_text):
         reader.stdin.close()
 
 
+async def direct_search(home, binary, address, lodestone, decision, plan, source, git_text):
+    # Give Lodestone the station's stdout directly. Nothing in the test
+    # can remove a refused line, replace it or re-encode a citation.
+    read_fd, write_fd = os.pipe()
+    children = []
+    try:
+        with os.fdopen(read_fd, "rb") as feed, os.fdopen(write_fd, "wb") as replies:
+            station = await asyncio.create_subprocess_exec(
+                binary, "pipe", "--server", address, stdin=subprocess.PIPE,
+                stdout=replies, stderr=subprocess.PIPE, **isolated(home))
+            children.append(station)
+            reader = await asyncio.create_subprocess_exec(
+                lodestone, "--jsonl", 'select(.result == "ok") | .matches[] | .text',
+                "R52", "2", stdin=feed,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **isolated(home))
+            children.append(reader)
+
+        wrong = json.dumps(dict(json.loads(decision), revision=EARLY)).encode()
+        decoded, offset = git_text.index(b"R52"), source.index(b"R52")
+        async with asyncio.timeout(10):
+            for batch, index in [([decision], 0), ([wrong, plan, decision], 3)]:
+                station.stdin.write(b"\n".join(batch) + b"\n")
+                await station.stdin.drain()
+                hit = await reader.stdout.readline()
+                expected = f"{index}.0 decoded={decoded}..{decoded + 3} source={offset}..{offset + 3}\n"
+                require(hit == expected.encode(),
+                        f"expected public hit {index} after {index + 1} reads, got {hit!r}")
+            # A limit must release the consumer while the client still awaits input.
+            require(await reader.wait() == 0 and not await reader.stdout.read(),
+                    "direct search failed or produced extra hits")
+            require((await reader.stderr.read()).endswith(b"Limit(3) reads=4 passed=[4, 2, 2, 2]\n"),
+                    "refused or empty reply disappeared from the input count")
+            require(station.returncode is None, "pipe closed before input EOF")
+            station.stdin.close()
+            require(await station.wait() == 0 and not await station.stderr.read(),
+                    "pipe did not close cleanly after the reader stopped")
+    finally:
+        for child in reversed(children):
+            if child.stdin:
+                child.stdin.close()
+            if child.returncode is None:
+                child.kill()
+            await child.wait()
+
+
 async def pipeline(home, binary, address, termination, lodestone):
     process = await asyncio.create_subprocess_exec(
         binary, "pipe", "--server", address, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -251,6 +297,7 @@ async def pipeline(home, binary, address, termination, lodestone):
                 git_text = expected["matches"][0]["text"].encode()
                 search(home, lodestone, earlier, first, git_text)
                 await stream_search(home, lodestone, earlier, first, git_text)
+                await direct_search(home, binary, address, lodestone, decision, plan, first, git_text)
             # A complete legal prefix must not be served before the LF.
             for data in [b"", b"{", decision.ljust(1025), decision.ljust(65537)]:
                 await exchange(data, dict(result="refused", reason="invalid request"),

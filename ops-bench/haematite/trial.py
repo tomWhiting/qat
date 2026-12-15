@@ -21,6 +21,7 @@ def packages(lock):
 
 def build(mono, scratch, lint):
     engine = mono / "stack/haematite/crates/haematite"
+    libraries = HERE.parents[1] / "lodestone/crates"
     target = scratch / "target"
     if not (engine / "Cargo.toml").is_file():
         raise SystemExit("expected an ablative-mono checkout with Haematite")
@@ -51,8 +52,14 @@ path = {json.dumps(str(HERE / 'catalog.rs'), ensure_ascii=False)}
 name = "bench-focus"
 path = {json.dumps(str(HERE / 'focus.rs'), ensure_ascii=False)}
 
+[[bin]]
+name = "bench-query"
+path = {json.dumps(str(HERE / 'query.rs'), ensure_ascii=False)}
+
 [dependencies]
 haematite = {{ path = {json.dumps(str(engine), ensure_ascii=False)}, default-features = false }}
+lodestone-json = {{ path = {json.dumps(str(libraries / 'lodestone-json'), ensure_ascii=False)} }}
+lodestone-jq = {{ path = {json.dumps(str(libraries / 'lodestone-jq'), ensure_ascii=False)} }}
 
 [profile.dev]
 debug = 0
@@ -64,7 +71,9 @@ incremental = false
         shutil.copyfile(mono / "Cargo.lock", lock)
         original = packages(lock)
         subprocess.run(["cargo", "tree", "--offline", "--depth", "1"], cwd=work, check=True)
-        if packages(lock) - original != {("bench-b3", "0.1.0", None, None)}:
+        local = {(name, "0.1.0", None, None)
+                 for name in ("bench-b3", "lodestone-json", "lodestone-jq")}
+        if packages(lock) - original != local:
             raise SystemExit("unexpected dependency outside the sibling lock")
         options = ["--frozen", "--target-dir", target, "-j1"]
         subprocess.run(["cargo", "build", *options], cwd=work, check=True)
@@ -86,6 +95,9 @@ def main():
     args = parser.parse_args()
     claims = args.claims.resolve(strict=True)
     exe = build(args.mono.resolve(strict=True), args.scratch.resolve(), args.lint)
+    query = exe.with_name("bench-query")
+    subprocess.run([sys.executable, "-IB", HERE / "check_query.py", query], check=True)
+    print(query)
     subprocess.run([sys.executable, "-IB", HERE / "check.py", exe, claims], check=True)
     print(exe)
     focus = exe.with_name("bench-focus")

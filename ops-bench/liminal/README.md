@@ -47,15 +47,21 @@ in the second terminal.
 "$scratch/station" describe --server "$address"
 read_decision='{"action":"read","case":"membership","role":"decision"}'
 printf '%s\n' "$read_decision" | "$scratch/station" call --server "$address"
-printf '%s\n' "$read_decision" |
+read_old='{"action":"read","case":"membership","role":"decision","revision":"d25c744780d0a67554465450e1157b628b103216"}'
+printf '%s\n' "$read_decision" "$read_old" "$read_decision" |
   "$scratch/station" pipe --server "$address" |
-  target/debug/examples/pipeline --jsonl '.matches[] | .text' 'R52' 1
+  target/debug/examples/pipeline --jsonl 'select(.result == "ok") | .matches[] | .text' 'R52' 2
 ```
 
 The last command reports byte offsets in decoded text and on the
-original response line. `pipe` returns one response per LF-terminated
-request. It keeps the client connection open between reads. End input
-at a line boundary. Stop the station with Ctrl-C when finished.
+original response line. Expect hits on records 0 and 2. The middle read
+asks for a revision without that decision. Its refusal has no `matches`
+array, so select successful public reads before traversing their text.
+To inspect refusals, run the same requests through `pipe` alone.
+
+`pipe` returns one response per LF-terminated request. It keeps the
+client connection open between reads. End input at a line boundary.
+Stop the station with Ctrl-C when finished.
 
 ## Record chosen reads
 
