@@ -4,17 +4,17 @@ Give each goal, story, question or check an ID. `assignments dispatch` turns tho
 
 ## Install once
 
-Use an authorised checkout of this repository. Build with Go 1.22 or newer, or copy the resulting native binary to another machine with the same OS and architecture. It contains the 13 editable examples, schema generator, Markdown renderer and [Claude Code profile](profile.nix). It runs from any project without the source tree, Go or Python.
+With repository access and Go 1.22 or newer, install a pinned version from any directory. Put `~/.local/bin` on PATH. If you use a separate Claude account, set `CLAUDE_CONFIG_DIR` to your own absolute configuration path before setup.
 
 ```sh
-# From the qat root, with ~/.local/bin on PATH
-just install-assignments
+GOPRIVATE=github.com/tomWhiting/qat GOPROXY=direct CGO_ENABLED=0 GOBIN="$HOME/.local/bin" \
+  go install -trimpath -buildvcs=false github.com/tomWhiting/qat/ops-bench/assignments@e1354e6aa1853fd05156c9701d8d6a893bcbcb72
 assignments setup
 ```
 
-To update, run `just install-assignments` again from the desired revision. Without Just, the install command is `GOWORK=off CGO_ENABLED=0 GOBIN="$HOME/.local/bin" go -C ops-bench/assignments install -trimpath -buildvcs=false .`.
+Alternatively run `just install-assignments` from the desired qat checkout and `assignments setup` once. To update, repeat only the install step with the new revision. You can copy the binary to another machine with the same OS and architecture. It contains all 13 examples, the schema generator, Markdown renderer and [Claude Code profile](profile.nix). It runs without a checkout, Go or Python.
 
-Dispatch needs Lyx, Nix (`nix-instantiate` on PATH) and a signed-in harness. Set `CLAUDE_CONFIG_DIR` to your own absolute configuration path before setup if you use a separate Claude account. Setup writes `assignments-claude.nix` in the Lyx profiles directory once. It copies no credentials, leaves existing profiles intact and defaults to Opus. For a different local profile, pass `--profile NAME`. Use `--model MODEL` for a model override or `--reviewer NAME` for a separate review profile.
+Dispatch needs Lyx, Nix (`nix-instantiate` on PATH) and a signed-in harness. Setup writes `assignments-claude.nix` in the Lyx profiles directory once. It copies no credentials, leaves existing profiles intact and defaults to Opus. For a different local profile, pass `--profile NAME`. Use `--model MODEL` for a model override or `--reviewer NAME` for a separate review profile.
 
 ## Run from the intended working directory
 
@@ -114,6 +114,6 @@ A prior synchronous tool call timed out after 300 seconds while its worker conti
 
 ## Maintenance
 
-Run `just check-assignments` at the repository root. The tests cover the generated schemas and Markdown examples, headless arguments, review handoff and failure receipts. Process tests use a substitute for Lyx. For a live check run the linked reader pair with Lyx and inspect the two sessions and cited work.
+Run `just check-assignments` at the repository root. The tests cover generated schemas and Markdown examples, headless arguments, review handoff and failure receipts. [The install test](smoke.sh) exercises the real binary on PATH with a fresh home. Process tests use a substitute for Lyx. For a live check run the linked reader pair with Lyx and inspect the two sessions and cited work.
 
 The [original sign-off](acceptance/output.md) and [footer trial](trial/output.md) describe the earlier implementation. Their files are preserved as historical evidence.
