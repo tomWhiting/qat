@@ -104,8 +104,8 @@ def instrument(root, columns, publication=None, *, frames=False):
     keys = src / "pager/search/keys.rs"
     grant = "let mut budget = 4 * qat_source::pages::LIMIT;"
     replace(keys, grant, grant + " " + probe('println!("grant {}", budget);'))
-    feed = "if let Err(error) = scan.feed(key, &part[..n])"
-    replace(keys, feed, probe('println!("offer {} {}", self.at - n as u64, n);') + " " + feed)
+    advance = "self.at += n as u64;"
+    replace(keys, advance, advance + " " + probe('println!("offer {} {}", self.at - n as u64, n);'))
     fill = "file.read_exact_at(&mut self.buf[..size], lo)?;"
     replace(pages, fill, fill + " " + probe('println!("fill {}", size);', "*REPLAY"))
     if columns:

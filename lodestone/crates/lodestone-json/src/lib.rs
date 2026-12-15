@@ -11,7 +11,7 @@ mod token;
 mod value;
 
 use grammar::{Grammar, Observer};
-pub use keys::{Key, KeyHit, KeyOrder, KeyScan};
+pub use keys::{Held, Key, KeyHit, KeyOrder, KeyScan};
 pub use select::{SelectError, Selector, Step};
 use std::ops::Range;
 pub use text::{Decoder, TextError};

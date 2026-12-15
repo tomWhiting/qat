@@ -11,6 +11,7 @@ and [D25](decisions.md#2026-12-13--d25--pipeline-execution) set the boundaries. 
 | [`lodestone-json`](../lodestone/crates/lodestone-json/src/lib.rs) | Validate and select source spans, preserve duplicates and map decoded strings | [Nested selection](../lodestone/README.md#try-nested-selection) |
 | [`lodestone-regex`](../lodestone/crates/lodestone-regex/src/lib.rs) | Compile once and search slices or streams | [Live in qat](research/search.md#pager-integration) |
 | `lodestone-jq` | Compile a filter and generate ordered values from one input | [Selection subset](../lodestone/README.md#try-a-filter) |
+| [Haematite caller](../ops-bench/haematite/README.md#query-a-pinned-range) | Run a compiled selection over pinned pages with a shared work budget and record-relative spans | [Single-shard trial](../ops-bench/haematite/check_query.py) |
 | [`lodestone-pipeline`](../lodestone/crates/lodestone-pipeline/src/lib.rs) | Compose typed stages, explain order and account for work | [Live serial cursor](../lodestone/README.md#try-a-pipeline) |
 | [Expression binding](../examples/pipeline/binding.rs) | Lower a closed stage vocabulary into the same typed plan as a direct Rust caller | [Example parity](../tests/binding.rs), no general query crate |
 | Host | Choose sources, stage catalogue, authority, budgets and presentation | [Example adapters](../examples/pipeline/host.rs), reader integration open |
@@ -124,6 +125,14 @@ Choose the access pattern before deciding what to retain.
   releases the same occurrence and its complete value range. The key
   excludes its quotes. The value includes string quotes or container
   delimiters and excludes adjacent whitespace.
+- To [recheck up to two saved members](../lodestone/crates/lodestone-json/tests/held.rs),
+  set slots 0 and 1 on a fresh `Held` before input. Use `feed_held`
+  with the same scan, held set and compiled names from the first byte
+  through the last. Passing no name for a slot abandons it. On valid
+  input `finish_held` returns the ordinary search result and one optional
+  verdict per slot. A positive verdict checks decoded name and exact
+  key and value spans, independently of the search bounds. A value can
+  change in place without changing its span.
 - [`Value::same_name_with`](../lodestone/crates/lodestone-json/tests/names.rs)
   compares two validated string tokens with bounded cancellation intervals.
   Compare UTF-16 units so an isolated surrogate cannot alias U+FFFD.

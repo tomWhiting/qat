@@ -19,6 +19,10 @@ uses search, regex, JSON and jq. Tests and an example also connect the
 pipeline. The [build comparison](../docs/research/build.md) describes a
 separate, optional experiment.
 
+[Query a pinned Haematite range](../ops-bench/haematite/README.md#query-a-pinned-range)
+to run one filter across stored records. The host owns the snapshot,
+page cursor and result limits. Neither library needs a database dependency.
+
 ## Try the matcher
 
 From the workspace root, run
@@ -68,6 +72,8 @@ the **last value**, `2`. The [key tests](crates/lodestone-json/tests/keys.rs)
 also cover an invalid tail that prevents a provisional match from escaping.
 Call `KeyScan::finish_member` instead of `finish` when the selected
 name and its original value must stay together through navigation.
+When validating again, use [held members](../docs/queries.md#json-and-jq)
+to check up to two earlier occurrences during the same parse.
 
 Replace `-` with the path of an immutable regular file to validate in
 16 KiB reads and seek back for the original bytes. The example checks

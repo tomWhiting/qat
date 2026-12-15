@@ -232,7 +232,11 @@ take this shortcut.
 
 Run `python3 -IB research/reversal.py` from the root. An optional commit
 containing the F2 member search selects a clean archive instead of
-overlaying working Rust sources.
+overlaying working Rust sources. The historical comparison disables
+both cached-head comparison and held-pair checking in both arms.
+Narrowing replaces the scanner, which would otherwise remove held
+checks only in the hint arm. The resident and rename trials keep both
+checks when present.
 2026-12-14, shared Darwin 25.6 arm64, rustc 1.100.1, Python 3.14.10.
 Base `f32e086` plus concurrent changes including the F2 reader, Rust
 source digest `4978ffeac6e99a47`. One serial offline locked debug
@@ -487,3 +491,56 @@ A text match is not a validated key and keeps its highlight beside
 the diagnostic. JSONL and filtered views skip malformed records and
 never take this path. Expanded values, tables and live input were not
 driven here. No timings.
+
+### Valid key renamed beyond the compared head
+
+On 15 December a separate scratch probe at `5b0d71a` used the
+[resident driver](../../research/reversal.py)'s production branch
+on Darwin 25.6.0. Debug binary `0592a73e8315fb74`, source digest
+`0bc723c8c09c37cc`, 80 × 5 PTY with the device precheck. The original
+probe preceded the `--rename` assertions below.
+
+Construct `b'{"a":0,'.ljust(65540) + b'"id":2} '`. Search for the key
+`id` and wait for the highlight at 65,541 and the settled prompt.
+At the edit point in each case write `x` at 65,542 and restore mtime.
+Both versions validate. Only the probe's `compare` arm masks ctime.
+
+| Edit point | Result with ctime masked |
+|---|---|
+| While the original prompt is open | Ctrl-P reported wrap and kept `ix` highlighted. After Enter, Ctrl-K selected `2` at 65,545. |
+| After accepting the key and opening a second prompt | A draft search for `id` found no match. Escape restored `ix` as a key match at 65,541. Ctrl-K still reached `2`. |
+| After expanding the value, using `{"z":2}` in place of `2` | After reversing with `[`, Ctrl-K returned to `ix` as a key match. |
+
+With ctime visible the selection cleared. A fresh search on the edited
+file missed. A backwards miss on an unchanged file kept the selection.
+No ordinary filesystem stamp collision or concurrent rewrite was shown.
+
+The first driver edited on a scanning frame and mistook intermediate
+status rows for completed actions. The corrected run on the same binary
+waited for the expected selection and direction-specific boundary.
+The trace contains 86 settled observations across 14 foreground PTYs.
+All exited 0 with empty stderr, restored settings and no process left
+in the group.
+
+### Rechecking a held member in one traversal
+
+Run `python3 -IB research/reversal.py --rename --expect-fixed` from the
+root with a controlling terminal. Fixed behaviour is the default.
+For the historical failure use `--rename --expect-stale 5b0d71a`.
+The first version selected its expectations by looking for a line of
+Rust source. Removing the repair made the test accept the old failure.
+The same broken binary failed under the new default.
+
+On the 15 December working sources (digest `886c54f0afeb8f29`) the
+17 foreground sessions passed. In the extra restoration case a draft
+search for `z` moved away from the accepted line. After the rename,
+Escape returned to the line now containing `"ix":2` without highlighting
+it. Repeating found the next `id` key at 65,569, skipping an intervening
+string value. The original query and key mode both mattered.
+
+A scratch counter measured bytes entering the JSON grammar. On a
+65,554-byte document, separate validators for zero, one and two held
+members processed 65,554, 131,108 and 196,662 bytes respectively in two
+grants each. The [shared observer](../../lodestone/crates/lodestone-json/src/keys.rs)
+kept all three at 65,554. This counts parsing work at the grammar
+boundary. It establishes neither equal CPU cost nor a speedup.

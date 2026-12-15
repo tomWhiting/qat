@@ -34,15 +34,14 @@ remain experiments. [Ops Bench](../ops-bench/README.md#current-progress)
 uses this decision to test evidence and history. Its B outcomes appear
 alongside the reader in `just gaps`.
 
-**Local verification · 14 December.** On macOS arm64 with rustc 1.100.1,
-`just check` passed 520 tests with zero skips on the working tree
-based on `f32e086`. With ordinary terminal access, `just release-pty`
-passed all six suites and `python3 -IB research/reversal.py --resident`
-passed the [D61 controls](research/navigation.md#invalid-json-beyond-the-compared-head)
-on source digest `0bc723c8c09c37cc`. The probe masks ctime to exercise
-coincident stamps. Linux, Kani, Verus and the full mutation suite
-remain unverified on this candidate. The earlier `f497609` candidate
-passed `just claims` for Ops Bench and fresh-process replay.
+**Local verification · 15 December.** On macOS arm64 with rustc 1.100.1,
+`just check` passed 529 tests with zero skips on the working tree
+based on `5b0d71a`. With ordinary terminal access, `just release-pty`
+passed all six suites. The [held member checks](research/navigation.md#rechecking-a-held-member-in-one-traversal)
+passed 17 debug sessions with `python3 -IB research/reversal.py --rename --expect-fixed`.
+The probe masks ctime to exercise coincident stamps. `just claims`
+passed for Ops Bench and fresh-process history replay. Linux, Kani,
+Verus and the full mutation suite remain unverified on this candidate.
 
 **Earlier verification at [`1490c4d`](https://github.com/tomWhiting/qat/commit/1490c4d8a121930af5970c4e68d77c0e5fbbe4ad).**
 `just check` passed 364 tests with no skips and
@@ -70,12 +69,12 @@ A library test alone cannot close a reader interaction.
 | N2 · Source search | [Search tests](../tests/search.py) cover repeat and expiry. [R60](research/interactive.md#experiment-r60) separates scan distance, recovery and frame cost on greedy failures. | Open | Before specialising backward search, move a failing candidate across a reverse window boundary at fixed distance. Compare grants, bytes and paired CPU with forward. |
 | N3 · Terminal ownership | [PTY tests](../tests/pager.py) cover foreground handoff and renderer loss. [R66](research/terminal.md#experiment-r66) injects setup and restoration failures. | Open | Interrupt after keyboard setup and before the first screen byte with a shell key ready. Require termination without consuming the key. Check actual modes, exit and reaping separately. |
 | C1 · Configuration | [Defaults and bypass](../tests/pager.py), [search mode](../tests/search.py) and [remapped filter](../tests/records.py) exercise the reader. | Guard | On any new binding, load older remaps in either order and preserve the explicit conflict, bypass and document-local exclusion tests. |
-| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) and [D54](decisions.md#2026-12-14--d54--refresh-the-displayed-selection) cover replay and stale selections after rewrites. R58 covers [cancellation](research/interactive.md#cancelling-a-retry), [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) and [warm key repeats](research/interactive.md#warm-json-repeats). | Open | Before extending reuse, [test a valid edit beyond the cached head](#next-work) with unchanged stamps. |
+| F1 · Structural search | [Pager tests](../tests/search.py) cover comments in source and Markdown, plus decoded JSON keys. [Filtered records](../tests/records.py) pin membership. [Table tests](../tests/table.py) cover CSV and TSV columns, reverse restart and fallback, cancellation and live expiry. [D52](decisions.md#2026-12-14--d52--invalidate-structural-replay) and [D54](decisions.md#2026-12-14--d54--refresh-the-displayed-selection) cover replay and stale selections after rewrites. R58 covers [cancellation](research/interactive.md#cancelling-a-retry), [JSONL warnings](research/interactive.md#replaying-a-jsonl-warning) and [warm key repeats](research/interactive.md#warm-json-repeats). | Open | Before extending reuse, [test Ctrl-K before revalidation](#next-work) after a valid rename with unchanged stamps. |
 | F2 · JSON navigation | [Member spans](../lodestone/crates/lodestone-json/tests/members.rs) and [terminal cases](../tests/search.py) follow the second duplicate to its value, expand just that span, collapse, return and reject stale state. | Open | From the expanded second duplicate object, enter its first child and return to that parent without revisiting the first duplicate. Check eviction and a rewrite while inside. |
 | F3 · Record streams | [Cell visits](../tests/records.py) retain a nested file selection across schema changes, scrolling and reversal. [R29](research/jsonl.md#experiment-r29) covers scroll bursts. | Open | Before supporting a pipe visit, keep the selected cell and table under pressure. On explicit release, report expiry without presenting a different record. |
 | F4 · Tables | [Pinned headers](research/tables.md#experiment-r24), [cell previews](../tests/detail.py) and [multiline records](../tests/table.py) retain source anchors. | Open | Before extending the cell cache, repeat [R22](research/tables.md#experiment-r22) beyond the visible columns of a wide record. Compare spans, bytes read and latency. |
 | F5 · Filtering | [JSONL tests](../tests/records.py) compare literal and regex hits with a materialised reference across omitted rows, overlaps and CRLF. Object iteration, duplicate keys and optional tail access also drive membership. [D43](decisions.md#2026-12-13--d43--search-within-a-filter) preserves [R52](research/membership.md#experiment-r52) admission. | Open | Before extending beyond JSONL, preserve selection on filter replacement across multiline records. Before background execution, reject stale publication even after the last cancellation check. |
-| F6 · Pipelines | [Binding](../tests/binding.rs) compares expressions, arguments and JSON lines. [R62](research/pipeline.md#experiment-r62) checks ordered commit against serial jq and regex, including cancelled demand and physical waste. | Open | Before starting threads, stop inside a real stage with a full window. Compare charges and retained memory through cancellation and release, including worker scratch. |
+| F6 · Pipelines | [Binding](../tests/binding.rs) compares expressions, arguments and JSON lines. [R62](research/pipeline.md#experiment-r62) checks serial charges. [Announcing the next stage](research/pipeline.md#announcing-the-next-stage) recovered the serial first error under a hard scratch cap in a private trial. | Open | Before adopting admission, bound scratch before the first read, including a fixed allocation in `Stage::start`. Check resize peaks against the bound and keep the single cancellation poll. |
 | Q1 · Stable meaning | [Differential tests](research/search.md#experiment-r34), [R64 mutations](research/interactive.md#experiment-r64) and [proof scope](research/interactive.md#verification-scope) cover specific algorithms. | Open | On parser changes, vary seams, eviction and invalid input. Refresh affected fuzz, mutation and proof evidence. Keep the surviving debug assertion and uncovered SIMD paths visible. |
 | Q2 · Bounded resources | [Session budgets](session.md#implementation-status), [regex allocation counts](queries/regex.md#resource-accounting), [R38](research/search.md#experiment-r38), [R47](research/pipeline.md#experiment-r47), [R49–51](research/compiler.md), [R52](research/membership.md#experiment-r52) and [R54](research/membership.md#experiment-r54) cover selected grants, cursor sizes and heap peaks. | Open | Before adding a VM, account for stack, heap, retained input and outputs together. Exercise exact budgets and one less on giant values and fan-out. Include cancellation without output. |
 | Q3 · Immediate use | [R13](research/runtime.md#experiment-r13), [R20](research/interactive.md#experiment-r20) and [R23](research/interactive.md#experiment-r23) establish baselines. | Open | Before a performance claim, separate private and shared footprint and first useful from fully settled output. Include resize and growing styled lines in allocation traces. |
@@ -83,14 +82,11 @@ A library test alone cannot close a reader interaction.
 
 ### Next work
 
-**Next F1 case.** [R63](research/navigation.md#experiment-r63) retained
-full search. [D61](decisions.md#2026-12-14--d61--drop-a-refuted-key)
-covers an invalid suffix. Before extending reuse, place the last
-`"id"` in a valid object beyond byte 65,536. Select it and change it
-to `"ix"` with coincident stamps and an unchanged head. Compare Ctrl-P
-and Escape with a fresh read. Check that a miss cannot leave the old
-key or its value actionable. Repeat with the value expanded. Keep an
-unchanged-file miss as the control.
+**Next F1 case.** The [rename trial](research/navigation.md#rechecking-a-held-member-in-one-traversal)
+covers completed validation. Before reusing a held member without
+another scan, rename its key beyond the cached head with ctime masked.
+Press Ctrl-K immediately. Then try Escape during an unfinished draft
+scan. Compare both with a fresh read and an unchanged-file control.
 
 Before changing [D54 rewind scheduling](decisions.md#2026-12-14--d54--refresh-the-displayed-selection),
 repeat the [joined-record case](../tests/records.py) with 65,537 bytes

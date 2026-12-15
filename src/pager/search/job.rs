@@ -1,7 +1,7 @@
 //! Schedule one source at a time. A cursor can finish its eligible starts
 //! before the source ends, or need context beyond the last eligible start.
 use super::scoped::Scoped;
-use super::{Column, Document, Hit, KeyDomain, Query, Scope, fields::Fields};
+use super::{Column, Document, Hit, KeyDomain, Member, Query, Scope, fields::Fields};
 use crate::pager::records::{Find, View};
 use crate::pager::syntax::Comments;
 use lodestone_regex::{Order, Progress as Status, Regex, Stream};
@@ -34,6 +34,10 @@ pub struct Job {
     pub extent: Extent,
     pub skipped: bool,
     cursor: Cursor,
+    /// The current and the saved pair, each checked by the key scan of
+    /// its own regular document, and whether a completed scan refuted it.
+    held: [Option<Member>; 2],
+    refuted: [bool; 2],
 }
 
 #[expect(
@@ -211,9 +215,9 @@ impl Cursor {
     fn verify(&mut self, doc: &mut Document, direction: Direction) -> io::Result<()> {
         match self {
             Self::Fields(fields) => fields.verify(doc, Fields::restart_file),
-            Self::Document(keys) => keys.verify(doc, |_, _, starts| {
-                KeyDomain::document_scan(starts, direction)
-            }),
+            Self::Document(keys) => {
+                keys.verify(doc, |old, _, starts| old.restart(starts, direction))
+            }
             Self::Lines(lines) => lines.verify(doc, |_, doc, origin| {
                 Find::source(&doc.pages, direction, origin)
             }),
@@ -330,7 +334,42 @@ impl Job {
             waiting: false,
             extent: Extent::Full,
             skipped: false,
+            held: [None; 2],
+            refuted: [false; 2],
         }
+    }
+
+    /// Check these pairs wherever this job validates their regular JSON
+    /// document. Only a complete scan without a syntax error can refute
+    /// one. Cancellation, a depth limit or a detected change publishes
+    /// nothing.
+    pub fn hold(&mut self, docs: &[Document], held: [Option<Member>; 2]) {
+        self.held = held;
+        self.attach(&docs[self.file]);
+    }
+
+    fn attach(&mut self, doc: &Document) {
+        let Cursor::Document(keys) = &mut self.cursor else {
+            return;
+        };
+        if doc.pipe.is_some() {
+            return;
+        }
+        for (slot, member) in self.held.iter().enumerate() {
+            if let Some(m) = member.filter(|m| m.key.file == self.file) {
+                keys.scan
+                    .hold(slot, m.key.start..m.key.end, m.value.start..m.value.end);
+            }
+        }
+    }
+
+    /// Key spans of the held pairs that a completed scan refuted.
+    pub fn refuted(&self) -> [Option<Hit>; 2] {
+        let mut refuted = [None; 2];
+        for (out, (member, yes)) in refuted.iter_mut().zip(self.held.iter().zip(self.refuted)) {
+            *out = member.filter(|_| yes).map(|m| m.key);
+        }
+        refuted
     }
 
     #[expect(
@@ -360,6 +399,8 @@ impl Job {
                 Some(_) => Extent::Full,
             },
             skipped: false,
+            held: [None; 2],
+            refuted: [false; 2],
             cursor: Cursor::Records(Box::new(Replay::new(
                 Find::new(pages, direction, head, repeat),
                 RecordOrigin { head, repeat },
@@ -407,6 +448,8 @@ impl Job {
             waiting: false,
             extent,
             skipped: false,
+            held: [None; 2],
+            refuted: [false; 2],
             cursor: Cursor::Fields(Box::new(Replay::new(scan, starts))),
         }
     }
@@ -443,10 +486,12 @@ impl Job {
         }
     }
 
+    /// `names` decodes the held pairs, as in [`KeyDomain::document`].
     pub fn step(
         &mut self,
         docs: &mut [Document],
         query: &Query,
+        names: [Option<&lodestone_json::Key>; 2],
         mut evidence: Option<&mut Evidence>,
         view: Option<&mut View>,
         stop: &mut impl FnMut() -> bool,
@@ -476,10 +521,19 @@ impl Job {
                         scan.step(pages, pattern, *quotes, &mut self.waiting)
                     });
                 }
-                (Cursor::Document(keys), Query::Key(key)) => keys
-                    .advance(&mut doc.pages, |scan, pages| {
-                        scan.document(pages, key, self.file, &mut self.waiting)
-                    })?,
+                (Cursor::Document(keys), Query::Key(key)) => {
+                    let result = keys.advance(&mut doc.pages, |scan, pages| {
+                        scan.document(pages, key, names, self.file, &mut self.waiting)
+                    })?;
+                    // Settled by the grant that published it. Keep it
+                    // while the job continues into another file.
+                    if !matches!(result, Progress::Pending) {
+                        for (old, new) in self.refuted.iter_mut().zip(keys.scan.refuted) {
+                            *old |= new;
+                        }
+                    }
+                    result
+                }
                 (Cursor::Lines(find), Query::Key(_)) => {
                     let result = find.advance(&mut doc.pages, |scan, pages| {
                         scan.step(self.file, None, pages, query, &mut self.waiting, stop)
@@ -533,6 +587,7 @@ impl Job {
             };
             self.file = next;
             self.cursor = Cursor::new(doc, query, self.direction, None, None);
+            self.attach(doc);
             if !matches!(query, Query::Literal(_, Scope::Source)) {
                 return Ok(Progress::Pending);
             }
@@ -605,7 +660,7 @@ fn a_new_document_scan_rereads_a_cached_head() -> io::Result<()> {
             KeyDomain::new(0, 0..16, Direction::Backward)
         };
         for grants in 1.. {
-            match scan.document(pages, &key, 0, &mut false)? {
+            match scan.document(pages, &key, [None; 2], 0, &mut false)? {
                 Progress::Pending => (),
                 Progress::Member { key, .. } => return Ok((Some(key.start), grants)),
                 Progress::Malformed => return Ok((None, grants)),
@@ -682,7 +737,7 @@ fn only_a_settling_grant_rechecks_the_file() -> io::Result<()> {
         let mut pages = Pages::file(file.try_clone()?)?;
         let mut replay = Replay::new(KeyDomain::new(0, 0..u64::MAX, Direction::Forward), ());
         let result = replay.advance(&mut pages, |scan, pages| {
-            let outcome = scan.document(pages, &key, 0, &mut false)?;
+            let outcome = scan.document(pages, &key, [None; 2], 0, &mut false)?;
             if pending {
                 assert!(matches!(outcome, Progress::Pending));
             } else {

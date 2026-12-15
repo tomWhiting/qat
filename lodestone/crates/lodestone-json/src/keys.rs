@@ -1,5 +1,6 @@
 //! Exact names at any object depth. A single candidate survives until
 //! validation finishes, even if the same decoded name occurs many times.
+//! Earlier members can be rechecked during the same grammar traversal.
 use super::{Error, Grammar, Observer, text::Part};
 use std::collections::TryReserveError;
 use std::ops::Range;
@@ -52,6 +53,49 @@ pub struct KeyScan {
     state: State,
 }
 
+/// Members selected by an earlier scan of the same input, each rechecked
+/// by its exact key start during a later [`KeyScan`]'s own traversal.
+///
+/// A recheck has no grammar of its own. It observes the scan's grammar
+/// events and compares only the bytes of the key at its start, so another
+/// occurrence of the same decoded name cannot stand for it. Feed every
+/// byte of that scan through [`KeyScan::feed_held`], from the first.
+#[derive(Default)]
+pub struct Held {
+    slots: [Option<Recheck>; 2],
+    /// Bytes this set has seen, so a used set cannot take a new member.
+    at: u64,
+}
+
+struct Recheck {
+    pair: KeyHit,
+    state: State,
+}
+
+impl Held {
+    /// Recheck `pair` in `slot`, 0 or 1, replacing any earlier member there.
+    ///
+    /// # Panics
+    /// If any byte has already been fed with this set.
+    pub fn hold(&mut self, slot: usize, pair: KeyHit) {
+        assert_eq!(
+            self.at, 0,
+            "a held member needs the scan from its first byte"
+        );
+        let start = pair.key.start;
+        self.slots[slot] = Some(Recheck {
+            pair,
+            state: State::new(start..start + 1, KeyOrder::First),
+        });
+    }
+
+    /// The member still being rechecked in `slot`.
+    #[must_use]
+    pub fn pair(&self, slot: usize) -> Option<&KeyHit> {
+        self.slots[slot].as_ref().map(|r| &r.pair)
+    }
+}
+
 struct State {
     starts: Range<u64>,
     order: KeyOrder,
@@ -80,14 +124,7 @@ impl KeyScan {
         Self {
             grammar: Grammar::new(),
             invalid: None,
-            state: State {
-                starts,
-                order,
-                found: None,
-                start: 0,
-                matched: None,
-                part: Part::default(),
-            },
+            state: State::new(starts, order),
         }
     }
 
@@ -101,6 +138,35 @@ impl KeyScan {
         }
         self.grammar
             .feed(bytes, &mut Names(&mut self.state, &key.0))
+            .inspect_err(|e| self.invalid = Some(*e))
+    }
+
+    /// As [`Self::feed`], and recheck each member of `held` against the
+    /// same grammar events. `names` decodes each held member. A missing
+    /// name abandons that member without a verdict. Each byte reaches the
+    /// grammar once, whatever the number of held members.
+    ///
+    /// # Errors
+    /// As [`Self::feed`]. Rechecks never fail on their own.
+    pub fn feed_held(
+        &mut self,
+        key: &Key,
+        held: &mut Held,
+        names: [Option<&Key>; 2],
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        if let Some(error) = self.invalid {
+            return Err(error);
+        }
+        held.at += bytes.len() as u64;
+        let [a, b] = held.slots.each_mut();
+        let [x, y] = names;
+        let mut observer = Both {
+            scan: Names(&mut self.state, &key.0),
+            held: [recheck(a, x), recheck(b, y)],
+        };
+        self.grammar
+            .feed(bytes, &mut observer)
             .inspect_err(|e| self.invalid = Some(*e))
     }
 
@@ -136,10 +202,107 @@ impl KeyScan {
         // Only a trailing number can complete at EOF. Every key needs a
         // closing quote, so all comparisons have already run during feed.
         self.grammar.finish(&mut Names(&mut self.state, &[]))?;
-        match self.state.found {
-            Some(Candidate::Complete(hit)) => Ok(Some(hit)),
+        Ok(self.state.member())
+    }
+
+    /// As [`Self::finish_member`], with a verdict for each held slot:
+    /// `Some(true)` if its key start still begins the same decoded name
+    /// with the same key and value spans, `Some(false)` if not, and `None`
+    /// if nothing was held there or the recheck was abandoned.
+    ///
+    /// # Errors
+    /// As [`Self::finish_member`]. Invalid input gives no verdict.
+    pub fn finish_held(mut self, held: Held) -> Result<(Option<KeyHit>, [Option<bool>; 2]), Error> {
+        if let Some(error) = self.invalid {
+            return Err(error);
+        }
+        let [mut a, mut b] = held.slots;
+        let mut observer = Both {
+            scan: Names(&mut self.state, &[]),
+            held: [
+                a.as_mut().map(|r| Names(&mut r.state, &[])),
+                b.as_mut().map(|r| Names(&mut r.state, &[])),
+            ],
+        };
+        self.grammar.finish(&mut observer)?;
+        let kept = [a, b].map(|r| r.map(|r| r.state.member().as_ref() == Some(&r.pair)));
+        Ok((self.state.member(), kept))
+    }
+}
+
+impl State {
+    fn new(starts: Range<u64>, order: KeyOrder) -> Self {
+        Self {
+            starts,
+            order,
+            found: None,
+            start: 0,
+            matched: None,
+            part: Part::default(),
+        }
+    }
+
+    /// The selected member of a valid, finished input.
+    fn member(self) -> Option<KeyHit> {
+        match self.found {
+            Some(Candidate::Complete(hit)) => Some(hit),
             Some(Candidate::Open { .. }) => unreachable!("valid members have complete values"),
-            None => Ok(None),
+            None => None,
+        }
+    }
+}
+
+/// Observe `slot` with `name`, or abandon it if the name is gone.
+fn recheck<'a>(slot: &'a mut Option<Recheck>, name: Option<&'a Key>) -> Option<Names<'a>> {
+    let Some(name) = name else {
+        *slot = None;
+        return None;
+    };
+    slot.as_mut().map(|r| Names(&mut r.state, &name.0))
+}
+
+/// The scan and its held rechecks share one grammar traversal.
+struct Both<'a> {
+    scan: Names<'a>,
+    held: [Option<Names<'a>>; 2],
+}
+
+impl Observer for Both<'_> {
+    fn key_start(&mut self, level: usize, pos: u64) {
+        self.scan.key_start(level, pos);
+        for h in self.held.iter_mut().flatten() {
+            h.key_start(level, pos);
+        }
+    }
+
+    // Only a recheck positioned at its own key start compares bytes.
+    fn key_byte(&mut self, byte: u8) {
+        self.scan.key_byte(byte);
+        for h in self.held.iter_mut().flatten() {
+            if h.0.matched.is_some() {
+                h.key_byte(byte);
+            }
+        }
+    }
+
+    fn key_end(&mut self, level: usize, end: u64) {
+        self.scan.key_end(level, end);
+        for h in self.held.iter_mut().flatten() {
+            h.key_end(level, end);
+        }
+    }
+
+    fn begin(&mut self, level: usize, member: bool, b: u8, pos: u64) {
+        self.scan.begin(level, member, b, pos);
+        for h in self.held.iter_mut().flatten() {
+            h.begin(level, member, b, pos);
+        }
+    }
+
+    fn end(&mut self, level: usize, end: u64) {
+        self.scan.end(level, end);
+        for h in self.held.iter_mut().flatten() {
+            h.end(level, end);
         }
     }
 }

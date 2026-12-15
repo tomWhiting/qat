@@ -205,3 +205,89 @@ bounded by its width, not budgeted. A lost worker ends the run without
 a position. Five short synthetic records stand in for
 the example. Measure what speculation costs against what it saves before
 a host adds workers.
+
+### When to release a reservation
+
+On 15 December a scratch host at `5b0d71a` ran the real jq and regex
+stages on two identical 4,131-byte records with a window of two.
+The measured scratch peak for one record was 5,085 bytes on Apple
+M5 Pro, macOS arm64, rustc 1.100.1. This peak is specific to the input.
+
+Give the host one reservation. Issue workers in order and tick only
+records inside `wanted()`. Releasing solely on observing `Tick::Over`
+left the lazy host repeating `Wait { record: 1 }` with zero live bytes
+and all 5,085 bytes still reserved for record 0. That record had left
+the window. A second reservation merely moved the stall to record 2
+on three inputs. An eager schedule hid it.
+
+Dropping the worker after ordered commit and releasing its reservation,
+including on close, preserved serial results on those trials. Calling
+`cancel()` at a starved frontier gave `Closed` instead of a positioned
+cancellation at 10 of 55 stop points. A separate trial exempted the
+frontier from a 5,084-byte budget on 158 transitions. Those transitions
+exceeded the budget. No budget policy has been adopted.
+
+### Strict scratch budget and first error
+
+On 15 December the same host and revision ran the jq and regex example
+with a two-record window, a single thread and two inputs. The 291-byte
+record `s` peaked at 1,245 bytes of scratch and the 4,131-byte record
+`L` at 5,085. A counting allocator included both blocks during resize.
+The first read cost zero heap bytes for these stages.
+
+The host reserved the read first, deferred speculative work that did
+not fit, and reported a shortfall only on demand. After ordered commit
+it dropped the worker before releasing the reservation. Close released
+everything. An earlier limit could exclude an unaffordable tail.
+
+The archived trial used `rustc --edition 2024 -C opt-level=3 -C codegen-units=1 -C panic=abort`
+with the Lodestone libraries at `5b0d71a`. The local driver digest starts
+with `187a370592d2` and the log with `f56d08d9a794`. Across 512 mixed
+runs on `[L,s,s]`, `[s,L]` and `[L,L]`, 492 cap runs and 1,200 stop runs,
+neither measured scratch nor reservations exceeded the budget. These
+counts include rejected error policies. Understating the large record's
+peak by 64 bytes passed the ledger check and failed measurement.
+
+**Rejection case.** Run `[s,L]` with 1,245 bytes, ten work units and a
+grant of one. Serial charges the second read and reports `Work` at stage
+1, record 1, ordinal 0 before jq allocates. The merge waits for a unit
+to identify that stage. The host reports a shortfall. Substituting a
+stop unit returns `Cancelled`. Both lose the first error required by
+[F6](../../SPEC.md). At nine units the read itself hits the cap. At
+eleven units the next step would actually need scratch.
+
+The measured peaks do not establish safe bounds for unseen inputs.
+The account excludes stacks, allocator overhead, input, programs and
+the unit store. Other stages may allocate on the first read. No
+production policy follows from the trial.
+
+### Announcing the next stage
+
+Can the merge identify the first error without paying for the next step?
+On the same archive a scratch worker drove its chain with zero grant.
+The first blocked charge identified the stage. End required no charge.
+The merge could then yield on an exhausted grant, ask about cancellation
+once, and check the work cap before requesting the actual unit.
+
+With `[s,L]`, 1,245 bytes and ten work units, lazy and eager schedules
+at grants one and maximum all returned the serial `Work` at stage 1,
+record 1, ordinal 0. The large record used zero scratch. At eleven units
+the step really needed storage and the host refused it. Of 58,552
+further cases, 50,732 matched serial and 7,820 ended in an explicit
+shortfall after a strict serial prefix.
+
+The archived experiment ran `bash build.sh all` on the private copy
+of `5b0d71a`. A second build from the patch (`cab8ed73140a`) reproduced
+the log (`72cfc47a2057`) byte for byte. The 38 crate tests included
+`an_announced_unit_is_asked_about_once`. Only that counting test caught
+a second cancellation poll. A constant stop flag hid it in the sweep.
+
+Keep the API experimental. A forged stage can change the error before
+the real unit arrives, so only the worker may construct an announcement.
+The [example stages](../../examples/pipeline/host.rs) allocate nothing
+in `start`, which runs as part of the preceding unit. The
+[stage contract](../../lodestone/crates/lodestone-pipeline/src/lib.rs)
+requires constant time, which still permits a fixed allocation.
+Account for that cost before the read. The trial used two workers,
+one waiting slot each and a single thread. It supplies no general
+peak bound.

@@ -751,6 +751,7 @@ impl Search {
             repeat.filter(|_| !wrapped),
             preview,
         );
+        job.hold(docs, self.held());
         job.extent = if wrapped {
             Extent::Wrapped
         } else if partial {
@@ -780,23 +781,69 @@ impl Search {
         }
     }
 
+    /// The pair a repeat leaves and the one Escape would restore. The
+    /// same validation can refute either. Another occurrence cannot
+    /// stand for them.
+    fn held(&self) -> [Option<Member>; 2] {
+        let current = self.member;
+        let saved = self
+            .editing
+            .as_ref()
+            .and_then(|prompt| prompt.member)
+            .filter(|saved| current.is_none_or(|m| m.key != saved.key));
+        [current, saved]
+    }
+
+    /// One grant of the active job. A refuted pair is dropped as for
+    /// invalid JSON, before any new result replaces it.
+    fn grant(
+        &mut self,
+        docs: &mut [Document],
+        view: Option<&mut super::records::View>,
+        stop: &mut impl FnMut() -> bool,
+    ) -> io::Result<Option<Progress>> {
+        self.refuted = false;
+        let (Some(job), Some(pattern)) = (&mut self.job, &self.pattern) else {
+            return Ok(None);
+        };
+        // A pair stays held only under the query that found it.
+        let (evidence, previous) = match &mut self.editing {
+            Some(prompt) => (Some(&mut prompt.evidence), prompt.previous.as_ref()),
+            None => (None, None),
+        };
+        let names = [Some(pattern), previous].map(|query| match query {
+            Some(Query::Key(name)) => Some(name),
+            _ => None,
+        });
+        let progress = job.step(docs, pattern, names, evidence, view, stop)?;
+        for key in job.refuted().into_iter().flatten() {
+            self.refuted |= self.member.is_some_and(|m| m.key == key);
+            if let Some(prompt) = &mut self.editing
+                && prompt.member.is_some_and(|m| m.key == key)
+            {
+                prompt.saved.refuted = true;
+            }
+        }
+        Ok(Some(progress))
+    }
+
     pub fn tick(
         &mut self,
         docs: &mut [Document],
         view: Option<&mut super::records::View>,
         stop: &mut impl FnMut() -> bool,
     ) -> io::Result<Option<(Hit, Option<u64>)>> {
-        self.refuted = false;
-        let (Some(job), Some(pattern)) = (&mut self.job, &self.pattern) else {
+        let Some(progress) = self.grant(docs, view, stop)? else {
             return Ok(None);
         };
+        let job = self.job.as_mut().expect("granted");
+        let pattern = self.pattern.as_ref().expect("granted");
         let mut result = None;
-        let evidence = self.editing.as_mut().map(|prompt| &mut prompt.evidence);
         let comments = matches!(
             pattern,
             Query::Literal(_, Scope::Comments) | Query::Regex(_, Scope::Comments)
         );
-        self.message = match job.step(docs, pattern, evidence, view, stop)? {
+        self.message = match progress {
             Progress::Pending => {
                 self.message = if job.waiting {
                     "waiting for input"

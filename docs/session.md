@@ -231,8 +231,11 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   cached head during validation. A difference restarts the scan. Even
   with unchanged stamps and head, invalid JSON clears that document's
   validated key and value. Neither Ctrl-K nor Escape can bring them back.
-  Ordinary misses and errors in another file preserve them. A valid edit
-  beyond the head can still escape detection when stamps coincide.
+  A completed validation also [checks the current and saved occurrences](research/navigation.md#rechecking-a-held-member-in-one-traversal)
+  by decoded name and exact key and value spans, even outside the repeat
+  range. Ordinary misses and errors in another file preserve them. An
+  undetected edit can still leave Ctrl-K acting on stale data before
+  validation completes. Equal spans do not certify unchanged value bytes.
 - Before each grant for whole-document or JSONL key search, filtered
   search and column search, check the same open file. A change of inode
   metadata [invalidates cached bytes and pending results](decisions.md#2026-12-14--d52--invalidate-structural-replay).

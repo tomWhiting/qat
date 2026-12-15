@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
 | Crates, input and terminal | D6–D10, D13, D18, D34, D60 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D62 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -977,3 +977,19 @@ generation stays unchanged. Drop the key and value, including the saved
 selection behind a prompt. Preserve position and query. An ordinary miss
 or a failure in another file gives no such evidence. Revisit on a valid
 rewrite beyond the head, a stale expansion or a concurrent edit.
+[D62](#2026-12-15--d62--recheck-held-members) covers the valid rename
+when another whole-document scan completes.
+
+## 2026-12-15 · D62 · Recheck held members
+
+After a valid rename beyond the compared head a miss can leave a
+different key actionable. Clearing on every miss loses valid selections.
+One parser per held selection [tripled grammar input](research/navigation.md#rechecking-a-held-member-in-one-traversal)
+with both a current and a saved pair, even as the read budget held.
+
+Use the existing regular JSON validation walk. Observe up to two exact
+occurrences outside the search bounds as well as inside. Compare decoded
+names and the key and value spans. Apply a verdict only once the document
+validates. Keep the query and position. D61 still covers invalid input.
+Reopen for a direct action before validation, a concurrent edit or a need
+to verify value contents rather than spans.

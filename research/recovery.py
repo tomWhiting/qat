@@ -57,6 +57,8 @@ fn trace(row: impl std::fmt::Display) {
     replace(ui, key, key + ' crate::trace(format_args!("key {key}"));')
     replace(ui, "frame.finish()?;", "frame.finish()?;" + FRAME)
     grant = "let progress = self.step(pages, key, file, end, &mut budget)?;"
+    if "let progress = self.validate(" in (src / "pager/search/keys.rs").read_text():
+        grant = "let progress = self.validate(pages, key, names, file, end, &mut budget)?;"
     replace(src / "pager/search/keys.rs", grant,
             "let from = self.at; " + grant + '''
         crate::trace(format_args!("grant {from} {} {}", self.at, 4 * qat_source::pages::LIMIT - budget));''')
