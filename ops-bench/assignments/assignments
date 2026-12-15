@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Nix builds the request. Lyx runs it. Keep the caller's working directory.
+set -euo pipefail
+umask 077
+root=$(dirname "$(realpath "$0")")
+absolute() { case "$1" in /*) printf '%s' "$1";; *) printf '%s/%s' "$PWD" "$1";; esac; }
+config=${ASSIGNMENTS_CONFIG:-}
+if [[ -n $config ]]; then config=$(absolute "$config"); fi
+evaluate() {
+    local op=$1; shift
+    nix-instantiate --eval --strict --json "$root/cli.nix" --argstr op "$op" --argstr config "$config" "$@"
+}
+usage() {
+    echo 'assignments list | example KIND | input KIND | bind TASK | request TASK | render TASK [RESULT] | setup'
+    echo 'assignments dispatch TASK NEW_DIR [--profile NAME] [--model MODEL] [--auto] [--review TASK [--reviewer NAME]]'
+}
+case ${1:-help} in
+    list) evaluate list | jq -r '.[]'; exit ;;
+    example|input) evaluate "$1" --argstr name "$2" | jq .; exit ;;
+    bind|request) evaluate "$1" --argstr path "$(absolute "$2")" | jq .; exit ;;
+    render)
+        result=
+        if [[ $# -eq 3 ]]; then result=$(absolute "$3"); fi
+        evaluate render --argstr path "$(absolute "$2")" --argstr result "$result" | jq -jr .markdown
+        exit ;;
+    setup)
+        profiles=${LYX_HOME:-$HOME/.lyx}/profiles
+        mkdir -p "$profiles"
+        dest=$profiles/assignments-claude.nix
+        set -C
+        if [[ -n ${CLAUDE_CONFIG_DIR:-} ]]; then
+            [[ $CLAUDE_CONFIG_DIR == /* ]] || { echo 'Use an absolute CLAUDE_CONFIG_DIR' >&2; exit 1; }
+            nix-instantiate --eval --strict --json "$root/setup.nix" --argstr path "$CLAUDE_CONFIG_DIR" |
+                jq -jr . > "$dest"
+        else
+            cat "$root/profile.nix" > "$dest"
+        fi
+        echo "$dest"; exit ;;
+    help|--help) usage; exit ;;
+    dispatch) shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+[[ $# -ge 2 ]] || { usage >&2; exit 2; }
+task=$(absolute "$1"); out=$(absolute "$2"); shift 2
+profile= reviewer= review= model= auto=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --review) review=$(absolute "$2"); shift ;;
+        --profile) profile=$2; shift ;;
+        --reviewer) reviewer=$2; shift ;;
+        --model) model=$2; shift ;;
+        --auto) auto=true ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+[[ -z $reviewer || -n $review ]] || { echo '--reviewer needs --review' >&2; exit 2; }
+
+# Fit both briefs before asking either worker to start.
+prepare() {
+    local job=$1 override=$2 phase=$3
+    evaluate "$phase" --argstr path "$job" --argstr override "$override" |
+        jq -er .profile
+}
+worker=$(prepare "$task" "$profile" worker)
+if [[ -n $review ]]; then reviewer=$(prepare "$review" "${reviewer:-$profile}" review); fi
+mkdir "$out"
+
+stage() (
+    local dir=$out/$1 job=$2 selected=$3 parent=$4 automatic=$5
+    mkdir "$dir"
+    evaluate run --argstr path "$job" --argstr parent "$parent" > "$dir/brief.json"
+    jq '.task' "$dir/brief.json" > "$dir/task.json"
+    jq '.input' "$dir/brief.json" > "$dir/input.schema.json"
+    jq --arg profile "$selected" '.request | .profile = $profile' "$dir/brief.json" > "$dir/request.json"
+    jq '.request.schema' "$dir/brief.json" > "$dir/output.schema.json"
+    jq -jr .markdown "$dir/brief.json" > "$dir/input.md"
+    label=pair_$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+    jq --arg label "$label" --arg profile "$selected" --arg cwd "$PWD" --arg stage "$1" \
+       --arg model "$model" --argjson auto "$automatic" \
+       '{stage:$stage,label:$label,profile:$profile,cwd:$cwd,requested_model:$model,auto:$auto,
+         kind:.task.kind,assignment_id:.revision,status:"attempting",attempted_at:(now|todate)}' \
+       "$dir/brief.json" > "$dir/run.json"
+    echo "$1 $label $dir/run.json"
+    set -- dispatch --headless --as "$label" --cwd "$PWD" \
+        --prompt "$(jq -r .prompt "$dir/request.json")" --schema "$(jq -c .schema "$dir/request.json")"
+    if [[ -n $model ]]; then set -- "$@" --model "$model"; fi
+    set -- "$@" "$selected"
+    if $automatic; then set -- "$@" --permission-mode auto; fi
+    start=$SECONDS
+    if ! lyx "$@" > "$dir/lyx.json" 2>"$dir/lyx.log" || ! jq -e '.session and .result and (.failed == null)' "$dir/lyx.json" >/dev/null; then
+        jq '.status = "failed"' "$dir/run.json" > "$dir/status"
+        mv "$dir/status" "$dir/run.json"
+        echo "See $dir/lyx.log, $dir/lyx.json and lyx status $label" >&2
+        exit 1
+    fi
+    jq '.result' "$dir/lyx.json" > "$dir/result.json"
+    evaluate render --argstr path "$dir/task.json" --argstr result "$dir/result.json" > "$dir/view.json"
+    jq -jr .markdown "$dir/view.json" > "$dir/output.md"
+    jq --slurpfile reply "$dir/lyx.json" --slurpfile view "$dir/view.json" --argjson elapsed "$((SECONDS-start))" \
+       '. + {status:"returned",session:$reply[0].session,elapsed_seconds:$elapsed} + ($view[0]|del(.markdown))' \
+       "$dir/run.json" > "$dir/status"
+    mv "$dir/status" "$dir/run.json"
+    rm "$dir/brief.json" "$dir/view.json"
+    echo "$dir/output.md"
+)
+stage work "$task" "$worker" "" "$auto"
+if [[ -n $review ]]; then stage review "$review" "$reviewer" "$out/work" false; fi

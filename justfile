@@ -218,19 +218,20 @@ proof-tools:
         cargo kani setup --use-local-bundle "$tmp/kani.tar.gz"
     fi
 
-# Build the standalone assignment command. No libraries outside the Go standard library.
-assignments:
-    GOWORK=off CGO_ENABLED=0 go -C ops-bench/assignments build -trimpath -buildvcs=false -o ../../target/assignments .
+# Evaluate the editable assignment catalogue directly.
+[positional-arguments]
+assignments *args:
+    @ops-bench/assignments/assignments "$@"
 
-# Install for all checkouts. Run assignments setup once for the default profile.
+# Use this checkout's Nix definitions from any project.
 install-assignments:
-    GOWORK=off CGO_ENABLED=0 GOBIN="$HOME/.local/bin" go -C ops-bench/assignments install -trimpath -buildvcs=false .
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$PWD/ops-bench/assignments/assignments" "$HOME/.local/bin/assignments"
 
-check-assignments: assignments
-    GOWORK=off go -C ops-bench/assignments test -count=1 ./...
-    sh ops-bench/assignments/smoke.sh target/assignments
+check-assignments:
+    @cd ops-bench/assignments && sh smoke.sh
 
 # Run one headless Lyx assignment and an optional separate review.
 [positional-arguments]
-dispatch +args: assignments
-    @target/assignments dispatch "$@"
+dispatch +args:
+    @ops-bench/assignments/assignments dispatch "$@"
