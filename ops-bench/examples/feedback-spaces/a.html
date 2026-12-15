@@ -1,0 +1,1089 @@
+<!doctype html>
+<html lang="en" data-motion="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Switching review spaces</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper:#fbfbfa; --ink:#20232d; --soft:#626773; --line:#1820391c; --shade:#2939550c;
+  --accent:#5145cf; --wash:#eae9fd; --button:#fff; --warn:#b94c18; --mark:#f3e7b4;
+  --ease:cubic-bezier(.2,.8,.2,1); --dur:220ms;
+  --gap:5px; --radius:5px; --icon:19px; --pad:8px;
+  --glass:color-mix(in srgb,var(--paper) 82%,transparent);
+  --shadow:0 2px 5px #0609120a,0 6px 20px #06091216;
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  color:var(--ink); background:var(--paper)
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper:#10121c; --ink:#f5f5fa; --soft:#c3c6d1; --line:#dae4ff21; --shade:#dee6ff0e;
+    --accent:#cac5ff; --wash:#aea4ff24; --button:#201f36; --warn:#ffa178; --mark:#5a4d1c;
+  }
+}
+:root[data-motion=off] { --dur:0ms }
+@media (prefers-reduced-motion: reduce) { :root[data-motion=system] { --dur:0ms } }
+:root[data-motion=reduced] { --dur:120ms }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; height:100dvh; display:grid; grid-template-rows:auto 1fr; overflow:hidden }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:3px }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.g { width:var(--icon); height:var(--icon); fill:none; stroke:currentColor; stroke-width:1.6;
+  stroke-linecap:round; stroke-linejoin:round; flex:none; overflow:visible }
+.g .mv { stroke:var(--accent); transition:opacity var(--dur) var(--ease) }
+:root[data-mono] .g .mv { stroke:currentColor }
+kbd { font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--soft);
+  border:1px solid var(--line); border-radius:3px; padding:2px 4px }
+
+/* The bar holds one landmark: the space you are in. Everything else is on demand. */
+.bar { display:flex; align-items:center; gap:var(--gap); padding:6px 10px; min-height:44px; position:relative; z-index:5 }
+.bar .spacer { flex:1 }
+.chip, .tool, .back { display:inline-flex; align-items:center; gap:7px; min-height:32px;
+  padding:4px 8px; border-radius:var(--radius) }
+.chip:hover, .tool:hover, .back:hover { background:var(--shade) }
+.tool { padding:6px; min-width:32px; justify-content:center }
+.tool[aria-pressed=true], .tool[aria-expanded=true] { background:var(--wash); color:var(--accent) }
+.chip .name { font-weight:600 }
+.chip .env { color:var(--soft); font-size:13px }
+.back { color:var(--soft); font-size:13px }
+.back .dot, .row .dot { width:6px; height:6px; border-radius:50%; background:var(--accent) }
+@media (max-width:560px) { .chip .env, .chip kbd, .back .label { display:none } }
+
+/* Popovers grow from the control that opened them and return to it. */
+.pop { position:absolute; z-index:20; background:var(--glass); backdrop-filter:blur(14px) saturate(1.2);
+  border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:6px;
+  transform-origin:top left; animation:grow var(--dur) var(--ease) }
+@media (prefers-reduced-transparency: reduce) { .pop, .note { background:var(--paper); backdrop-filter:none } }
+@keyframes grow { from { opacity:0; transform:translateY(-4px) scale(.98) } }
+:root[data-motion=reduced] .pop { animation-name:fade }
+@keyframes fade { from { opacity:0 } }
+#switcher { top:44px; left:8px; width:min(380px, calc(100vw - 16px)) }
+#switcher h2, .pane h2 { font-size:12px; font-weight:600; color:var(--soft); margin:4px 8px 6px; letter-spacing:.02em }
+.row { display:grid; grid-template-columns:auto 1fr auto; gap:2px 10px; align-items:center; width:100%;
+  text-align:left; padding:7px 8px; border-radius:var(--radius) }
+.row:hover, .row:focus-visible { background:var(--shade) }
+.row[aria-current=true] { background:var(--wash) }
+.row .what { font-weight:600 }
+.row .sub { grid-column:2 / 4; color:var(--soft); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.hint { color:var(--soft); font-size:12px; margin:6px 8px 2px }
+#prefs { top:44px; right:8px; width:min(300px, calc(100vw - 16px)); transform-origin:top right; padding:10px }
+#prefs fieldset { border:0; margin:0 0 10px; padding:0 }
+#prefs legend { font-size:12px; color:var(--soft); margin-bottom:4px }
+.seg { display:flex; gap:2px; background:var(--shade); border-radius:var(--radius); padding:2px }
+.seg label { flex:1; text-align:center; padding:4px 6px; border-radius:4px; font-size:13px; cursor:pointer }
+.seg input { position:absolute; opacity:0; pointer-events:none }
+.seg label:has(input:checked) { background:var(--button); box-shadow:0 1px 2px #0002 }
+.seg label:has(input:focus-visible) { outline:2px solid var(--accent) }
+.act { border:1px solid var(--line); border-radius:var(--radius); padding:5px 10px; background:var(--button); font-size:13px }
+.act.warn { color:var(--warn) }
+.act:hover { border-color:var(--soft) }
+.confirm { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; font-size:13px }
+.confirm p { margin:0 0 8px }
+
+/* Panes belong to the current space only: its tree, its history. */
+.shell { position:relative; overflow:hidden; display:grid; grid-template-columns:1fr }
+#work { overflow:auto; overflow-x:hidden; position:relative; scroll-padding:30vh 0 }
+.pane { position:absolute; top:6px; bottom:6px; width:min(300px, 80vw); z-index:8; overflow:auto;
+  background:var(--glass); backdrop-filter:blur(14px); border:1px solid var(--line);
+  border-radius:var(--radius); box-shadow:var(--shadow); padding:6px; animation:grow var(--dur) var(--ease) }
+#treePane { right:8px } #histPane { right:8px }
+@media (max-width:640px) { .pane { top:auto; left:6px; right:6px !important; width:auto; max-height:55%; } }
+.tree, .tree ul, .hist { list-style:none; margin:0; padding:0 }
+.tree ul { padding-left:14px; border-left:1px solid var(--line); margin-left:9px }
+.tree button, .hist button { display:flex; gap:6px; width:100%; text-align:left; padding:4px 8px; border-radius:4px; font-size:13px; align-items:baseline }
+.tree button:hover, .hist button:hover { background:var(--shade) }
+.tree .on::after { content:''; width:6px; height:6px; border-radius:1px; background:var(--accent); align-self:center; margin-left:auto }
+.tree .group { font-size:12px; color:var(--soft); padding:6px 8px 2px; display:block }
+.hist li { font-size:13px }
+.hist .n { color:var(--soft); font-variant-numeric:tabular-nums; min-width:2.2em }
+.hist .quote { display:block; color:var(--soft); padding:0 8px 6px 2.9em; white-space:pre-wrap }
+.hist button[aria-current=true] { background:var(--wash) }
+.stepper { display:flex; align-items:center; gap:4px; padding:0 4px 6px }
+.stepper .pos { color:var(--soft); font-size:12px; margin-left:auto; font-variant-numeric:tabular-nums }
+.stepper button[aria-disabled=true] { opacity:.35; cursor:default }
+
+/* Spaces. Only the current one is shown; the others keep their place. */
+.space { position:relative; padding:28px 20px 45vh; max-width:1100px; margin:0 auto }
+.col { max-width:36rem; margin:0 auto; position:relative }
+.space h1 { font-size:22px; line-height:1.25; margin:0 0 4px; font-weight:650 }
+.space .lede { color:var(--soft); margin:0 0 26px; font-size:14px }
+.space h2 { font-size:16px; margin:30px 0 8px }
+.doc p { margin:0 0 14px; font-family:'Iowan Old Style','Palatino Linotype',Georgia,serif; font-size:17px; line-height:1.62 }
+.s { border-radius:3px; cursor:text; transition:background var(--dur) var(--ease) }
+.s:hover { background:var(--shade) }
+.s:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+.s.marked, [data-subject].marked { background:var(--mark); box-shadow:0 0 0 2px var(--mark) }
+.flash { animation:flash 900ms var(--ease) }
+@keyframes flash { 30% { box-shadow:0 0 0 4px var(--accent) } }
+:root[data-motion=off] .flash { animation:none; outline:2px dashed var(--accent) }
+
+/* The note: one field on a baseline, beside its mark. */
+.note { position:absolute; z-index:6; width:min(360px, calc(100% - 16px)); background:var(--glass);
+  backdrop-filter:blur(10px); border-radius:var(--radius); box-shadow:var(--shadow); padding:6px 6px 4px;
+  animation:fade var(--dur) var(--ease) }
+.note.dock { position:sticky; bottom:12px; margin:24px auto 0; display:block }
+.note .on { font-size:12px; color:var(--soft); padding:0 4px 2px; display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+.note textarea { display:block; width:100%; resize:none; border:0; border-bottom:1.5px solid var(--ink);
+  background:transparent; font:inherit; font-size:15px; padding:4px; min-height:3.2em; field-sizing:content; max-height:9em }
+.note textarea:focus { outline:none; border-bottom-color:var(--accent) }
+.note .tools { display:flex; gap:2px; align-items:center; padding-top:3px }
+.note .tools .spacer { flex:1 }
+.note .tools .tool { min-width:30px; min-height:30px }
+.note .keep { font-size:13px; padding:4px 8px; border-radius:var(--radius); display:inline-flex; gap:5px; align-items:center }
+.note .keep:hover { background:var(--shade) }
+.note .keep[aria-disabled=true] { opacity:.4; cursor:default }
+.cite { display:inline-flex; align-items:center; gap:4px; background:var(--wash); color:var(--ink); border-radius:4px; padding:1px 2px 1px 6px; font-size:12px }
+.cite button { padding:2px 4px; border-radius:3px }
+.cite button:hover { background:var(--shade) }
+.folded { position:absolute; z-index:6; display:inline-flex; align-items:center; gap:6px; padding:4px 8px;
+  background:var(--glass); backdrop-filter:blur(10px); border-radius:var(--radius); box-shadow:var(--shadow); font-size:13px; color:var(--soft) }
+.folded .dot { width:6px; height:6px; border-radius:50%; background:var(--accent) }
+#picker { width:min(320px, calc(100vw - 24px)); max-height:300px; overflow:auto }
+#picker .crumb { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--soft); padding:2px 6px 6px }
+
+/* Restored state is announced once, in place, with a reset scoped to this space. */
+#restored { position:absolute; left:10px; top:2px; z-index:7; display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+  font-size:13px; color:var(--soft); background:var(--glass); backdrop-filter:blur(10px); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:4px 4px 4px 10px; max-width:calc(100% - 20px); animation:grow var(--dur) var(--ease) }
+#restored .act { padding:2px 8px }
+
+/* Interface space: a toolbar placement trial. */
+.stage { position:relative; margin:18px 0 8px; padding:14px 16px; border:1px dashed var(--line); border-radius:var(--radius) }
+.stage p { margin:0 0 10px; font-family:'Iowan Old Style',Georgia,serif; font-size:16px; line-height:1.6 }
+.stage .hot { background:var(--mark) }
+.specimen { display:inline-flex; align-items:center; gap:2px; padding:4px; background:var(--glass); backdrop-filter:blur(8px);
+  border-radius:var(--radius); box-shadow:var(--shadow); z-index:2 }
+.specimen button { display:inline-flex; align-items:center; justify-content:center; min-width:32px; min-height:32px; border-radius:4px; gap:6px }
+.specimen button:hover { background:var(--shade) }
+.specimen .field { min-width:150px; justify-content:flex-start; padding:0 8px; color:var(--soft); font-size:13px; border-bottom:1.5px solid var(--ink); border-radius:0 }
+.specimen button.marked { background:var(--mark) }
+.stage[data-placement=over] .specimen { position:absolute; left:16px; top:var(--below, 60px) }
+.stage[data-placement=beside] .specimen { position:absolute; left:calc(100% + 12px); top:var(--at, 14px); flex-direction:column; width:auto }
+.stage[data-placement=beside] .specimen .field { min-width:0; width:32px; padding:0; border:0 }
+.stage[data-placement=beside] .specimen .field span { display:none }
+.stage[data-placement=folded] .specimen { position:absolute; left:calc(100% + 12px); top:var(--at, 14px) }
+.stage[data-placement=folded] .specimen > :not(.launcher) { display:none }
+@media (max-width:980px) {
+  .stage[data-placement=beside] .specimen, .stage[data-placement=folded] .specimen { position:static; flex-direction:row; margin-top:4px }
+  .stage[data-placement=beside] .specimen .field { width:auto; min-width:120px; padding:0 8px; border-bottom:1.5px solid var(--ink) }
+  .stage[data-placement=beside] .specimen .field span { display:inline }
+}
+.legend { font-size:13px; color:var(--soft); margin:0 0 6px }
+.trialbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+.trialbar .seg { min-width:260px }
+
+/* Icon space: the history clock family in place. */
+.cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-top:12px }
+.card { position:relative; padding:12px; border-radius:var(--radius); border:1px solid var(--line) }
+.card h3 { font-size:14px; margin:0 0 2px; display:flex; align-items:center; gap:6px }
+.card .idea { font-size:13px; color:var(--soft); margin:0 0 10px; min-height:3em }
+.card .sizes { display:grid; grid-template-columns:auto repeat(3, 1fr); gap:6px 8px; align-items:center; font-size:11px; color:var(--soft); margin-bottom:10px }
+.card .sizes span { text-align:center }
+.card .sizes .g { justify-self:center }
+.card .ask { display:flex; gap:8px; align-items:center; font-size:13px; min-height:36px }
+.card .ask button { border:1px solid var(--line); border-radius:var(--radius); padding:6px; display:inline-flex }
+.card .ask button:hover { border-color:var(--soft) }
+.card .verdict { color:var(--soft) }
+.card .acts { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
+.card .act[aria-pressed=true] { background:var(--wash); color:var(--accent); border-color:transparent }
+.card.marked { background:color-mix(in srgb,var(--mark) 45%,transparent); box-shadow:none }
+:root[data-predict] .card .label-only { visibility:hidden }
+:root[data-predict] .card .sizes, :root[data-predict] .card .idea { display:none }
+
+@media (forced-colors: active) {
+  .g .mv { stroke:CanvasText } .s.marked, [data-subject].marked { outline:2px solid Highlight; background:none }
+  .pop, .pane, .note, .folded, #restored { border:1px solid CanvasText }
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <button class="chip" id="chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="switcher" aria-keyshortcuts="Control+.">
+    <span id="chipGlyph"></span><span class="name" id="chipName"></span><span class="env" id="chipEnv"></span><kbd>Ctrl .</kbd>
+  </button>
+  <button class="back" id="back" hidden></button>
+  <span class="spacer"></span>
+  <button class="tool" id="treeBtn" aria-pressed="false" aria-controls="treePane"></button>
+  <button class="tool" id="histBtn" aria-pressed="false" aria-controls="histPane"></button>
+  <button class="tool" id="prefsBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="prefs"></button>
+</header>
+<div class="shell">
+  <main id="work" tabindex="-1"></main>
+  <aside class="pane" id="treePane" aria-labelledby="treeTitle" hidden><h2 id="treeTitle"></h2><ul class="tree" id="tree"></ul></aside>
+  <aside class="pane" id="histPane" aria-labelledby="histTitle" hidden><h2 id="histTitle"></h2><div class="stepper" id="stepper"></div><ol class="hist" id="hist"></ol></aside>
+  <div id="restored" role="group" aria-label="Restored work" hidden></div>
+</div>
+<div class="pop" id="switcher" role="dialog" aria-label="Switch space" hidden></div>
+<div class="pop" id="prefs" role="dialog" aria-label="Study settings" hidden>
+  <fieldset><legend>Motion</legend><div class="seg" id="motionSeg"></div></fieldset>
+  <fieldset><legend>Accent on moving parts</legend><div class="seg" id="monoSeg"></div></fieldset>
+  <button class="act warn" id="resetBtn">Reset study…</button>
+  <div class="confirm" id="resetConfirm" hidden>
+    <p>Clears marks, drafts, kept notes and history in all three spaces on this device, and puts the study back to its starting point.</p>
+    <button class="act" id="resetKeep">Keep everything</button> <button class="act warn" id="resetDo">Reset</button>
+  </div>
+  <p class="hint" id="storageNote"></p>
+</div>
+<div id="live" class="sr" aria-live="polite"></div>
+
+<script>
+'use strict'
+/* ---------- model: pure, no DOM ---------- */
+// One project, several environments. Each space owns its tree, history,
+// marks and draft. A later scene or video space adds an ENV entry whose
+// subjects are time ranges; nothing here assumes text.
+const SPACES = [
+  { id: 'doc', name: 'Reading the tide', env: 'Document', glyph: 'doc' },
+  { id: 'ui', name: 'Quick toolbar', env: 'Interface', glyph: 'ui' },
+  { id: 'icons', name: 'History clock', env: 'Icon family', glyph: 'icons' },
+]
+const PROJECT = 'Harbour atlas'
+const STORE = 'ops-bench.feedback-spaces.a.v1'
+const SEED_DRAFT = 'Should this say what to do when the gauge has stalled? Section 3 mentions a frozen float, but a reader stopping here would'
+
+function blankSpace(extra) {
+  return Object.assign({ marks: [], draft: { text: '', start: 0, end: 0, cites: [] }, editor: 'open',
+    scroll: 0, focus: null, history: [], seq: 0, cursor: -1, notes: [] }, extra)
+}
+function log(sp, what, subject, quote) {
+  sp.history.push({ n: ++sp.seq, what, subject: subject || null, quote: quote || null })
+  if (sp.history.length > 200) sp.history.shift()
+  sp.cursor = -1
+}
+function seed() {
+  const doc = blankSpace({ marks: ['d3-1-2'], focus: 'draft', scroll: -1,
+    draft: { text: SEED_DRAFT, start: SEED_DRAFT.length, end: SEED_DRAFT.length, cites: [] } })
+  log(doc, 'Opened the guide')
+  log(doc, 'Marked a sentence', 'd3-1-2')
+  log(doc, 'Started a comment', 'd3-1-2')
+  const ui = blankSpace({ placement: 'over' })
+  log(ui, 'Opened the placement trial')
+  const icons = blankSpace({ predict: false, guesses: {} })
+  log(icons, 'Opened the clock family')
+  return { v: 1, current: 'doc', order: ['doc', 'ui', 'icons'],
+    prefs: { motion: 'system', clock: 'A', mono: false }, spaces: { doc, ui, icons } }
+}
+function front(order, id) { return [id].concat(order.filter((x) => x !== id)) }
+function valid(s) {
+  if (!s || s.v !== 1 || typeof s.spaces !== 'object' || !s.prefs) return false
+  for (const { id } of SPACES) {
+    const sp = s.spaces[id]
+    if (!sp || !Array.isArray(sp.marks) || !sp.draft || typeof sp.draft.text !== 'string' ||
+      !Array.isArray(sp.history) || !Array.isArray(sp.notes) || !Array.isArray(sp.draft.cites)) return false
+  }
+  return SPACES.some((x) => x.id === s.current)
+}
+function parse(text) {
+  try {
+    const s = JSON.parse(text)
+    if (!valid(s)) return null
+    const ids = SPACES.map((x) => x.id)
+    s.order = (Array.isArray(s.order) ? s.order : []).filter((x) => ids.includes(x))
+    for (const id of ids) if (!s.order.includes(id)) s.order.push(id)
+    s.order = front(s.order, s.current)
+    return s
+  } catch { return null }
+}
+// Leaving keeps the exact place: words, caret, scroll and what had focus.
+function leave(s, place) {
+  const sp = s.spaces[s.current]
+  sp.draft.text = place.text
+  sp.draft.start = Math.min(place.start, place.text.length)
+  sp.draft.end = Math.min(Math.max(place.end, place.start), place.text.length)
+  sp.scroll = place.scroll
+  sp.focus = place.focus
+}
+function enter(s, id) {
+  if (!s.spaces[id] || id === s.current) return false
+  s.order = front(s.order, id)
+  s.current = id
+  return true
+}
+function unfinished(sp) { return sp.draft.text.trim().length > 0 || sp.marks.length > 0 }
+function toggleMark(sp, subject) {
+  const at = sp.marks.indexOf(subject)
+  if (at >= 0) sp.marks.splice(at, 1)
+  else sp.marks.push(subject)
+  if (at < 0) sp.editor = 'open'
+  return at < 0
+}
+function keepNote(sp, labels) {
+  const text = sp.draft.text.trim()
+  if (!text) return false
+  sp.notes.push({ text, on: labels, cites: sp.draft.cites.slice() })
+  log(sp, labels.length ? 'Kept a note on ' + labels.join(', ') : 'Kept a note on the whole space', sp.marks[0], text)
+  sp.marks = []
+  sp.draft = { text: '', start: 0, end: 0, cites: [] }
+  sp.focus = null
+  return true
+}
+function addCite(sp, cite) {
+  if (sp.draft.cites.some((c) => c.space === cite.space && c.subject === cite.subject)) return false
+  sp.draft.cites.push(cite)
+  return true
+}
+function steps(sp) { return sp.history.filter((h) => h.subject) }
+function step(sp, dir) {
+  const list = steps(sp)
+  if (!list.length) return null
+  let at = sp.cursor < 0 ? list.length : sp.cursor
+  at += dir
+  if (at < 0 || at >= list.length) return null
+  sp.cursor = at
+  return list[at]
+}
+/* ---------- end model ---------- */
+
+/* ---------- drawing: original paths on a 24-unit grid ---------- */
+// The first path is the landmark; the second is the part that moves.
+const RIM = 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18M12 3v2'
+const CLOCKS = {
+  A: { name: 'Hands fold into a chevron', idea: 'The rim stays; the hands become an arrow pointing to the earlier or later side.',
+    time: 'M12 7.5V12l3.2 2', earlier: 'M13.8 8.2 10 12l3.8 3.8', later: 'M10.2 8.2 14 12l-3.8 3.8' },
+  B: { name: 'Minute hand swings', idea: 'The hour hand stays at twelve; the minute hand turns to the side of travel and gains a tip.',
+    time: 'M12 12V7.5M12 12l3.5 2', earlier: 'M12 12V7.5M12 12H7.2m1.6-1.6L7.2 12l1.6 1.6', later: 'M12 12V7.5M12 12h4.8m-1.6-1.6 1.6 1.6-1.6 1.6' },
+  C: { name: 'Inner sweep', idea: 'The rim stays; a short arc inside runs against or with the clock, like winding it.',
+    time: 'M12 8v4h3', earlier: 'M14.5 7.7A5 5 0 0 0 7 12M5.3 10.3 7 12l1.7-1.7', later: 'M9.5 7.7A5 5 0 0 1 17 12m-1.7-1.7L17 12l1.7-1.7' },
+}
+const G = {
+  doc: ['M6 3h8l4 4v14H6Z', 'M9 11h6M9 14h6M9 17h4'],
+  ui: ['M3 5h18v14H3Z', 'M7 15h5M15 15h2'],
+  icons: [RIM, 'M8.5 16.5 15.5 7.5'],
+  tree: ['M5 4v13a2 2 0 0 0 2 2h4M5 9h6', 'M14 7h6M14 17h6'],
+  settings: ['M3 6h3m5 0h10M3 12h10m5 0h3M3 18h3m5 0h10', 'M8.5 4v4m7 2v4m-7 2v4'],
+  ret: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
+  cite: ['M9.5 14.5 14.5 9.5', 'M11 7l2-2a4.2 4.2 0 0 1 6 6l-2 2M7 11l-2 2a4.2 4.2 0 0 0 6 6l2-2'],
+  keep: ['M4 19.5h16', 'M7 11.5l3.5 3.5L17.5 6'],
+  fold: ['M4 19h16', 'M8 7l4 4 4-4M8 12l4 4 4-4'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+  pen: ['M4 20h16', 'M6 16l1-4 8-8 3 3-8 8Z'],
+  mic: ['M3 10v4M6 6v12M9 9v6', 'M14 5h6m-3 0v14m-3 0h6'],
+  send: ['M3 10l17-6-6 17-3-8Z', 'M11 13l9-9'],
+  unmark: ['M3 9V4h5m8 0h5v5M3 15v5h5', 'M15 15l6 6m0-6-6 6'],
+  next: ['M9 6l6 6-6 6', ''],
+}
+const NS = 'http://www.w3.org/2000/svg'
+function glyph(paths, size) {
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  svg.classList.add('g')
+  if (size) svg.style.width = svg.style.height = size + 'px'
+  paths.forEach((d, i) => {
+    if (!d) return
+    const p = document.createElementNS(NS, 'path')
+    p.setAttribute('d', d)
+    if (i) p.setAttribute('class', 'mv')
+    svg.append(p)
+  })
+  return svg
+}
+function clockGlyph(id, part, size) { const c = CLOCKS[id] || CLOCKS.A; return glyph([RIM, c[part]], size) }
+
+/* ---------- small DOM helpers ---------- */
+const $ = (id) => document.getElementById(id)
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue
+    if (k === 'class') el.className = v
+    else if (k === 'text') el.textContent = v
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else el.setAttribute(k, v === true ? '' : String(v))
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid))
+  return el
+}
+function iconButton(label, paths, onclick, attrs) {
+  return h('button', Object.assign({ class: 'tool', type: 'button', 'aria-label': label, title: label, onclick }, attrs || {}), glyph(paths))
+}
+const say = (text) => { const live = $('live'); live.textContent = ''; requestAnimationFrame(() => { live.textContent = text }) }
+const meta = (id) => SPACES.find((x) => x.id === id)
+
+/* ---------- synthetic document ---------- */
+const DOC = [
+  ['Before you read a table', [
+    ['A tide table lists predicted heights, not measured ones.', 'Each row pairs a time with a height above the chart datum.', 'Read the row nearest your crossing, then the one after it, and note which way the water is moving.'],
+    ['Heights between rows do not follow a straight line.', 'The water moves slowest near high and low tide and fastest between them.', 'A rough rule divides the six hours into twelfths: one, two, three, three, two, one.']]],
+  ['Allow for the day', [
+    ['Wind can hold water in a bay or push it out.', 'A steady onshore wind often raises the level above the prediction.', 'Low pressure does the same, by roughly a centimetre for each hectopascal below average.'],
+    ['None of these effects appear in the printed table.', 'Treat the table as a starting point for the day rather than a promise.']]],
+  ['When readings disagree', [
+    ['The harbour gauge reports the water level every few minutes.', 'When the gauge and the regional forecast disagree, trust the gauge.', 'The forecast covers a long coast; the gauge measures the water you are about to cross.'],
+    ['A gauge can still mislead.', 'Weed, silt or a damaged float can freeze a reading for hours.', 'If the reading has not changed across a turn of the tide, treat it as stale and fall back on the table with a wide margin.']]],
+  ['Before you set out', [
+    ['Write down the time of slack water and the height you need.', 'Check the gauge again at the slipway.', 'If the two numbers still disagree by more than your margin, wait for the next turn.'],
+    ['A crossing postponed costs an hour; a crossing misjudged can cost the day.']]],
+]
+const SPECIMEN = [
+  ['launcher', 'Launcher', G.pen], ['cite', 'Cite', G.cite], ['mic', 'Dictate', G.mic],
+  ['field', 'Comment field', null], ['send', 'Send', G.send], ['fold', 'Fold', G.fold],
+]
+const PLACEMENTS = { over: 'Over the text', beside: 'In the margin', folded: 'Folded to launcher' }
+
+/* ---------- environments: each knows its own subjects and tree ---------- */
+const ENV = {
+  doc: {
+    label(id) {
+      const m = /^d(\d)-(\d)-(\d)$/.exec(id)
+      return m ? '§' + m[1] + ' ¶' + m[2] + ' · sentence ' + m[3] : id
+    },
+    quote(id) { const m = /^d(\d)-(\d)-(\d)$/.exec(id); return m ? DOC[m[1] - 1][1][m[2] - 1][m[3] - 1] : '' },
+    tree(sp) {
+      return DOC.map(([title, paras], si) => ({ group: '§' + (si + 1) + ' ' + title, kids: paras.map((ss, pi) => {
+        const ids = ss.map((_, k) => 'd' + (si + 1) + '-' + (pi + 1) + '-' + (k + 1))
+        const marked = ids.filter((id) => sp.marks.includes(id))
+        return { label: '¶' + (pi + 1) + ' · ' + ss[0].slice(0, 34) + '…', subject: marked[0] || ids[0], on: marked.length > 0 }
+      }) }))
+    },
+    anchor(sec, sp) { return sp.marks.length ? sec.querySelector('[data-subject="' + sp.marks[sp.marks.length - 1] + '"]') : null },
+    build(sec) {
+      const col = h('div', { class: 'col doc' },
+        h('h1', { text: 'Reading the tide' }),
+        h('p', { class: 'lede', text: 'Field guide, chapter 2 · draft 4. Arrow keys move between sentences; Enter marks one.' }))
+      let first = true
+      DOC.forEach(([title, paras], si) => {
+        col.append(h('h2', { text: title }))
+        paras.forEach((ss, pi) => {
+          const p = h('p')
+          ss.forEach((text, k) => {
+            const id = 'd' + (si + 1) + '-' + (pi + 1) + '-' + (k + 1)
+            p.append(h('span', { class: 's', 'data-subject': id, role: 'button', 'aria-pressed': 'false', tabindex: first ? '0' : '-1', text }), k < ss.length - 1 ? ' ' : '')
+            first = false
+          })
+          col.append(p)
+        })
+      })
+      sec.append(col)
+      col.addEventListener('click', (e) => { const s = e.target.closest('.s'); if (s) markSubject(s.dataset.subject) })
+      col.addEventListener('keydown', (e) => {
+        const s = e.target.closest('.s')
+        if (!s) return
+        const all = [...col.querySelectorAll('.s')]
+        const at = all.indexOf(s)
+        let to = null
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') to = all[at + 1]
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') to = all[at - 1]
+        else if (e.key === 'Home') to = all[0]
+        else if (e.key === 'End') to = all[all.length - 1]
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); markSubject(s.dataset.subject); return }
+        if (to) { e.preventDefault(); rove(col, to) }
+      })
+    },
+    sync(sec, sp) {
+      for (const s of sec.querySelectorAll('.s')) {
+        const on = sp.marks.includes(s.dataset.subject)
+        s.classList.toggle('marked', on)
+        s.setAttribute('aria-pressed', String(on))
+      }
+    },
+  },
+  ui: {
+    label(id) { const c = SPECIMEN.find(([k]) => 'u-' + k === id); return c ? c[1] + ' control' : id },
+    quote() { return '' },
+    tree(sp) {
+      return [
+        { group: 'Placement', kids: Object.entries(PLACEMENTS).map(([k, v]) => ({ label: v, placement: k, on: sp.placement === k })) },
+        { group: 'Toolbar controls', kids: SPECIMEN.map(([k, label]) => ({ label, subject: 'u-' + k, on: sp.marks.includes('u-' + k) })) },
+      ]
+    },
+    anchor(sec) { return sec.querySelector('.stage') },
+    build(sec) {
+      const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Toolbar placement' })
+      for (const [k, v] of Object.entries(PLACEMENTS)) {
+        seg.append(h('label', {}, h('input', { type: 'radio', name: 'placement', value: k, onchange: () => setPlacement(k) }), v))
+      }
+      const bar = h('div', { class: 'specimen', role: 'group', 'aria-label': 'Toolbar specimen. Press a control to mark it.' })
+      for (const [k, label, paths] of SPECIMEN) {
+        const b = h('button', { type: 'button', 'data-subject': 'u-' + k, 'aria-pressed': 'false', class: k === 'launcher' ? 'launcher' : (k === 'field' ? 'field' : null),
+          'aria-label': 'Mark ' + label.toLowerCase(), title: 'Mark ' + label.toLowerCase(), onclick: () => markSubject('u-' + k) },
+        paths ? glyph(paths) : h('span', { text: 'Comment…' }))
+        bar.append(b)
+      }
+      const stage = h('div', { class: 'stage', 'data-placement': 'over' },
+        h('p', {}, 'The forecast covers a long coast. ', h('span', { class: 'hot', text: 'The gauge measures the water you are about to cross.' }), ' Check it again at the slipway, and wait for the next turn if the numbers still disagree.'),
+        h('p', { text: 'A crossing postponed costs an hour; a crossing misjudged can cost the day.' }), bar)
+      sec.append(h('div', { class: 'col' },
+        h('h1', { text: 'Quick toolbar' }),
+        h('p', { class: 'lede', text: 'Placement trial · the same toolbar, three ways of staying out of the reading. Press a control to mark it.' }),
+        h('div', { class: 'trialbar' }, seg), stage))
+    },
+    sync(sec, sp) {
+      const stage = sec.querySelector('.stage')
+      stage.dataset.placement = sp.placement
+      for (const r of sec.querySelectorAll('input[name=placement]')) r.checked = r.value === sp.placement
+      const hot = stage.querySelector('.hot').getBoundingClientRect(), box = stage.getBoundingClientRect()
+      stage.style.setProperty('--below', Math.round(hot.bottom - box.top + 4) + 'px')
+      stage.style.setProperty('--at', Math.round(hot.top - box.top - 4) + 'px')
+      for (const b of stage.querySelectorAll('[data-subject]')) {
+        const on = sp.marks.includes(b.dataset.subject)
+        b.classList.toggle('marked', on)
+        b.setAttribute('aria-pressed', String(on))
+      }
+    },
+  },
+  icons: {
+    label(id) { const k = id.slice(2); return CLOCKS[k] ? 'Clock ' + k + ' · ' + CLOCKS[k].name : id },
+    quote() { return '' },
+    tree(sp, s) {
+      return [{ group: 'Variants', kids: Object.keys(CLOCKS).map((k) => ({ label: k + ' · ' + CLOCKS[k].name + (s.prefs.clock === k ? ' (in use)' : ''), subject: 'c-' + k, on: sp.marks.includes('c-' + k) })) }]
+    },
+    anchor(sec, sp) { return sp.marks.length ? sec.querySelector('[data-subject="' + sp.marks[sp.marks.length - 1] + '"]') : sec.querySelector('.cards') },
+    build(sec) {
+      const predict = h('button', { class: 'act', type: 'button', id: 'predictBtn', 'aria-pressed': 'false', onclick: togglePredict }, 'Predict before reading')
+      const cards = h('div', { class: 'cards' })
+      for (const k of Object.keys(CLOCKS)) {
+        const c = CLOCKS[k]
+        const sizes = h('div', { class: 'sizes', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'now' }), h('span', { class: 'label-only', text: 'earlier' }), h('span', { class: 'label-only', text: 'later' }))
+        for (const px of [16, 19, 32]) sizes.append(h('span', { text: px }), clockGlyph(k, 'time', px), clockGlyph(k, 'earlier', px), clockGlyph(k, 'later', px))
+        const flip = k === 'B'
+        const pick = (dir) => h('button', { type: 'button', 'aria-label': 'Option ' + (dir === (flip ? 'later' : 'earlier') ? '1' : '2'), onclick: () => guess(k, dir) }, clockGlyph(k, dir, 19))
+        const ask = h('div', { class: 'ask', hidden: true }, 'Which goes earlier?', ...(flip ? [pick('later'), pick('earlier')] : [pick('earlier'), pick('later')]), h('span', { class: 'verdict' }))
+        cards.append(h('article', { class: 'card', 'data-subject': 'c-' + k, tabindex: '-1', 'aria-labelledby': 'card-' + k },
+          h('h3', { id: 'card-' + k }, 'Clock ' + k, h('span', { class: 'label-only', text: '· ' + c.name })),
+          h('p', { class: 'idea label-only', text: c.idea }), sizes, ask,
+          h('div', { class: 'acts' },
+            h('button', { class: 'act mark', type: 'button', 'aria-pressed': 'false', onclick: () => markSubject('c-' + k) }, 'Mark'),
+            h('button', { class: 'act use', type: 'button', 'aria-pressed': 'false', onclick: () => useClock(k) }, 'Use for history'))))
+      }
+      sec.append(h('div', { class: 'col', style: 'max-width:58rem' },
+        h('h1', { text: 'History clock' }),
+        h('p', { class: 'lede', text: 'Icon family trial · one rim, three ways to say earlier and later at 16, 19 and 32 px. "Use for history" puts a variant on the history pane in every space.' }),
+        h('div', { class: 'trialbar' }, predict), cards))
+    },
+    sync(sec, sp, s) {
+      document.documentElement.toggleAttribute('data-predict', s.current === 'icons' && !!sp.predict)
+      sec.querySelector('#predictBtn').setAttribute('aria-pressed', String(!!sp.predict))
+      for (const card of sec.querySelectorAll('.card')) {
+        const k = card.dataset.subject.slice(2)
+        const on = sp.marks.includes(card.dataset.subject)
+        card.classList.toggle('marked', on)
+        card.querySelector('.mark').setAttribute('aria-pressed', String(on))
+        card.querySelector('.mark').textContent = on ? 'Marked' : 'Mark'
+        card.querySelector('.use').setAttribute('aria-pressed', String(s.prefs.clock === k))
+        card.querySelector('.ask').hidden = !sp.predict
+        const g = sp.guesses[k]
+        card.querySelector('.verdict').textContent = g == null ? '' : g ? 'Read as intended' : 'Misread'
+      }
+    },
+  },
+}
+
+/* ---------- state and persistence ---------- */
+let state = seed()
+let restoredFromDevice = false
+let storageOk = true
+try {
+  const saved = parse(localStorage.getItem(STORE) || '')
+  if (saved) { state = saved; restoredFromDevice = true }
+} catch { storageOk = false }
+function persist() {
+  if (!storageOk) return
+  try { localStorage.setItem(STORE, JSON.stringify(state)) } catch { storageOk = false; syncPrefs() }
+}
+const cur = () => state.spaces[state.current]
+
+/* ---------- views ---------- */
+const sections = {}
+const work = $('work')
+for (const m of SPACES) {
+  const sec = h('section', { class: 'space', 'data-space': m.id, 'aria-label': m.env + ': ' + m.name, hidden: true })
+  ENV[m.id].build(sec)
+  sections[m.id] = sec
+  work.append(sec)
+}
+let lastWorkFocus = null
+work.addEventListener('focusin', (e) => {
+  if (e.target.id === 'draft') lastWorkFocus = 'draft'
+  else if (e.target.dataset && e.target.dataset.subject) lastWorkFocus = e.target.dataset.subject
+})
+work.addEventListener('pointerdown', (e) => { if (!e.target.closest('#restored')) hideRestored() })
+
+function rove(col, to) {
+  for (const s of col.querySelectorAll('.s[tabindex="0"]')) s.tabIndex = -1
+  to.tabIndex = 0
+  to.focus()
+}
+
+/* The note editor: one element, moved between spaces; its words belong to the space. */
+const draft = h('textarea', { id: 'draft', rows: 2, 'aria-label': 'Comment', placeholder: 'Comment…' })
+const noteOn = h('div', { class: 'on' })
+const keepBtn = h('button', { class: 'keep', type: 'button', title: 'Keep this note in this space. Nothing is posted.', onclick: keep }, glyph(G.keep), 'Keep')
+const citeBtn = iconButton('Cite a step in another space', G.cite, openPicker, { 'aria-haspopup': 'dialog', 'aria-expanded': 'false' })
+const note = h('div', { class: 'note', role: 'group', 'aria-label': 'Comment draft' }, noteOn, draft,
+  h('div', { class: 'tools' }, citeBtn, h('span', { class: 'spacer' }), iconButton('Fold the comment (Escape)', G.fold, () => fold(true)), keepBtn))
+const folded = h('button', { class: 'folded', type: 'button', onclick: unfold })
+draft.addEventListener('input', () => {
+  const sp = cur()
+  sp.draft.text = draft.value; sp.draft.start = draft.selectionStart; sp.draft.end = draft.selectionEnd
+  syncKeep(); hideRestored(); persist()
+})
+for (const ev of ['select', 'keyup', 'pointerup']) draft.addEventListener(ev, () => { const sp = cur(); sp.draft.start = draft.selectionStart; sp.draft.end = draft.selectionEnd })
+
+function labelOf(spaceId, subject) { return ENV[spaceId].label(subject) }
+function syncKeep() {
+  const empty = !draft.value.trim()
+  keepBtn.setAttribute('aria-disabled', String(empty))
+  keepBtn.title = empty ? 'Write something to keep' : 'Keep this note in this space. Nothing is posted.'
+}
+function renderNoteHead() {
+  const sp = cur()
+  noteOn.replaceChildren(sp.marks.length ? 'On ' + sp.marks.map((m) => labelOf(state.current, m)).join(' + ') : 'On this space as a whole')
+  for (const c of sp.draft.cites) {
+    noteOn.append(h('span', { class: 'cite' },
+      h('button', { type: 'button', title: 'Go to the cited step', onclick: () => go(c.space, { reveal: c.subject }) }, '↗ ' + meta(c.space).name + ' · ' + c.label),
+      h('button', { type: 'button', 'aria-label': 'Remove citation', onclick: () => { sp.draft.cites = sp.draft.cites.filter((x) => x !== c); renderNoteHead(); persist(); draft.focus() } }, '×')))
+  }
+}
+function placeNote() {
+  const sp = cur(), sec = sections[state.current]
+  const show = unfinished(sp)
+  note.hidden = !show || sp.editor !== 'open'
+  folded.hidden = !show || sp.editor !== 'folded'
+  if (!show) return
+  const host = sec.querySelector('.col')
+  if (note.parentElement !== host) host.append(note)
+  if (folded.parentElement !== host) host.append(folded)
+  const anchor = ENV[state.current].anchor(sec, sp)
+  note.classList.toggle('dock', !anchor)
+  if (!anchor) { note.style.top = note.style.left = ''; folded.style.top = ''; folded.style.left = ''; return }
+  const a = anchor.getBoundingClientRect(), b = host.getBoundingClientRect()
+  const w = note.offsetWidth || 360
+  note.style.top = Math.round(a.bottom - b.top + 6) + 'px'
+  note.style.left = Math.round(Math.max(0, Math.min(a.left - b.left, b.width - w))) + 'px'
+  const wide = b.right + 140 < window.innerWidth
+  folded.style.top = Math.round((wide ? a.top : a.bottom + 4) - b.top) + 'px'
+  folded.style.left = wide ? 'calc(100% + 12px)' : Math.round(Math.max(0, a.left - b.left)) + 'px'
+  folded.replaceChildren(h('span', { class: 'dot' }), sp.draft.text.trim() ? 'Draft · ' + sp.draft.text.trim().length + ' chars' : 'Comment')
+  folded.setAttribute('aria-label', 'Unfold the comment draft')
+}
+function fold(focusSubject) {
+  const sp = cur()
+  sp.draft.start = draft.selectionStart; sp.draft.end = draft.selectionEnd
+  sp.editor = 'folded'
+  placeNote(); persist()
+  if (focusSubject) {
+    const a = ENV[state.current].anchor(sections[state.current], sp)
+    if (a && a.matches('[data-subject]')) a.focus(); else folded.focus()
+  }
+  say('Comment folded. The draft is kept.')
+}
+function unfold() {
+  const sp = cur()
+  sp.editor = 'open'
+  placeNote(); persist()
+  draft.focus(); draft.setSelectionRange(sp.draft.start, sp.draft.end)
+}
+function keep() {
+  if (keepBtn.getAttribute('aria-disabled') === 'true') return
+  const sp = cur()
+  sp.draft.text = draft.value
+  const labels = sp.marks.map((m) => labelOf(state.current, m))
+  if (!keepNote(sp, labels)) return
+  persist(); render()
+  say('Note kept in ' + meta(state.current).name + '. Nothing was sent.')
+  work.focus()
+}
+
+/* ---------- marking ---------- */
+function markSubject(subject) {
+  const sp = cur()
+  const added = toggleMark(sp, subject)
+  log(sp, (added ? 'Marked ' : 'Unmarked ') + labelOf(state.current, subject), subject)
+  persist(); render()
+  if (added) { draft.focus(); draft.setSelectionRange(draft.value.length, draft.value.length) }
+  say((added ? 'Marked ' : 'Unmarked ') + labelOf(state.current, subject))
+}
+function setPlacement(k) {
+  const sp = state.spaces.ui
+  if (sp.placement === k) return
+  sp.placement = k
+  log(sp, 'Tried ' + PLACEMENTS[k].toLowerCase())
+  persist(); render()
+}
+function togglePredict() {
+  const sp = state.spaces.icons
+  sp.predict = !sp.predict
+  if (sp.predict) sp.guesses = {}
+  log(sp, sp.predict ? 'Hid the labels to predict' : 'Showed the labels')
+  persist(); render()
+}
+function guess(k, dir) {
+  const sp = state.spaces.icons
+  sp.guesses[k] = dir === 'earlier'
+  log(sp, 'Clock ' + k + ': ' + (dir === 'earlier' ? 'read as intended' : 'misread earlier as later'), 'c-' + k)
+  persist(); render()
+}
+function useClock(k) {
+  state.prefs.clock = k
+  log(state.spaces.icons, 'Used clock ' + k + ' for history', 'c-' + k)
+  persist(); render()
+  say('History now uses clock ' + k + ' in every space.')
+}
+
+/* ---------- switching ---------- */
+function placeNow() {
+  return { text: draft.value, start: draft.selectionStart || 0, end: draft.selectionEnd || 0,
+    scroll: work.scrollTop, focus: lastWorkFocus }
+}
+function motion() {
+  const m = state.prefs.motion
+  if (m === 'off') return 'off'
+  if (m === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches) return 'reduced'
+  return 'full'
+}
+function go(id, opts) {
+  opts = opts || {}
+  closeSwitcher(false); closePicker(false)
+  if (id === state.current) { if (opts.reveal) reveal(opts.reveal); else restoreFocus(cur()); return }
+  const from = state.current
+  const back = state.order[1] === id
+  leave(state, placeNow())
+  enter(state, id)
+  lastWorkFocus = null
+  render()
+  const sp = cur(), sec = sections[id]
+  work.scrollTop = sp.scroll < 0 ? 0 : sp.scroll
+  for (const a of sec.getAnimations()) a.cancel()
+  const m = motion()
+  if (m !== 'off') sec.animate(m === 'full'
+    ? [{ opacity: 0, transform: 'translateX(' + (back ? -14 : 14) + 'px)' }, { opacity: 1, transform: 'none' }]
+    : [{ opacity: 0 }, { opacity: 1 }], { duration: m === 'full' ? 200 : 120, easing: 'cubic-bezier(.2,.8,.2,1)' })
+  if (opts.reveal) reveal(opts.reveal)
+  else restoreFocus(sp)
+  showRestored(sp, from)
+  persist()
+}
+function restoreFocus(sp) {
+  if (sp.focus === 'draft' && !note.hidden) {
+    draft.focus({ preventScroll: true })
+    draft.setSelectionRange(sp.draft.start, sp.draft.end)
+    lastWorkFocus = 'draft'
+    return
+  }
+  const el = sp.focus && sections[state.current].querySelector('[data-subject="' + sp.focus + '"]')
+  if (el && el.classList.contains('s')) { for (const s of el.closest('.col').querySelectorAll('.s[tabindex="0"]')) s.tabIndex = -1; el.tabIndex = 0 }
+  if (el) el.focus({ preventScroll: true })
+  else work.focus({ preventScroll: true })
+}
+function reveal(subject) {
+  const el = sections[state.current].querySelector('[data-subject="' + subject + '"]')
+  if (!el) { work.focus(); return }
+  el.scrollIntoView({ block: 'center', behavior: motion() === 'full' ? 'smooth' : 'auto' })
+  if (el.classList.contains('s')) rove(el.closest('.col'), el)
+  else el.focus({ preventScroll: true })
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash')
+  el.addEventListener('animationend', () => el.classList.remove('flash'), { once: true })
+}
+function describe(sp) {
+  const bits = []
+  if (sp.marks.length) bits.push(sp.marks.length === 1 ? '1 mark' : sp.marks.length + ' marks')
+  if (sp.draft.text.trim()) {
+    bits.push('draft of ' + sp.draft.text.trim().length + ' characters')
+    if (sp.focus === 'draft') bits.push(sp.draft.start === sp.draft.text.length ? 'caret at the end' : 'caret at ' + sp.draft.start)
+  }
+  if (sp.draft.cites.length) bits.push(sp.draft.cites.length === 1 ? '1 citation' : sp.draft.cites.length + ' citations')
+  return bits.join(', ')
+}
+function showRestored(sp, from) {
+  const box = $('restored')
+  const what = describe(sp)
+  if (!what) { box.hidden = true; say(meta(state.current).name + '. Nothing unfinished here.'); return }
+  const name = meta(state.current).name
+  const clears = []
+  if (sp.draft.text.trim() || sp.draft.cites.length) clears.push(h('button', { class: 'act', type: 'button', onclick: () => clearPart('draft') }, 'Clear draft'))
+  if (sp.marks.length) clears.push(h('button', { class: 'act', type: 'button', onclick: () => clearPart('marks') }, 'Clear marks'))
+  box.replaceChildren(h('span', {}, (from ? 'Back in ' : 'Restored from this device: ') + name + ' — ' + what + '.'), ...clears,
+    iconButton('Dismiss', G.close, () => { hideRestored(); restoreFocus(cur()) }))
+  box.hidden = false
+  say((from ? 'Back in ' : 'Restored ') + name + ': ' + what + '.')
+}
+function hideRestored() { $('restored').hidden = true }
+function clearPart(part) {
+  const sp = cur()
+  if (part === 'draft') {
+    log(sp, 'Cleared the draft', null, sp.draft.text.trim() || null)
+    sp.draft = { text: '', start: 0, end: 0, cites: [] }
+  } else {
+    log(sp, 'Cleared ' + sp.marks.length + (sp.marks.length === 1 ? ' mark' : ' marks'))
+    sp.marks = []
+  }
+  sp.focus = null
+  persist(); render(); hideRestored()
+  say(part === 'draft' ? 'Draft cleared in this space only.' : 'Marks cleared in this space only. The draft stays as a note on the whole space.')
+  if (!note.hidden) draft.focus(); else work.focus()
+}
+
+/* ---------- switcher: a flat list of this project's spaces, most recent first ---------- */
+let switcherReturn = null
+function openSwitcher() {
+  if (!$('switcher').hidden) return
+  closePrefs(false); closePicker(false)
+  switcherReturn = document.activeElement
+  const list = h('div', { role: 'list' })
+  state.order.forEach((id, i) => {
+    const m = meta(id), sp = state.spaces[id]
+    const what = describe(sp)
+    list.append(h('div', { role: 'listitem' }, h('button', { class: 'row', type: 'button', 'aria-current': id === state.current ? 'true' : 'false',
+      'aria-keyshortcuts': String(i + 1), onclick: () => go(id) },
+    glyph(G[m.glyph]), h('span', { class: 'what' }, m.name), h('kbd', { text: String(i + 1) }),
+    h('span', { class: 'sub' }, m.env + (id === state.current ? ' · here now' : '') + (what ? ' · ' + what : ' · nothing unfinished')))))
+  })
+  const sw = $('switcher')
+  sw.replaceChildren(h('h2', { text: PROJECT + ' · spaces' }), list,
+    h('p', { class: 'hint', text: 'Ctrl . then Enter returns to the last space. Each space keeps its own tree, history and draft.' }))
+  sw.hidden = false
+  $('chip').setAttribute('aria-expanded', 'true')
+  const rows = [...sw.querySelectorAll('.row')]
+  ;(rows[1] || rows[0]).focus()
+}
+function closeSwitcher(refocus) {
+  const sw = $('switcher')
+  if (sw.hidden) return
+  sw.hidden = true
+  $('chip').setAttribute('aria-expanded', 'false')
+  if (refocus && switcherReturn && switcherReturn.isConnected) switcherReturn.focus()
+}
+$('switcher').addEventListener('keydown', (e) => {
+  const rows = [...$('switcher').querySelectorAll('.row')]
+  const at = rows.indexOf(document.activeElement)
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    rows[(at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].focus()
+  } else if (/^[1-9]$/.test(e.key) && rows[+e.key - 1]) { e.preventDefault(); rows[+e.key - 1].click() }
+  else if (e.key === 'Tab') { e.preventDefault(); rows[(at + (e.shiftKey ? -1 : 1) + rows.length) % rows.length].focus() }
+})
+$('chip').addEventListener('click', () => $('switcher').hidden ? openSwitcher() : closeSwitcher(true))
+$('back').addEventListener('click', () => go(state.order[1]))
+
+/* ---------- citation picker: pick a space, then a step inside it ---------- */
+let pickerSpace = null
+const picker = h('div', { class: 'pop', id: 'picker', role: 'dialog', 'aria-label': 'Cite a step', hidden: true })
+document.body.append(picker)
+function openPicker() {
+  closeSwitcher(false)
+  pickerSpace = null
+  renderPicker()
+  const r = citeBtn.getBoundingClientRect()
+  picker.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - 330))) + 'px'
+  picker.style.top = Math.round(r.bottom + 6 + 300 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - 306)) + 'px'
+  picker.hidden = false
+  citeBtn.setAttribute('aria-expanded', 'true')
+  const first = picker.querySelector('.row'); if (first) first.focus()
+}
+function closePicker(refocus) {
+  if (picker.hidden) return
+  picker.hidden = true
+  citeBtn.setAttribute('aria-expanded', 'false')
+  if (refocus) draft.focus()
+}
+function renderPicker() {
+  const list = h('div', { role: 'list' })
+  if (!pickerSpace) {
+    // Only spaces, never their contents, until one is chosen. No global tree.
+    for (const id of state.order) {
+      if (id === state.current) continue
+      const m = meta(id), n = citable(id).length
+      list.append(h('div', { role: 'listitem' }, h('button', { class: 'row', type: 'button', onclick: () => { pickerSpace = id; renderPicker(); const f = picker.querySelector('.row'); if (f) f.focus() } },
+        glyph(G[m.glyph]), h('span', { class: 'what' }, m.name), glyph(G.next), h('span', { class: 'sub' }, m.env + ' · ' + (n ? n + (n === 1 ? ' step' : ' steps') : 'no marked steps yet')))))
+    }
+    picker.replaceChildren(h('div', { class: 'crumb' }, 'Cite a step from another space'), list)
+    return
+  }
+  const m = meta(pickerSpace)
+  for (const subject of citable(pickerSpace)) {
+    const label = labelOf(pickerSpace, subject)
+    const q = ENV[pickerSpace].quote(subject)
+    list.append(h('div', { role: 'listitem' }, h('button', { class: 'row', type: 'button', onclick: () => cite(pickerSpace, subject, label) },
+      h('span'), h('span', { class: 'what' }, label), h('span'), q ? h('span', { class: 'sub', text: q }) : null)))
+  }
+  if (!list.children.length) list.append(h('p', { class: 'hint', text: 'Nothing marked there yet. Mark a step in that space first.' }))
+  picker.replaceChildren(h('div', { class: 'crumb' }, h('button', { class: 'tool', type: 'button', 'aria-label': 'Back to spaces', onclick: () => { pickerSpace = null; renderPicker(); picker.querySelector('.row')?.focus() } }, glyph(G.ret)), m.name), list)
+}
+// Citable steps: current marks first, then subjects named in that space's history.
+function citable(id) {
+  const sp = state.spaces[id]
+  const out = sp.marks.slice()
+  for (let i = sp.history.length - 1; i >= 0; i--) { const s = sp.history[i].subject; if (s && !out.includes(s)) out.push(s) }
+  return out.slice(0, 12)
+}
+function cite(space, subject, label) {
+  const sp = cur()
+  if (addCite(sp, { space, subject, label })) log(sp, 'Cited ' + meta(space).name + ' · ' + label)
+  closePicker(false)
+  persist(); render()
+  draft.focus(); draft.setSelectionRange(sp.draft.start, sp.draft.end)
+  say('Cited ' + meta(space).name + ', ' + label + '.')
+}
+picker.addEventListener('keydown', (e) => {
+  const rows = [...picker.querySelectorAll('.row')]
+  const at = rows.indexOf(document.activeElement)
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
+    e.preventDefault(); rows[(at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].focus()
+  } else if (e.key === 'ArrowLeft' && pickerSpace) { e.preventDefault(); pickerSpace = null; renderPicker(); picker.querySelector('.row')?.focus() }
+})
+
+/* ---------- panes: this space's tree and history only ---------- */
+function togglePane(which) {
+  const pane = $(which + 'Pane'), btn = $(which + 'Btn')
+  const open = pane.hidden
+  for (const w of ['tree', 'hist']) { $(w + 'Pane').hidden = true; $(w + 'Btn').setAttribute('aria-pressed', 'false') }
+  pane.hidden = !open
+  btn.setAttribute('aria-pressed', String(open))
+  renderPanes()
+  if (open) (pane.querySelector('button:not([aria-disabled=true])') || pane).focus()
+}
+$('treeBtn').addEventListener('click', () => togglePane('tree'))
+$('histBtn').addEventListener('click', () => togglePane('hist'))
+function renderPanes() {
+  const sp = cur(), m = meta(state.current)
+  $('treeTitle').textContent = 'In ' + m.name
+  $('histTitle').textContent = 'History of ' + m.name
+  if (!$('treePane').hidden) {
+    const ul = $('tree')
+    ul.replaceChildren()
+    for (const g of ENV[state.current].tree(sp, state)) {
+      const inner = h('ul')
+      for (const k of g.kids) {
+        inner.append(h('li', {}, h('button', { type: 'button', class: k.on ? 'on' : null, 'aria-current': k.on ? 'true' : null,
+          onclick: () => k.placement ? setPlacement(k.placement) : reveal(k.subject) }, k.label)))
+      }
+      ul.append(h('li', {}, h('span', { class: 'group', text: g.group }), inner))
+    }
+  }
+  if (!$('histPane').hidden) {
+    const list = steps(sp)
+    const at = sp.cursor < 0 ? list.length : sp.cursor
+    const can = (d) => at + d >= 0 && at + d < list.length
+    const k = state.prefs.clock
+    const st = $('stepper')
+    st.replaceChildren(
+      h('button', { class: 'tool', type: 'button', 'aria-label': can(-1) ? 'Earlier step' : 'No earlier step', title: 'Earlier step', 'aria-disabled': String(!can(-1)), onclick: () => walk(-1) }, clockGlyph(k, 'earlier')),
+      h('button', { class: 'tool', type: 'button', 'aria-label': can(1) ? 'Later step' : 'No later step', title: 'Later step', 'aria-disabled': String(!can(1)), onclick: () => walk(1) }, clockGlyph(k, 'later')),
+      h('span', { class: 'pos', text: list.length ? (sp.cursor < 0 ? 'latest' : (at + 1) + ' of ' + list.length) : 'no steps yet' }))
+    const ol = $('hist')
+    ol.replaceChildren()
+    for (let i = sp.history.length - 1; i >= 0; i--) {
+      const e = sp.history[i]
+      const current = sp.cursor >= 0 && list[sp.cursor] === e
+      const row = e.subject
+        ? h('button', { type: 'button', 'aria-current': current ? 'true' : null, onclick: () => { sp.cursor = list.indexOf(e); reveal(e.subject); renderPanes() } }, h('span', { class: 'n', text: '#' + e.n }), e.what)
+        : h('span', { style: 'display:flex;gap:6px;padding:4px 8px' }, h('span', { class: 'n', text: '#' + e.n }), e.what)
+      ol.append(h('li', {}, row, e.quote ? h('span', { class: 'quote', text: '“' + e.quote + '”' }) : null))
+    }
+  }
+}
+function walk(dir) {
+  const sp = cur()
+  const e = step(sp, dir)
+  if (!e) { say(dir < 0 ? 'No earlier step in this space.' : 'No later step in this space.'); return }
+  renderPanes(); reveal(e.subject)
+  $('histPane').querySelector('.stepper button[aria-disabled=false]')?.focus()
+}
+
+/* ---------- settings and reset ---------- */
+function seg(host, name, options, value, onchange) {
+  host.replaceChildren()
+  for (const [v, label] of options) {
+    host.append(h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => onchange(v) }), label))
+  }
+}
+function syncPrefs() {
+  document.documentElement.dataset.motion = state.prefs.motion
+  document.documentElement.toggleAttribute('data-mono', !!state.prefs.mono)
+  seg($('motionSeg'), 'motion', [['system', 'System'], ['reduced', 'Reduced'], ['off', 'Off']], state.prefs.motion, (v) => { state.prefs.motion = v; persist(); syncPrefs() })
+  seg($('monoSeg'), 'mono', [['accent', 'Accent'], ['mono', 'Monochrome']], state.prefs.mono ? 'mono' : 'accent', (v) => { state.prefs.mono = v === 'mono'; persist(); syncPrefs() })
+  $('storageNote').textContent = storageOk ? 'Kept on this device only, under one study key. Nothing is posted.' : 'This browser refused local storage, so work lasts until the page closes.'
+}
+function closePrefs(refocus) {
+  if ($('prefs').hidden) return
+  $('prefs').hidden = true; $('resetConfirm').hidden = true
+  $('prefsBtn').setAttribute('aria-expanded', 'false')
+  if (refocus) $('prefsBtn').focus()
+}
+$('prefsBtn').addEventListener('click', () => {
+  if (!$('prefs').hidden) return closePrefs(true)
+  closeSwitcher(false)
+  syncPrefs(); $('prefs').hidden = false
+  $('prefsBtn').setAttribute('aria-expanded', 'true')
+  $('prefs').querySelector('input:checked').focus()
+})
+$('resetBtn').addEventListener('click', () => { $('resetConfirm').hidden = false; $('resetKeep').focus() })
+$('resetKeep').addEventListener('click', () => { $('resetConfirm').hidden = true; $('resetBtn').focus() })
+$('resetDo').addEventListener('click', () => {
+  state = seed()
+  try { if (storageOk) localStorage.removeItem(STORE) } catch {}
+  closePrefs(false); hideRestored()
+  for (const w of ['tree', 'hist']) { $(w + 'Pane').hidden = true; $(w + 'Btn').setAttribute('aria-pressed', 'false') }
+  render(); syncPrefs(); start(); say('Study reset to its starting point.')
+})
+
+/* ---------- global keys: the nearest open layer takes Escape ---------- */
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '.' || e.code === 'Period')) {
+    e.preventDefault()
+    if ($('switcher').hidden) openSwitcher(); else closeSwitcher(true)
+    return
+  }
+  if (e.key !== 'Escape') return
+  if (!picker.hidden) { closePicker(true); return }
+  if (!$('switcher').hidden) { closeSwitcher(true); return }
+  if (!$('prefs').hidden) { closePrefs(true); return }
+  for (const w of ['tree', 'hist']) {
+    if (!$(w + 'Pane').hidden && $(w + 'Pane').contains(document.activeElement)) { togglePane(w); $(w + 'Btn').focus(); return }
+  }
+  if (!$('restored').hidden && $('restored').contains(document.activeElement)) { hideRestored(); restoreFocus(cur()); return }
+  if (document.activeElement === draft) fold(true)
+})
+document.addEventListener('pointerdown', (e) => {
+  if (!picker.hidden && !picker.contains(e.target) && !citeBtn.contains(e.target)) closePicker(false)
+  if (!$('switcher').hidden && !$('switcher').contains(e.target) && !$('chip').contains(e.target)) closeSwitcher(false)
+  if (!$('prefs').hidden && !$('prefs').contains(e.target) && !$('prefsBtn').contains(e.target)) closePrefs(false)
+})
+addEventListener('resize', () => { ENV[state.current].sync(sections[state.current], cur(), state); placeNote() })
+addEventListener('pagehide', () => { leave(state, placeNow()); persist() })
+
+/* ---------- render ---------- */
+function render() {
+  const m = meta(state.current), sp = cur()
+  for (const id in sections) sections[id].hidden = id !== state.current
+  $('chipGlyph').replaceChildren(glyph(G[m.glyph]))
+  $('chipName').textContent = m.name
+  $('chipEnv').textContent = m.env
+  $('chip').setAttribute('aria-label', 'Space: ' + m.name + ', ' + m.env + '. Switch space')
+  const prev = state.order[1], pm = meta(prev), psp = state.spaces[prev]
+  const back = $('back')
+  back.hidden = !unfinished(psp)
+  back.replaceChildren(glyph(G.ret), h('span', { class: 'label', text: pm.name }), h('span', { class: 'dot', 'aria-hidden': 'true' }))
+  back.setAttribute('aria-label', 'Return to ' + pm.name + ', ' + describe(psp))
+  back.title = 'Return to ' + pm.name + ' (Ctrl . then Enter)'
+  $('treeBtn').replaceChildren(glyph(G.tree)); $('treeBtn').setAttribute('aria-label', 'Tree of this space'); $('treeBtn').title = 'Tree of this space'
+  $('histBtn').replaceChildren(clockGlyph(state.prefs.clock, 'time')); $('histBtn').setAttribute('aria-label', 'History of this space'); $('histBtn').title = 'History of this space'
+  $('prefsBtn').replaceChildren(glyph(G.settings)); $('prefsBtn').setAttribute('aria-label', 'Study settings'); $('prefsBtn').title = 'Study settings'
+  ENV[state.current].sync(sections[state.current], sp, state)
+  if (state.current !== 'icons') document.documentElement.removeAttribute('data-predict')
+  draft.value = sp.draft.text
+  syncKeep(); renderNoteHead(); placeNote(); renderPanes()
+}
+function start() {
+  render()
+  const sp = cur()
+  if (sp.scroll < 0) {
+    const a = ENV[state.current].anchor(sections[state.current], sp)
+    if (a) a.scrollIntoView({ block: 'center' })
+    sp.scroll = work.scrollTop
+  } else work.scrollTop = sp.scroll
+  restoreFocus(sp)
+  if (restoredFromDevice) showRestored(sp, null)
+}
+syncPrefs()
+start()
+</script>
+</body>
+</html>

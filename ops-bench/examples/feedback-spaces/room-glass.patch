@@ -1,0 +1,1285 @@
+--- a/ops-bench/review/live.ts
++++ b/ops-bench/review/live.ts
+@@ -248,9 +248,9 @@
+ }
+ const themes = { System: 'Light', Light: 'Dark', Dark: 'System' } as const
+ const preferred = stored('theme')
+-let palette: keyof typeof themes = preferred === 'System' || preferred === 'Light'
++let palette: keyof typeof themes = preferred === 'Light' || preferred === 'Dark'
+   ? preferred
+-  : 'Dark'
++  : 'System'
+ const accent = $('accent') as HTMLInputElement
+ function paintTheme() {
+   document.documentElement.dataset.theme = palette === 'System'
+@@ -490,9 +490,10 @@
+   if (staged && form.contains($('identity'))) identity()
+   const delivery = $('delivery')
+   delivery.disabled = sending
+-  delivery.textContent = staged ? 'Staged' : 'Live'
+-  delivery.title = delivery.ariaLabel = staged
+-    ? 'Staged · switch to live posting'
++  delivery.textContent = staged ? 'Local' : 'Live'
++  delivery.ariaLabel = 'Use local staging'
++  delivery.title = staged
++    ? 'Local · switch to live posting'
+     : 'Live · switch to local staging'
+   pressed(delivery, staged)
+
+@@ -1091,7 +1092,7 @@
+   $('back').ariaLabel = historyReturn?.key === page.key ? 'Back to revisions' : 'All conversations'
+   $('composer').hidden = panel !== 'write'
+   $('collection').hidden = false
+-  $('search').hidden = $('options').hidden = !!reply
++  $('more').hidden = $('search').hidden = $('options').hidden = !!reply
+   $('chooser').hidden = true
+   $('discussion').replaceChildren()
+   text.value = draft(reply).text
+@@ -1128,7 +1129,10 @@
+   const isCurrent = revisions[occurrence] === latest(page.key)
+   const label = following && isCurrent ? 'Latest' : isCurrent ? 'Pinned' : 'Newer available'
+   const number = position() + 1
+-  $('basis').textContent = page.key + ' · v' + number + ' · ' + label
++  const location = page.key + ' · v' + number
++  $('basis').textContent = following && isCurrent ? location : location + ' · ' + label
++  $('basis').ariaLabel = 'View revisions · ' + location + ' · ' + label
++  $('basis').title = $('basis').ariaLabel ?? ''
+   quickChoices()
+   body.classList.toggle('live', connected && isCurrent && following)
+   // A page exists only after the first snapshot, so the stream is defined.
+@@ -1246,7 +1250,6 @@
+     const b = action('', () => show(latest(key)))
+     b.append(make('b', key), make('span', r.name))
+     pressed(b, key === page.key)
+-    if (key === page.key) b.insertAdjacentHTML('beforeend', glyph('check'))
+     $('proposals').append(b)
+   }
+   if (room.recording) {
+@@ -1262,7 +1265,6 @@
+       $('lenses').querySelectorAll('button')[i]?.focus()
+     })
+     pressed(button, lens === i - 1)
+-    if (lens === i - 1) button.insertAdjacentHTML('beforeend', glyph('check'))
+     return button
+   }))
+ }
+@@ -1296,7 +1298,7 @@
+     const b = action('', () => show(historyFor(key)[i], false))
+     b.id = 'save-' + r.key + '-' + i
+     b.className = 'save'
+-    const label = make('span', r.name)
++    const label = make('span', r.name === page?.name ? '' : r.name)
+     label.append(make('small', stamp(r.at) + ' · ' + r.version.slice(0, 7)))
+     b.append(make('b', 'v' + (i + 1)), label)
+     if (i === list.length - 1) b.append(make('small', 'Latest'))
+@@ -1869,7 +1871,7 @@
+   const wholeTarget = targets[0] ?? draft().whole ?? whole()
+   $('scope').textContent = targets.length > 1 || wholeTarget.id
+     ? targets.length + ' mark' + (targets.length === 1 ? '' : 's')
+-    : 'Whole design · ' + wholeTarget.key
++    : same(wholeTarget, page) ? 'Whole design' : 'Whole design · ' + wholeTarget.key
+   $('targets').replaceChildren(...targets.map((t, i) => {
+     const row = make('div')
+     row.className = 'row'
+@@ -2242,6 +2244,9 @@
+   }
+ })
+ tracking.observe(rail)
++rail.addEventListener('surfaceplace', () => {
++  if (quick.hasAttribute('data-toolbar')) positionNote()
++})
+ rail.addEventListener('transitionend', (e) => {
+   if (e.target === $('write') && quick.hasAttribute('data-toolbar')) positionNote()
+ })
+@@ -2407,7 +2412,7 @@
+   if (
+     !offered ||
+     (event.key !== 'Escape' &&
+-      event.key !== (rail.dataset.edge === 'top' ? 'ArrowUp' : 'ArrowDown'))
++      event.key !== (rail.matches('[data-edge=top],[data-down]') ? 'ArrowUp' : 'ArrowDown'))
+   ) return
+   event.preventDefault()
+   event.stopPropagation()
+@@ -2448,7 +2453,7 @@
+       event.preventDefault()
+       togglePane(name)
+     } else if (
+-      event.key === (rail.dataset.edge === 'top' ? 'ArrowDown' : 'ArrowUp') && offerSplit(name)
++      event.key === (rail.matches('[data-edge=top],[data-down]') ? 'ArrowDown' : 'ArrowUp') && offerSplit(name)
+     ) {
+       event.preventDefault()
+       event.stopPropagation()
+@@ -2667,6 +2672,7 @@
+ const tour = guide(rail, (topic) => {
+   tour.close()
+   if (panel !== 'guide') openPanel('guide')
++  if (topic === 'modifier') $('keySettings').setAttribute('open', '')
+   if (topic === 'help' && $('instructions').hidden) $('help').click()
+   $(topic).focus()
+   $(topic).scrollIntoView({ block: 'nearest' })
+@@ -2710,7 +2716,10 @@
+     else if (!panel && !tools.inert) {
+       paletteOpen(false)
+       handle.focus()
+-    } else if (!$('chooser').hidden) $('chooser').hidden = true
++    } else if (!$('chooser').hidden) {
++      $('chooser').hidden = true
++      $('search').focus({ preventScroll: true })
++    }
+     else if (pick) {
+       pick = false
+       refresh()
+--- a/ops-bench/review/room.css
++++ b/ops-bench/review/room.css
+@@ -3,8 +3,8 @@
+   --paper:#fbfbfa; --ink:#20232d; --soft:#626773; --line:#1820391c; --shade:#2939550c;
+   --accent:#5145cf; --wash:#eae9fd; --button:#fff; --live:#148169; --warn:#b94c18;
+   --ease:cubic-bezier(.2,.8,.2,1); --ob-motion:240ms var(--ease); --slide:var(--ob-motion);
+-  --ob-gap:5px; --ob-radius:5px; --ob-icon:19px; --ob-pad:8px; --ob-rule:1px solid var(--line);
+-  --ob-glass:color-mix(in srgb,var(--paper) 80%,transparent);
++  --ob-gap:5px; --ob-radius:7px; --ob-icon:19px; --ob-pad:7px; --ob-rule:1px solid var(--line);
++  --ob-glass:color-mix(in srgb,var(--paper) 52%,transparent);
+   --ob-shadow:0 2px 5px #0609120a,0 6px 20px #06091216;
+   font:14px/1.48 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+   color:var(--ink); background:var(--paper)
+@@ -33,7 +33,7 @@
+    Each action keeps its DOM node and its focus throughout the transition. */
+ .sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .palette {
+-  --margin:clamp(10px,2vmin,20px);--size:46px;
++  --margin:12px;--size:46px;
+   --inset:calc(2 * var(--margin) + env(safe-area-inset-bottom));
+   --step:min(41px,calc((100dvh - var(--inset) - var(--size))/var(--actions)));
+   --axis:1;--up:1;--slot:clamp(32px,calc((var(--wide) - 112px)/6),47px);
+@@ -41,18 +41,66 @@
+   position:absolute;z-index:3;width:var(--size);height:var(--size);border-radius:var(--ob-radius);isolation:isolate
+ }
+ .palette[data-edge=left]{--axis:-1}
+-.palette[data-edge=top]{--up:-1}
+-.palette[data-mode=panel]::before {
+-  background:var(--ob-glass);
+-  backdrop-filter:blur(14px) saturate(145%);-webkit-backdrop-filter:blur(14px) saturate(145%);
+-  box-shadow:var(--ob-shadow)
+-}
+-.palette[data-mode=panel]::before {inset:0;mask:none;border-radius:inherit}
+-.palette:not([data-mode=panel]) {
+-  --ob-feather:16px;--ob-outset:4px;
+-  --ob-veil:color-mix(in srgb,var(--paper) 72%,transparent)
+-}
+-.palette:is([data-mode=closed],[data-tucked])::before {border-radius:50%}
++.palette:is([data-edge=top],[data-down]){--up:-1}
++:root {--room-accent:var(--accent)}
++.palette {--ob-radius:8px}
++.palette::before {
++  transition:inset var(--slide),border-radius var(--slide),background-color var(--slide)
++}
++/* Leave the design visible through unused space. Put contrast where
++   someone reads and writes, rather than dimming the whole page. */
++.palette[data-mode=panel] {
++  --ob-blur:4px;
++  --ob-veil:color-mix(in srgb,var(--ob-tint) 34%,transparent)
++}
++/* The material is clearest through the empty writing area. Dense
++   views need a stable reading surface, even over a reversed chart. */
++.palette[data-mode=panel] {
++  --soft:color-mix(in srgb,var(--ink) 82%,var(--paper));
++  --accent:color-mix(in srgb,var(--room-accent) 74%,var(--ink))
++}
++.palette[data-layout=float][data-mode=panel] #drawer .scroll:not(#writeView),
++.palette[data-layout=float][data-mode=panel] #writeView:has(#targets:not(:empty),#chooser:not([hidden]),#discussion:not(:empty),#walkView:not([hidden])) {
++  background:color-mix(in srgb,var(--paper) 66%,transparent)
++}
++.palette[data-layout=float][data-mode=panel] footer {
++  background:color-mix(in srgb,var(--paper) 53%,transparent)
++}
++.palette[data-layout=push][data-mode=panel] {
++  --ob-veil:linear-gradient(145deg,var(--ob-film),transparent 50%,var(--ob-film))
++}
++[data-surface-grip] {cursor:grab;touch-action:none;user-select:none}
++[data-resizing=move] [data-surface-grip] {cursor:grabbing}
++footer [data-surface-grip] {align-self:stretch}
++#scope,#revisionTitle {flex:1}
++#drawer:has(#versionsView:not([hidden])) #basis {display:none}
++.palette[data-layout=float][data-mode=panel]:has(#writeView:not([hidden]) #targets:empty):not(:has(.split-divider,#chooser:not([hidden]),#discussion:not(:empty),#collection:not(:empty),#walkView:not([hidden]))) {
++  --ob-blur:3px;
++  --ob-veil:linear-gradient(color-mix(in srgb,var(--paper) 70%,transparent),var(--ob-film) 72px,
++    color-mix(in srgb,var(--ob-tint) 13%,transparent) 43%,var(--ob-film) 68%,color-mix(in srgb,var(--paper) 64%,transparent) 89%)
++}
++.palette .flyout {--ob-veil:color-mix(in srgb,var(--paper) 78%,transparent)}
++.palette #steps {--ob-veil:var(--ob-film)}
++.palette .ob-glyph {filter:drop-shadow(0 0 1.3px var(--paper))}
++.palette[data-mode=panel] #composer {
++  background:linear-gradient(transparent,var(--ob-glass) 26px,transparent)
++}
++.palette[data-mode=panel] #drawer {--pad:8px}
++.palette #drawer footer {padding:1px 5px}
++.palette .scroll {padding-block:8px}
++.palette #restore {--glyph-size:23px}
++.palette:not([data-mode=panel]) #restore {--ob-glyph-weight:1.45px}
++.palette[data-mode=quick] #tools button {--glyph-size:20px}
++.palette[data-mode=quick] #tools button:is(:hover,:focus-visible,[aria-expanded=true]) {
++  --glyph-accent:var(--accent)
++}
++.palette:not([data-mode=panel])::before {inset:4px}
++.palette[data-mode=closed]::before {border-radius:50%}
++.palette:not([data-mode=panel]) #restore {color:var(--accent)}
++.palette[data-mode=quick] #restore::before {
++  content:"";position:absolute;inset:0 9px auto;height:1px;background:var(--line)
++}
++.palette:is([data-edge=top],[data-down])[data-mode=quick] #restore::before {top:auto;bottom:0}
+ .palette .flyout button,.palette nav button:hover,#restore:hover {background:none;box-shadow:none}
+ .palette:not([data-mode=panel]) nav button {color:var(--ink)}
+ .palette:not([data-mode=panel]) nav button:is(:hover,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {color:var(--accent)}
+@@ -60,12 +108,13 @@
+ #quick:not(:has(form))::before,#commentHere {border-radius:50%}
+ #quick {position:fixed;z-index:2;border-radius:var(--ob-radius);animation:enter .18s var(--ease)}
+ #commentHere {width:34px;padding:0;color:var(--accent)}
+-#quick:has(form) {width:min(344px,100vw - 16px);--pad:12px;animation:note .22s var(--ease)}
+-/* Let the feather extend beyond the writing surface. Scroll only the form. */
++#quick:has(form) {width:min(344px,100vw - 16px);--pad:8px;animation:note .22s var(--ease)}
++/* Scroll only the form. */
+ #quick.ob-mist[data-toolbar] {
+   background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none
+ }
+ @keyframes note {from{opacity:.3;transform:translateY(4px)}}
++#quick[data-toolbar]:has(form) {width:min(320px,max(296px,100vw - 76px),100vw - 16px)}
+ #quick #composer {max-height:calc(100dvh - 16px);overflow:auto;padding-top:3px}
+ #quick #text {min-height:54px;border-bottom-color:color-mix(in srgb,currentColor 34%,transparent)}
+ #quick #composeTools.extras {flex-wrap:wrap;row-gap:0}
+@@ -84,7 +133,7 @@
+   transition:transform var(--slide),width var(--slide),opacity .18s,background .16s,color .16s
+ }
+ [data-edge=left] :is(nav button,#restore){left:4px;right:auto}
+-[data-edge=top] :is(nav button,#restore){top:4px;bottom:auto}
++:is([data-edge=top],[data-down]) :is(nav button,#restore){top:4px;bottom:auto}
+ .palette nav button {opacity:0}
+ .palette nav:not([inert]) button {opacity:1;pointer-events:auto}
+ .palette[data-mode=panel] nav button {
+@@ -97,7 +146,7 @@
+ .palette[data-mode=panel] nav button[aria-pressed=true]::before {
+   content:attr(data-label);order:2;max-width:var(--extra);overflow:hidden;white-space:nowrap;text-overflow:ellipsis
+ }
+-.palette[data-mode=panel] :is(#pick,#recordWalk) {display:none}
++.palette[data-mode=panel] :is(#pick,#recordWalk) {pointer-events:none}
+ .palette[data-mode=panel] #expand {--index:5!important}
+ .palette nav button[aria-pressed=true],.palette nav button:hover,.palette nav button[aria-expanded=true] {color:var(--accent)}
+ .palette[data-mode=quick] nav button:is([aria-expanded=true],[aria-pressed=true]) {background:none}
+@@ -106,7 +155,7 @@
+   opacity:0;white-space:nowrap;transform:translateX(4px);transition:opacity .16s,transform .18s;pointer-events:none}
+ .palette[data-edge=left] nav button::after {left:calc(100% + 4px + var(--ob-gap));right:auto}
+ .palette[data-mode=panel] nav button::after {right:0;left:auto;bottom:calc(100% + 6px)}
+-.palette[data-mode=panel][data-edge=top] nav button::after{top:calc(100% + 6px);bottom:auto}
++.palette[data-mode=panel]:is([data-edge=top],[data-down]) nav button::after{top:calc(100% + 6px);bottom:auto}
+ .palette[data-mode=panel]:not([data-edge=left]) nav button:nth-child(-n+3)::after,
+ .palette[data-mode=panel][data-edge=left] nav button:nth-child(n+4)::after {right:auto;left:0}
+ .palette nav button:is(:hover,:focus-visible):not([aria-expanded=true])::after {opacity:1;transform:none;transition-delay:280ms}
+@@ -122,8 +171,8 @@
+ }
+ /* Bridge the four pixels between the tab and its action. */
+ #tabSplit::after {content:'';position:absolute;inset:100% 0 -5px}
+-[data-edge=top] #tabSplit {bottom:auto;top:var(--size)}
+-[data-edge=top] #tabSplit::after {inset:-5px 0 100%}
++:is([data-edge=top],[data-down]) #tabSplit {bottom:auto;top:var(--size)}
++:is([data-edge=top],[data-down]) #tabSplit::after {inset:-5px 0 100%}
+ .palette:is([data-ob-guide],[data-tucked],:not([data-mode=panel])) #tabSplit,
+ .palette:has(#tabSplit:not([hidden])) nav button::after,
+ .palette[data-mode=panel] nav button[aria-pressed=true]::after,
+@@ -141,11 +190,11 @@
+   bottom:var(--anchor)
+
+ }
+-.palette[data-edge=top] .choices {top:var(--anchor);bottom:auto}
++.palette:is([data-edge=top],[data-down]) .choices {top:var(--anchor);bottom:auto}
+ @media(pointer:coarse) {.palette .choices {--choice-height:min(42px,var(--step))}}
+ /* Threads run towards the launcher. Settings opens away from it. */
+ .palette #recent {bottom:auto;top:calc(100% - var(--anchor) - var(--choice-height))}
+-.palette[data-edge=top] #recent {top:auto;bottom:calc(100% - var(--anchor) - var(--choice-height))}
++.palette:is([data-edge=top],[data-down]) #recent {top:auto;bottom:calc(100% - var(--anchor) - var(--choice-height))}
+ .palette .choices button strong {font-weight:580}
+
+ .palette .choices button {
+@@ -164,12 +213,12 @@
+    unfolds. Only the hands change inside the original dial. */
+ #steps {bottom:4px;width:38px}
+ #steps > span {
+-  position:absolute;top:50%;right:calc(100% + var(--ob-gap));translate:0 -50%;
++  display:none;position:absolute;top:50%;right:calc(100% + var(--ob-gap));translate:0 -50%;
+   color:var(--ink);padding:3px 7px;font-size:12px;pointer-events:none
+ }
+ [data-edge=left] #steps > span {left:calc(100% + var(--ob-gap));right:auto}
+ [data-ob-guide] #steps > span {display:none}
+-[data-edge=top] #steps{bottom:auto;top:4px}
++:is([data-edge=top],[data-down]) #steps{bottom:auto;top:4px}
+
+ #older {height:100%;width:100%;min-height:0;padding:0;color:var(--accent)}
+ #versions > [data-glyph=timeForward] {position:absolute;opacity:0;transition:opacity .18s}
+@@ -185,12 +234,12 @@
+ [data-mode=closed] #restore[data-news]::after {content:'';position:absolute;top:1px;right:1px;background:var(--warn);
+   width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
+ #hide {position:absolute;z-index:6;right:calc(-1 * var(--r));bottom:0;height:100%;width:var(--r);padding:0;border-radius:0;background:none}
+-#hide::before{content:'';width:3px;height:min(65%,48px);background:var(--soft);border-radius:2px;opacity:.35;transition:opacity .2s}
++#hide::before{content:'';width:2px;height:min(55%,36px);background:var(--soft);border-radius:2px;opacity:.35;transition:opacity .2s}
+ #hide:is(:hover,:focus-visible)::before,.palette[data-tucked] #hide::before{opacity:1;background:var(--accent)}
+ [data-edge=left] #hide{right:auto;left:calc(-1 * var(--l));width:var(--l)}
+ [data-edge=top] #hide,[data-edge=bottom] #hide {width:100%;right:0;bottom:calc(-1 * var(--b));height:var(--b);min-height:0}
+ [data-edge=top] #hide{bottom:auto;top:calc(-1 * var(--t));height:var(--t)}
+-[data-edge=top] #hide::before,[data-edge=bottom] #hide::before{width:min(65%,48px);height:3px}
++[data-edge=top] #hide::before,[data-edge=bottom] #hide::before{width:min(55%,36px);height:2px}
+ .palette[data-tucked] {transform:translateX(calc(100% + var(--r) - 9px))}
+ .palette[data-tucked][data-edge=left]{transform:translateX(calc(-100% - var(--l) + 9px))}
+ .palette[data-tucked][data-edge=top]{transform:translateY(calc(-100% - var(--t) + 9px))}
+@@ -198,10 +247,10 @@
+ .palette[data-tucked] #hide{inset:0;width:100%;height:100%}
+ .palette[data-tucked] .clip,.palette[data-tucked] .surface-width,.palette[data-tucked] .surface-height {visibility:hidden}
+ #drawer {position:absolute;bottom:47px;right:0;width:var(--wide);height:calc(var(--tall) - 47px);
+-  display:flex;flex-direction:column;--pad:16px;opacity:1;pointer-events:auto;
++  display:flex;flex-direction:column;--pad:12px;opacity:1;pointer-events:auto;
+   transition:opacity .18s .07s,transform var(--slide);border-bottom:var(--ob-rule)}
+ [data-edge=left] #drawer {left:0;right:auto}
+-[data-edge=top] #drawer {top:47px;bottom:auto;border-top:var(--ob-rule);border-bottom:none}
++:is([data-edge=top],[data-down]) #drawer {top:47px;bottom:auto;border-top:var(--ob-rule);border-bottom:none}
+ #drawer[inert] {opacity:0;pointer-events:none;transform:translateY(calc(var(--up)*18px))}
+ footer,.row {display:flex;align-items:center;gap:5px}
+ #drawer footer {padding:3px 10px;flex:none;flex-wrap:wrap;color:var(--soft);font-size:12px;gap:0}
+@@ -223,11 +272,22 @@
+ @keyframes enter {from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+ #proposals button,#history button,#lenses button,#threads button,#matches button,#targets button {
+   display:flex;text-align:left;width:100%;justify-content:flex-start;overflow-wrap:anywhere}
+-#proposals button {padding:10px;font-size:14px;font-weight:510;gap:12px}
+-#proposals b,.tag {font-size:12px;line-height:26px;min-width:26px;border:1px solid var(--line);
++#proposals button {padding:5px 6px;min-height:38px;font-size:14px;font-weight:470;gap:8px}
++#proposals b {min-width:18px;font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
++:is(#lenses,#proposals) button[aria-pressed=true] {
++  color:var(--accent);font-weight:630;background:none
++}
++:is(#lenses,#proposals) button[aria-pressed=true]::after {
++  content:'';display:block;width:4px;height:4px;border-radius:50%;margin-inline-start:auto;background:currentColor
++}
++:is(#lenses,#proposals) button:hover {background:var(--shade)}
++#proposals button:is(:hover,:focus-visible) span {translate:3px}
++#proposals button span {transition:translate var(--ob-motion)}
++#pagesView h2 {margin:16px 6px 4px;font-weight:500;font-size:12px}
++.tag {font-size:12px;line-height:26px;min-width:26px;border:1px solid var(--line);
+   border-radius:8px;display:inline-block;text-align:center;font-variant-numeric:tabular-nums}
+ #proposals svg,#lenses svg,#history svg {margin-left:auto;width:16px}
+-#lenses button {padding:8px 12px}
++#lenses button {padding:5px 7px}
+ #history {margin:12px 0 0 6px}
+ #history section {position:relative;padding:0 0 14px 17px}
+ #history section:not(:last-child)::before {content:'';position:absolute;top:25px;left:0;
+@@ -332,7 +392,7 @@
+   border-radius:var(--ob-radius);pointer-events:none;opacity:0;transition:opacity .22s,transform .28s var(--ease);z-index:4}
+ #toast.on {opacity:1;transform:translate(-50%,0)}
+ @media(max-width:430px),(max-height:480px){
+-    #drawer {--pad:13px}
++    #drawer {--pad:8px}
+   #composer {padding:6px var(--pad)}
+   #toast {bottom:auto;top:6px;width:max-content}
+ }
+@@ -352,7 +412,23 @@
+ #walkView>div>button:first-child,#answerStep,#detachAnswer{justify-content:flex-start;color:var(--accent)}
+ #modifier{border:none;color:inherit;background:transparent;padding:9px;font:inherit}
+ #modifier option{background:var(--paper)}
+-#options{flex-wrap:wrap}
++/* Put actions at their subject. Keep selection refinements with a selection. */
++#subjectTools {gap:1px;container-type:inline-size}
++#subjectTools button, #composeTools button {position:relative}
++#subjectTools :is(#more,#search):is(:focus-visible,:hover)::after {
++  content:attr(aria-label);position:absolute;right:0;top:100%;width:max-content;
++  background:var(--ob-glass);backdrop-filter:blur(6px);font-size:12px;
++  padding:2px 6px;border-radius:var(--ob-radius);pointer-events:none;z-index:3;
++  animation:enter .15s var(--ease)
++}
++#subjectTools button {flex:none;padding:0 7px}
++#subjectTools #recordWalkPanel {margin:0}
++#subjectTools:has(#clearMarks:not([hidden])) #recordWalkPanel span {display:none}
++@container (width < 300px) {#subjectTools #recordWalkPanel span {display:none}}
++#drawer:has(#writeView:not([hidden]) #more:not([hidden])) #inspect {display:none}
++#options {flex-wrap:wrap}
++#writeView:not(:has(#more[aria-pressed=true], #targets:not(:empty), #precise[aria-pressed=true], #autoSteps[aria-pressed=true])) #options {display:none}
++#writeView {padding-block:8px}
+
+ #question:not(:empty){display:block;margin-top:10px}
+ #stepNumber {min-width:0;font-size:13px}
+@@ -400,3 +476,16 @@
+ #walkTiming dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
+ #walkTiming[data-state=frame] p:first-of-type {color:var(--ink);font-weight:550}
+ body[data-no-meter] #walkCapture[data-mic=listening] #walkState::before {display:none}
++
++/* Give an unoccupied docked sheet to the writer. Bring the writing
++   baseline back to the foot as soon as a discussion needs that space. */
++@media(min-height:481px) {
++  .palette[data-layout=push][data-mode=panel] #drawer:has(> #writeView:not([hidden])):not(:has(.split-divider,#targets:not(:empty),#chooser:not([hidden]),#discussion:not(:empty),#collection:not(:empty),#walkView:not([hidden]),#source:not([hidden]),#proposal:not([hidden]),#related:not(:empty))) {
++    & #writeView {flex:0 0 auto;max-height:35%}
++    & #composer {flex:1;max-height:none;display:flex;flex-direction:column;padding-top:0;background:none}
++    & #composer #text {flex:1;max-height:none;field-sizing:fixed}
++  }
++}
++@media (forced-colors:active) {
++  :is(#proposals,#lenses) button[aria-pressed=true]::after {border:2px solid ButtonText}
++}
+--- a/ops-bench/review/room.html
++++ b/ops-bench/review/room.html
+@@ -37,7 +37,7 @@
+     <button type="button" id="walkPoint" data-icon="select" aria-pressed="false" aria-label="Point without activating" title="Point without activating"></button>
+     <button type="button" id="walkNext" data-icon="walkNext" aria-label="Next step here" title="Next step here"><span>Next step</span></button>
+     <button type="button" id="walkPause" data-icon="pause" aria-label="Pause capture" title="Pause capture"></button>
+-    <button type="button" id="walkStop" data-icon="check" aria-label="Review steps before sending" title="Finish capture and review steps"><span>Review</span></button>
++    <button type="button" id="walkStop" data-icon="check" aria-label="Finish walkthrough" title="Finish walkthrough"><span>Finish</span></button>
+     <button type="button" id="walkCancel" data-icon="discard" aria-label="Discard this capture" title="Discard this capture"></button>
+   </div>
+ </div>
+@@ -52,7 +52,7 @@
+   <span id="noteScope" class="sr"></span>
+ </div>
+ <div id="float" class="palette ob-mist" data-mode="closed">
+-<button id="restore" aria-label="Review tools" aria-controls="tools" aria-expanded="false" aria-keyshortcuts="Control+Shift+Space" data-icon="review"></button>
++<button id="restore" title="Review tools · Drag to move" aria-label="Review tools" aria-controls="tools" aria-expanded="false" aria-keyshortcuts="Control+Shift+Space" data-icon="review"></button>
+ <nav id="tools" aria-label="Review" inert>
+  <div class="ob-destinations">
+   <button id="pages" aria-label="Designs" aria-controls="variants" data-icon="designs"></button>
+@@ -92,7 +92,7 @@
+     <div id="lenses"></div>
+   </div>
+   <div aria-label="Revisions" id="versionsView" class="scroll" hidden>
+-    <div class="row"><strong id="revisionTitle"></strong><button id="follow"></button></div>
++    <div class="row"><strong id="revisionTitle" data-surface-grip title="Drag to move panel"></strong><button id="follow"></button></div>
+     <div id="savedTree"><div id="tree"></div></div><div id="history"></div>
+   </div>
+   <div id="inboxView" class="scroll" hidden>
+@@ -101,13 +101,15 @@
+     <div id="threads"></div>
+   </div>
+   <div id="writeView" class="scroll" hidden>
+-    <div class="row"><button id="back" data-icon="back" aria-label="All conversations" hidden></button><strong id="scope"></strong><button id="clearMarks" data-icon="clearSelection" hidden>Deselect all</button><button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
++    <div class="row" id="subjectTools"><button id="back" data-icon="back" aria-label="All conversations" hidden></button><strong id="scope" data-surface-grip title="Drag to move panel"></strong><button id="clearMarks" data-icon="clearSelection" hidden aria-label="Deselect all" title="Deselect all"></button>
++      <button type="button" id="recordWalkPanel" data-icon="walkthrough" aria-label="Start walkthrough" title="Start walkthrough"><span>Walkthrough</span></button>
++      <button id="more" data-icon="select" aria-label="Select elements" title="Select elements"></button>
++      <button id="search" data-icon="search" aria-label="Find an element" title="Find an element"></button></div>
+     <div id="chooser" hidden><input type="search" id="filter" aria-label="Find an element" maxlength="120" placeholder="Find on this page"><small id="reason"></small><div id="matches"></div></div>
+-    <button type="button" id="recordWalkPanel" data-icon="walkthrough">Start walkthrough</button>
+     <div id="walkView" hidden></div>
+     <div id="targets"></div>
+     <section id="proposal" hidden></section><div id="related"></div><section id="source" class="ob-source" aria-label="Archived source" hidden></section>
+-    <div class="row" id="options"><button id="autoSteps" data-icon="append" aria-pressed="false" aria-label="Auto-caption new marks" title="Auto-caption new marks"></button><button id="walk" hidden>Walkthrough</button><button id="more" data-icon="select">Select elements</button><button id="precise" aria-pressed="false" title="Select the smallest shape or text under the pointer">Fine detail</button></div>
++    <div class="row" id="options"><button id="autoSteps" data-icon="append" aria-pressed="false" aria-label="Auto-caption new marks" title="Auto-caption new marks"></button><button id="walk" hidden>Walkthrough</button><button id="precise" aria-pressed="false" title="Select the smallest shape or text under the pointer">Fine detail</button></div>
+     <div id="collection" tabindex="-1"></div>
+     <div id="discussion"></div>
+   </div>
+@@ -136,7 +138,9 @@
+   </form>
+   <div id="guideView" class="scroll" hidden>
+     <div id="profile"><div id="identity" class="row"><label for="author">Display name</label><input id="author" maxlength="48" placeholder="Your name" autocomplete="nickname"></div></div>
+-    <label class="row" for="modifier">Review keys <select id="modifier"></select></label>
++    <details id="keySettings"><summary>Review keys</summary>
++      <label class="row" for="modifier">Modifier <select id="modifier"></select></label>
++    </details>
+     <div class="row"><strong>Theme</strong><button id="theme"></button></div>
+     <div class="row"><strong>Animation</strong><button id="animation"></button></div>
+     <div class="row"><label for="accent">Accent</label><button id="resetAccent">Use theme colour</button><input type="color" id="accent"></div>
+@@ -161,11 +165,11 @@
+     <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
+     <p>Select text and choose Link words to cite a mark or tag a topic. You can also type [[a topic]] to connect conversations.</p>
+     <p>Start a walkthrough to take notes with the mic off. Click as you go, or choose Point to mark without activating. Shift-drag in Point mode to draw. Choose Next step to continue on the same mark or page.</p>
+-    <p>Choose Start local mic to send audio to local Voicecore. Without Voicecore, the mic offers Browser dictation where the browser supports it. The first press explains that your browser may send audio to its speech provider. Press again to start. Words that were never confirmed stay lighter at their step and appear in Review. Listening means the mic is on. Waiting for words means text is still arriving. Show transcript opens the whole take. Auto snapshots asks you to choose a tab, then samples it automatically.</p>
++    <p>Choose Start local mic to send audio to local Voicecore. Without Voicecore, the mic offers Browser dictation where the browser supports it. The first press explains that your browser may send audio to its speech provider. Press again to start. Words that were never confirmed stay lighter at their step and appear in the draft. Listening means the mic is on. Waiting for words means text is still arriving. Show transcript opens the whole take. Auto snapshots asks you to choose a tab, then samples it automatically.</p>
+     <p>In Voice and transcription, open First walkthrough words to see how much time passed before the first preview arrived and how long the browser took to update its caption.</p>
+-    <p>Pause to leave an interval out. Review opens your private draft. Only a Live submission shares it with the room.</p>
++    <p>Pause to leave an interval out. Finish opens your private draft. Only a Live submission shares it with the room.</p>
+     <p>Move steps, combine captions or group related marks. Add a question where you want playback to pause. Write a summary and stage each walk separately, or send it live.</p>
+-    <p>Choose Live to post or Staged to collect notes privately and combine them in Comment. Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
++    <p>Choose Live to post or Local to collect notes privately and combine them in Comment. Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
+     <p>If delivery is unconfirmed, Send retries the same post with its original name and marks. Reloading checks the room without sending. Editing starts a separate draft and the original may still arrive.</p>
+     </section>
+     <button id="download" data-icon="export">Export conversations</button>
+@@ -173,7 +177,7 @@
+   <footer>
+     <span id="status" role="status">Connecting…</span>
+     <button id="basis" title="View revisions"></button>
+-    <span class="stretch"></span>
++    <span class="stretch" data-surface-grip title="Drag to move panel"></span>
+     <button id="integrate" data-icon="time" aria-label="Show history inside Designs" title="Show history inside Designs" hidden></button>
+     <button id="divide" data-icon="split" title="Show designs and revisions together" aria-label="Show designs and revisions together" hidden></button>
+     <button id="inspect" data-icon="select" title="Select elements" aria-label="Select elements"></button>
+--- a/ops-bench/tests/live.mjs
++++ b/ops-bench/tests/live.mjs
+@@ -884,7 +884,7 @@
+     await until('marks().length===1')
+     await type('[' + label + '](#1)')
+     if (!index) await click('#delivery')
+-    assert(await read('$("delivery").textContent==="Staged" && $("send").dataset.icon==="stage"'))
++    assert(await read('$("delivery").textContent==="Local" && $("send").dataset.icon==="stage"'))
+     await click('#send')
+     await until(
+       '!text.value && !marks().length && $("collection").querySelectorAll("input").length===' +
+@@ -900,7 +900,7 @@
+   assert.equal(await read('$("collection").querySelectorAll("input").length'), 2)
+   assert.deepEqual(await posted(), beforeStaging)
+   await click('#walk')
+-  assert(await read('$("send").disabled && $("delivery").textContent==="Staged"'))
++  assert(await read('$("send").disabled && $("delivery").textContent==="Local"'))
+   await click('#delivery')
+   assert(await read('$("send").disabled && $("delivery").textContent==="Live"'))
+   for (
+--- a/ops-bench/ui/capture.ts
++++ b/ops-bench/ui/capture.ts
+@@ -393,14 +393,17 @@
+     status.toggleAttribute('data-warning', !!hint || !!note)
+     status.textContent = [note, hint].filter(Boolean).join(' · ') ||
+       state + ' · ' + (points.length ? points.length + ' · ' : '') + name
+-    mic.hidden = text.hidden || paused || draining
++    // Keep the row in place. Removing a control can put Discard under Finish.
++    mic.hidden = text.hidden
++    mic.disabled = paused || draining
+     // Keep focus on the same control while a final phrase drains.
+-    mic.ariaDisabled = String(stopped !== undefined)
++    mic.ariaDisabled = String(mic.disabled || stopped !== undefined)
+     mic.ariaPressed = String(!!recording)
+     const label = choice.kind === 'browser' ? text.mic : recording ? 'Stop mic' : 'Start local mic'
+     if (micLabel) micLabel.textContent = label
+     action(mic, 'mic', recording ? label : label + ' · ' + stateLabel.title)
+-    screen.hidden = !navigator.mediaDevices?.getDisplayMedia || paused || draining
++    screen.hidden = !navigator.mediaDevices?.getDisplayMedia
++    screen.disabled = paused || draining
+     screen.ariaPressed = String(!!still)
+     action(
+       screen,
+@@ -412,7 +415,7 @@
+     action(pause, paused ? 'resume' : 'pause', paused ? 'Resume capture' : 'Pause capture')
+     pause.ariaPressed = String(paused)
+     pause.ariaDisabled = String(draining || (paused && !!recording))
+-    stop.disabled = draining
++    stop.ariaDisabled = String(draining)
+     point.disabled = paused || draining
+     point.ariaPressed = String(pointing)
+     action(
+@@ -485,6 +488,11 @@
+   }
+   advance.onclick = next
+   rail.addEventListener('keydown', (event) => {
++    // An Enter held through the disclosure is still the first gesture.
++    if (event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement) {
++      event.preventDefault()
++      return
++    }
+     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+       return
+     }
+--- a/ops-bench/ui/feedback.css
++++ b/ops-bench/ui/feedback.css
+@@ -19,7 +19,7 @@
+ }
+
+ /* Words start on the same line as the glyphs below them. */
+-#quick #composer {padding:4px 10px 5px 12px}
++#quick #composer {padding:3px 8px 4px 8px}
+ #quick #text {
+   min-height:44px;padding:5px 0 3px;font-size:15px;line-height:1.5;
+   border-bottom:none;background:none
+@@ -62,3 +62,13 @@
+ }
+ :root[data-motion=off] #quick[data-toolbar] {animation:none}
+ :root[data-motion=off] #quick #composeTools {transition:none}
++
++/* Blur the page behind the note, keeping lettering on both sides legible. */
++@media (prefers-reduced-transparency:no-preference) and (forced-colors:none) {
++  #quick.ob-mist:has(> #composer:not([hidden])) {
++    /* This note animates as a composited layer. Filter on that layer. */
++    backdrop-filter:blur(5px) saturate(115%);
++    --ob-blur:0px;
++    --ob-veil:color-mix(in srgb,var(--ob-tint) 46%,transparent);
++  }
++}
+--- a/ops-bench/ui/feedback.ts
++++ b/ops-bench/ui/feedback.ts
+@@ -45,7 +45,7 @@
+
+   // Level the bottom of the editor with the action, so Send lines up with
+   // Comment. On the top edge the column runs downward, so hang from its top.
+-  const level = rail.dataset['edge'] === 'top' ? a.top : a.bottom - h
++  const level = rail.matches('[data-edge=top],[data-down]') ? a.top : a.bottom - h
+   let x: number, y = clampY(level), side: 1 | -1
+
+   if (leftEdge ? fitsRight : !fitsLeft && fitsRight) {
+--- a/ops-bench/ui/glyph.ts
++++ b/ops-bench/ui/glyph.ts
+@@ -34,7 +34,7 @@
+   // Open the workspace: the sheet grows away from the rail.
+   expand: [rail + 'V3.5H5.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10', 'M12.5 12H6.5m3-3-3 3 3 3'],
+   // Return to quick tools: only the rail remains and the arrow goes home.
+-  collapse: [rail + 'Z', 'M3.5 12H12m-3-3 3 3-3 3'],
++  collapse: [rail + 'ZM18 7.5v.2M18 12v.2M18 16.5v.2', 'M3.5 12H12m-3-3 3 3-3 3'],
+   hide: ['M21 4v16', 'M2 12h13l-5-5m5 5-5 5'],
+   side: ['M3 4h18v16H3Z', 'M9 4v16'],
+   // Push the content aside to make room for the pane.
+--- a/ops-bench/ui/guide.ts
++++ b/ops-bench/ui/guide.ts
+@@ -17,7 +17,8 @@
+   recordWalk:
+     'Start a private walkthrough. Click to mark a step or use Next step to stay here. The mic starts only when you choose it.',
+   inspect: 'Mark elements on the design.',
+-  more: 'Add another element to this comment.',
++  more: 'Select elements to comment on.',
++  recordWalkPanel: 'Point and write beside the design. Finish returns to this draft.',
+   precise: 'Reach a shape or words inside a larger element.',
+   commentHere: 'Write beside the marks without opening the full workspace.',
+   expandNote: 'Continue in the workspace with the same words and marks.',
+@@ -106,7 +107,7 @@
+     name = root.dataset.mode === 'closed' ? 'Open review tools' : 'Review tools'
+     detail = root.dataset.mode === 'panel'
+       ? 'Close the workspace. The adjacent arrow returns to quick actions.'
+-      : 'Open quick actions here. Use the adjacent arrow for the full workspace.'
++      : 'Drag or use Shift + arrows to move. Click to hold open. The arrow opens the workspace.'
+   } else if (id === 'hide' && root.hasAttribute('data-tucked')) {
+     detail = 'Bring back the tools in their previous arrangement.'
+   } else if (id === 'hide' && root.dataset.mode === 'panel') {
+@@ -138,16 +139,16 @@
+     }
+   } else if (id === 'tabSplit') {
+     detail = 'Keep both views in the panel, or go back to one. ' +
+-      (root.dataset.edge === 'top' ? '↑' : '↓') + ' or Escape returns to the tab.'
++      (root.matches('[data-edge=top],[data-down]') ? '↑' : '↓') + ' or Escape returns to the tab.'
+   } else if (id === 'send') {
+     keys = 'Ctrl / ⌘ Enter'
+     detail = el.dataset.icon === 'stage'
+       ? 'Keep this note in this browser for later.'
+       : 'Submit to everyone in this room.'
+   } else if (id === 'delivery') {
+-    name = el.ariaPressed === 'true' ? 'Staged' : 'Live'
++    name = el.ariaPressed === 'true' ? 'Local' : 'Live'
+     detail = el.ariaPressed === 'true'
+-      ? 'Staged keeps submitted notes local. Switching mode sends nothing.'
++      ? 'Local keeps submitted notes in this browser. Switching mode sends nothing.'
+       : 'Live submits to the room only when you send.'
+   } else if (id === 'expand') {
+     detail = root.dataset.mode === 'panel'
+@@ -181,7 +182,7 @@
+       : `Click to switch. Shift Enter pairs with ${current}.`
+     detail += (detail ? ' ' : '') +
+       (beside ? `Click shows this view alone. Shift Enter keeps ${current} only.` : swap) +
+-      ` Outside Help, ${root.dataset.edge === 'top' ? '↓' : '↑'} opens the action. Esc returns.`
++      ` Outside Help, ${root.matches('[data-edge=top],[data-down]') ? '↓' : '↑'} opens the action. Esc returns.`
+   }
+   for (const [cls, text] of tray) {
+     if (!detail && el.classList.contains(cls)) detail = text
+@@ -466,7 +467,7 @@
+       const mode = root.dataset.mode
+       const active = document.activeElement
+       const targets = new Set(root.querySelectorAll<HTMLElement>(
+-        '#restore, #hide, #tools button, #steps button, #preferences button, #allThreads, footer button, #surfaceEdges button, #composeTools button, button[data-icon="help"]',
++        '#restore, #hide, #tools button, #steps button, #preferences button, #allThreads, footer button, #surfaceEdges button, #subjectTools button, #composeTools button, button[data-icon="help"]',
+       ))
+       quick?.querySelectorAll<HTMLElement>('#commentHere,#composeTools button').forEach((el) =>
+         targets.add(el)
+@@ -604,7 +605,7 @@
+         }
+       }
+       bar.classList.toggle('ob-guide-right', midX(rail) < midX(area))
+-      bar.classList.toggle('ob-guide-bottom', root.dataset.edge === 'top')
++      bar.classList.toggle('ob-guide-bottom', root.matches('[data-edge=top],[data-down]'))
+       whole.ariaPressed = String(!current)
+       const taken = [bar.getBoundingClientRect()]
+       const draft = document.getElementById('text')
+--- a/ops-bench/ui/history.css
++++ b/ops-bench/ui/history.css
+@@ -19,7 +19,7 @@
+ @media (pointer: coarse) {
+   #variants { --deck-pitch: 44px }
+ }
+-[data-edge=top] #variants { top: auto; bottom: var(--deck-offset) }
++:is([data-edge=top],[data-down]) #variants { top: auto; bottom: var(--deck-offset) }
+ #variants button {
+   --deck-line: calc(var(--deck-index) - var(--deck-start));
+   grid-column: 1;
+@@ -42,7 +42,7 @@
+   white-space: nowrap;
+   transition: translate var(--ob-motion), opacity var(--ob-motion), width var(--ob-motion);
+ }
+-[data-edge=top] #variants button {
++:is([data-edge=top],[data-down]) #variants button {
+   --deck-line: calc(var(--deck-rows) - 1 - var(--deck-index) + var(--deck-start));
+ }
+ #variants span {
+--- a/ops-bench/ui/history.ts
++++ b/ops-bench/ui/history.ts
+@@ -72,7 +72,7 @@
+   menu.addEventListener('keydown', (event) => {
+     const edge = menu.closest('.palette')?.getAttribute('data-edge')
+     const left = edge === 'left'
+-    if (edge === 'top' && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
++    if ((edge === 'top' || menu.closest('[data-down]')) && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+       const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:enabled'))
+       const index = items.findIndex((item) => item === event.target)
+       if (index < 0) return
+--- a/ops-bench/ui/margin.css
++++ b/ops-bench/ui/margin.css
+@@ -3,7 +3,7 @@
+   position:absolute;width:max-content;pointer-events:auto;
+   font:inherit;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;
+   padding:3px 7px;max-height:min(38dvh,320px);overflow:visible;
+-  --ob-veil:color-mix(in srgb,var(--paper) 68%,transparent);--ob-feather:7px;--ob-blur:10px;
++  --ob-veil:color-mix(in srgb,var(--paper) 45%,transparent);--ob-blur:4px;
+ }
+ .annotation button,.annotation textarea {display:inline;padding:0;font:inherit;text-align:start;
+   white-space:inherit;overflow-wrap:anywhere;border-radius:0;min-height:24px;cursor:text}
+@@ -40,7 +40,7 @@
+ .annotation .caption-position svg {width:16px;height:16px}
+ .annotation .caption-sheet {cursor:text}
+ .annotation:not(.editing) .caption-sheet {scrollbar-width:thin}
+-.annotation:not(.current,.editing) {--ob-veil:color-mix(in srgb,var(--paper) 75%,transparent)}
++.annotation:not(.current,.editing) {--ob-veil:color-mix(in srgb,var(--paper) 52%,transparent)}
+ .annotation:focus-within {z-index:2}
+ @media (prefers-contrast:more), (forced-colors:active), (prefers-reduced-transparency:reduce){
+   .annotation,.annotation:not(.current,.editing),.annotation .unsettled {opacity:1}
+@@ -52,7 +52,7 @@
+ .caption-source {display:none}
+ .annotation.current.awaiting .ordinal + span:empty::after {content:"Add caption";color:var(--soft)}
+ #annotations.flow {
+-  --ob-feather:6px;--ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
++  --ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
+   inset:auto 14px 74px auto;width:min(40ch,calc(100vw - 28px));pointer-events:auto;
+   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:8px 10px;
+   background:var(--paper);border-radius:var(--ob-radius);
+--- a/ops-bench/ui/mist.css
++++ b/ops-bench/ui/mist.css
+@@ -1,40 +1,27 @@
+-/* One backdrop per group. Only the pseudo-element feathers out beyond
+-   the hit area. Text, focus rings and controls stay sharp and unclipped. */
++/* A single cut edge per group. Blur the work inside it, never the outline
++   or glyphs. Keep the hit areas independent of the material. */
+ .ob-mist {
+-  isolation: isolate;
+-  --ob-feather: 10px;
+-  --ob-outset: calc(.6 * var(--ob-feather));
+-  --ob-blur: 8px;
+-  --ob-veil: color-mix(in srgb, var(--paper) 65%, transparent);
++  isolation:isolate;
++  --ob-blur:3.25px;
++  --ob-tint:color-mix(in srgb,var(--paper) 82%,var(--accent));
++  --ob-film:color-mix(in srgb,var(--ob-tint) 28%,transparent);
++  --ob-veil:var(--ob-film);
++  --ob-rim:color-mix(in srgb,var(--ink) 26%,transparent);
++  --ob-glint:inset 0 1px 0 #ffffff55,0 0 0 1px var(--ob-rim),0 2px 5px #1117350f;
+ }
+ .ob-mist::before {
+-  content: "";
+-  position: absolute;
+-  z-index: -1;
+-  inset: 0;
+-  pointer-events: none;
+-  border-radius: var(--ob-radius, 5px);
+-  background: var(--paper);
++  content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;
++  border-radius:var(--ob-radius,5px);background:var(--paper);
++  box-shadow:var(--ob-glint)
+ }
+-@supports (mask-composite: intersect) and (backdrop-filter: blur(1px)) {
+-  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
++@supports (backdrop-filter:blur(1px)) {
++  @media (prefers-reduced-transparency:no-preference) and (forced-colors:none) and (prefers-contrast:no-preference) {
+     .ob-mist::before {
+-      /* Keep a short, gradual falloff on narrow rails and large notes alike. */
+-      --fade: min(14px, var(--ob-feather));
+-      --stops: transparent, #0002 calc(.25 * var(--fade)), #0008 calc(.55 * var(--fade)),
+-        #000d calc(.8 * var(--fade)),
+-        black var(--fade), black calc(100% - var(--fade)),
+-        #000d calc(100% - .8 * var(--fade)), #0008 calc(100% - .55 * var(--fade)),
+-        #0002 calc(100% - .25 * var(--fade)), transparent;
+-      inset: calc(-1 * min(8px, var(--ob-outset)));
+-      background: var(--ob-veil);
+-      border-radius: var(--fade);
+-      backdrop-filter: blur(min(10px, var(--ob-blur))) saturate(95%);
+-      mask-image: linear-gradient(to right, var(--stops)), linear-gradient(to bottom, var(--stops));
+-      mask-composite: intersect;
++      background:var(--ob-veil);
++      backdrop-filter:blur(var(--ob-blur)) saturate(128%)
+     }
+   }
+ }
+-@media (forced-colors: active) {
+-  .ob-mist::before { background: Canvas; border: 1px solid CanvasText }
++@media (forced-colors:active) {
++  .ob-mist::before {background:Canvas;border:1px solid CanvasText}
+ }
+--- a/ops-bench/ui/palette.css
++++ b/ops-bench/ui/palette.css
+@@ -40,7 +40,7 @@
+   clip-path:inset(0 -100vmax var(--step));
+   transition:clip-path var(--rail-motion);
+ }
+-.palette[data-edge=top] .ob-destinations {clip-path:inset(var(--step) -100vmax 0)}
++.palette:is([data-edge=top],[data-down]) .ob-destinations {clip-path:inset(var(--step) -100vmax 0)}
+ /* Keep the inset interpolable on return. The extra row clears labels
+    above the actions, or below them on the top edge. */
+ .palette[data-mode=panel] .ob-destinations {clip-path:inset(calc(-1 * var(--size)) -100vmax)}
+@@ -68,18 +68,19 @@
+ /* Work directly from the launcher baseline. The two short arms share
+    its origin, never the rectangular area between them. */
+ .ob-quick-tools {
+-  --ob-feather:14px;--ob-outset:6px;
+   position:absolute;bottom:4px;right:100%;display:flex;flex-direction:row-reverse;
+   width:max-content;align-items:center;opacity:0;visibility:hidden;
+   transform:translateX(calc(var(--axis) * 20px));
+   transition:opacity .15s,transform var(--rail-motion),visibility .15s;
+ }
+ .palette[data-edge=left] .ob-quick-tools {left:100%;right:auto;flex-direction:row}
+-.palette[data-edge=top] .ob-quick-tools {top:4px;bottom:auto}
++.palette:is([data-edge=top],[data-down]) .ob-quick-tools {top:4px;bottom:auto}
+ .palette[data-mode=quick] #tools:not([inert]) .ob-quick-tools {
+   opacity:1;visibility:visible;transform:none;pointer-events:auto
+ }
+-.palette[data-mode=panel] .ob-quick-tools,.palette[data-tucked] .ob-quick-tools {display:none}
++.palette[data-mode=panel] .ob-quick-tools,.palette[data-tucked] .ob-quick-tools {
++  pointer-events:none;visibility:hidden;opacity:0
++}
+ .palette[data-mode] #tools button[data-tool] {
+   position:relative;inset:auto;translate:none;transform:none;
+   width:var(--ob-pitch,38px);height:38px
+@@ -88,7 +89,7 @@
+   left:50%;right:auto;bottom:calc(100% + 5px);top:auto;translate:-50% 0;
+   transform:none;max-width:9em;white-space:normal
+ }
+-.palette[data-edge=top] #tools button[data-tool]::after {bottom:auto;top:calc(100% + 5px)}
++.palette:is([data-edge=top],[data-down]) #tools button[data-tool]::after {bottom:auto;top:calc(100% + 5px)}
+ .palette #steps {right:calc(var(--size) + var(--ob-gap,5px))}
+ .palette[data-edge=left] #steps {right:auto;left:calc(var(--size) + var(--ob-gap,5px))}
+
+--- a/ops-bench/ui/palette.ts
++++ b/ops-bench/ui/palette.ts
+@@ -57,6 +57,7 @@
+     } else dismiss()
+     held = mode === 'quick' && (pin || pinned)
+     root.dataset.mode = mode
++    for (const tool of row) tool.inert = mode !== 'quick'
+     tools.inert = tucked() || mode === 'closed'
+     handle.ariaExpanded = String(!tools.inert)
+     actions.changed(mode)
+@@ -188,7 +189,7 @@
+       if (next < 0) fromRow.focus()
+       else row[next]?.focus()
+     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+-      const vertical = root.dataset.edge === 'top' ? 'ArrowDown' : 'ArrowUp'
++      const vertical = root.matches('[data-edge=top],[data-down]') ? 'ArrowDown' : 'ArrowUp'
+       ;(e.key === vertical ? nearest : handle).focus()
+     } else return false
+     e.preventDefault()
+--- a/ops-bench/ui/shortcuts.css
++++ b/ops-bench/ui/shortcuts.css
+@@ -13,3 +13,6 @@
+   text-underline-offset:3px}
+ .keymap-reset[hidden]{display:none}
+ @media (prefers-reduced-motion:reduce){.keymap-key{transition:none}}
++
++#keySettings summary {cursor:pointer;min-height:36px;line-height:36px;font-weight:550}
++#keySettings[open] .keymap {animation:enter var(--ob-motion)}
+--- a/ops-bench/ui/surface.css
++++ b/ops-bench/ui/surface.css
+@@ -12,7 +12,8 @@
+   bottom:auto;right:auto;translate:-100% -100%
+ }
+ .surface[data-edge=left] {left:var(--sx);translate:0 -100%}
+-.surface[data-edge=top] {top:var(--sy);translate:-100% 0}
++.surface:is([data-edge=top],[data-down]) {top:var(--sy);translate:-100% 0}
++.surface[data-edge=left][data-down] {translate:0 0}
+ /* The host's tuck transform hides an edge-aligned panel. Travel the
+    remaining gap on the same slide, without losing the floating anchor. */
+ .surface[data-tucked]:is([data-edge=left],[data-edge=right]) {--sx:0px}
+@@ -31,8 +32,8 @@
+ }
+ .surface[data-resizing],.surface-viewport[data-resizing]:not([data-resizing=move]) {transition:none;user-select:none}
+ .surface-viewport[data-resizing] iframe {pointer-events:none}
+-.surface #side {cursor:grab;touch-action:none;user-select:none}
+-.surface[data-resizing=move] #side {cursor:grabbing}
++.surface :is(#side,#restore) {cursor:grab;touch-action:none;user-select:none}
++.surface[data-resizing=move] :is(#side,#restore) {cursor:grabbing}
+ .surface #side[aria-expanded=true] {color:var(--accent)}
+ /* Independent of the scrolling drawer. The footer keeps its full row of
+    tools and the shared mist follows just the four destinations. */
+@@ -71,7 +72,7 @@
+ .surface-width {left:-8px;width:14px;top:18px;bottom:18px;cursor:ew-resize}
+ .surface-height {top:-8px;height:14px;left:18px;right:18px;cursor:ns-resize}
+ [data-edge=left] > .surface-width {left:auto;right:-8px}
+-[data-edge=top] > .surface-height {top:auto;bottom:-8px}
++:is([data-edge=top],[data-down]) > .surface-height {top:auto;bottom:-8px}
+ .surface-width::after,.surface-height::after {
+   content:'';background:currentColor;border-radius:2px;opacity:.32
+ }
+@@ -119,3 +120,12 @@
+   .surface[data-edge=right]:not([data-mode=panel],[data-tucked]) #hide::after {left:auto}
+   .surface[data-edge=bottom]:not([data-mode=panel],[data-tucked]) #hide::after {top:auto}
+ }
++
++/* A small grip on the existing launcher. No additional control or tab stop. */
++.surface #restore:not([data-news])::after {
++  content:'';position:absolute;bottom:2px;left:50%;width:2px;height:2px;
++  border-radius:50%;background:currentColor;box-shadow:-4px 0,4px 0;opacity:0;
++  translate:-50% 0;transition:opacity var(--ob-motion)
++}
++.surface #restore:is(:hover,:focus-visible)::after,
++.surface[data-resizing=move] #restore::after {opacity:.72}
+--- a/ops-bench/ui/surface.ts
++++ b/ops-bench/ui/surface.ts
+@@ -11,7 +11,7 @@
+ type Size = { width: number; height: number }
+ type Preference = { sheet: Partial<Size>; drawer: Partial<Size> }
+ type Point = { x: number; y: number }
+-type Layout = { edge: Edge; push: boolean; sizes: Preference; inset: Point }
++type Layout = { edge: Edge; push: boolean; sizes: Preference; inset: Point; free?: boolean }
+ const arrows = {
+   ArrowUp: 'top',
+   ArrowDown: 'bottom',
+@@ -27,10 +27,10 @@
+   return element
+ }
+
+-function loadLayout(key: string): Layout {
++function loadLayout(key: string, wide: boolean): Layout {
+   const layout: Layout = {
+     edge: 'right',
+-    push: false,
++    push: wide,
+     sizes: { sheet: {}, drawer: {} },
+     inset: { x: 0, y: 0 },
+   }
+@@ -38,6 +38,7 @@
+     const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+     if (!saved || typeof saved.edge !== 'string' || !Object.hasOwn(icons, saved.edge)) return layout
+     layout.edge = saved.edge
++    layout.free = saved.free === true && !saved.push
+     layout.push = saved.push === true
+     for (const axis of ['x', 'y'] as const) {
+       const offset = saved.inset?.[axis]
+@@ -57,13 +58,21 @@
+
+ // Insets are distances from the launcher's corner. Constrain the visible
+ // position without overwriting a larger screen's saved layout.
+-function place(area: Size, layout: Layout) {
++function place(area: Size, layout: Layout, size = 46) {
+   const rect = fitSurface(area, layout.edge, layout.push, layout.sizes)
++  // Grow from the free grip toward the larger half of the design. Move
++  // the grip only if even the minimum panel cannot fit beside it.
++  const down = !!layout.free && layout.inset.y > (area.height - size) / 2
++  const gapY = down ? Math.max(0, area.height - size - layout.inset.y) : layout.inset.y
++  if (layout.free) {
++    rect.width = Math.min(rect.width, Math.max(rect.min.width, area.width - layout.inset.x))
++    rect.height = Math.min(rect.height, Math.max(rect.min.height, area.height - gapY))
++  }
+   const { edge, pushed, drawer, width, height } = rect
+   const roomX = area.width - width
+   const roomY = area.height - height
+   const x = edge !== layout.edge || (pushed && !drawer) ? 0 : Math.min(layout.inset.x, roomX)
+-  const y = edge !== layout.edge || (pushed && drawer) ? 0 : Math.min(layout.inset.y, roomY)
++  const y = edge !== layout.edge || (pushed && drawer) ? 0 : Math.min(gapY, roomY)
+   rect.max.width = Math.min(rect.max.width, area.width - x)
+   rect.max.height = Math.min(rect.max.height, area.height - y)
+   return {
+@@ -71,7 +80,8 @@
+     x,
+     y,
+     left: edge === 'left' ? x : roomX - x,
+-    top: edge === 'top' ? y : roomY - y,
++    down,
++    top: edge === 'top' || down ? y : roomY - y,
+   }
+ }
+
+@@ -128,7 +138,7 @@
+   }
+   const min = { width: Math.min(308, max.width), height: Math.min(260, max.height) }
+   const size = drawer ? sizes.drawer : sizes.sheet
+-  const width = clamp(size.width ?? (drawer ? area.width : 368), min.width, max.width)
++  const width = clamp(size.width ?? (drawer ? area.width : clamp(Math.round(area.width * .29), 368, 480)), min.width, max.width)
+   const height = clamp(size.height ?? (drawer ? 360 : area.height), min.height, max.height)
+   return { edge, pushed, canPush, drawer, min, max, width, height }
+ }
+@@ -137,12 +147,13 @@
+ // edge can't reserve space, offer to float there rather than move elsewhere.
+ export function chooseEdge(area: Size, layout: Layout, edge: Edge): Layout {
+   const fit = fitSurface(area, edge, layout.push, layout.sizes)
+-  return { ...layout, edge, push: fit.pushed && fit.edge === edge, inset: { x: 0, y: 0 } }
++  return { ...layout, free: false, edge, push: fit.pushed && fit.edge === edge, inset: { x: 0, y: 0 } }
+ }
+
+ export function surface(root: HTMLElement, viewport: HTMLElement) {
+   const side = required(root.querySelector<HTMLButtonElement>('#side'), 'an edge control')
+   const dock = required(root.querySelector<HTMLButtonElement>('#dock'), 'a dock control')
++  const launcher = root.querySelector<HTMLButtonElement>('#restore')
+   const tuck = root.querySelector<HTMLButtonElement>('#hide')
+   const host = required(root.offsetParent, 'a positioned container')
+   const priorInset = viewport.style.inset
+@@ -150,7 +161,9 @@
+   viewport.classList.add('surface-viewport')
+
+   const key = 'bench.surface.v1.' + root.id
+-  let layout = loadLayout(key)
++  // Start beside a wide canvas. An explicit placement always wins.
++  let layout = loadLayout(key, host.clientWidth >= 1120)
++  const grips = Array.from(root.querySelectorAll<HTMLElement>('[data-surface-grip]'))
+   const area = { width: 0, height: 0 }
+   const gutter = { width: 0, height: 0 }
+   let rect = place(area, layout)
+@@ -161,6 +174,7 @@
+     origin: Point
+     start: typeof rect
+     before: Layout
++    grip: Point
+   }
+   let drag: Drag | null = null
+   let moved = false
+@@ -176,15 +190,24 @@
+   }
+
+   function draw() {
+-    rect = place(area, layout)
++    const size = parseFloat(getComputedStyle(root).getPropertyValue('--size')) || 46
++    rect = place(area, layout, size)
+     const { edge, width, height, pushed, drawer } = rect
+     if (root.dataset.edge !== edge) root.dataset.edge = edge
+     root.dataset.layout = pushed ? 'push' : 'float'
+     root.style.setProperty('--wide', width + 'px')
+     root.style.setProperty('--tall', height + 'px')
+-    root.style.setProperty('--surface-x', rect.x + 'px')
+-    root.style.setProperty('--surface-y', rect.y + 'px')
+-    root.style.setProperty('--surface-room', area.height - rect.y + 'px')
++    // A closed or quick rail needs only its own square to travel. The panel
++    // fits separately, so folding it returns to the exact place of the grip.
++    const compact = layout.free && root.dataset.mode !== 'panel'
++    const x = compact ? clamp(layout.inset.x, 0, Math.max(0, area.width - size)) : rect.x
++    const bottom = compact ? clamp(layout.inset.y, 0, Math.max(0, area.height - size)) : rect.y
++    const y = compact && rect.down ? area.height - size - bottom : bottom
++    root.toggleAttribute('data-down', rect.down)
++    root.style.setProperty('--surface-x', x + 'px')
++    root.style.setProperty('--surface-y', y + 'px')
++    root.style.setProperty('--surface-room', area.height - y + 'px')
++    if (root.dataset.mode === 'quick') root.dispatchEvent(new Event('surfaceplace'))
+     const amount = drawer ? height + gutter.height : width + gutter.width
+     viewport.style.inset =
+       pushed && root.dataset.mode === 'panel' && !root.hasAttribute('data-tucked')
+@@ -360,6 +383,7 @@
+   }
+   dock.onclick = () => {
+     if (drag) return
++    layout.free = false
+     layout.push = !layout.push
+     draw()
+     save()
+@@ -380,24 +404,59 @@
+     if (natural.width !== start.width || natural.height !== start.height) {
+       layout.sizes[drawer ? 'drawer' : 'sheet'] = { width: start.width, height: start.height }
+     }
++    layout.free = false
+     layout.edge = edge
+     layout.inset = inset
+     layout.push = false
+     draw()
+   }
++  function moveLauncher(x: number, y: number) {
++    const hostBox = host.getBoundingClientRect()
++    const left = x < hostBox.left + host.clientWidth / 2
++    layout.edge = left ? 'left' : 'right'
++    layout.push = false
++    layout.free = true
++    root.dataset.edge = layout.edge
++    const style = getComputedStyle(root)
++    const half = (parseFloat(style.getPropertyValue('--size')) || 46) / 2
++    const gap = parseFloat(left ? style.marginLeft : style.marginRight)
++    const distance = left ? x - hostBox.left : hostBox.right - x
++    layout.inset = {
++      x: Math.max(0, Math.round(distance - half - gap)),
++      y: Math.max(0, Math.round(hostBox.bottom - y - half - parseFloat(style.marginBottom))),
++    }
++    draw()
++  }
++  function nudge(e: KeyboardEvent) {
++    if (drag || !launcher || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ||
++      !Object.hasOwn(arrows, e.key) || root.dataset.mode === 'panel') return
++    const box = launcher.getBoundingClientRect()
++    const edge = arrows[e.key as keyof typeof arrows]
++    const dx = edge === 'left' ? -16 : edge === 'right' ? 16 : 0
++    const dy = edge === 'top' ? -16 : edge === 'bottom' ? 16 : 0
++    moveLauncher(box.left + box.width / 2 + dx, box.top + box.height / 2 + dy)
++    save()
++    e.preventDefault()
++    e.stopImmediatePropagation()
++  }
+   function finish(outcome: 'cancel' | 'drag' | 'tap') {
+     if (!drag) return
+     const { before, target, pointer } = drag
+     drag = null
++    globalThis.removeEventListener('blur', cancelDrag)
++    globalThis.removeEventListener('keydown', interrupt, true)
+     if (target.hasPointerCapture(pointer)) target.releasePointerCapture(pointer)
+-    delete root.dataset.resizing
+-    delete viewport.dataset.resizing
+-    if (outcome !== 'tap' && (target === side || target === tuck)) suppressed = target
++    if (outcome !== 'tap' && (target === side || target === tuck || target === launcher)) suppressed = target
+     if (outcome === 'drag') save()
+     else {
+       layout = before
+       draw()
+     }
++    delete root.dataset.resizing
++    delete viewport.dataset.resizing
++  }
++  function cancelDrag() {
++    finish('cancel')
+   }
+   function gesture(target: HTMLElement, kind: Axis | 'move' | 'inward') {
+     target.onpointerdown = (e) => {
+@@ -407,7 +466,13 @@
+       if (
+         kind === 'inward' && (root.dataset.mode !== 'panel' || root.hasAttribute('data-tucked'))
+       ) return
++      // Moving the tools should not take an editing selection from the writer.
++      if ((target === launcher || grips.includes(target)) &&
++        document.activeElement?.matches('textarea,input')) e.preventDefault()
+       target.setPointerCapture(e.pointerId)
++      globalThis.addEventListener('blur', cancelDrag)
++      globalThis.addEventListener('keydown', interrupt, true)
++      const box = target.getBoundingClientRect()
+       // The first move can already be inside the sandbox. Route that
+       // move here even before it crosses the drag threshold.
+       viewport.dataset.resizing = 'pending'
+@@ -415,6 +480,7 @@
+         pointer: e.pointerId,
+         target,
+         origin: { x: e.clientX, y: e.clientY },
++        grip: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+         before: structuredClone(layout),
+         start: rect,
+       }
+@@ -429,9 +495,18 @@
+       if (!moved) closePicker()
+       moved = true
+       root.dataset.resizing = viewport.dataset.resizing = axis
+-      if (axis === 'move') reposition(start, dx, dy, release ? 16 : -1)
++      if (target === launcher && (root.dataset.mode !== 'panel' || !start.drawer && !start.pushed)) {
++        moveLauncher(drag.grip.x + dx, drag.grip.y + dy)
++      } else if (axis === 'move' && start.down) {
++        const left = clamp(Math.round(start.left + dx), 0, area.width - start.width)
++        const top = clamp(Math.round(start.top + dy), 0, area.height - start.height)
++        layout.inset.x = start.edge === 'left' ? left : area.width - start.width - left
++        layout.inset.y = area.height - top - (parseFloat(getComputedStyle(root).getPropertyValue('--size')) || 46)
++        layout.sizes.sheet = { width: start.width, height: start.height }
++        draw()
++      } else if (axis === 'move') reposition(start, dx, dy, release ? 16 : -1)
+       else {
+-        const sign = start.edge === (axis === 'width' ? 'left' : 'top') ? 1 : -1
++        const sign = (axis === 'width' ? start.edge === 'left' : start.edge === 'top' || start.down) ? 1 : -1
+         resize(axis, start[axis] + sign * (axis === 'width' ? dx : dy))
+       }
+     }
+@@ -458,6 +533,11 @@
+   root.addEventListener('click', suppressDragClick, true)
+   if (tuck) gesture(tuck, 'inward')
+   gesture(side, 'move')
++  for (const grip of grips) gesture(grip, 'move')
++  if (launcher) {
++    gesture(launcher, 'move')
++    launcher.addEventListener('keydown', nudge, true)
++  }
+   side.onkeydown = (e) => {
+     if (drag || !Object.hasOwn(arrows, e.key)) return
+     closePicker()
+@@ -480,7 +560,7 @@
+     grip.title = 'Drag or use arrows to resize · Double-click to reset'
+     grip.tabIndex = 0
+     root.append(grip)
+-    const sign = () => rect.edge === (x ? 'left' : 'top') ? 1 : -1
++    const sign = () => (x ? rect.edge === 'left' : rect.edge === 'top' || rect.down) ? 1 : -1
+     gesture(grip, axis)
+     grip.ondblclick = () => resize(axis)
+     grip.onkeydown = (e) => {
+@@ -540,9 +620,12 @@
+           null
+       side.onpointercancel = side.onlostpointercapture = null
+       root.removeEventListener('click', suppressDragClick, true)
+-      if (tuck) {
+-        tuck.onpointerdown = tuck.onpointermove = tuck.onpointerup = null
+-        tuck.onpointercancel = tuck.onlostpointercapture = null
++      launcher?.removeEventListener('keydown', nudge, true)
++      root.removeAttribute('data-down')
++      for (const control of [tuck, launcher, ...grips]) {
++        if (!control) continue
++        control.onpointerdown = control.onpointermove = control.onpointerup = null
++        control.onpointercancel = control.onlostpointercapture = null
+       }
+       handles.width.remove()
+       handles.height.remove()
+--- a/ops-bench/ui/walk-editor.css
++++ b/ops-bench/ui/walk-editor.css
+@@ -1,7 +1,7 @@
+ /* Capture follows the bottom edge. The words live beside the mark.
+-   Share one feathered surface and reserve inline text for state and consent. */
++   Share one glass surface and reserve inline text for state and consent. */
+ #walkCapture {
+-  --ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
++  --ob-veil:color-mix(in srgb,var(--ob-tint) 38%,transparent);
+   --walk-hit:34px;
+   position:fixed;z-index:4;left:50%;bottom:max(15px,env(safe-area-inset-bottom));
+   translate:-50% 0;max-width:calc(100vw - 152px);width:max-content;
+@@ -22,7 +22,11 @@
+ }
+ /* A longer pending phrase must not move the stop button under the hand. */
+ .walk-input:has(#walkStart:not([hidden])) {width:24em;justify-content:space-between}
++#walkCapture[data-source=none] .walk-input {width:13em;justify-content:flex-start}
+ .walk-actions {flex-wrap:wrap}
++#walkCapture #walkScreen {width:10.5em}
++#walkCapture #walkCancel {margin-inline-start:var(--ob-gap)}
++#walkCapture button:focus-visible {outline-offset:-2px}
+ #walkState {
+   display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:540;
+   padding-inline:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-wrap:balance;
+@@ -69,7 +73,8 @@
+ #walkCapture :is(#walkNext,#walkStop) {font-weight:550}
+ #walkCapture #walkCancel {color:var(--soft)}
+ #walkCapture #walkCancel:is(:hover,:focus-visible) {color:var(--warn)}
+-#walkCapture button:not(#walkStart):is(:hover,:focus-visible)::after {
++#walkCapture:not(:has(#walkStatus[data-warning])) button:not(#walkStart):hover::after,
++#walkCapture:not(:has(button:hover,#walkStatus[data-warning])) button:not(#walkStart):focus-visible::after {
+   content:attr(aria-label);position:absolute;bottom:calc(100% + 6px);width:max-content;
+   max-width:min(20ch,52vw);font-size:12px;line-height:1.4;color:var(--ink);
+   background:var(--ob-glass);backdrop-filter:blur(12px);border-radius:var(--ob-radius);
+@@ -94,6 +99,7 @@
+ @media (pointer:coarse) {#walkCapture {--walk-hit:42px}}
+ @media (max-width:880px) {
+   #walkCapture :is(#walkNext,#walkStop) span {display:none}
++  #walkCapture #walkScreen {width:8em}
+ }
+ @media (max-width:680px) {
+   #walkCapture {max-width:calc(100vw - 88px);left:12px;translate:none}
+@@ -105,6 +111,11 @@
+     max-width:min(12ch,38vw);bottom:calc(100% + 36px);
+   }
+   body:has(#walkCapture:not([hidden])) #selectionTray:not([data-dock=top]) {bottom:auto;top:14px}
++}
++@media (max-width:388px) {
++  /* Keep the actions together, with room for the snapshot disclosure. */
++  #walkCapture {bottom:calc(max(14px,env(safe-area-inset-bottom)) + 48px);
++    width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
+ }
+ /* One numbered line per pinned mark. Captions and optional questions keep
+    their own focus targets while the strip for dictation follows the caret. */
+@@ -150,13 +161,20 @@
+ @media (max-width:560px) {
+   #walkCapture {--walk-hit:clamp(30px,8.4vw,40px);padding-inline:3px;font-size:12px}
+   #walkCapture button {padding-inline:3px;gap:3px}
+-  #walkCapture #walkScreen span {max-width:64px;line-height:1.2;overflow-wrap:anywhere}
++  #walkCapture #walkScreen {width:7.7em}
++  #walkCapture #walkCancel {margin-inline-start:0}
++  #walkCapture #walkScreen span {max-width:5.6em;line-height:1.25}
+   body:has(#float[data-edge=top]) #walkCapture {
+     left:12px;max-width:calc(100vw - 82px);translate:none;
+   }
+ }
+ @media (prefers-reduced-motion:no-preference) {
+-  :root:not([data-motion=off]) #walkCapture:not([hidden]) {animation:walk-arrive var(--ob-motion)}
++  /* Keep the hit areas still while the glass and glyphs settle. */
++  #walkCapture {
++    transition:opacity var(--ob-motion),display var(--ob-motion) allow-discrete;
++  }
++  #walkCapture[hidden] {opacity:0;pointer-events:none}
++  @starting-style {#walkCapture:not([hidden]) {opacity:0}}
+   @keyframes walk-arrive {from {opacity:0;transform:translateY(4px)}}
+ }
+ @media (forced-colors:active) {

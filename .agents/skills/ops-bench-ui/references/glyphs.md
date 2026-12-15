@@ -1,37 +1,110 @@
-# Glyphs and complements
+# Icon design
 
-Start with the root. What shape will a returning user recognise in a
-19 px control at rest, with no colour or animation? Name the feature
-that identifies the family. Keep it through each change of action.
-A complement adds one capability by changing one part of the drawing.
-Draw it with the root on the same grid and use the same optical centre,
-line weight, negative spaces and accent convention.
+Start with a prediction. Show the drawing in place at its smallest intended
+size. Ask what it means, what pressing it would do, or whether it can be
+pressed at all. Ask before revealing the label. Keep a wrong reading as a
+case to try again.
 
-For example, a clock can keep its rim and index. Its hands give way to
-a forward chevron. Its companion carries the same rim with the opposite
-chevron. With the two controls still, can a reader distinguish the
-directions and recognise history? A generic arrow beside an unchanged
-clock loses the relationship. A rotating clock with an unchanged
-action suggests travel without providing it.
+## Define the family
 
-- Draw original paths. Allow the host to choose colour, including
-  monochrome. A recognisable silhouette should survive small sizes.
-- Give the button a name for its **current action**. Decorative geometry
-  stays out of the accessibility tree. A different action needs a
-  distinct still shape, an input route and an accessible name.
-- Make one visual signal answer one question. Pin a small count outside
-  the drawing's layout when it earns its space. Avoid repeating it on
-  the launcher and its destination. Distinguish selection from unread
-  activity. Avoid filling a whole tile to show a transient state.
-- Inspect the drawing in the actual host, with no badge, one digit and
-  two digits. Compare the SVG centre to the target centre, then check
-  the apparent balance by eye. Check clipping, contrast, focus and
-  disabled states at both ends of a range.
-- For an unfamiliar family, ask for a first guess before revealing
-  labels. Record the wrong readings as well as the intended action.
+- **Always specify** the meaning, role, recognisable root, smallest useful
+  size and still appearance. Name the landmark that survives changes.
+  Use familiar cues with original geometry. A stock robot says little
+  about whether the action is to draft, compare or read aloud. Draw the
+  particular action. Add a short visible label if the idea stays ambiguous.
+- **For an action**, give the host an action ID and a name for what happens
+  next. Keep shape, accessible name, shortcut and dispatch in agreement.
+  Keep the hit area steady and larger than the drawing. Hide decorative
+  paths from assistive technology.
+- **For information**, give the value or status a text equivalent. A badge
+  can stand alone without a button, hover affordance or tab stop. Keep a
+  count outside the drawing's layout. Make clear what it counts.
+- **When useful**, add a complement, orientation, named moving part,
+  attention cue or data input. Each should answer a question the root
+  cannot answer alone. A caller should be able to use the root by itself.
 
-For a family used across surfaces, set the workspace destination beside
-the quick actions. Show all three at actual size, still, unlabelled and
-monochrome. Can a reader group them as history, then tell which opens the
-complete view and which steps through revisions? Record whether a missing
-cue belongs to the drawing, the placement or the change of state.
+Draw original paths on one grid with a shared optical centre, stroke
+weight, accent convention and treatment of negative space. Let the host
+choose colour. For each new action, provide a distinct still shape and
+an input route. A generic arrow beside an unchanged clock can lose the
+family resemblance. A rotating clock can suggest travel where none exists.
+
+## Name the action at the point of use
+
+Use words on the control when they make the choice clearer. A state like
+“Local” leaves the destination and the result of a press open to guessing.
+Name the action and its object, for example “Save private note” or “Find
+an element”. A toggle should explain both its state and the next action.
+
+Give a small glyph a shared label on hover and keyboard focus. Let it
+arrive promptly and gently beside its source. Keep the hit area, the
+writer's line and the next control clear. Use the same name for assistive
+technology. Make names available without hover through the in-place guide.
+Keep a destructive or public consequence clear before the first press.
+
+Try a long draft, a narrow screen and each dock edge. Can someone predict
+the effect, reach the neighbour and read the last word without moving
+the work? Try it again with motion off.
+
+## Decide which things can change
+
+| Example | Keep | Vary and check |
+|---|---|---|
+| History | Clock rim and index | Transform the hands into a direction. Offer the opposite direction as a companion. Keep earlier and later readable when the dock changes sides. Try up and down only for a vertical sequence. |
+| Workspace | Rail and control centre | Bind the arrow to the chosen edge and destination. Predict where the workspace opens, then where the tools return. Try both states on all four edges. A literal “dock left” stays left. |
+| Dictation | Audio motif and control position | Try a mic becoming a waveform when input starts. The status can read “Listening” while the action reads “Stop dictation”. A playback badge can use the wave alone with its own source. |
+
+## Bind individual parts
+
+Treat the drawing as named parts. A host can choose complements, bind
+a part to a value or leave it at its default. Keep one question per
+signal. For example, a waveform can use height for level and colour for
+a second signal. Remove the colour binding. The level should still read
+correctly and the second signal should still be available in words.
+
+For each bound part, name the source, range, mapping, fallback and when
+to disconnect. For example, let a normalised level from 0 to 1 change
+wave height inside fixed bounds. At zero show quiet input. When readings
+stop, show unavailable input. Keep listening status legible through both
+silence and pending words. Never simulate measured activity. Expose
+meaningful state changes without announcing every sample.
+
+A ring can encode measured completion. A spinner can indicate work of
+unknown duration. Give each a distinct still reading. Reserve colour
+for a separate, named signal with a non-colour equivalent. Make the
+source and uncertainty of any estimated value inspectable.
+
+## Rehearse the transition
+
+Describe the starting state, trigger, changing part, destination and
+return. A host or deterministic behaviour can select a named transition.
+Keep drawing independent of device access and command execution. Hover
+or focus can reveal a companion. Activation changes the action only when
+the underlying state warrants it. Let one detail move smoothly between
+states while the target stays put. An alert can draw attention briefly.
+Leave a readable indication afterwards, including with motion turned off.
+
+Try rapid reversal, a failed start, a disconnected source and removal
+during motion. Old updates must stop. With reduced motion and with motion
+off, keep all states distinguishable, including pending and unavailable.
+Compare still monochrome, light, dark and forced colours. Check focus,
+touch without hover, and a label read aloud. Record which variants people
+confused and what the surrounding placement contributed.
+
+## Check the family in place
+
+Compare the apparent centre with the hit area at actual size, including
+16 and 19 px in the room. Inspect clipping, contrast and both disabled
+endpoints. Try no count, one digit and two digits. Distinguish unread
+activity from selection. Avoid filling a tile for a transient state or
+repeating the same count on the launcher and destination.
+
+Put the history destination beside the two quick directions. With
+labels, colour and motion removed, can a reader group all three, tell
+which opens history and choose the earlier revision? Restore labels and
+check again. Record whether the drawing, position or behaviour misled.
+
+In this repository, inspect [the glyphs](../../../../ops-bench/ui/glyph.ts)
+and [their checks](../../../../ops-bench/tests/glyph.ts) before drawing a
+second version. The examples above are design options. Verify each
+binding in its host before claiming support.

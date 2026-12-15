@@ -1,0 +1,1091 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Revision A · Link words through an interruption</title>
+<style>
+:root {
+  --paper: #f6f4ef; --sheet: #fffdf8; --ink: #1d1d1b; --muted: #625f57; --line: #d6d1c5;
+  --accent: #245a8c; --accent-soft: #245a8c1f; --warn: #8a4210; --warn-soft: #8a42101a;
+  --held: #6a4c93; --ok: #2d6a3e; --r: 7px; --dur: 160ms;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #18191b; --sheet: #212226; --ink: #ecebe6; --muted: #a8a59c; --line: #3b3c40;
+    --accent: #8fb8e3; --accent-soft: #8fb8e326; --warn: #f0a46a; --warn-soft: #f0a46a1f; --held: #c3a6ec; --ok: #8fd19e; }
+}
+@media (prefers-reduced-motion: reduce) { :root { --dur: 0ms; } }
+html[data-motion="reduced"] { --dur: 0ms; }
+html[data-motion="off"] { --dur: 0ms; }
+html[data-motion="off"] * { transition: none !important; animation: none !important; }
+html[data-mono] body { filter: grayscale(1); }
+/* The page compensates for growth above a focused field itself; native anchoring could double it. */
+html, body { overflow-anchor: none; }
+* { box-sizing: border-box; }
+/* Any author display rule would otherwise beat the hidden attribute (it did for .listen). */
+[hidden] { display: none !important; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 1px solid var(--line); border-radius: var(--r); padding: 4px 10px; min-height: 32px; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed="true"], button[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button[aria-disabled="true"] { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { button { min-height: 44px; } }
+@media (forced-colors: active) { .pin, .mark-ring { outline: 2px solid CanvasText; } .gone .pin { outline-style: dashed; } }
+.glyph { width: 18px; height: 18px; vertical-align: -4px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+header.top { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; justify-content: space-between; padding: 18px 22px 12px; border-bottom: 1px solid var(--line); }
+header.top h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+header.top p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+.prefs { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 13.5px; }
+.prefs label { display: inline-flex; gap: 6px; align-items: center; }
+main { display: grid; grid-template-columns: minmax(230px, 280px) minmax(300px, 1fr) minmax(330px, 420px); gap: 0; min-height: 70vh; }
+html[data-width="narrow"] main { grid-template-columns: 1fr; max-width: 390px; margin: 0 auto; border-inline: 1px dashed var(--line); }
+@media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+section, nav, aside { padding: 16px 18px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+/* Journey */
+#journey { border-right: 1px solid var(--line); }
+#journey ol { list-style: none; padding: 0; margin: 0; counter-reset: j; }
+#journey li { counter-increment: j; border-left: 2px solid var(--line); padding: 2px 0 10px 12px; position: relative; }
+#journey li::before { content: counter(j); position: absolute; left: -11px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--paper); border: 1px solid var(--line); font-size: 11px; display: grid; place-items: center; }
+#journey li[aria-current="step"] { border-left-color: var(--accent); }
+#journey li[aria-current="step"]::before { background: var(--accent); color: var(--paper); border-color: var(--accent); }
+#journey button.go { border: 0; padding: 0 0 0 6px; min-height: 0; text-align: left; font-weight: 600; }
+#journey .g { font-size: 13px; margin: 2px 0 0 6px; color: var(--muted); }
+#journey .g b { color: var(--ink); font-weight: 600; }
+/* Stage */
+#stage { border-right: 1px solid var(--line); }
+.views { display: flex; gap: 6px; margin-bottom: 12px; }
+.design { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; padding: 18px; position: relative; min-height: 260px; }
+.design h3 { margin: 0 0 14px; font-size: 16px; }
+.el { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 6px; border: 1px dashed transparent; border-radius: 8px; padding: 8px; margin: 4px; background: none; }
+.el:hover { border-color: var(--line); }
+.el.marked { border: 2px solid var(--accent); }
+.el.gone { border: 2px dashed var(--muted); }
+.pin { position: absolute; top: -10px; right: -10px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: var(--paper); font-size: 12px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+.gone .pin { background: var(--paper); color: var(--muted); border: 1.5px dashed var(--muted); }
+.caption { font-size: 12.5px; color: var(--muted); }
+.sim { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.sim .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.sim small { color: var(--muted); display: block; margin-bottom: 8px; }
+/* Study chrome: fixed height, newest first, so the log never pushes the composer. */
+#log { font-size: 13px; color: var(--muted); padding-left: 18px; margin: 6px 0 0; height: calc(6 * 1.45em + 6px); overflow: hidden; }
+#log li:first-child { color: var(--ink); }
+/* Composer */
+#composer { background: var(--sheet); position: relative; }
+.dest { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-bottom: 8px; }
+.dest strong { font-size: 15px; }
+.chip { font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.chip.away { border-color: var(--accent); color: var(--accent); }
+.elsewhere { margin-left: auto; font-size: 12.5px; }
+.thread { list-style: none; margin: 0 0 10px; padding: 0 0 0 10px; border-left: 2px solid var(--line); font-size: 13.5px; max-height: 120px; overflow: auto; }
+.thread li { margin-bottom: 4px; } .thread b { font-weight: 600; }
+.marks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.marks .m { font-size: 13px; border: 1px solid var(--accent); border-radius: 6px; padding: 1px 7px; display: inline-flex; gap: 6px; align-items: center; }
+.marks .m.gone { border-style: dashed; border-color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.marks .m.gone + button { min-height: 26px; padding: 0 8px; font-size: 12.5px; }
+textarea { width: 100%; min-height: 96px; resize: vertical; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--paper); line-height: 1.5; }
+.listen[hidden] { display: none; }
+.listen { font-size: 13.5px; margin: 6px 0; display: flex; gap: 8px; align-items: baseline; }
+.listen .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.listen i { color: var(--muted); border-bottom: 1px dotted var(--muted); }
+.held { border: 1px dashed var(--held); border-radius: var(--r); padding: 6px 8px; margin: 6px 0; font-size: 13.5px; display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; }
+.held q { font-style: italic; color: var(--held); }
+.held small { display: block; color: var(--muted); }
+#standing { min-height: 22px; font-size: 13.5px; margin: 6px 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+#standing .issue { color: var(--warn); background: var(--warn-soft); border-radius: 5px; padding: 1px 6px; }
+#standing .receipt { color: var(--muted); }
+#standing button { min-height: 24px; padding: 0 7px; font-size: 12.5px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.tools .spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; font-size: 13px; }
+#send { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
+#send[aria-disabled="true"] { background: none; color: var(--muted); border-color: var(--line); }
+/* Picker */
+#picker { position: absolute; left: 14px; right: 14px; z-index: 5; background: var(--sheet); border: 1px solid var(--muted); border-radius: 10px; box-shadow: 0 10px 30px #0003; padding: 10px; transform-origin: var(--ox, 50%) 0; transition: transform var(--dur) ease-out, opacity var(--dur) ease-out; }
+#picker[hidden] { display: none; }
+#picker.enter { transform: scale(.96) translateY(-6px); opacity: 0; }
+html[data-motion="reduced"] #picker.enter { transform: none; }
+#picker .q { font-size: 13.5px; margin: 0 0 6px; }
+#picker .q q { font-weight: 600; }
+#picker input { width: 100%; border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; background: var(--paper); }
+#picker [role="listbox"] { list-style: none; margin: 6px 0 0; padding: 0; }
+#picker [role="option"] { padding: 5px 8px; border-radius: 6px; display: flex; gap: 8px; cursor: pointer; }
+#picker [role="option"][aria-selected="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); }
+#picker [role="option"][aria-disabled="true"] { color: var(--muted); text-decoration: line-through; }
+#picker .n { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 2.6em; }
+#pickIssue { margin-top: 8px; font-size: 13.5px; color: var(--warn); }
+#pickIssue button { margin: 4px 6px 0 0; color: var(--ink); }
+#picker .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.confirm { border: 1px solid var(--warn); border-radius: var(--r); padding: 8px; margin: 6px 0; font-size: 13.5px; }
+.confirm .row { display: flex; gap: 6px; margin-top: 6px; }
+#clearMenu { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+#clearMenu[hidden] { display: none; }
+#clearMenu button { font-size: 12.5px; }
+details.preview { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r); padding: 6px 10px; }
+details.preview summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+details.preview pre { white-space: pre-wrap; font: 13.5px/1.5 ui-monospace, Menlo, monospace; background: var(--paper); padding: 8px; border-radius: 6px; margin: 6px 0; }
+details.preview ul { font-size: 13px; margin: 4px 0; padding-left: 18px; }
+.list h3 { font-size: 13px; margin: 14px 0 4px; }
+.list ul { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.list li { margin: 3px 0; }
+.list li .row { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
+.list li .removed { color: var(--muted); font-style: italic; }
+/* Capture strip */
+#strip { border-top: 1px solid var(--line); }
+#strip .frame { position: relative; width: 390px; max-width: 100%; height: 44px; background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; margin: 4px 0 14px; overflow: hidden; }
+html[data-width="narrow"] #strip .frame, #strip .frame.w320 { width: 320px; }
+#strip .slot { position: absolute; top: 5px; height: 32px; border-radius: 6px; border: 1px solid var(--line); font-size: 11.5px; display: grid; place-items: center; overflow: hidden; white-space: nowrap; transition: left var(--dur) ease-out, width var(--dur) ease-out; }
+#strip .slot.status { border-style: dotted; color: var(--muted); }
+#strip .slot.discard { border-color: var(--warn); color: var(--warn); }
+#strip .slot.dim { opacity: .45; }
+#strip .aim { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--ink); pointer-events: none; }
+#strip .aim::after { content: "pointer"; position: absolute; top: -1px; left: 3px; font-size: 10px; color: var(--ink); }
+.strip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 10px 26px; }
+.verdict { font-size: 13.5px; min-height: 2.6em; }
+.verdict.bad { color: var(--warn); }
+.verdict.good { color: var(--ok); }
+footer { padding: 14px 22px 28px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Link words through an interruption</h1>
+    <p>Revision A · a worked example for the current comment composer · simulated speech and peers · nothing is sent</p>
+  </div>
+  <div class="prefs" role="group" aria-label="Study settings">
+    <label>Motion <select id="motion"><option value="system">System</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label>
+    <label><input type="checkbox" id="narrow"> 390 px</label>
+    <label><input type="checkbox" id="mono"> Monochrome</label>
+    <button type="button" id="reset">Start over</button>
+  </div>
+</header>
+
+<main>
+  <nav id="journey" aria-labelledby="jh">
+    <h2 id="jh">Journey</h2>
+    <ol id="steps"></ol>
+  </nav>
+
+  <section id="stage" aria-labelledby="sh">
+    <h2 id="sh">Design under review</h2>
+    <div class="views" role="group" aria-label="Viewing">
+      <button type="button" data-view="A">A · Tide panel</button>
+      <button type="button" data-view="B">B · Station settings</button>
+    </div>
+    <div class="design" id="design"></div>
+    <div class="sim">
+      <h2>Events from elsewhere</h2>
+      <small>Each arrives 2 seconds after you press it, so you can return to the field first. Alt+1 to Alt+6 fire them at once without moving focus.</small>
+      <div class="row" id="simButtons"></div>
+      <h2 style="margin-top:12px">What just changed</h2>
+      <ol id="log" aria-live="polite"></ol>
+    </div>
+  </section>
+
+  <aside id="composer" aria-labelledby="ch">
+    <h2 id="ch">Comment</h2>
+    <div class="dest" id="dest"></div>
+    <ul class="thread" id="thread" aria-label="Thread on A"></ul>
+    <div class="marks" id="marks" aria-label="Marks in this draft"></div>
+    <label class="sr" for="text">Comment words</label>
+    <textarea id="text" aria-describedby="standing" aria-keyshortcuts="Control+K"></textarea>
+    <div id="listen" class="listen" hidden></div>
+    <div id="heldList"></div>
+    <div id="picker" hidden>
+      <p class="q" id="pickQ"></p>
+      <input id="filter" role="combobox" aria-expanded="true" aria-controls="options" aria-autocomplete="list" aria-label="Filter marks">
+      <ul role="listbox" id="options" aria-label="Marks"></ul>
+      <div id="pickIssue" role="status"></div>
+      <p class="hint">↑ ↓ choose · Enter links · Esc returns to your words with the selection intact</p>
+    </div>
+    <div id="confirm"></div>
+    <div id="standing" role="status"></div>
+    <div class="tools">
+      <button type="button" id="mic" aria-pressed="false" title="Dictate · two-step consent as today"><svg class="glyph" viewBox="0 0 20 20"><rect x="7" y="2.5" width="6" height="10" rx="3"/><path d="M4 9.5a6 6 0 0 0 12 0M10 15.5v2.5"/></svg> <span>Dictate</span></button>
+      <button type="button" id="link" aria-haspopup="listbox" aria-expanded="false" aria-controls="picker"><svg class="glyph" viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M7 9l-2 2a2.8 2.8 0 0 0 4 4l2-2M13 11l2-2a2.8 2.8 0 0 0-4-4L9 7"/></svg> Link words</button>
+      <button type="button" id="clear" aria-expanded="false" aria-controls="clearMenu">Clear…</button>
+      <span id="clearMenu" role="group" aria-label="Clear one part" hidden></span>
+      <span class="spacer"></span>
+    </div>
+    <div class="tools">
+      <span class="seg" role="radiogroup" aria-label="Where this goes">
+        <button type="button" role="radio" data-mode="staged">Staged here</button>
+        <button type="button" role="radio" data-mode="room">Room</button>
+      </span>
+      <span class="spacer"></span>
+      <button type="button" id="send"></button>
+    </div>
+    <details class="preview" id="preview">
+      <summary>What would go out</summary>
+      <div id="out"></div>
+    </details>
+    <div class="list" id="lists"></div>
+  </aside>
+</main>
+
+<section id="strip" aria-labelledby="sth">
+  <h2 id="sth">Capture strip · recommendation</h2>
+  <p style="max-width:70ch;margin-top:0">Aim at a control, then change the take’s state without moving. The current strip is centred and hides controls, so the controls under a stationary pointer change. The proposal reserves fixed places and keeps Discard apart. Geometry is modelled from the current order, not measured.</p>
+  <div class="prefs" role="radiogroup" aria-label="Take state" id="takeStates"></div>
+  <div class="strip-grid">
+    <div><h3 style="font-size:14px;margin:12px 0 0">Current, modelled</h3><div class="frame" id="frameNow"></div><p class="verdict" id="verdictNow" role="status"></p></div>
+    <div><h3 style="font-size:14px;margin:12px 0 0">Proposed</h3><div class="frame" id="frameNew"></div><p class="verdict" id="verdictNew" role="status"></p></div>
+  </div>
+  <p style="font-size:13.5px;max-width:72ch">Proposed behaviour: <b>Discard</b> sits at the start, after a 16 px gap, and never moves. An empty take closes at once. A nonempty take becomes “Take discarded · Undo” in the status place until the next deliberate action. <b>Pause</b> and <b>Resume</b> share one place. <b>Finish</b> keeps one name in sight, tooltip, keyboard and Help, stays focusable with <code>aria-disabled</code> while late words arrive, and keeps its word at narrow widths. When the take is paused, the mic is dimmed in place rather than hidden.</p>
+</section>
+
+<footer>
+  Synthetic content only. Speech, peers and another tab are simulated by buttons. “Room” shows what would be posted and records it locally on this page. No storage, network or microphone is used. Unverified here: real screen readers, physical touch, forced colours, enlarged text and every browser.
+</footer>
+
+<script>
+/*MODEL-START*/
+const DESIGNS = {
+  A: { name: 'Tide panel', els: [{ id: 'gauge', label: 'Gauge' }, { id: 'trend', label: 'Trend line' }, { id: 'export', label: 'Export button' }] },
+  B: { name: 'Station settings', els: [{ id: 'units', label: 'Units switch' }, { id: 'alert', label: 'Alert threshold' }] },
+}
+const LIMIT = 400
+const LINK_RE = /\[([^\]\n]+)\]\(#(\d+)\)/g
+const clone = (s) => JSON.parse(JSON.stringify(s))
+
+function seed() {
+  return {
+    view: 'A', subject: 'A',
+    text: 'The gauge reads late\nagainst the trend line.',
+    sel: [0, 0],
+    marks: [{ d: 'A', id: 'gauge', label: 'Gauge', gone: false }, { d: 'A', id: 'trend', label: 'Trend line', gone: false }],
+    listening: false, provisional: '', anchor: 0,
+    held: [], heldSeq: 0,
+    picker: null, gen: 0, issueSeq: 0,
+    issue: null,
+    delivery: 'staged',
+    staged: [], seq: 0, receipt: '',
+    outbox: [],
+    undo: null, confirm: null, clearOpen: false,
+    thread: [{ who: 'Second reviewer', text: 'Is the lag in the data or the drawing?' }],
+    elsewhere: [], unread: 0,
+    focus: 'text', log: [],
+  }
+}
+function links(text) {
+  return Array.from(text.matchAll(LINK_RE), (m) => ({ start: m.index, end: m.index + m[0].length, words: m[1], n: +m[2] }))
+}
+function missing(s) {
+  const l = links(s.text).find((k) => !s.marks[k.n - 1] || s.marks[k.n - 1].gone)
+  return l ? l.n : 0
+}
+function results(s) {
+  if (!s.picker) return []
+  const q = s.picker.q.trim().toLowerCase()
+  return s.marks.map((m, i) => ({ i, n: i + 1, label: m.label, d: m.d, gone: m.gone }))
+    .filter((r) => !q || (r.n + ' ' + r.label).toLowerCase().includes(q))
+}
+function shiftHeld(s, at, delta) {
+  for (const h of s.held) if (h.at > at) h.at = Math.max(at, h.at + delta)
+}
+function note(s, msg) {
+  s.log.push(msg)
+  if (s.log.length > 30) s.log.shift()
+}
+function stopSpeech(s, why) {
+  s.listening = false
+  const words = s.provisional.trim()
+  if (words) {
+    s.held.push({ id: ++s.heldSeq, words, at: s.anchor })
+    note(s, why + ' · “' + words + '” held apart, not in the note')
+  } else note(s, why + ' · nothing unconfirmed')
+  s.provisional = ''
+  s.focus = 'text'
+}
+function insertAt(s, at, words) {
+  at = Math.max(0, Math.min(at, s.text.length))
+  const before = s.text.slice(0, at)
+  const pad = before && !/\s$/.test(before) ? ' ' : ''
+  const piece = pad + words
+  s.text = before + piece + s.text.slice(at)
+  shiftHeld(s, at, piece.length)
+  return at + piece.length
+}
+function validate(s, range) {
+  const [a, b] = range
+  const words = s.text.slice(a, b)
+  if (words.includes('\n')) {
+    const first = words.slice(0, words.indexOf('\n')).trim()
+    const start = a + words.indexOf(first)
+    return {
+      kind: 'line', short: 'the words crossed a line',
+      text: 'Links stay within one line.',
+      fix: first ? { label: 'Link “' + first + '” only', range: [start, start + first.length] } : null,
+    }
+  }
+  if (/[\[\]]/.test(words) || links(s.text).some((l) => a < l.end && b > l.start)) {
+    return { kind: 'overlap', short: 'the words overlap a link', text: 'These words overlap an existing link. Esc keeps your selection so you can adjust it.', fix: null }
+  }
+  return null
+}
+function choose(s, i, range) {
+  const mark = s.marks[i]
+  if (!mark || mark.gone) {
+    s.picker.issue = { id: ++s.issueSeq, kind: 'gone', short: 'mark ' + (i + 1) + ' was removed', text: 'Mark ' + (i + 1) + ' was removed in another tab. Choose another mark, or Esc to keep the words unlinked.', fix: null, i }
+    note(s, 'Refused · mark ' + (i + 1) + ' no longer exists · list still open')
+    return s
+  }
+  const bad = validate(s, range)
+  if (bad) {
+    s.picker.issue = { ...bad, i, id: ++s.issueSeq }
+    note(s, 'Refused · ' + bad.short + ' · list, query and selection kept')
+    return s
+  }
+  const [a, b] = range
+  const words = s.text.slice(a, b) || mark.label.replace(/[\[\]\n]/g, ' ')
+  const token = '[' + words + '](#' + (i + 1) + ')'
+  if (s.text.length - (b - a) + token.length > LIMIT) {
+    s.picker.issue = { id: ++s.issueSeq, kind: 'limit', short: 'the link would pass the limit', text: 'The link would pass the ' + LIMIT + '-character limit. Shorten the note, then press Enter again.', fix: null, i }
+    return s
+  }
+  s.undo = { kind: 'text', label: 'Linked “' + words + '”', text: s.text, held: clone(s.held) }
+  s.text = s.text.slice(0, a) + token + s.text.slice(b)
+  shiftHeld(s, a, token.length - (b - a))
+  s.sel = [a + token.length, a + token.length, 'none']
+  s.picker = null
+  if (s.issue && /^(link|gone)$/.test(s.issue.kind)) s.issue = null
+  s.focus = 'text'
+  note(s, 'Linked “' + words + '” to mark ' + (i + 1) + ' · focus back after the link')
+  return s
+}
+
+function step(prev, a) {
+  const s = clone(prev)
+  switch (a.t) {
+    case 'type': {
+      const old = s.text
+      let p = 0
+      while (p < old.length && p < a.text.length && old[p] === a.text[p]) p++
+      const delta = a.text.length - old.length
+      shiftHeld(s, p, delta)
+      if (s.listening && s.anchor > p) s.anchor = Math.max(p, s.anchor + delta)
+      s.text = a.text
+      s.sel = a.sel || [a.text.length, a.text.length, 'none']
+      s.focus = 'text'
+      return s
+    }
+    case 'select': s.sel = [a.start, a.end, a.dir || 'none']; s.focus = 'text'; return s
+    case 'selectWords': {
+      const i = s.text.indexOf(a.words)
+      if (i >= 0) s.sel = [i, i + a.words.length, a.dir || 'forward']
+      s.focus = 'text'
+      return s
+    }
+    case 'caretEnd': s.sel = [s.text.length, s.text.length, 'none']; s.focus = 'text'; return s
+    case 'openLink': {
+      if (s.listening) {
+        s.issue = { kind: 'listening', text: 'Stop dictation before linking · Esc holds any unconfirmed words' }
+        return s
+      }
+      if (s.picker) { s.picker = null; s.focus = 'text'; return s }
+      s.gen++
+      s.clearOpen = false
+      s.picker = { gen: s.gen, q: '', active: 0, range: s.sel.slice(), words: s.text.slice(s.sel[0], s.sel[1]), issue: null }
+      s.focus = 'filter'
+      return s
+    }
+    case 'query':
+      if (!s.picker) return s
+      s.picker.q = a.q
+      s.picker.active = 0
+      return s
+    case 'move': {
+      if (!s.picker) return s
+      const n = results(s).length
+      if (n) s.picker.active = (s.picker.active + a.by + n) % n
+      return s
+    }
+    case 'choose': {
+      if (!s.picker || (a.gen !== undefined && a.gen !== s.picker.gen)) {
+        note(s, 'Ignored a result from a list that is no longer open')
+        return prev
+      }
+      // Only what the list offers now can act. A retired option (filtered out, or from an earlier render) is ignored.
+      if (a.i !== undefined && (!results(s).some((r) => r.i === a.i) || (a.id !== undefined && s.marks[a.i]?.id !== a.id))) {
+        note(s, 'Ignored an option the list no longer offers')
+        return prev
+      }
+      const i = a.i !== undefined ? a.i : results(s)[s.picker.active]?.i
+      if (i === undefined) return s
+      return choose(s, i, s.picker.range)
+    }
+    case 'fix': {
+      const fix = s.picker?.issue?.fix
+      if (!fix || (a.issue !== undefined && a.issue !== s.picker.issue.id)) { note(s, 'Ignored a fix for a refusal that is no longer shown'); return prev }
+      const i = s.picker.issue.i
+      s.picker.range = fix.range.slice()
+      s.picker.words = s.text.slice(fix.range[0], fix.range[1])
+      s.picker.issue = null
+      return choose(s, i, s.picker.range)
+    }
+    case 'escape':
+      if (s.confirm) { s.confirm = null; s.focus = 'clear'; note(s, 'Kept marks · nothing changed'); return s }
+      if (s.picker) {
+        if (s.picker.issue) s.issue = { kind: 'link', text: 'Not linked · ' + s.picker.issue.short + ' · Ctrl+K to try again' }
+        s.sel = s.picker.range.slice()
+        s.picker = null
+        s.focus = 'text'
+        note(s, 'Closed the list · focus and selection back on the words')
+        return s
+      }
+      if (s.clearOpen) { s.clearOpen = false; s.focus = 'clear'; return s }
+      if (s.listening) { stopSpeech(s, 'Stopped dictation'); return s }
+      note(s, 'Esc · nothing open here (the room would fold the composer)')
+      return s
+    case 'dismissIssue': s.issue = null; s.focus = 'text'; return s
+    case 'mic':
+      if (s.listening) { stopSpeech(s, 'Stopped dictation'); return s }
+      s.picker = null
+      s.listening = true
+      s.anchor = s.sel[1]
+      s.provisional = ''
+      if (s.issue && /^(ended|listening)$/.test(s.issue.kind)) s.issue = null
+      note(s, 'Listening · words land at the caret only when confirmed')
+      return s
+    case 'speak':
+      if (!s.listening) { s.listening = true; s.anchor = s.sel[1]; s.picker = null }
+      s.provisional = a.words
+      return s
+    case 'final': {
+      if (!s.listening || !s.provisional) { note(s, 'Late result ignored · held words and draft unchanged'); return s }
+      s.anchor = insertAt(s, s.anchor, s.provisional.trim())
+      s.sel = [s.anchor, s.anchor]
+      note(s, 'Recogniser confirmed “' + s.provisional.trim() + '” · now ordinary text')
+      s.provisional = ''
+      return s
+    }
+    case 'ended':
+      if (!s.listening) return s
+      stopSpeech(s, 'Browser ended dictation')
+      s.issue = { kind: 'ended', text: 'The browser ended dictation · press Dictate to continue' }
+      return s
+    case 'keepHeld': {
+      const h = s.held.find((x) => x.id === a.id)
+      if (!h) return s
+      s.undo = { kind: 'text', label: 'Kept spoken words', text: s.text, held: clone(s.held) }
+      s.held = s.held.filter((x) => x !== h)
+      const end = insertAt(s, h.at, h.words)
+      s.sel = [end, end]
+      s.focus = 'text'
+      note(s, 'Kept “' + h.words + '” where it was spoken · now in the note')
+      return s
+    }
+    case 'dropHeld': {
+      if (!s.held.some((x) => x.id === a.id)) return s
+      s.undo = { kind: 'held', label: 'Dropped spoken words', held: clone(s.held) }
+      s.held = s.held.filter((x) => x.id !== a.id)
+      s.focus = 'undo'
+      note(s, 'Dropped held words · Undo available')
+      return s
+    }
+    case 'peer':
+      if (a.kind === 'elsewhere') {
+        s.elsewhere.push({ d: 'B', text: 'Units switch label is cut off.' })
+        s.unread++
+        note(s, 'A comment arrived on B · counted under Elsewhere · focus, list and words unchanged')
+      } else if (a.kind === 'reply') {
+        s.thread.push({ who: 'Second reviewer', text: 'Seen it on the live feed too.' })
+        note(s, 'A reply arrived in this thread · shown above · focus, list and words unchanged')
+      } else if (a.kind === 'removeMark') {
+        const m = s.marks[a.i]
+        if (!m || m.gone) return s
+        m.gone = true
+        const linked = links(s.text).filter((l) => l.n === a.i + 1).length
+        if (linked) s.issue = { kind: 'gone', n: a.i + 1, text: 'Mark ' + (a.i + 1) + ' was removed in another tab · ' + linked + ' linked phrase points nowhere' }
+        note(s, 'Another tab removed mark ' + (a.i + 1) + ' · open list keeps its place and refuses that mark')
+      }
+      return s
+    case 'unlinkMark': {
+      s.undo = { kind: 'text', label: 'Unlinked mark ' + a.n, text: s.text, held: clone(s.held) }
+      s.text = s.text.replace(LINK_RE, (all, w, n) => (+n === a.n ? w : all))
+      if (s.issue?.n === a.n) s.issue = null
+      s.focus = 'text'
+      note(s, 'Words linked to mark ' + a.n + ' are plain text again · Undo available')
+      return s
+    }
+    case 'readElsewhere': s.unread = 0; return s
+    case 'view': s.view = a.d; note(s, 'Viewing ' + a.d + (a.d === s.subject ? '' : ' · draft still goes to ' + s.subject)); return s
+    case 'mark': {
+      if (a.d !== s.subject) { note(s, 'Marking ' + a.d + ' would start a separate ' + a.d + ' draft · deferred'); return s }
+      const el = DESIGNS[a.d].els.find((e) => e.id === a.id)
+      if (s.marks.some((m) => m.id === a.id && !m.gone)) { note(s, el.label + ' is already mark ' + (s.marks.findIndex((m) => m.id === a.id) + 1)); return s }
+      s.marks.push({ d: a.d, id: a.id, label: el.label, gone: false })
+      note(s, 'Marked ' + el.label + ' as ' + s.marks.length)
+      return s
+    }
+    case 'delivery': s.delivery = a.mode; return s
+    case 'send': {
+      const m = missing(s)
+      const why = s.listening ? 'Dictation is still listening · Esc stops it and holds unconfirmed words'
+        : m ? 'Mark ' + m + ' is missing · unlink those words or choose another mark'
+        : !s.text.trim() ? 'Nothing to send yet · write or keep some words first' : ''
+      if (why) { s.issue = { kind: 'send', n: m || undefined, text: why }; note(s, 'Refused · ' + why); return s }
+      const out = { id: ++s.seq, subject: s.subject, text: s.text, marks: clone(s.marks) }
+      if (s.delivery === 'staged') {
+        s.staged.push(out)
+        s.receipt = 'Note ' + out.id + ' staged privately on ' + s.subject + ' · not posted'
+      } else {
+        s.outbox.push(out)
+        s.receipt = 'Note ' + out.id + ' would post to the ' + s.subject + ' thread · simulated, nothing sent'
+      }
+      // Counterexample fix: held words were spoken for this note. Say so instead of drifting into the next one.
+      for (const h of s.held) { h.at = 0; h.from = h.from || { id: out.id, mode: s.delivery, subject: s.subject } }
+      s.text = ''; s.marks = []; s.sel = [0, 0]; s.issue = null; s.undo = null
+      s.focus = 'text'
+      note(s, s.receipt + (s.held.length ? ' · held words stay here, not included' : ''))
+      return s
+    }
+    case 'removeStaged': {
+      const idx = s.staged.findIndex((n) => n.id === a.id)
+      if (idx < 0) return s
+      const [gone] = s.staged.splice(idx, 1)
+      s.undo = { kind: 'staged', label: 'Removed staged note ' + gone.id, note: gone, idx }
+      s.receipt = 'Removed staged note ' + gone.id + ' · ' + s.staged.length + ' left'
+      s.focus = 'undo'
+      note(s, s.receipt + ' · Undo in its place')
+      return s
+    }
+    case 'undo': {
+      const u = s.undo
+      if (!u) return s
+      s.undo = null
+      if (u.kind === 'text') { s.text = u.text; s.held = u.held; s.focus = 'text'; s.sel = [s.text.length, s.text.length] }
+      if (u.kind === 'held') { s.held = u.held; s.focus = 'text' }
+      if (u.kind === 'marks') { s.marks = u.marks; s.text = u.text; s.focus = 'clear' }
+      if (u.kind === 'staged') {
+        s.staged.splice(u.idx, 0, u.note)
+        s.receipt = 'Restored staged note ' + u.note.id + ' · staged privately, not posted'
+        s.focus = 'remove:' + u.note.id
+      }
+      note(s, 'Undid · ' + u.label)
+      return s
+    }
+    case 'clearMenu': s.clearOpen = !s.clearOpen; s.focus = s.clearOpen ? 'clear-first' : 'clear'; return s
+    case 'clear': {
+      s.clearOpen = false
+      if (a.scope === 'words') {
+        if (!s.text) return s
+        s.undo = { kind: 'text', label: 'Cleared words', text: s.text, held: clone(s.held) }
+        s.text = ''; s.sel = [0, 0]
+        for (const h of s.held) h.at = 0
+        s.focus = 'undo'
+        note(s, 'Cleared words only · marks and held speech kept · Undo available')
+      } else if (a.scope === 'held') {
+        if (!s.held.length) return s
+        s.undo = { kind: 'held', label: 'Cleared held speech', held: clone(s.held) }
+        s.held = []
+        s.focus = 'undo'
+        note(s, 'Cleared held speech only · Undo available')
+      } else if (a.scope === 'marks') {
+        if (!s.marks.length) return s
+        const linked = links(s.text).length
+        if (linked) {
+          s.confirm = { scope: 'marks', linked }
+          s.focus = 'confirm-keep'
+          note(s, 'Paused · clearing marks would turn ' + linked + ' linked phrase into plain words')
+          return s
+        }
+        s.undo = { kind: 'marks', label: 'Cleared marks', marks: clone(s.marks), text: s.text }
+        s.marks = []
+        s.focus = 'undo'
+        note(s, 'Cleared marks only · words kept · Undo available')
+      }
+      return s
+    }
+    case 'confirm':
+      if (!s.confirm) return s
+      s.confirm = null
+      if (a.yes) {
+        s.undo = { kind: 'marks', label: 'Cleared marks and links', marks: clone(s.marks), text: s.text }
+        s.text = s.text.replace(LINK_RE, '$1')
+        s.marks = []
+        s.focus = 'undo'
+        note(s, 'Cleared marks · linked words are plain text · Undo available')
+      } else { s.focus = 'clear'; note(s, 'Kept marks · nothing changed') }
+      return s
+  }
+  return s
+}
+function outgoing(s) {
+  const refs = links(s.text).map((l) => ({ words: l.words, n: l.n, label: s.marks[l.n - 1]?.label || '?', gone: !s.marks[l.n - 1] || s.marks[l.n - 1].gone }))
+  const m = missing(s)
+  const reason = s.listening ? 'Dictation is still listening' : m ? 'Mark ' + m + ' is missing' : !s.text.trim() ? 'No words yet' : ''
+  return {
+    to: s.subject, mode: s.delivery,
+    body: s.text.replace(LINK_RE, '$1'), refs,
+    marks: s.marks.filter((x) => !x.gone).map((x) => x.d + ' · ' + x.label),
+    excluded: s.held.map((h) => h.words).concat(s.provisional.trim() ? [s.provisional.trim()] : []),
+    ready: !reason, reason,
+  }
+}
+// Name the note the held words were spoken for by its stable number and where it actually went.
+function heldOrigin(s, h) {
+  const f = h.from
+  if (!f) return ''
+  if (f.mode === 'room') return 'Spoken for note ' + f.id + ' · simulated post to ' + f.subject + ' · not included in it'
+  const still = s.staged.some((n) => n.id === f.id)
+  return 'Spoken for note ' + f.id + ' · ' + (still ? 'staged privately on ' + f.subject : 'staged on ' + f.subject + ', since removed') + ' · not included in it'
+}
+const sendLabel = (s) => (s.delivery === 'staged' ? 'Stage on ' : 'Post to ') + s.subject + (s.delivery === 'room' ? ' (simulated)' : '')
+const destinationShown = (s) => s.view !== s.subject
+
+const JOURNEY = [
+  { title: 'Select across a line, open Link words', gesture: 'Select <b>late⏎against</b>, press <b>Ctrl+K</b>', result: 'The list opens under the words and quotes them. Focus moves to its filter.',
+    acts: [{ t: 'selectWords', words: 'late\nagainst' }, { t: 'openLink' }] },
+  { title: 'Peers act while you choose', gesture: 'Type <b>tre</b>. A comment lands on B, then a reply lands in this thread', result: 'The list, query, selection and focus stay. B is counted under Elsewhere. The reply appears above without moving the composer.',
+    acts: [{ t: 'query', q: 'tre' }, { t: 'peer', kind: 'elsewhere' }, { t: 'peer', kind: 'reply' }] },
+  { title: 'Refusal stays beside the words', gesture: 'Press <b>Enter</b> on 2 · Trend line', result: 'The reason appears inside the open list with one fix: link “late” only. Nothing fades.',
+    acts: [{ t: 'choose' }] },
+  { title: 'Escape returns to the words', gesture: 'Press <b>Esc</b>', result: 'The list closes. Focus and the original selection return to the field. “Not linked” stays below until you link or dismiss it.',
+    acts: [{ t: 'escape' }] },
+  { title: 'Reselect and link', gesture: 'Select <b>trend line</b>, <b>Ctrl+K</b>, type <b>2</b>, <b>Enter</b>', result: 'The words become a link to mark 2. The standing line clears. The caret is after the link.',
+    acts: [{ t: 'selectWords', words: 'trend line' }, { t: 'openLink' }, { t: 'query', q: '2' }, { t: 'choose' }] },
+  { title: 'Speak, then Escape mid-phrase', gesture: 'Caret at the end, <b>Dictate</b>, say “and the export button hides”, <b>Esc</b>', result: 'Unconfirmed words leave the note and are held apart with Keep and Drop. The note text is unchanged.',
+    acts: [{ t: 'caretEnd' }, { t: 'mic' }, { t: 'speak', words: ' and the export button hides' }, { t: 'escape' }] },
+  { title: 'Look at B, the draft still goes to A', gesture: 'Press <b>B · Station settings</b>', result: 'The destination shows “Draft for A · viewing B”. The button reads “Stage on A”.',
+    acts: [{ t: 'view', d: 'B' }] },
+  { title: 'Accept spoken words deliberately', gesture: 'Press <b>Keep in note</b> on the held words', result: 'The words go in where they were spoken. Undo is available.',
+    acts: [{ t: 'keepHeld', id: 1 }] },
+  { title: 'Clearing names its scope', gesture: '<b>Clear…</b> → <b>Marks</b>, then <b>Esc</b>', result: 'One linked phrase would lose its meaning, so this pauses with Keep marks focused. Esc keeps everything.',
+    acts: [{ t: 'clearMenu' }, { t: 'clear', scope: 'marks' }, { t: 'escape' }] },
+  { title: 'Read what would go out, then stage', gesture: 'Open <b>What would go out</b>, press <b>Stage on A</b>', result: 'The preview shows the exact words, each link’s mark and what is excluded. Staging is private.',
+    acts: [{ t: 'send' }], preview: true },
+  { title: 'Remove a staged note, then Undo', gesture: '<b>Remove</b> staged note 1, then <b>Undo</b>', result: 'The row turns into “Removed · Undo” in place. The receipt changes to match. Undo restores it and returns focus to its Remove button.',
+    acts: [{ t: 'removeStaged', id: 1 }, { t: 'undo' }] },
+]
+function replay(n) {
+  let s = seed()
+  for (const j of JOURNEY.slice(0, n)) for (const a of j.acts) s = step(s, a)
+  return s
+}
+
+/* Capture strip. Current: room.html order, walk-editor.css at <=680 px is left-anchored with a 1 px gap,
+   capture.ts hides the mic while paused or draining. Spans are hidden below 880 px. Not measured. */
+function current(state, W) {
+  const h = W <= 560 ? Math.round(Math.max(30, Math.min(40, W * 0.084))) : 34
+  return {
+    anchor: W <= 680 ? 'left' : 'centre', gap: 1,
+    items: [['status', 70, { listening: 'Listening', paused: 'Paused', finishing: 'Finishing' }[state]],
+      ...(state === 'listening' ? [['mic', h]] : []),
+      ['transcript', h], ['point', h], ['next', h], [state === 'paused' ? 'resume' : 'pause', h], ['review', h, '✓'], ['discard', h]],
+  }
+}
+function proposed(state, W) {
+  const fixed = 34 + 16 + 34 + 34 + 34 + 60 + 34, gaps = 7 * 4
+  const status = Math.max(40, Math.min(160, W - 12 - fixed - gaps))
+  return {
+    anchor: 'left', gap: 4,
+    items: [['discard', 34], ['gap', 16], ['status', status, { listening: 'Listening', paused: 'Paused', finishing: 'Finishing' }[state]],
+      ['mic', 34], ['next', 34], [state === 'paused' ? 'resume' : 'pause', 34], ['finish', 60, 'Finish'], ['more', 34, '⋯']],
+  }
+}
+function layout(kind, state, W) {
+  const { anchor, gap, items } = (kind === 'current' ? current : proposed)(state, W)
+  const total = items.reduce((t, it) => t + it[1], 0) + gap * (items.length - 1)
+  let x = anchor === 'centre' ? (W - total) / 2 : (kind === 'current' ? 12 : 6)
+  return items.map(([id, w, label]) => { const r = { id, x0: x, x1: x + w, label }; x += w + gap; return r })
+}
+function hit(lay, x) {
+  const r = lay.find((it) => x >= it.x0 && x < it.x1 && it.id !== 'gap')
+  return r ? r.id : null
+}
+const PARTNER = { pause: 'resume', resume: 'pause', review: 'review', finish: 'finish' }
+function stripRisks(kind, W) {
+  const states = ['listening', 'paused', 'finishing']
+  const out = []
+  for (const s1 of states) for (const s2 of states) {
+    if (s1 === s2) continue
+    for (const it of layout(kind, s1, W)) {
+      if (it.id === 'status' || it.id === 'gap') continue
+      const h = hit(layout(kind, s2, W), (it.x0 + it.x1) / 2)
+      if (h === null || h === it.id || PARTNER[it.id] === h || h === 'status') continue
+      out.push({ from: s1, to: s2, aimed: it.id, became: h, destructive: h === 'discard' })
+    }
+  }
+  return out
+}
+/*MODEL-END*/
+
+if (typeof document !== 'undefined') {
+const $ = (id) => document.getElementById(id)
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
+let S = seed()
+let at = 0
+let prevFocus = null
+
+function dispatch(a, opts = {}) {
+  const before = S
+  S = step(S, a)
+  render(opts.external ? null : before)
+}
+function applyFocus(before) {
+  if (!before) return
+  if (S.focus === prevFocus && before.focus === S.focus && !['text', 'filter'].includes(S.focus)) return
+  const f = S.focus
+  prevFocus = f
+  const t = $('text')
+  if (f === 'text') { t.focus(); t.setSelectionRange(S.sel[0], S.sel[1], S.sel[2] || 'none') }
+  else if (f === 'filter') $('filter').focus()
+  else if (f === 'clear') $('clear').focus()
+  else if (f === 'clear-first') $('clearMenu').querySelector('button')?.focus()
+  else if (f === 'confirm-keep') $('confirm').querySelector('[data-keep]')?.focus()
+  else if (f === 'undo') document.querySelector('[data-undo]')?.focus()
+  else if (f.startsWith('remove:')) document.querySelector('[data-remove="' + f.slice(7) + '"]')?.focus()
+}
+
+const sigs = {}
+function section(name, sig, build) {
+  const k = JSON.stringify(sig)
+  if (sigs[name] === k) return
+  sigs[name] = k
+  build()
+}
+
+function render(before) {
+  // Hold the focused composer control at the same place on screen while anything above it changes.
+  const held = document.activeElement && document.activeElement !== document.body && $('composer').contains(document.activeElement) ? document.activeElement : null
+  const top0 = held ? held.getBoundingClientRect().top : 0
+  paint(before)
+  if (held && held.isConnected && document.activeElement === held) {
+    const d = held.getBoundingClientRect().top - top0
+    if (Math.abs(d) >= 0.5) window.scrollBy(0, d)
+  }
+  // A refusal or standing reason caused by the writer's own action must be on screen, including at 390 px.
+  if (before) {
+    const r = S.picker?.issue ? $('pickIssue') : S.issue && JSON.stringify(S.issue) !== JSON.stringify(before.issue) ? $('standing') : null
+    r?.scrollIntoView({ block: 'nearest' })
+  }
+}
+function paint(before) {
+  const s = S
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === s.view)))
+  section('design', [s.view, s.marks, s.subject], () => {
+    const d = DESIGNS[s.view]
+    const box = $('design')
+    box.replaceChildren(el('h3', { textContent: s.view + ' · ' + d.name }))
+    for (const e of d.els) {
+      const idx = s.subject === s.view ? s.marks.findIndex((m) => m.id === e.id) : -1
+      const m = s.marks[idx]
+      const b = el('button', { type: 'button', className: 'el' + (m ? (m.gone ? ' gone' : ' marked') : '') })
+      b.dataset.el = e.id
+      b.setAttribute('aria-label', e.label + (m ? (m.gone ? ' · mark ' + (idx + 1) + ' removed elsewhere' : ' · mark ' + (idx + 1)) : ' · not marked'))
+      b.append(drawing(e.id), el('span', { className: 'caption', textContent: e.label }))
+      if (m) b.append(el('span', { className: 'pin', textContent: String(idx + 1), ariaHidden: 'true' }))
+      b.onclick = () => dispatch({ t: 'mark', d: s.view, id: e.id })
+      box.append(b)
+    }
+    if (s.view !== s.subject) box.append(el('p', { className: 'caption', textContent: 'Marks for the A draft are shown on A. Marking B here would start a separate B draft, which is deferred in this study.' }))
+  })
+  section('dest', [s.subject, s.view, s.unread], () => {
+    const away = destinationShown(s)
+    const els = el('button', { type: 'button', className: 'elsewhere', textContent: 'Elsewhere' + (s.unread ? ' · ' + s.unread + ' new' : '') })
+    els.onclick = () => dispatch({ t: 'readElsewhere' })
+    $('dest').replaceChildren(
+      el('strong', { textContent: 'Draft for ' + s.subject }),
+      el('span', { className: 'chip', textContent: DESIGNS[s.subject].name }),
+      ...(away ? [el('span', { className: 'chip away', textContent: 'viewing ' + s.view })] : []),
+      els,
+    )
+  })
+  section('thread', [s.thread], () => {
+    const list = $('thread')
+    const tail = list.scrollHeight - list.scrollTop - list.clientHeight < 8
+    list.replaceChildren(...s.thread.map((m) => el('li', {}, el('b', { textContent: m.who + ' ' }), m.text)))
+    if (tail) list.scrollTop = list.scrollHeight
+  })
+  section('marks', [s.marks, s.text], () => {
+    const linkedTo = new Set(links(s.text).map((l) => l.n))
+    $('marks').replaceChildren(...s.marks.flatMap((m, i) => {
+      const chip = el('span', { className: 'm' + (m.gone ? ' gone' : '') }, el('b', { textContent: String(i + 1) }), m.label + (m.gone ? ' · removed in another tab' : ''))
+      if (!(m.gone && linkedTo.has(i + 1))) return [chip]
+      const fix = el('button', { type: 'button', textContent: 'Unlink words to ' + (i + 1) })
+      fix.onclick = () => dispatch({ t: 'unlinkMark', n: i + 1 })
+      return [chip, fix]
+    }))
+  })
+  const t = $('text')
+  if (t.value !== s.text) t.value = s.text
+  t.readOnly = false
+  // Listening line
+  const L = $('listen')
+  L.hidden = !s.listening
+  if (s.listening) L.replaceChildren(el('span', { className: 'dot', ariaHidden: 'true' }), 'Listening ·', s.provisional.trim() ? el('i', { textContent: s.provisional.trim() }) : el('span', { textContent: 'waiting for words' }), el('span', { className: 'caption', textContent: 'not in the note until confirmed' }))
+  section('held', [s.held, s.staged.map((n) => n.id)], () => {
+    $('heldList').replaceChildren(...s.held.map((h) => {
+      const keep = el('button', { type: 'button', textContent: h.from ? (s.text ? 'Add to this note' : 'Start a note with these') : 'Keep in note' })
+      keep.onclick = () => dispatch({ t: 'keepHeld', id: h.id })
+      const drop = el('button', { type: 'button', textContent: 'Drop' })
+      drop.onclick = () => dispatch({ t: 'dropHeld', id: h.id })
+      return el('div', { className: 'held', role: 'group', ariaLabel: 'Unconfirmed spoken words' },
+        el('div', {}, el('q', { textContent: h.words }), el('small', { textContent: h.from ? heldOrigin(s, h) + ' · not confirmed' : 'Not confirmed · not in the note · never sent unless kept' })), keep, drop)
+    }))
+  })
+  // Picker
+  const P = $('picker')
+  const wasOpen = !P.hidden
+  P.hidden = !s.picker
+  $('link').setAttribute('aria-expanded', String(!!s.picker))
+  $('link').setAttribute('aria-disabled', String(s.listening))
+  if (s.picker) {
+    if (!wasOpen) {
+      const tb = $('text').getBoundingClientRect(), cb = $('composer').getBoundingClientRect(), lb = $('link').getBoundingClientRect()
+      P.style.top = (tb.bottom - cb.top + 6) + 'px'
+      P.style.setProperty('--ox', (lb.left + lb.width / 2 - cb.left - 14) + 'px')
+      P.classList.add('enter')
+      requestAnimationFrame(() => requestAnimationFrame(() => P.classList.remove('enter')))
+    }
+    const w = s.picker.words
+    $('pickQ').replaceChildren('Link ', w ? el('q', { textContent: w.replace(/\n/g, ' ⏎ ') }) : el('span', { textContent: 'a mark label at the caret' }), ' to a mark')
+    const f = $('filter')
+    if (f.value !== s.picker.q) f.value = s.picker.q
+    const rs = results(s)
+    section('options', [rs, s.picker.active, s.picker.gen], () => {
+      $('options').replaceChildren(...rs.map((r, k) => {
+        const o = el('li', { role: 'option', id: 'opt' + r.n })
+        o.setAttribute('aria-selected', String(k === s.picker.active))
+        if (r.gone) o.setAttribute('aria-disabled', 'true')
+        o.dataset.gen = s.picker.gen
+        const offered = { gen: s.picker.gen, i: r.i, id: s.marks[r.i].id }
+        o.append(el('span', { className: 'n', textContent: r.d + ' · ' + r.n }), el('span', { textContent: r.label + (r.gone ? ' · removed' : '') }))
+        o.onmousedown = (e) => e.preventDefault()
+        o.onclick = () => { if (o.isConnected) dispatch({ t: 'choose', ...offered }) }
+        return o
+      }))
+      if (!rs.length) $('options').append(el('li', { className: 'caption', textContent: 'No mark matches “' + s.picker.q + '”' }))
+    })
+    f.setAttribute('aria-activedescendant', rs[s.picker.active] ? 'opt' + rs[s.picker.active].n : '')
+    section('pickIssue', [s.picker.issue], () => {
+      const iss = s.picker.issue
+      const box = $('pickIssue')
+      if (!iss) return box.replaceChildren()
+      box.replaceChildren(el('div', { textContent: iss.text }))
+      if (iss.fix) {
+        const b = el('button', { type: 'button', textContent: iss.fix.label })
+        const id = iss.id
+        b.onclick = () => { if (b.isConnected) dispatch({ t: 'fix', issue: id }) }
+        box.append(b)
+      }
+    })
+  } else { sigs.options = sigs.pickIssue = null }
+  // Confirm (inline, not modal)
+  section('confirm', [s.confirm], () => {
+    const c = $('confirm')
+    if (!s.confirm) return c.replaceChildren()
+    const keep = el('button', { type: 'button', textContent: 'Keep marks' })
+    keep.dataset.keep = ''
+    keep.onclick = () => dispatch({ t: 'confirm', yes: false })
+    const go = el('button', { type: 'button', textContent: 'Clear marks' })
+    go.onclick = () => dispatch({ t: 'confirm', yes: true })
+    c.replaceChildren(el('div', { className: 'confirm', role: 'group', ariaLabel: 'Clear marks?' },
+      el('div', { textContent: 'Clearing ' + s.marks.length + ' marks turns ' + s.confirm.linked + ' linked phrase into plain words. Your words and held speech stay.' }),
+      el('div', { className: 'row' }, keep, go)))
+  })
+  // Standing line
+  section('standing', [s.issue, s.receipt, s.undo && s.undo.kind !== 'staged' ? s.undo.label : ''], () => {
+    const kids = []
+    if (s.issue) {
+      const x = el('button', { type: 'button', textContent: 'Dismiss', ariaLabel: 'Dismiss: ' + s.issue.text })
+      x.onclick = () => dispatch({ t: 'dismissIssue' })
+      kids.push(el('span', { className: 'issue', textContent: s.issue.text }), x)
+      if (s.issue.n && s.marks[s.issue.n - 1]?.gone) {
+        const u = el('button', { type: 'button', textContent: 'Unlink words to ' + s.issue.n })
+        u.onclick = () => dispatch({ t: 'unlinkMark', n: s.issue.n })
+        kids.push(u)
+      }
+    }
+    if (s.undo && s.undo.kind !== 'staged') {
+      const u = el('button', { type: 'button', textContent: 'Undo' })
+      u.dataset.undo = ''
+      u.onclick = () => dispatch({ t: 'undo' })
+      kids.push(el('span', { className: 'receipt', textContent: s.undo.label }), u)
+    } else if (s.receipt && !s.issue) kids.push(el('span', { className: 'receipt', textContent: s.receipt }))
+    $('standing').replaceChildren(...kids)
+  })
+  // Tools
+  const mic = $('mic')
+  mic.setAttribute('aria-pressed', String(s.listening))
+  mic.querySelector('span').textContent = s.listening ? 'Stop' : 'Dictate'
+  $('clear').setAttribute('aria-expanded', String(s.clearOpen))
+  const lk = links(s.text).length
+  section('clearMenu', [s.clearOpen, s.text.length, s.marks.length, lk, s.held.length], () => {
+    const m = $('clearMenu')
+    m.hidden = !s.clearOpen
+    const opt = (scope, label, n) => { const b = el('button', { type: 'button', textContent: label }); b.setAttribute('aria-disabled', String(!n)); b.onclick = () => n && dispatch({ t: 'clear', scope }); return b }
+    m.replaceChildren(
+      opt('words', 'Words · ' + s.text.length + ' chars', s.text.length),
+      opt('marks', 'Marks · ' + s.marks.length + (lk ? ' · ' + lk + ' linked' : ''), s.marks.length),
+      opt('held', 'Held speech · ' + s.held.length, s.held.length))
+  })
+  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === s.delivery)))
+  const o = outgoing(s)
+  const send = $('send')
+  send.textContent = sendLabel(s)
+  send.setAttribute('aria-disabled', String(!o.ready))
+  send.title = o.ready ? (s.delivery === 'staged' ? 'Keep privately in this browser' : 'Shows what would post · nothing is sent') : o.reason
+  section('out', [o], () => {
+    $('out').replaceChildren(
+      el('p', { className: 'caption', textContent: (o.mode === 'staged' ? 'Staged privately on ' : 'Posted to the thread on ') + o.to + (o.ready ? '' : ' · not ready: ' + o.reason) }),
+      el('pre', { textContent: o.body || '—' }),
+      el('ul', {}, ...o.refs.map((r) => el('li', { textContent: '“' + r.words + '” → ' + o.to + ' · ' + r.n + ' ' + r.label + (r.gone ? ' · missing' : '') })),
+        ...o.marks.map((m) => el('li', { className: 'caption', textContent: 'Mark: ' + m }))),
+      el('p', { className: 'caption', textContent: o.excluded.length ? 'Not included: ' + o.excluded.map((w) => '“' + w + '”').join(', ') + ' (unconfirmed speech)' : 'Nothing held back.' }))
+  })
+  section('lists', [s.staged, s.outbox, s.undo && s.undo.kind === 'staged' ? s.undo.idx : -1], () => {
+    const box = $('lists')
+    const rows = s.staged.map((n, i) => {
+      const r = el('button', { type: 'button', textContent: 'Remove', ariaLabel: 'Remove staged note ' + n.id })
+      r.dataset.remove = n.id
+      r.onclick = () => dispatch({ t: 'removeStaged', id: n.id })
+      return el('li', {}, el('div', { className: 'row' }, el('span', { textContent: 'Note ' + n.id + ' · ' + n.subject + ' · ' + n.text.replace(LINK_RE, '$1').slice(0, 60) }), r))
+    })
+    if (s.undo && s.undo.kind === 'staged') {
+      const u = el('button', { type: 'button', textContent: 'Undo' })
+      u.dataset.undo = ''
+      u.onclick = () => dispatch({ t: 'undo' })
+      rows.splice(s.undo.idx, 0, el('li', {}, el('div', { className: 'row' }, el('span', { className: 'removed', textContent: 'Removed note ' + s.undo.note.id + ' · ' + s.undo.note.text.replace(LINK_RE, '$1').slice(0, 40) }), u)))
+    }
+    box.replaceChildren()
+    if (rows.length) box.append(el('h3', { textContent: 'Staged in this browser · private' }), el('ul', {}, ...rows))
+    if (s.outbox.length) box.append(el('h3', { textContent: 'Would have posted · simulated' }), el('ul', {}, ...s.outbox.map((n) => el('li', { textContent: 'Note ' + n.id + ' · ' + n.subject + ' · ' + n.text.replace(LINK_RE, '$1') }))))
+  })
+  // Log
+  section('log', [s.log.slice(-6)], () => $('log').replaceChildren(...s.log.slice(-6).reverse().map((m) => el('li', { textContent: m }))))
+  // Journey
+  document.querySelectorAll('#steps li').forEach((li, i) => {
+    if (i === at - 1) li.setAttribute('aria-current', 'step')
+    else li.removeAttribute('aria-current')
+  })
+  applyFocus(before)
+}
+
+function drawing(id) {
+  const svg = (inner, w = 64, h = 40) => { const d = document.createElement('span'); d.innerHTML = '<svg class="glyph" style="width:' + w + 'px;height:' + h + 'px" viewBox="0 0 ' + w + ' ' + h + '" aria-hidden="true">' + inner + '</svg>'; return d.firstChild }
+  if (id === 'gauge') return svg('<path d="M10 34a22 22 0 0 1 44 0"/><path d="M32 34l12-14"/><circle cx="32" cy="34" r="2"/>')
+  if (id === 'trend') return svg('<path d="M4 32l12-8 10 4 12-14 10 6 12-12"/><path d="M4 36h56" stroke-dasharray="2 3"/>', 72)
+  if (id === 'export') return svg('<rect x="6" y="10" width="52" height="22" rx="5"/><path d="M24 21h16M34 16l6 5-6 5"/>')
+  if (id === 'units') return svg('<rect x="6" y="12" width="40" height="18" rx="9"/><circle cx="37" cy="21" r="6"/><path d="M50 21h10" />')
+  return svg('<path d="M6 22h52"/><circle cx="40" cy="22" r="5"/><path d="M40 10v4"/>')
+}
+
+// Journey list
+$('steps').replaceChildren(...JOURNEY.map((j, i) => {
+  const b = el('button', { type: 'button', className: 'go', textContent: j.title })
+  b.onclick = () => {
+    at = i + 1
+    S = replay(at)
+    $('preview').open = !!j.preview || $('preview').open
+    Object.keys(sigs).forEach((k) => delete sigs[k])
+    prevFocus = null
+    render(seed())
+  }
+  const g = el('p', { className: 'g' })
+  g.innerHTML = j.gesture + '<br>→ ' + j.result
+  return el('li', {}, b, g)
+}))
+
+// Simulated events
+const SIMS = [
+  ['Speak “and the export button hides”', { t: 'speak', words: ' and the export button hides' }],
+  ['Recogniser confirms', { t: 'final' }],
+  ['Browser ends dictation', { t: 'ended' }],
+  ['Comment arrives on B', { t: 'peer', kind: 'elsewhere' }],
+  ['Reply arrives here', { t: 'peer', kind: 'reply' }],
+  ['Other tab removes mark 2', { t: 'peer', kind: 'removeMark', i: 1 }],
+]
+$('simButtons').replaceChildren(...SIMS.map(([label, act], i) => {
+  const b = el('button', { type: 'button', textContent: label })
+  b.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1))
+  b.onclick = () => {
+    if (b.dataset.wait) return
+    b.dataset.wait = '1'
+    const orig = label
+    b.textContent = orig + ' · in 2 s'
+    setTimeout(() => { delete b.dataset.wait; b.textContent = orig; dispatch(act, { external: true }) }, 2000)
+  }
+  return b
+}))
+document.addEventListener('keydown', (e) => {
+  if (e.altKey && /^Digit[1-6]$/.test(e.code)) { e.preventDefault(); dispatch(SIMS[+e.code.slice(5) - 1][1], { external: true }); return }
+  if (e.key === 'Escape' && (e.target.closest('#composer') || e.target === document.body)) { e.preventDefault(); dispatch({ t: 'escape' }) }
+})
+
+// Wiring
+const t = $('text')
+t.oninput = () => dispatch({ t: 'type', text: t.value, sel: [t.selectionStart, t.selectionEnd, t.selectionDirection] }, { external: true })
+// Keep direction: a backward range restored as 'none' would extend from the wrong end on Shift+Arrow.
+const syncSel = () => { if (S.sel[0] !== t.selectionStart || S.sel[1] !== t.selectionEnd || (S.sel[2] || 'none') !== t.selectionDirection) { S = step(S, { t: 'select', start: t.selectionStart, end: t.selectionEnd, dir: t.selectionDirection }) } }
+t.addEventListener('select', syncSel); t.addEventListener('keyup', syncSel); t.addEventListener('mouseup', syncSel)
+t.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); syncSel(); dispatch({ t: 'openLink' }) } })
+$('link').onmousedown = (e) => e.preventDefault()
+$('link').onclick = () => { syncSel(); dispatch({ t: 'openLink' }) }
+const f = $('filter')
+f.oninput = () => dispatch({ t: 'query', q: f.value }, { external: true })
+f.onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); dispatch({ t: 'move', by: 1 }, { external: true }) }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); dispatch({ t: 'move', by: -1 }, { external: true }) }
+  else if (e.key === 'Enter') { e.preventDefault(); dispatch({ t: 'choose', gen: S.picker?.gen }) }
+}
+$('mic').onclick = () => { syncSel(); dispatch({ t: 'mic' }) }
+$('clear').onclick = () => dispatch({ t: 'clearMenu' })
+document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => dispatch({ t: 'delivery', mode: b.dataset.mode }, { external: true })))
+document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => dispatch({ t: 'view', d: b.dataset.view }, { external: true })))
+$('send').onclick = () => dispatch({ t: 'send' })
+$('reset').onclick = () => { at = 0; S = seed(); Object.keys(sigs).forEach((k) => delete sigs[k]); render(null); t.focus() }
+$('motion').onchange = (e) => { const v = e.target.value; v === 'system' ? document.documentElement.removeAttribute('data-motion') : document.documentElement.setAttribute('data-motion', v) }
+$('narrow').onchange = (e) => { e.target.checked ? document.documentElement.setAttribute('data-width', 'narrow') : document.documentElement.removeAttribute('data-width'); drawStrip() }
+$('mono').onchange = (e) => document.documentElement.toggleAttribute('data-mono', e.target.checked)
+
+// Capture strip
+let take = 'listening', aim = null
+const GL = { mic: 'mic', transcript: 'txt', point: 'pt', next: 'next', pause: '❚❚', resume: '▶', review: '✓', finish: 'Finish', discard: 'Discard', more: '⋯' }
+$('takeStates').replaceChildren(...['listening', 'paused', 'finishing'].map((st) => {
+  const b = el('button', { type: 'button', role: 'radio', textContent: st[0].toUpperCase() + st.slice(1) })
+  b.dataset.take = st
+  b.onclick = () => { take = st; drawStrip() }
+  return b
+}))
+function drawStrip() {
+  const W = document.documentElement.dataset.width === 'narrow' ? 320 : 390
+  document.querySelectorAll('[data-take]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.take === take)))
+  for (const [kind, frame, verdict] of [['current', $('frameNow'), $('verdictNow')], ['proposed', $('frameNew'), $('verdictNew')]]) {
+    frame.classList.toggle('w320', W === 320)
+    const lay = layout(kind, take, W)
+    frame.replaceChildren(...lay.filter((r) => r.id !== 'gap').map((r) => {
+      const b = el('button', { type: 'button', className: 'slot ' + r.id + (kind === 'proposed' && take === 'paused' && r.id === 'mic' ? ' dim' : ''), textContent: r.label || GL[r.id] || r.id, title: 'Aim the pointer at ' + r.id })
+      b.style.left = r.x0 + 'px'; b.style.width = (r.x1 - r.x0) + 'px'
+      b.onclick = () => { aim = { kind, x: (r.x0 + r.x1) / 2, id: r.id }; drawStrip() }
+      return b
+    }))
+    const risks = stripRisks(kind, W)
+    let msg = risks.length ? risks.length + ' state changes put a different action under a still pointer' + (risks.some((r) => r.destructive) ? ', including Discard.' : '.') : 'No state change puts a different action under a still pointer.'
+    if (aim) {
+      const x = aim.kind === 'current' && kind === 'current' || aim.kind === 'proposed' && kind === 'proposed' ? aim.x : null
+      if (x !== null) {
+        frame.append(Object.assign(el('div', { className: 'aim' }), { style: 'left:' + x + 'px' }))
+        const h = hit(lay, x)
+        msg = 'Aimed at ' + aim.id + ' · under the pointer now: ' + (h || 'nothing') + '. ' + msg
+      }
+    }
+    verdict.textContent = msg
+    verdict.className = 'verdict ' + (risks.length ? 'bad' : 'good')
+  }
+}
+render(null)
+drawStrip()
+}
+if (typeof module !== 'undefined') module.exports = { heldOrigin, seed, step, outgoing, links, missing, results, replay, JOURNEY, layout, hit, stripRisks, sendLabel, destinationShown }
+</script>
+</body>
+</html>

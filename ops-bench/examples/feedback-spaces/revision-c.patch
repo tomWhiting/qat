@@ -1,0 +1,157 @@
+--- a/ops-bench/review/room.html
++++ b/ops-bench/review/room.html
+@@ -37,7 +37,7 @@
+     <button type="button" id="walkPoint" data-icon="select" aria-pressed="false" aria-label="Point without activating" title="Point without activating"></button>
+     <button type="button" id="walkNext" data-icon="walkNext" aria-label="Next step here" title="Next step here"><span>Next step</span></button>
+     <button type="button" id="walkPause" data-icon="pause" aria-label="Pause capture" title="Pause capture"></button>
+-    <button type="button" id="walkStop" data-icon="check" aria-label="Review steps before sending" title="Finish capture and review steps"><span>Review</span></button>
++    <button type="button" id="walkStop" data-icon="check" aria-label="Finish walkthrough" title="Finish walkthrough"><span>Finish</span></button>
+     <button type="button" id="walkCancel" data-icon="discard" aria-label="Discard this capture" title="Discard this capture"></button>
+   </div>
+ </div>
+@@ -161,9 +161,9 @@
+     <p>Hold Alt while selecting to reach inside a group. Search by name from the comment pane to choose with a keyboard.</p>
+     <p>Select text and choose Link words to cite a mark or tag a topic. You can also type [[a topic]] to connect conversations.</p>
+     <p>Start a walkthrough to take notes with the mic off. Click as you go, or choose Point to mark without activating. Shift-drag in Point mode to draw. Choose Next step to continue on the same mark or page.</p>
+-    <p>Choose Start local mic to send audio to local Voicecore. Without Voicecore, the mic offers Browser dictation where the browser supports it. The first press explains that your browser may send audio to its speech provider. Press again to start. Words that were never confirmed stay lighter at their step and appear in Review. Listening means the mic is on. Waiting for words means text is still arriving. Show transcript opens the whole take. Auto snapshots asks you to choose a tab, then samples it automatically.</p>
++    <p>Choose Start local mic to send audio to local Voicecore. Without Voicecore, the mic offers Browser dictation where the browser supports it. The first press explains that your browser may send audio to its speech provider. Press again to start. Words that were never confirmed stay lighter at their step and appear in the draft. Listening means the mic is on. Waiting for words means text is still arriving. Show transcript opens the whole take. Auto snapshots asks you to choose a tab, then samples it automatically.</p>
+     <p>In Voice and transcription, open First walkthrough words to see how much time passed before the first preview arrived and how long the browser took to update its caption.</p>
+-    <p>Pause to leave an interval out. Review opens your private draft. Only a Live submission shares it with the room.</p>
++    <p>Pause to leave an interval out. Finish opens your private draft. Only a Live submission shares it with the room.</p>
+     <p>Move steps, combine captions or group related marks. Add a question where you want playback to pause. Write a summary and stage each walk separately, or send it live.</p>
+     <p>Choose Live to post or Staged to collect notes privately and combine them in Comment. Posted messages are visible to everyone using this local server. Drafts stay in this browser. A link opens the original revision.</p>
+     <p>If delivery is unconfirmed, Send retries the same post with its original name and marks. Reloading checks the room without sending. Editing starts a separate draft and the original may still arrive.</p>
+--- a/ops-bench/ui/capture.ts
++++ b/ops-bench/ui/capture.ts
+@@ -393,14 +393,17 @@
+     status.toggleAttribute('data-warning', !!hint || !!note)
+     status.textContent = [note, hint].filter(Boolean).join(' · ') ||
+       state + ' · ' + (points.length ? points.length + ' · ' : '') + name
+-    mic.hidden = text.hidden || paused || draining
++    // Keep the row in place. Removing a control can put Discard under Finish.
++    mic.hidden = text.hidden
++    mic.disabled = paused || draining
+     // Keep focus on the same control while a final phrase drains.
+-    mic.ariaDisabled = String(stopped !== undefined)
++    mic.ariaDisabled = String(mic.disabled || stopped !== undefined)
+     mic.ariaPressed = String(!!recording)
+     const label = choice.kind === 'browser' ? text.mic : recording ? 'Stop mic' : 'Start local mic'
+     if (micLabel) micLabel.textContent = label
+     action(mic, 'mic', recording ? label : label + ' · ' + stateLabel.title)
+-    screen.hidden = !navigator.mediaDevices?.getDisplayMedia || paused || draining
++    screen.hidden = !navigator.mediaDevices?.getDisplayMedia
++    screen.disabled = paused || draining
+     screen.ariaPressed = String(!!still)
+     action(
+       screen,
+@@ -412,7 +415,7 @@
+     action(pause, paused ? 'resume' : 'pause', paused ? 'Resume capture' : 'Pause capture')
+     pause.ariaPressed = String(paused)
+     pause.ariaDisabled = String(draining || (paused && !!recording))
+-    stop.disabled = draining
++    stop.ariaDisabled = String(draining)
+     point.disabled = paused || draining
+     point.ariaPressed = String(pointing)
+     action(
+@@ -485,6 +488,11 @@
+   }
+   advance.onclick = next
+   rail.addEventListener('keydown', (event) => {
++    // An Enter held through the disclosure is still the first gesture.
++    if (event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement) {
++      event.preventDefault()
++      return
++    }
+     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+       return
+     }
+--- a/ops-bench/ui/walk-editor.css
++++ b/ops-bench/ui/walk-editor.css
+@@ -2,7 +2,7 @@
+    Share one feathered surface and reserve inline text for state and consent. */
+ #walkCapture {
+   --ob-veil:color-mix(in srgb,var(--paper) 74%,transparent);
+-  --walk-hit:34px;
++  --walk-hit:34px;--ob-feather:14px;--ob-outset:8px;
+   position:fixed;z-index:4;left:50%;bottom:max(15px,env(safe-area-inset-bottom));
+   translate:-50% 0;max-width:calc(100vw - 152px);width:max-content;
+   display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+@@ -22,7 +22,11 @@
+ }
+ /* A longer pending phrase must not move the stop button under the hand. */
+ .walk-input:has(#walkStart:not([hidden])) {width:24em;justify-content:space-between}
++#walkCapture[data-source=none] .walk-input {width:13em;justify-content:flex-start}
+ .walk-actions {flex-wrap:wrap}
++#walkCapture #walkScreen {width:10.5em}
++#walkCapture #walkCancel {margin-inline-start:var(--ob-gap)}
++#walkCapture button:focus-visible {outline-offset:-2px}
+ #walkState {
+   display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:540;
+   padding-inline:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-wrap:balance;
+@@ -69,7 +73,8 @@
+ #walkCapture :is(#walkNext,#walkStop) {font-weight:550}
+ #walkCapture #walkCancel {color:var(--soft)}
+ #walkCapture #walkCancel:is(:hover,:focus-visible) {color:var(--warn)}
+-#walkCapture button:not(#walkStart):is(:hover,:focus-visible)::after {
++#walkCapture:not(:has(#walkStatus[data-warning])) button:not(#walkStart):hover::after,
++#walkCapture:not(:has(button:hover,#walkStatus[data-warning])) button:not(#walkStart):focus-visible::after {
+   content:attr(aria-label);position:absolute;bottom:calc(100% + 6px);width:max-content;
+   max-width:min(20ch,52vw);font-size:12px;line-height:1.4;color:var(--ink);
+   background:var(--ob-glass);backdrop-filter:blur(12px);border-radius:var(--ob-radius);
+@@ -94,6 +99,7 @@
+ @media (pointer:coarse) {#walkCapture {--walk-hit:42px}}
+ @media (max-width:880px) {
+   #walkCapture :is(#walkNext,#walkStop) span {display:none}
++  #walkCapture #walkScreen {width:8em}
+ }
+ @media (max-width:680px) {
+   #walkCapture {max-width:calc(100vw - 88px);left:12px;translate:none}
+@@ -105,6 +111,11 @@
+     max-width:min(12ch,38vw);bottom:calc(100% + 36px);
+   }
+   body:has(#walkCapture:not([hidden])) #selectionTray:not([data-dock=top]) {bottom:auto;top:14px}
++}
++@media (max-width:388px) {
++  /* Keep the actions together, with room for the snapshot disclosure. */
++  #walkCapture {bottom:calc(max(14px,env(safe-area-inset-bottom)) + 48px);
++    width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
+ }
+ /* One numbered line per pinned mark. Captions and optional questions keep
+    their own focus targets while the strip for dictation follows the caret. */
+@@ -150,13 +161,20 @@
+ @media (max-width:560px) {
+   #walkCapture {--walk-hit:clamp(30px,8.4vw,40px);padding-inline:3px;font-size:12px}
+   #walkCapture button {padding-inline:3px;gap:3px}
+-  #walkCapture #walkScreen span {max-width:64px;line-height:1.2;overflow-wrap:anywhere}
++  #walkCapture #walkScreen {width:7.7em}
++  #walkCapture #walkCancel {margin-inline-start:0}
++  #walkCapture #walkScreen span {max-width:5.6em;line-height:1.25}
+   body:has(#float[data-edge=top]) #walkCapture {
+     left:12px;max-width:calc(100vw - 82px);translate:none;
+   }
+ }
+ @media (prefers-reduced-motion:no-preference) {
+-  :root:not([data-motion=off]) #walkCapture:not([hidden]) {animation:walk-arrive var(--ob-motion)}
++  /* Keep the hit areas still while the glass and glyphs settle. */
++  #walkCapture {
++    transition:opacity var(--ob-motion),display var(--ob-motion) allow-discrete;
++  }
++  #walkCapture[hidden] {opacity:0;pointer-events:none}
++  @starting-style {#walkCapture:not([hidden]) {opacity:0}}
+   @keyframes walk-arrive {from {opacity:0;transform:translateY(4px)}}
+ }
+ @media (forced-colors:active) {
+--- a/ops-bench/ui/feedback.css
++++ b/ops-bench/ui/feedback.css
+@@ -62,3 +62,11 @@
+ }
+ :root[data-motion=off] #quick[data-toolbar] {animation:none}
+ :root[data-motion=off] #quick #composeTools {transition:none}
++
++/* Blur the page behind the note, leaving the feather and text separate. */
++@media (prefers-reduced-transparency:no-preference) and (forced-colors:none) {
++  #quick.ob-mist:has(> #composer:not([hidden])) {
++    backdrop-filter:blur(var(--ob-blur)) saturate(95%);
++    --ob-veil:var(--ob-glass);
++  }
++}

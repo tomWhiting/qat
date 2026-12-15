@@ -2,6 +2,10 @@
 
 [Intent](NORTH_STAR.md) · [Model](MODEL.md) · [Capabilities](CAPABILITIES.md) · [Open checks](README.md#current-progress)
 
+Start a joint review with the [half-hour walkthrough](FEEDBACK.md#start-with-half-an-hour-together).
+The [two work blocks](FEEDBACK.md) connect the first interruption to a
+reusable feedback tool and shared controls.
+
 **Proposed order for the team.** Use one real question throughout. A reviewer
 is explaining a principle when the toolbar covers the sentence. Can they
 report that obstruction, return to their thought and later see which change
@@ -36,6 +40,17 @@ captions and send count at each transition. These checks remain open.
   captions move the controls. Off, paused, permission denied, failed and
   finishing remain distinguishable without motion. Measure the delay
   until the first readable words appear separately from input activity.
+  When local narration is unavailable, keep my draft and offer a
+  deliberate choice of browser dictation where supported. Before I
+  choose it, explain that audio may go to the browser's provider.
+  No automatic switch or recording. With neither engine available,
+  keep typing and pointing usable and make local setup discoverable.
+  *Progress.* Without a port the rail offers browser dictation after a
+  disclosure press, keeps provisional words on failure and labels them
+  in Review. See the [substitute checks](tests/narration.ts) and
+  [browser journey](tests/walk-browser.mjs). Live speech remains open.
+  A configured room still has no
+  setup or retry guidance beyond the toast.
 - [ ] WT02 · I can tell where the next words will go. Before a mark,
   speech has a clear home. A new mark shows its own caption immediately.
   A delayed final cannot erase a typed correction. Keep earlier text
@@ -71,6 +86,15 @@ For each ID record how it was addressed, where, the action tried, the
 observed result and remaining gaps. Inspect the composed controls at
 desktop and 390 px. An independent reviewer repeats the journey without
 coaching. Keep the real speaker's judgement separate from scripted checks.
+
+### Optional voice annotations
+
+If Voicecore can suggest a tone or emotion for a passage, let the
+speaker inspect, correct, dismiss or remove the suggestion. Keep it
+separate from the words. A suggestion is an interpretation and may be
+wrong. Check that dismissal survives a delayed update, removal survives
+stage and reopen, and a recipient sees only the annotations the speaker
+chose to share. The same reply must work without this capability.
 
 ### Decide where a voice setting belongs
 

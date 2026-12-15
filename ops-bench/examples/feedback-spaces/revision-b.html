@@ -1,0 +1,1221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revision B · five seats for a walkthrough</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:#f6f4ef;--ink:#1d1c1a;--soft:#5d5a54;--rule:#1d1c1a26;--accent:#0b5f73;--warn:#8a3b00;
+  --veil:color-mix(in srgb,var(--paper) 86%,transparent);--motion:140ms;
+  font:15px/1.5 system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark) {
+  :root {--paper:#161615;--ink:#eceae4;--soft:#a9a59c;--rule:#eceae42e;--accent:#7fd0e3;--warn:#ffb37a}
+}
+* {box-sizing:border-box}
+/* A display rule must never bring a hidden control back. */
+[hidden] {display:none !important}
+body {margin:0;background:var(--paper);color:var(--ink)}
+h1 {font-size:20px;margin:0 0 2px;font-weight:620}
+h2 {font-size:15px;margin:18px 0 6px;font-weight:620}
+p {margin:0 0 8px;max-width:68ch}
+small,.soft {color:var(--soft)}
+button,textarea,select {font:inherit;color:inherit}
+button {
+  background:none;border:1px solid transparent;border-radius:5px;padding:5px 8px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;min-height:32px;
+}
+button:focus-visible,textarea:focus-visible,select:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+button[aria-disabled=true] {opacity:.38;cursor:default}
+button[aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
+svg {width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+main {display:flex;flex-wrap:wrap;gap:20px;padding:14px;align-items:flex-start}
+#intro {flex-basis:100%}
+#bench {flex:1 1 300px;min-width:0;max-width:520px}
+#bench fieldset {border:0;border-top:1px solid var(--rule);margin:0;padding:8px 0 4px}
+#bench legend {font-weight:600;padding:0 6px 0 0;font-size:13px}
+#bench button,#bench select {border-color:var(--rule);font-size:13px;margin:0 4px 4px 0}
+#bench ol {margin:0;padding-left:20px;font-size:13px}
+#bench li {margin-bottom:3px}
+#ledger {font-size:13px;font-variant-numeric:tabular-nums}
+#ledger b {font-weight:620}
+#log {font-size:12px;color:var(--soft);max-height:9em;overflow:auto;margin:4px 0 0;padding-left:18px}
+
+/* The host page. Its width is chosen on the bench, never above the window. */
+#frame {
+  position:relative;width:390px;max-width:100%;height:620px;max-height:calc(100vh - 16px);
+  max-height:calc(100dvh - 16px);flex:none;overflow:hidden;
+  border:1px solid var(--rule);border-radius:10px;background:var(--paper);
+}
+/* The frame's holder may shrink to the line, and the frame to its holder. */
+#stage {flex:0 1 auto;min-width:0;max-width:100%}
+/* On a phone the frame runs edge to edge, so its inner width is the
+   window's. Side padding moves to the text blocks around it. */
+@media (max-width:420px) {
+  main {padding-inline:0}
+  #intro,#bench,#comment,#under {padding-inline:14px}
+  #frame {border-inline-width:0;border-radius:0}
+}
+#design {position:absolute;inset:0 0 0 0;overflow:auto;padding:12px 12px 190px}
+#design h2 {margin-top:0}
+.subject {
+  display:flex;width:100%;justify-content:flex-start;text-align:left;border-color:var(--rule);
+  padding:9px 10px;margin-top:8px;min-height:44px;
+}
+.subject[data-held] {border-color:var(--accent)}
+.pins {display:inline-flex;gap:3px;margin-left:auto}
+.pin {
+  min-width:22px;height:22px;border-radius:11px;display:inline-grid;place-items:center;font-size:12px;
+  font-variant-numeric:tabular-nums;border:1.5px solid var(--accent);background:var(--accent);color:var(--paper);
+}
+/* An open step is a hollow, dashed ring. Shape carries it, colour does not. */
+.pin[data-open] {background:none;color:var(--accent);border-style:dashed}
+.slot:empty {display:none}
+.cap {display:grid;grid-template-columns:26px 1fr;gap:2px 4px;align-items:start;padding:4px 0 0 6px}
+.cap textarea {
+  width:100%;min-height:34px;resize:vertical;background:none;border:0;border-bottom:1px solid var(--rule);
+  padding:5px 1px;font-size:14px;line-height:1.45;
+}
+.cap .where {grid-column:2;font-size:12px;color:var(--soft)}
+/* Words nobody confirmed: dashed underline and a named pair of choices. */
+.tent {grid-column:2;font-size:13px;display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center}
+.tent q {quotes:none;text-decoration:underline dashed;text-underline-offset:3px;color:var(--soft)}
+.tent button {min-height:28px;padding:2px 6px;font-size:12px;border-color:var(--rule)}
+#sheet {
+  position:absolute;left:8px;right:8px;top:8px;bottom:150px;overflow:auto;padding:8px 10px;
+  background:var(--veil);backdrop-filter:blur(8px);border:1px solid var(--rule);border-radius:8px;
+}
+#sheet[hidden],#review[hidden],#help[hidden],#line[hidden] {display:none}
+#review {
+  position:absolute;left:0;right:0;top:0;bottom:64px;overflow:auto;padding:12px;background:var(--paper);
+}
+#review .row {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#review .row button {border-color:var(--rule)}
+
+/* Everything above the seat row grows upward. The seat row is last and
+   bottom-anchored, so nothing here can move a seat. */
+#dock {
+  position:absolute;left:12px;bottom:12px;display:flex;flex-direction:column;gap:4px;
+  background:var(--veil);backdrop-filter:blur(8px);border-radius:8px;padding:4px 0 0;
+}
+#line {
+  font-size:13px;line-height:1.4;padding:2px 8px;color:var(--warn);font-weight:550;overflow-wrap:anywhere;
+  max-height:9em;overflow:auto;
+}
+#line[data-kind=ask] {color:var(--ink)}
+#count {font-size:12px;color:var(--soft);padding:0 8px;font-variant-numeric:tabular-nums}
+#second {display:flex;gap:2px;padding:0 4px}
+#second button {min-height:36px;min-width:36px;justify-content:center;font-size:12px}
+#help {margin:0;padding:4px 8px 2px;font-size:12.5px;line-height:1.4;max-height:14em;overflow:auto}
+#help dt {font-weight:620;float:left;clear:left;margin-right:6px}
+#help dd {margin:0 0 3px}
+#seats {position:relative}
+.seat {position:absolute;top:0;justify-content:center;padding:0 4px;font-size:13px;overflow:hidden;white-space:nowrap}
+.seat[data-empty] {visibility:hidden}
+/* Discard is a quieter, outlined seat set apart by space. Finish is the
+   one filled seat at the far end. */
+.seat[data-seat=discard] {color:var(--soft);border-color:var(--rule);border-style:dashed}
+.seat[data-seat=finish]:not([aria-disabled=true]) {background:var(--ink);color:var(--paper)}
+.seat[data-seat=mic][data-open] {color:var(--accent);border-color:var(--accent)}
+.seat .lab[data-tight] {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#launcher {
+  position:absolute;right:12px;bottom:12px;width:44px;height:44px;border-radius:22px;border:1px solid var(--rule);
+  display:grid;place-items:center;color:var(--soft);font-size:11px;
+}
+#under {font-size:12px;color:var(--soft);margin:6px 0 0}
+#comment {flex:1 1 300px;max-width:520px;min-width:0}
+#comment textarea {
+  width:100%;min-height:74px;background:none;border:0;border-bottom:1px solid var(--rule);padding:6px 1px;
+}
+#comment .row {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+#comment .row button {border-color:var(--rule)}
+#cline,#cwhy {font-size:13px;color:var(--warn);font-weight:550}
+#cline[data-kind=ask] {color:var(--ink)}
+#cwhy {color:var(--soft);font-weight:400}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=reduced],[data-motion=off]) .seat svg,
+  :root:not([data-motion=reduced],[data-motion=off]) #line {transition:opacity var(--motion)}
+  :root:not([data-motion=reduced],[data-motion=off]) #line[data-new] {opacity:.2}
+}
+@media (forced-colors:active) {
+  .seat,.subject,#frame,#launcher {border-color:CanvasText}
+  .pin {border-color:CanvasText;background:CanvasText;color:Canvas}
+  .pin[data-open] {background:Canvas;color:CanvasText}
+  .seat[data-seat=finish]:not([aria-disabled=true]) {background:CanvasText;color:Canvas}
+}
+</style>
+</head>
+<body>
+<main>
+<div id="intro">
+  <h1>Five seats for a walkthrough</h1>
+  <p>A worked example of a proposed change to the capture strip. Speech is simulated from the bench.
+  No microphone, recogniser, network or post exists in this file. Each of the five seats keeps its place
+  in every state. A seat never accepts the same gesture that changed what it holds, and its second
+  occupant is the way back.</p>
+</div>
+
+<div id="stage">
+  <div id="frame" aria-label="Host page">
+    <div id="design">
+      <h2>Route comparison</h2>
+      <p class="soft" id="hint">Start a walkthrough from the bench, then click a part of this page to mark it.</p>
+      <button type="button" class="subject" data-subject="Comparison direction">Comparison direction<span class="pins"></span></button>
+      <div class="slot" data-slot="Comparison direction"></div>
+      <button type="button" class="subject" data-subject="Route card">Route card<span class="pins"></span></button>
+      <div class="slot" data-slot="Route card"></div>
+      <button type="button" class="subject" data-subject="Legend">Legend<span class="pins"></span></button>
+      <div class="slot" data-slot="Legend"></div>
+      <div class="slot" data-slot="Whole page"></div>
+    </div>
+    <div id="sheet" role="region" aria-label="Transcript" hidden></div>
+    <div id="review" role="region" aria-labelledby="reviewTitle" hidden>
+      <h2 id="reviewTitle" tabindex="-1">Review</h2>
+      <p id="reviewNote" class="soft"></p>
+      <div id="reviewSteps"></div>
+      <div class="row" id="reviewActions"></div>
+    </div>
+    <div id="dock" role="group" aria-label="Private walkthrough draft" hidden>
+      <dl id="help" hidden></dl>
+      <div id="line" role="status" hidden></div>
+      <div id="count"></div>
+      <div id="second">
+        <button type="button" id="transcript" aria-pressed="false" title="Show transcript"><svg aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h8"/></svg><span class="sr">Show transcript</span></button>
+        <button type="button" id="helpKey" aria-pressed="false" aria-controls="help" title="What each control does · ?"><svg aria-hidden="true"><path d="M7.5 7.5a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.1 1-1.1 1.8"/><circle cx="10" cy="14.6" r=".6"/></svg><span class="sr">What each control does</span></button>
+      </div>
+      <div id="seats">
+        <button type="button" class="seat" data-seat="discard"></button>
+        <button type="button" class="seat" data-seat="mic"></button>
+        <button type="button" class="seat" data-seat="next"></button>
+        <button type="button" class="seat" data-seat="pause"></button>
+        <button type="button" class="seat" data-seat="finish"></button>
+      </div>
+    </div>
+    <div id="launcher" aria-hidden="true">tools</div>
+  </div>
+  <p id="under" role="status"></p>
+</div>
+
+<div id="bench" aria-label="Bench">
+  <fieldset><legend>Take</legend>
+    <button type="button" id="begin">Start walkthrough</button>
+    <button type="button" id="wipe">Start again</button>
+    <label>Speech source <select id="source"><option value="browser">Browser (provider)</option><option value="local">Local service</option><option value="none">None</option></select></label>
+    <label>Behaviour <select id="rule"><option value="proposed">Proposed seats</option><option value="current">Current, as a control</option></select></label>
+    <label>Width <select id="width"><option>390</option><option>320</option><option>720</option></select></label>
+    <label>Motion <select id="motion"><option value="system">System</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label>
+  </fieldset>
+  <fieldset><legend>Simulated speech <span id="ear" class="soft"></span></legend>
+    <button type="button" data-say="partial">Begin a phrase</button>
+    <button type="button" data-say="final">Confirm the phrase</button>
+    <button type="button" data-say="end">Provider closes</button>
+    <button type="button" data-say="no-speech">Silence</button>
+    <button type="button" data-say="not-allowed">Microphone blocked</button>
+    <button type="button" data-say="network">Provider unreachable</button>
+    <button type="button" data-say="timeout">Never answers</button>
+    <button type="button" id="held">Hold Enter on the mic (down, repeat, repeat, up)</button>
+  </fieldset>
+  <fieldset><legend>What happened</legend>
+    <div id="ledger"></div>
+    <ol id="log"></ol>
+  </fieldset>
+  <fieldset><legend>Journey</legend>
+    <ol>
+      <li>Start walkthrough. Press the mic: a notice, no microphone. Hold Enter there: still no microphone. Press again: it opens.</li>
+      <li>Begin and confirm a phrase. Mark Route card. Press Next, then click Legend: the open ring moves to Legend and the count stays honest.</li>
+      <li>Press Next, begin a phrase, then click Comparison direction: the words keep their step and the click makes a new one.</li>
+      <li>Rest the pointer on Finish and press Escape. Finish is still under the pointer. Switch Behaviour to the control and repeat.</li>
+      <li>Press Discard, then the same seat again: everything returns, paused, mic closed.</li>
+      <li>Begin a phrase, press Finish, then Provider closes: Review opens with the unconfirmed words set apart. Nothing is sent.</li>
+      <li>Select part of a caption, open the transcript and come back: same words selected, same direction.</li>
+    </ol>
+  </fieldset>
+</div>
+
+<div id="comment" aria-label="Comment">
+  <h2>Comment, with the same speech part</h2>
+  <p class="soft">One mic may be open at a time. The destination is named before it opens. Tentative words stay apart until kept or dropped, and Send says why it waits.</p>
+  <label class="sr" for="ctext">Comment</label>
+  <textarea id="ctext" maxlength="4096" placeholder="Write a comment"></textarea>
+  <div id="cline" role="status"></div>
+  <div class="tent" id="ctent"></div>
+  <div class="row">
+    <button type="button" id="cmic"></button>
+    <button type="button" id="csend">Send</button>
+    <span id="cwhy"></span>
+  </div>
+  <p id="cout" class="soft" role="status"></p>
+</div>
+</main>
+<script>
+// Revision B worked example. The model below has no DOM access and is
+// exported for offline checks. The page layer follows it.
+(function (root) {
+  'use strict'
+  const KEY = 'ob.study.feedback-spaces.revision-b.v1.take'
+  const PAGE = 'Whole page'
+  const SOURCES = ['browser', 'local', 'none']
+  const STAGES = ['capture', 'review', 'draft', 'discarded', 'closed']
+  const SEATS = ['discard', 'mic', 'next', 'pause', 'finish']
+  const SEAT_EVENTS = ['mic', 'next', 'pause', 'finish', 'discard', 'restore', 'back']
+  const REASONS = {
+    'not-allowed': 'Microphone blocked for this page · check site and system access',
+    'network': 'The speech provider could not be reached',
+    'audio-capture': 'No readable microphone input',
+    'service': 'The local speech service is not answering',
+    'timeout': 'Dictation did not finish · unconfirmed words kept',
+  }
+  const DISCLOSURE = 'Browser dictation · your browser may send audio to its speech provider. ' +
+    'Words stay editable here and nothing is posted. Press the mic again to start.'
+
+  function make(source, host) {
+    return {
+      v: 1, host: host || 'walk', source: SOURCES.includes(source) ? source : 'browser',
+      stage: 'capture', phase: 'idle', consented: false, reason: '',
+      paused: false, draining: false, restored: false, steps: [], pending: null,
+      ledger: { disclosures: 0, opens: 0, closes: 0, posts: 0, ignored: 0, log: [] },
+    }
+  }
+  const micOpen = (s) => s.phase === 'listening' || s.phase === 'closing'
+  const step = (subject, open) => ({ subject, text: '', tentative: [], open: !!open })
+  const join = (a, b) => a && b ? a + (/\s$/.test(a) ? '' : ' ') + b : a || b
+  const LIMIT = 4096, APART = 64
+  /** Whether these words can join the caption without cutting anything. */
+  const fits = (at, words) => join(at.text, words).length <= LIMIT
+  function note(s, text) {
+    s.ledger.log.push(text)
+    if (s.ledger.log.length > 40) s.ledger.log.shift()
+    return s
+  }
+  // Provisional words stay with the step where they appeared, apart from
+  // its caption. Nothing here turns them into caption text.
+  function hold(s) {
+    if (!s.pending) return
+    const at = s.steps[s.pending.i]
+    if (at) at.tentative.push(s.pending.text)
+    s.pending = null
+  }
+  function shut(s, why) {
+    hold(s)
+    s.ledger.closes++
+    note(s, 'mic closed · ' + why)
+  }
+  function current(s) {
+    if (!s.steps.length) s.steps.push(step(PAGE))
+    return s.steps.length - 1
+  }
+  /** Steps the strip may count. An open step is shown but never counted. */
+  function count(s, rule) {
+    return rule === 'current' ? s.steps.length : s.steps.filter((x) => !x.open).length
+  }
+  function toReview(s, rule) {
+    s.steps = s.steps.filter((x) => !(x.open && !x.text && !x.tentative.length))
+    if (rule !== 'current') s.steps.forEach((x) => { x.open = false })
+    s.stage = 'review'
+    s.paused = s.draining = false
+    s.phase = 'idle'
+    s.reason = ''
+  }
+
+  /**
+   * One event. `rule` is 'proposed' or 'current'. The second reproduces
+   * three present behaviours as a negative control: a repeated key counts
+   * as a press, a mark after Next adds a step, and Discard keeps nothing.
+   */
+  function act(s, ev, rule) {
+    rule = rule || 'proposed'
+    if (SEAT_EVENTS.includes(ev.type)) {
+      // A seat never accepts the gesture that changed what it holds.
+      if (rule !== 'current' && (ev.repeat || ev.stale)) {
+        s.ledger.ignored++
+        return note(s, ev.type + ' ignored · ' + (ev.repeat ? 'held key' : 'second click of a double click'))
+      }
+      s.restored = false
+    }
+    const capturing = s.stage === 'capture'
+    const last = s.steps[s.steps.length - 1]
+    switch (ev.type) {
+      case 'mic': {
+        if (!capturing || s.paused || s.draining || s.source === 'none') return s
+        if (ev.blocked) return note(s, 'mic refused · ' + ev.blocked)
+        if (s.phase === 'listening') {
+          s.phase = 'closing'
+          return note(s, 'mic · stop asked')
+        }
+        if (s.phase === 'closing') return s
+        const ask = s.source === 'browser' && (rule === 'current' || !s.consented)
+        if (ask && s.phase !== 'consent') {
+          s.phase = 'consent'
+          s.reason = ''
+          s.ledger.disclosures++
+          return note(s, 'mic · notice shown, microphone untouched')
+        }
+        if (ask && rule === 'current' && ev.detail > 1) return note(s, 'double click is not consent')
+        if (s.source === 'browser') s.consented = true
+        s.phase = 'listening'
+        s.reason = ''
+        s.ledger.opens++
+        return note(s, 'mic open · ' + s.source + (ev.repeat ? ' · while the key was still held' : ''))
+      }
+      case 'partial': {
+        if (s.phase !== 'listening') return note(s, 'speech ignored · no mic is listening')
+        const i = s.pending ? s.pending.i : current(s)
+        s.pending = { i, text: String(ev.text).slice(0, 400) }
+        s.steps[i].open = false
+        return s
+      }
+      case 'final': {
+        if (!micOpen(s)) {
+          s.ledger.ignored++
+          return note(s, 'late result ignored')
+        }
+        const i = s.pending ? s.pending.i : current(s)
+        const words = String(ev.text).slice(0, 400)
+        s.steps[i].open = false
+        s.pending = null
+        // A full caption never swallows words. They wait beside it.
+        if (fits(s.steps[i], words)) s.steps[i].text = join(s.steps[i].text, words)
+        else {
+          s.steps[i].tentative.push(words)
+          note(s, 'no room in caption ' + (i + 1) + ' · words kept apart')
+        }
+        return s
+      }
+      case 'end':
+      case 'error': {
+        if (!micOpen(s)) return s
+        const asked = s.phase === 'closing'
+        const who = s.source === 'browser' ? 'browser' : 'speech service'
+        shut(s, ev.type === 'end' ? (asked ? 'as asked' : 'by the ' + who) : String(ev.code))
+        if (ev.type === 'error' && ev.code !== 'no-speech') {
+          s.phase = 'failed'
+          s.reason = Object.hasOwn(REASONS, ev.code) ? REASONS[ev.code] : 'Dictation failed'
+        } else if (ev.type === 'error') {
+          // Silence is not a failure.
+          s.phase = 'ended'
+          s.reason = 'No speech heard · mic closed'
+        } else if (asked) {
+          s.phase = 'idle'
+        } else {
+          s.phase = 'ended'
+          s.reason = 'Dictation ended by the ' + who + ' · words so far are kept'
+        }
+        if (s.draining) toReview(s, rule)
+        return s
+      }
+      case 'next': {
+        if (!capturing || s.paused || s.draining) return s
+        if (rule !== 'current' && last && last.open) return note(s, 'a step is already open')
+        if (s.steps.length >= 40) return note(s, 'walk full')
+        s.steps.push(step(last ? last.subject : PAGE, true))
+        return note(s, 'next · step ' + s.steps.length + ' open on ' + s.steps[s.steps.length - 1].subject)
+      }
+      case 'mark': {
+        if (!capturing || s.paused || s.draining) return s
+        // A fresh empty advance takes the next subject. Words or typing
+        // there make it an intended repeat, and the click adds a step.
+        if (rule !== 'current' && last && last.open) {
+          last.subject = String(ev.subject)
+          last.open = false
+          return note(s, 'open step took ' + last.subject)
+        }
+        if (s.steps.length >= 40) return note(s, 'walk full')
+        s.steps.push(step(String(ev.subject)))
+        return s
+      }
+      case 'type': {
+        const at = s.steps[ev.i]
+        if (!at || typeof ev.text !== 'string' || ev.text.length > LIMIT) return s
+        at.text = ev.text
+        if (ev.text.trim()) at.open = false
+        return s
+      }
+      case 'pause': {
+        if (!capturing || s.draining) return s
+        if (!s.paused) {
+          s.paused = true
+          if (s.phase === 'consent') s.phase = 'idle'
+          if (s.phase === 'listening') s.phase = 'closing'
+          return note(s, 'paused')
+        }
+        if (s.phase === 'closing') return note(s, 'resume waits for the last words')
+        s.paused = false
+        // Resume never opens a microphone. Only the mic seat does.
+        return note(s, 'resumed · mic closed')
+      }
+      case 'finish': {
+        if (!capturing || s.draining) return s
+        if (micOpen(s)) {
+          s.draining = true
+          s.phase = 'closing'
+          return note(s, 'finish · waiting for the last words')
+        }
+        toReview(s, rule)
+        return note(s, 'finish · review open, nothing sent')
+      }
+      case 'discard': {
+        if (!capturing) return s
+        if (micOpen(s)) shut(s, 'discard')
+        s.phase = 'idle'
+        s.reason = ''
+        s.paused = s.draining = false
+        const content = s.steps.some((x) => !x.open)
+        if (rule === 'current' || !content) {
+          s.steps = []
+          s.stage = 'closed'
+          return note(s, content ? 'discarded · nothing kept' : 'empty take closed')
+        }
+        s.stage = 'discarded'
+        return note(s, 'set aside · ' + count(s) + ' steps can be restored')
+      }
+      case 'restore': {
+        if (s.stage !== 'discarded') return s
+        s.stage = 'capture'
+        s.paused = true
+        return note(s, 'restored · paused, mic closed')
+      }
+      case 'forget': {
+        if (s.stage !== 'discarded') return s
+        s.steps = []
+        s.stage = 'closed'
+        return s
+      }
+      case 'use':
+      case 'drop': {
+        const at = s.steps[ev.i]
+        if (!at || !at.tentative.length) return s
+        if (ev.type === 'use') {
+          const words = at.tentative.join(' ')
+          if (!fits(at, words)) return note(s, 'no room in this caption · words stay apart')
+          at.text = join(at.text, words)
+        }
+        at.tentative = []
+        return s
+      }
+      case 'back': {
+        if (s.stage !== 'review' && s.stage !== 'draft') return s
+        s.stage = 'capture'
+        s.paused = true
+        return note(s, 'back to capture · paused, mic closed')
+      }
+      case 'draft': {
+        if (s.stage === 'review') s.stage = 'draft'
+        return s
+      }
+      case 'clear': {
+        if (!ev.confirmed || micOpen(s)) return s
+        s.steps = []
+        s.stage = 'closed'
+        return note(s, 'cleared')
+      }
+      case 'begin': {
+        if (s.stage !== 'closed' && s.stage !== 'discarded') return s
+        const fresh = make(ev.source || s.source, s.host)
+        fresh.ledger = s.ledger
+        return note(fresh, 'walkthrough started · mic closed')
+      }
+    }
+    return s
+  }
+
+  /** Seat geometry depends on width alone. No state is consulted. */
+  function seats(width) {
+    const hit = width < 360 ? 36 : width <= 560 ? 40 : 44
+    const pad = 6, gap = 4, apart = 12, left = 12
+    const w = Math.max(220, Math.min(width - left - 76, 520))
+    // Finish carries its name where there is room for it.
+    const wide = width < 376 ? hit : hit + 36
+    const finish = { x: left + w - pad - wide, w: wide }
+    const pause = { x: finish.x - gap - hit, w: hit }
+    const next = { x: pause.x - gap - hit, w: hit }
+    const discard = { x: left + pad, w: hit }
+    const mx = discard.x + hit + apart
+    return { left, w, hit, rects: { discard, mic: { x: mx, w: next.x - apart - mx }, next, pause, finish } }
+  }
+  /** What a seat does now. undefined is an empty seat, inert a held place. */
+  function occupant(s, seat) {
+    if (s.stage === 'discarded') return seat === 'discard' ? 'restore' : undefined
+    if (s.stage === 'review' || s.stage === 'draft') return seat === 'finish' ? 'back' : undefined
+    if (s.stage !== 'capture') return undefined
+    if (seat === 'discard') return 'discard'
+    if (seat === 'finish') return s.draining ? 'inert' : 'finish'
+    if (seat === 'next') return s.paused || s.draining ? 'inert' : 'next'
+    if (seat === 'pause') {
+      return s.draining || (s.paused && s.phase === 'closing') ? 'inert' : s.paused ? 'resume' : 'pause'
+    }
+    if (s.source === 'none' || s.paused || s.draining || s.phase === 'closing') return 'inert'
+    if (s.phase === 'listening') return 'stop'
+    return s.source === 'browser' && !s.consented && s.phase !== 'consent' ? 'disclose' : 'start'
+  }
+  /**
+   * Where each control sits. 'current' is a packing model of the present
+   * strip: a hidden control gives up its space and later ones close up.
+   * It shows the mechanism only and is not the room's stylesheet.
+   */
+  function place(s, width, rule) {
+    const base = seats(width)
+    if (rule !== 'current') return base.rects
+    const out = {}
+    let x = base.left + 6
+    for (const seat of ['mic', 'next', 'pause', 'finish', 'discard']) {
+      const gone = occupant(s, seat) === undefined ||
+        (seat === 'mic' && (s.paused || s.draining || s.source === 'none'))
+      if (gone) continue
+      out[seat] = { x, w: base.hit }
+      x += base.hit + 4
+    }
+    return out
+  }
+  /** The action a press at x would take, or undefined. */
+  function hit(s, width, x, rule) {
+    const rects = place(s, width, rule)
+    for (const seat of SEATS) {
+      const r = rects[seat]
+      if (r && x >= r.x && x < r.x + r.w) {
+        const who = occupant(s, seat)
+        return who === 'inert' ? undefined : who
+      }
+    }
+    return undefined
+  }
+
+  /** Text for the strip. A reason stays until the person acts on it. */
+  function face(s, rule) {
+    const n = count(s, rule)
+    const open = s.steps.some((x) => x.open)
+    const steps = n + (n === 1 ? ' step' : ' steps') +
+      (open && rule !== 'current' ? ' · step ' + (n + 1) + ' is open' : '')
+    let state = 'Notes · mic closed'
+    if (s.source === 'none') state = 'Notes · no dictation here'
+    if (s.paused) state = 'Paused · mic closed'
+    if (s.phase === 'listening') state = 'Listening · ' + (s.source === 'browser' ? 'browser provider' : 'local')
+    if (s.phase === 'closing') state = s.draining ? 'Finishing · waiting for words' : 'Waiting for words…'
+    let line = '', kind = 'warn'
+    if (s.stage === 'discarded') {
+      line = 'Walkthrough set aside · ' + steps + ' · Restore brings it back paused. ' +
+        'Starting another, or leaving, clears it.'
+    } else if (s.phase === 'consent') {
+      line = DISCLOSURE
+      kind = 'ask'
+    } else if (s.phase === 'ended') line = s.reason + ' · press the mic to continue'
+    else if (s.phase === 'failed') line = s.reason + ' · your words are kept'
+    else if (s.restored) line = 'Restored after reload · paused · mic closed'
+    const who = { mic: occupant(s, 'mic') }
+    const mic = s.source === 'none'
+      ? 'Type captions'
+      : who.mic === 'stop'
+      ? 'Stop dictation'
+      : s.phase === 'closing'
+      ? 'Stopping…'
+      : s.phase === 'consent'
+      ? 'Start browser dictation'
+      : s.phase === 'ended'
+      ? 'Continue dictation'
+      : s.phase === 'failed'
+      ? 'Try dictation again'
+      : who.mic === 'disclose'
+      ? 'Browser dictation…'
+      : s.source === 'local'
+      ? 'Start local mic'
+      : 'Start browser dictation'
+    return { state, steps, line, kind, mic }
+  }
+  const NAMES = {
+    discard: 'Discard', restore: 'Restore', disclose: 'Mic', start: 'Mic', stop: 'Mic',
+    next: 'Next step', pause: 'Pause', resume: 'Resume', finish: 'Finish', back: 'Back to capture',
+  }
+  /** One line per seat for the present state. Help never changes the take. */
+  function helpFor(s) {
+    const text = {
+      discard: 'Sets this walkthrough aside. The same place restores it until you start another or leave.',
+      restore: 'Brings the walkthrough back, paused, with the mic closed.',
+      disclose: 'Shows where audio may go. It does not open a microphone.',
+      start: s.source === 'local' ? 'Opens the mic for the local speech service.' : 'Opens the mic. Audio may go to the browser provider.',
+      stop: 'Closes the mic. Words still arriving are kept.',
+      next: 'Opens a new step here. Click something else to move it, or speak to keep it here.',
+      pause: 'Stops marking and closes the mic. Finish and Discard stay where they are.',
+      resume: 'Marks again. The mic stays closed until you press it.',
+      finish: 'Opens Review with every step editable. Nothing is sent.',
+      back: 'Returns to the walkthrough, paused.',
+    }
+    const rows = []
+    for (const seat of SEATS) {
+      const who = occupant(s, seat)
+      if (who && who !== 'inert') rows.push([NAMES[who], text[who]])
+      else if (who === 'inert') rows.push([NAMES[seat === 'mic' ? 'start' : seat], 'Waiting. It keeps its place.'])
+    }
+    return rows
+  }
+  /** Escape goes to the nearest open layer before it pauses the take. */
+  function escape(view) {
+    return view.field ? 'field' : view.help ? 'help' : view.transcript ? 'transcript' : 'pause'
+  }
+  /**
+   * Where to put the selection when a caption is shown again. The saved
+   * range returns only while it still covers the same words.
+   */
+  function restoreRange(saved, text) {
+    const end = text.length
+    if (!saved) return { start: end, end, dir: 'none' }
+    const { start, end: to, dir, was } = saved
+    const same = to <= end && text.slice(0, to) === was.slice(0, to)
+    return same ? { start, end: to, dir } : { start: Math.min(to, end), end: Math.min(to, end), dir: 'none' }
+  }
+  /** Why Send waits in a comment. An empty string means it may send. */
+  function sendWaits(c) {
+    const at = c.steps[0]
+    if (micOpen(c)) return 'Stop dictation to send'
+    if (c.pending || (at && at.tentative.length)) return 'Keep or drop the tentative words first'
+    if (!at || !at.text.trim()) return 'Write or dictate something first'
+    return ''
+  }
+  /** Invariants that must hold after every event. */
+  function audit(s) {
+    const bad = []
+    if (s.ledger.posts !== 0) bad.push('something was posted')
+    if (micOpen(s) && s.stage !== 'capture') bad.push('mic open outside capture')
+    if (s.phase === 'listening' && (s.paused || s.draining)) bad.push('listening while paused or finishing')
+    if (s.source === 'browser' && micOpen(s) && !s.consented) bad.push('open before the notice was accepted')
+    if (s.source === 'none' && micOpen(s)) bad.push('open with no speech source')
+    if (s.pending && !micOpen(s)) bad.push('words pending with the mic closed')
+    if (s.ledger.closes > s.ledger.opens) bad.push('closed more than opened')
+    return bad
+  }
+  function save(s) {
+    const gone = s.stage === 'discarded' || s.stage === 'closed'
+    return JSON.stringify({
+      v: 1, source: s.source, stage: gone ? 'closed' : s.stage,
+      steps: gone ? [] : s.steps.map((x, i) => ({
+        subject: x.subject, text: x.text, open: x.open,
+        // Stored records keep the newest phrases if a step has more than this.
+        tentative: x.tentative.concat(s.pending && s.pending.i === i ? [s.pending.text] : []).slice(-APART),
+      })),
+    })
+  }
+  /** A stored take, or null. It always comes back with the mic closed. */
+  function load(text) {
+    let data
+    try {
+      data = JSON.parse(text)
+    } catch {
+      return null
+    }
+    const str = (v, max) => typeof v === 'string' && v.length <= max
+    if (!data || data.v !== 1 || !SOURCES.includes(data.source) || !STAGES.includes(data.stage)) return null
+    if (!Array.isArray(data.steps) || data.steps.length > 40) return null
+    for (const x of data.steps) {
+      if (!x || !str(x.subject, 120) || !str(x.text, LIMIT) || typeof x.open !== 'boolean') return null
+      if (!Array.isArray(x.tentative) || x.tentative.length > APART || !x.tentative.every((t) => str(t, 400))) return null
+    }
+    const s = make(data.source)
+    s.stage = data.stage === 'discarded' ? 'closed' : data.stage
+    s.steps = data.steps.map((x) => ({ subject: x.subject, text: x.text, tentative: x.tentative.slice(), open: x.open }))
+    if (s.stage === 'capture') s.paused = s.restored = true
+    return s
+  }
+
+  const model = {
+    KEY, PAGE, SEATS, SEAT_EVENTS, DISCLOSURE, make, act, count, seats, occupant, place, hit, face, helpFor,
+    escape, restoreRange, sendWaits, audit, save, load, micOpen, fits, LIMIT,
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = model
+  if (typeof document === 'undefined') return
+
+  // ---- Page layer -------------------------------------------------------
+  const $ = (id) => document.getElementById(id)
+  const ICON = {
+    discard: '<path d="M5 6h10M8 6V4h4v2M6.5 6l.7 10h5.6l.7-10"/>',
+    restore: '<path d="M5 5v4h4M5.6 9a5.5 5.5 0 1 1 .9 5.6"/>',
+    disclose: '<rect x="7.5" y="3" width="5" height="9" rx="2.5"/><path d="M5 10a5 5 0 0 0 10 0M10 15v3"/>',
+    stop: '<path d="M4 8v4M7 5v10M10 7v6M13 4v12M16 8v4"/>',
+    next: '<path d="M3 10h8M8 6l4 4-4 4"/><circle cx="16" cy="10" r="1.6"/>',
+    pause: '<path d="M7 5v10M13 5v10"/>',
+    resume: '<path d="M7 5l8 5-8 5z"/>',
+    finish: '<path d="M4 10.5l4 4 8-9"/>',
+    back: '<path d="M8 6l-4 4 4 4M4 10h9a3 3 0 0 1 0 6h-2"/>',
+    inert: '<circle cx="10" cy="10" r="6" stroke-dasharray="2.5 3"/>',
+  }
+  ICON.start = ICON.disclose
+  const PHRASES = ['Review before routing', 'this arrow reads backwards', 'the legend hides the scale', 'compare the two cards']
+  let rule = 'proposed'
+  let s, c = make('browser', 'comment')
+  c.steps.push({ subject: 'Comment', text: '', tentative: [], open: false })
+  let view = { help: false, transcript: false }
+  let said = 0, pointer, before, lastFocus, confirmClear = false, handoff = false
+  const ranges = new Map(), fields = []
+  const seatEls = Object.fromEntries(Array.from(document.querySelectorAll('.seat'), (b) => [b.dataset.seat, b]))
+  const shown = {}
+  try {
+    s = load(localStorage.getItem(KEY) || '')
+  } catch {
+    s = null
+  }
+  if (!s) {
+    s = make('browser')
+    s.stage = 'closed'
+  }
+  $('source').value = s.source
+
+  function keep() {
+    try {
+      localStorage.setItem(KEY, save(s))
+    } catch {
+      // Storage may be unavailable. The take stays in this tab.
+    }
+  }
+  function send(ev) {
+    before = pointer === undefined ? undefined : hit(s, width(), pointer, rule)
+    const was = s.stage
+    // Finish asked from the strip owns the handoff, even if Review opens later.
+    if (ev.type === 'finish') handoff = true
+    else if (SEAT_EVENTS.includes(ev.type) || ev.type === 'begin') handoff = false
+    s = act(s, ev, rule)
+    keep()
+    draw()
+    if (was === 'capture' && s.stage === 'review') {
+      // The same handoff whether Review opens at once or after late words.
+      // Someone typing in a caption or the comment keeps their place.
+      const at = document.activeElement
+      const editing = at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement ||
+        at instanceof HTMLInputElement
+      if (handoff && !editing) $('reviewTitle').focus({ preventScroll: true })
+      handoff = false
+    }
+  }
+  const width = () => $('frame').clientWidth
+  const listener = () => micOpen(s) ? s : micOpen(c) ? c : undefined
+
+  function field(i) {
+    if (fields[i]) return fields[i]
+    const wrap = document.createElement('div')
+    wrap.className = 'cap'
+    wrap.innerHTML = '<span class="pin"></span><textarea rows="1"></textarea><div class="tent"></div><div class="where"></div>'
+    const area = wrap.querySelector('textarea')
+    area.maxLength = LIMIT
+    area.oninput = () => {
+      s = act(s, { type: 'type', i, text: area.value }, rule)
+      keep()
+      draw()
+    }
+    // Remember the range and its direction for each caption.
+    area.addEventListener('focusout', () => {
+      ranges.set(i, { start: area.selectionStart, end: area.selectionEnd, dir: area.selectionDirection, was: area.value })
+      lastFocus = i
+    })
+    area.addEventListener('focusin', () => { lastFocus = i })
+    wrap.querySelector('.tent').onclick = (e) => {
+      const b = e.target instanceof Element ? e.target.closest('button') : null
+      if (b) {
+        s = act(s, { type: b.dataset.do, i }, rule)
+        keep()
+        draw()
+        area.focus()
+      }
+    }
+    return (fields[i] = wrap)
+  }
+  function tentative(el, words, pending, tight) {
+    const all = words.concat(pending ? [pending] : [])
+    const sig = all.join('\n') + '|' + !!pending + '|' + !!tight
+    if (el.dataset.sig === sig) return
+    el.dataset.sig = sig
+    el.replaceChildren()
+    if (!all.length) return
+    const q = document.createElement('q')
+    q.textContent = all.join(' ')
+    el.append(
+      pending ? 'Hearing · ' : tight ? 'No room in this caption · shorten it to use these words · ' : 'Not confirmed · ',
+      q,
+    )
+    if (!pending) {
+      for (const [act, label] of [['use', 'Use these words'], ['drop', 'Drop']]) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.dataset.do = act
+        b.textContent = label
+        if (act === 'use') b.setAttribute('aria-disabled', String(!!tight))
+        el.append(b)
+      }
+    }
+  }
+  function captions() {
+    const reviewing = s.stage === 'review' || s.stage === 'draft'
+    const live = s.stage === 'capture' || reviewing
+    for (const b of document.querySelectorAll('.subject')) b.querySelector('.pins').replaceChildren()
+    fields.forEach((wrap, i) => {
+      if (!live || i >= s.steps.length) wrap.remove()
+    })
+    if (!live) return
+    s.steps.forEach((at, i) => {
+      const wrap = field(i), area = wrap.querySelector('textarea')
+      const home = reviewing
+        ? $('reviewSteps')
+        : view.transcript
+        ? $('sheet')
+        : document.querySelector('[data-slot="' + at.subject + '"]') || $('sheet')
+      if (wrap.parentNode !== home) {
+        // Moving a field can drop focus and the direction of its range.
+        const held = document.activeElement === area
+          ? [area.selectionStart, area.selectionEnd, area.selectionDirection]
+          : null
+        home.append(wrap)
+        if (held) {
+          area.focus({ preventScroll: true })
+          area.setSelectionRange(...held)
+        }
+      }
+      if (area.value !== at.text) {
+        const keepSel = document.activeElement === area ? [area.selectionStart, area.selectionEnd, area.selectionDirection] : null
+        area.value = at.text
+        if (keepSel) area.setSelectionRange(...keepSel)
+      }
+      area.setAttribute('aria-label', 'Step ' + (i + 1) + ' · ' + at.subject + ' · caption')
+      area.placeholder = at.open ? 'Open · click a subject, speak or type' : 'Caption'
+      const pin = wrap.querySelector('.pin')
+      pin.textContent = String(i + 1)
+      pin.toggleAttribute('data-open', at.open)
+      wrap.querySelector('.where').textContent = view.transcript || reviewing ? at.subject : ''
+      tentative(
+        wrap.querySelector('.tent'),
+        at.tentative,
+        s.pending && s.pending.i === i ? s.pending.text : '',
+        !fits(at, at.tentative.join(' ')),
+      )
+      const card = document.querySelector('.subject[data-subject="' + at.subject + '"] .pins')
+      if (card && !reviewing) card.append(pin.cloneNode(true))
+    })
+  }
+  function seat(name, rects) {
+    const el = seatEls[name], r = rects[name], who = occupant(s, name)
+    el.toggleAttribute('data-empty', !r || who === undefined)
+    if (r) {
+      el.style.left = r.x - 12 + 'px'
+      el.style.width = r.w + 'px'
+    }
+    if (who === undefined) {
+      el.setAttribute('aria-hidden', 'true')
+      el.tabIndex = -1
+      return
+    }
+    el.removeAttribute('aria-hidden')
+    el.tabIndex = 0
+    const f = face(s, rule)
+    const label = name === 'mic'
+      ? f.mic
+      : who === 'inert'
+      ? (name === 'finish' ? 'Finishing · waiting for the last words' : NAMES[name] + ' · waiting')
+      : who === 'finish'
+      ? 'Finish · review privately, nothing is sent'
+      : who === 'discard'
+      ? 'Discard · can be restored from this place'
+      : NAMES[who]
+    const short = name === 'mic' ? f.state.split(' · ')[0] : who === 'back' ? 'Back' : NAMES[who === 'inert' ? name : who] || ''
+    const key = who + '|' + label + '|' + short
+    if (shown[name] !== key) {
+      // Only the detail inside a seat changes. Focus stays on the seat.
+      el.innerHTML = '<svg aria-hidden="true">' + ICON[who === 'inert' && name !== 'mic' ? 'inert' : who === 'inert' ? 'disclose' : who] +
+        '</svg><span class="lab"></span>'
+      shown[name] = key
+      el.dataset.changed = String(performance.now())
+    }
+    const lab = el.querySelector('.lab')
+    lab.textContent = short
+    lab.toggleAttribute('data-tight', !r || r.w < (name === 'mic' ? 84 : 68))
+    el.title = label
+    el.setAttribute('aria-label', label)
+    el.setAttribute('aria-disabled', String(who === 'inert'))
+    el.toggleAttribute('data-open', name === 'mic' && micOpen(s))
+  }
+  function draw() {
+    const W = width(), base = seats(W), rects = place(s, W, rule), f = face(s, rule)
+    const on = s.stage !== 'closed'
+    $('dock').hidden = !on
+    $('dock').style.width = base.w + 'px'
+    $('seats').style.height = base.hit + 'px'
+    for (const name of SEATS) {
+      seat(name, rects)
+      seatEls[name].style.height = base.hit + 'px'
+    }
+    const line = $('line')
+    if (line.textContent !== f.line) {
+      line.textContent = f.line
+      line.toggleAttribute('data-new', true)
+      requestAnimationFrame(() => line.removeAttribute('data-new'))
+    }
+    line.hidden = !f.line
+    line.dataset.kind = f.kind
+    $('count').textContent = s.stage === 'capture' ? f.state + ' · ' + f.steps : ''
+    $('second').hidden = s.stage !== 'capture'
+    if (s.stage !== 'capture') view.help = view.transcript = false
+    $('transcript').setAttribute('aria-pressed', String(view.transcript))
+    $('helpKey').setAttribute('aria-pressed', String(view.help))
+    $('sheet').hidden = !view.transcript
+    const help = $('help')
+    help.hidden = !view.help
+    if (view.help) {
+      help.replaceChildren(...helpFor(s).flatMap(([name, text]) => {
+        const dt = document.createElement('dt'), dd = document.createElement('dd')
+        dt.textContent = name
+        dd.textContent = text
+        return [dt, dd]
+      }))
+    }
+    const reviewing = s.stage === 'review' || s.stage === 'draft'
+    $('review').hidden = !reviewing
+    if (reviewing) {
+      $('reviewTitle').textContent = s.stage === 'draft' ? 'Private draft' : 'Review'
+      $('reviewNote').textContent = f.steps + ' · every caption can be edited · nothing has been sent' +
+        (s.steps.some((x) => x.tentative.length) ? ' · words that were never confirmed wait under their step' : '')
+      const row = $('reviewActions')
+      row.replaceChildren()
+      const add = (label, fn, focus) => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.textContent = label
+        b.onclick = fn
+        row.append(b)
+        if (focus) b.focus()
+      }
+      if (confirmClear) {
+        row.append('Clear ' + f.steps + ' and their captions? ')
+        add('Keep them', () => { confirmClear = false; draw() }, true)
+        add('Clear', () => { confirmClear = false; send({ type: 'clear', confirmed: true }) })
+      } else {
+        if (s.stage === 'review') add('Add to comment draft', () => send({ type: 'draft' }))
+        add('Start again…', () => { confirmClear = true; draw() })
+      }
+    }
+    $('hint').textContent = s.stage === 'capture'
+      ? (s.paused ? 'Paused. Clicks here are not recorded.' : 'Click a part of this page to mark it.')
+      : s.stage === 'closed'
+      ? 'Start a walkthrough from the bench, then click a part of this page to mark it.'
+      : ''
+    captions()
+    $('begin').setAttribute('aria-disabled', String(s.stage !== 'closed' && s.stage !== 'discarded'))
+    const ear = listener()
+    $('ear').textContent = ear ? '· heard by ' + (ear === s ? 'the walkthrough' : 'the comment') : '· no mic is open, nothing is heard'
+    const L = s.ledger, problems = audit(s).concat(audit(c))
+    $('ledger').innerHTML = 'Mic <b>' + (ear ? 'open' : 'closed') + '</b> · notices <b>' + L.disclosures +
+      '</b> · opened <b>' + (L.opens + c.ledger.opens) + '</b> · gestures ignored <b>' + L.ignored +
+      '</b> · posts <b>' + (L.posts + c.ledger.posts) + '</b>' + (problems.length ? ' · <b>' + problems.join(', ') + '</b>' : '')
+    $('log').replaceChildren(...L.log.slice(-8).map((t) => {
+      const li = document.createElement('li')
+      li.textContent = t
+      return li
+    }))
+    if (pointer !== undefined) {
+      const now = hit(s, W, pointer, rule)
+      $('under').textContent = 'Under the resting pointer · ' + (NAMES[now] || 'nothing') +
+        (before !== now ? ' · was ' + (NAMES[before] || 'nothing') + ' before the last change' : '')
+    }
+    comment()
+  }
+
+  // Seats. A repeated key and the second click of a double click on a
+  // changed seat are reported to the model, which ignores them.
+  for (const name of SEATS) {
+    const el = seatEls[name]
+    let heldRepeat = false
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      heldRepeat = e.repeat
+      if (e.repeat && rule !== 'current') {
+        e.preventDefault()
+        send({ type: eventFor(name), repeat: true })
+      }
+    })
+    el.addEventListener('keyup', () => { heldRepeat = false })
+    el.addEventListener('click', (e) => {
+      const who = occupant(s, name)
+      if (!who || who === 'inert') return
+      const stale = e.detail > 1 && performance.now() - Number(el.dataset.changed || 0) < 600
+      const blocked = name === 'mic' && who !== 'stop' && micOpen(c) ? 'the comment mic is open · stop it first' : ''
+      send({ type: eventFor(name), detail: e.detail, stale, repeat: heldRepeat, ...(blocked ? { blocked } : {}) })
+    })
+  }
+  function eventFor(name) {
+    const who = occupant(s, name)
+    return name === 'mic' ? 'mic' : who === 'resume' ? 'pause' : who === 'inert' || !who ? name : who
+  }
+  $('seats').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    const live = SEATS.map((n) => seatEls[n]).filter((b) => !b.hasAttribute('data-empty'))
+    const i = live.indexOf(document.activeElement)
+    if (i < 0) return
+    e.preventDefault()
+    live[(i + (e.key === 'ArrowRight' ? 1 : live.length - 1)) % live.length].focus()
+  })
+  $('frame').addEventListener('pointermove', (e) => {
+    const box = $('frame').getBoundingClientRect(), row = $('seats').getBoundingClientRect()
+    pointer = e.clientY >= row.top && e.clientY <= row.bottom ? e.clientX - box.left : undefined
+    if (pointer === undefined) $('under').textContent = ''
+  })
+  document.querySelectorAll('.subject').forEach((b) => {
+    b.onclick = () => send({ type: 'mark', subject: b.dataset.subject })
+  })
+  $('transcript').onclick = () => toggleTranscript(!view.transcript)
+  function toggleTranscript(on) {
+    const active = fields.findIndex((w) => w && w.contains(document.activeElement))
+    const i = active >= 0 ? active : lastFocus
+    if (active >= 0) {
+      const a = fields[i].querySelector('textarea')
+      ranges.set(i, { start: a.selectionStart, end: a.selectionEnd, dir: a.selectionDirection, was: a.value })
+    }
+    view.transcript = on
+    draw()
+    // Coming back, the caption that was being edited gets its range again.
+    if (!on && i !== undefined && fields[i] && fields[i].isConnected) {
+      const a = fields[i].querySelector('textarea')
+      const r = rule === 'current' ? restoreRange(undefined, a.value) : restoreRange(ranges.get(i), a.value)
+      a.focus({ preventScroll: true })
+      a.setSelectionRange(r.start, r.end, r.dir)
+    } else if (on) $('transcript').focus()
+  }
+  $('helpKey').onclick = () => {
+    view.help = !view.help
+    draw()
+  }
+  document.addEventListener('keydown', (e) => {
+    const typing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
+    if (e.key === '?' && !typing && s.stage === 'capture') {
+      view.help = !view.help
+      return draw()
+    }
+    if (e.key !== 'Escape' || s.stage !== 'capture') return
+    if (e.target instanceof HTMLTextAreaElement && e.target.id === 'ctext') return
+    const to = escape({ field: typing && $('frame').contains(e.target), help: view.help, transcript: view.transcript })
+    e.preventDefault()
+    if (to === 'field') e.target.blur()
+    else if (to === 'help') {
+      view.help = false
+      draw()
+    } else if (to === 'transcript') toggleTranscript(false)
+    else if (!s.paused) send({ type: 'pause' })
+  })
+
+  // Bench.
+  $('begin').onclick = () => {
+    if (s.stage === 'closed' || s.stage === 'discarded') send({ type: 'begin', source: $('source').value })
+  }
+  $('wipe').onclick = () => {
+    if (micOpen(s)) s = act(s, { type: 'discard' }, 'current')
+    s = make($('source').value)
+    s.stage = 'closed'
+    try {
+      localStorage.removeItem(KEY)
+    } catch {
+      // Nothing was stored.
+    }
+    ranges.clear()
+    draw()
+  }
+  $('source').onchange = () => {
+    if (!micOpen(s) && !micOpen(c)) {
+      s.source = c.source = $('source').value
+      s.consented = c.consented = false
+      if (s.phase === 'consent') s.phase = 'idle'
+      if (c.phase === 'consent') c.phase = 'idle'
+    } else $('source').value = s.source
+    keep()
+    draw()
+  }
+  $('rule').onchange = () => {
+    rule = $('rule').value
+    draw()
+  }
+  $('width').onchange = () => {
+    $('frame').style.width = $('width').value + 'px'
+    draw()
+  }
+  $('motion').onchange = () => {
+    const v = $('motion').value
+    if (v === 'system') delete document.documentElement.dataset.motion
+    else document.documentElement.dataset.motion = v
+  }
+  document.querySelectorAll('[data-say]').forEach((b) => {
+    b.onclick = () => {
+      const kind = b.dataset.say, ear = listener()
+      const ev = kind === 'partial' || kind === 'final'
+        ? { type: kind, text: PHRASES[said % PHRASES.length] }
+        : kind === 'end'
+        ? { type: 'end' }
+        : { type: 'error', code: kind }
+      if (kind === 'final') said++
+      if (ear === c) {
+        c = act(c, ev, rule)
+        return draw()
+      }
+      send(ev)
+    }
+  })
+  $('held').onclick = () => {
+    send({ type: 'mic', via: 'key' })
+    send({ type: 'mic', via: 'key', repeat: true })
+    send({ type: 'mic', via: 'key', repeat: true })
+  }
+  addEventListener('resize', draw)
+  addEventListener('pagehide', keep)
+
+  // Comment. The same model with a single step and its own mic.
+  function comment() {
+    const at = c.steps[0], f = face(c, rule), area = $('ctext')
+    if (area.value !== at.text) {
+      const sel = document.activeElement === area ? [area.selectionStart, area.selectionEnd, area.selectionDirection] : null
+      area.value = at.text
+      if (sel) area.setSelectionRange(...sel)
+    }
+    $('cline').textContent = f.line
+    $('cline').dataset.kind = f.kind
+    tentative($('ctent'), at.tentative, c.pending ? c.pending.text : '', !fits(at, at.tentative.join(' ')))
+    const mic = $('cmic')
+    const label = f.mic + (micOpen(c) ? '' : ' · ' + (c.source === 'local' ? 'local service' : c.source === 'none' ? 'unavailable here' : 'browser provider'))
+    if (mic.textContent !== label) mic.textContent = label
+    mic.setAttribute('aria-pressed', String(micOpen(c)))
+    mic.setAttribute('aria-disabled', String(c.source === 'none'))
+    const why = sendWaits(c)
+    $('csend').setAttribute('aria-disabled', String(!!why))
+    $('cwhy').textContent = why
+  }
+  $('ctext').oninput = () => {
+    c = act(c, { type: 'type', i: 0, text: $('ctext').value }, rule)
+    $('cout').textContent = ''
+    comment()
+  }
+  $('ctext').addEventListener('keydown', (e) => {
+    // Escape closes the mic. Words still provisional stay tentative.
+    if (e.key === 'Escape' && micOpen(c)) {
+      e.preventDefault()
+      c = act(act(c, { type: 'mic' }, rule), { type: 'end' }, rule)
+      draw()
+    }
+  })
+  $('cmic').addEventListener('keydown', (e) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && rule !== 'current') e.preventDefault()
+  })
+  $('cmic').onclick = (e) => {
+    const blocked = !micOpen(c) && micOpen(s) ? 'the walkthrough mic is open · stop it first' : ''
+    c = act(c, { type: 'mic', detail: e.detail, stale: e.detail > 1 && c.phase === 'consent', ...(blocked ? { blocked } : {}) }, rule)
+    if (blocked) $('cout').textContent = 'The walkthrough mic is open. Stop it first.'
+    draw()
+  }
+  $('ctent').onclick = (e) => {
+    const b = e.target instanceof Element ? e.target.closest('button') : null
+    if (!b) return
+    c = act(c, { type: b.dataset.do, i: 0 }, rule)
+    draw()
+    $('ctext').focus()
+  }
+  $('csend').onclick = () => {
+    const why = sendWaits(c)
+    $('cout').textContent = why
+      ? why
+      : 'Would send exactly · “' + c.steps[0].text + '” · simulated, nothing was sent'
+  }
+  draw()
+})(typeof globalThis !== 'undefined' ? globalThis : this)
+</script>
+</body>
+</html>

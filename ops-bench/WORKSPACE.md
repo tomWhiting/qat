@@ -1,9 +1,9 @@
 # Keep your place
 
-*The design philosophy behind Ops Bench · 14 December 2026*
+*The design philosophy behind Ops Bench · 15 December 2026*
 
 [Capabilities](CAPABILITIES.md) · [Principles](#design-principles) · [Walkthrough](#first-interaction) ·
-[Atlas](#atlas) · [Design review](#review-it-together) · [What runs today](README.md#what-runs-today)
+[Perspective](#let-the-person-choose-what-comes-close) · [Atlas](#atlas) · [Design review](#review-it-together) · [What runs today](README.md#what-runs-today)
 
 **Can I follow a surprising result as far as I want and come back to
 exactly where I was?**
@@ -16,6 +16,106 @@ else waiting for a link.
 
 The interface should make that detour inviting. It should also remember
 enough that you can afford to take it.
+
+### Disco and Groove
+
+Disco is the network you can explore. Groove is the path you follow
+through it for a particular purpose. A different question can lead
+through the same material in a different order.
+
+Take a comment about a surprising number. Follow the number to its
+original measurement, compare the conditions, read the objection and
+return to the highlighted words in the unfinished reply. Someone else
+can start at that measurement and follow the objection to a later test.
+The measurement keeps its identity on both paths.
+
+Try this with the existing views before deciding where either idea
+belongs in software. Can I tell what I followed, what changed along the
+way and how to return, even if one of the links is now unavailable?
+
+The [feedback plan](FEEDBACK.md) takes one interruption through this
+journey. Try the same feedback control in another product with Disco
+disconnected. Which parts of the experience still work?
+
+### Keep each addition disappointingly small
+
+Explore the implications as far as they lead. Then ask **what is the
+smallest thing someone cannot do with the pieces already here?** Remove
+that obstacle and see what they can compose. A message can point to a
+behaviour. The same small addition can let people share a question,
+follow a watch or invent a use nobody anticipated.
+
+Try this with one agent. I can already find a station and open its pane.
+I want to take it with me. Let me pin that pane, leave the map and still
+reach the same agent. Reorder the directory while I am away. If the
+agent has left, the pin must never reach whoever took its place. Stop
+there and try it. A new renderer, a universal panel model and a catalogue
+of every possible size can all wait.
+
+Aim to put the first useful change in someone's hands in a couple of
+hours. If it grows, ask which assumptions have crept into the shared
+part. Keep a strong visual choice where it helps and let a different
+host choose differently. A coherent family of controls takes time and
+care to refine. Spend that time on how the pieces work together. Keep
+each one small enough to understand, verify and use on its own.
+
+### Let the person choose what comes close
+
+*A guiding light for designing a glyph, a control or a whole workspace.*
+
+**As I look closer, my world can get bigger.** From across the network
+I see two teams working far apart. Inside one small task I discover that
+someone on the other team is waiting for the same answer. For the next
+five minutes that person may be my nearest neighbour. Show what connects
+us. Let me follow it, keep it beside me or go back. The organisation
+chart can stay exactly as it was.
+
+There are two ideas in the names. *Disco* is a place to dance and the Latin
+for “I learn”. A *groove* is both a rhythm and the path that guides a
+needle through a record. What makes the path valuable is what I can hear
+by following it. Leave room to discover another path in either direction.
+One failed interaction can change what the whole project needs to address.
+
+**Let the picture do real work.** In the Aeon example a server is a star,
+queues and workers are planets and moons, and workflows are satellites
+in orbit or in transit. Someone unfamiliar with the machinery can see
+where work gathers and where it travels. Try stopping the motion. Can
+they still point to the queue that needs attention? Can they find the
+same work in a list, tell how long it waited and act on it? The list may
+be the fastest way to find one known worker. Give it an equally good
+route into the work.
+
+**Try this in Liminal.** The following is a proposed exercise for the
+same agent, task and unfinished message. Begin once on a map and again
+with the map closed.
+
+| What I want to do | What the interface owes me |
+|---|---|
+| Find an agent | Search by name, browse a keyboard-accessible directory or follow a line. Show enough to distinguish two agents with the same name. |
+| Look closer | Let the station grow into a working pane. Keep a recognisable landmark as the glyph gives way to a conversation, tasks and controls. Offer direct entry at any scale. |
+| Take that pane with me | Pin the agent, close the map and keep working elsewhere. I can still contact the same agent. Tell me whether the pane follows live changes or holds a particular revision. |
+| Change the question | In a resource view I want to see work waiting and capacity. In a review I want unanswered questions and who needs a decision. Let me change the emphasis, inspect what receded and restore my own view. |
+| Discover a neighbour | Open a waiting task. Bring forward a distant collaborator because both tasks depend on the same decision. Name that decision and show the evidence for the connection. Let me return by either route. |
+| Change the work | Edit the task, move it under a different parent or offer it to another worker. Name which relationship will change before I act. Rearranging my own screen must never reassign somebody's work. |
+
+Changing the observer can change what appears to move. Follow one task
+and watch teams come and go around it. Hold a team still and watch tasks
+pass through. In either view I should be able to explain the same handoff.
+Make it as easy to try a different emphasis as to keep the default. Let
+me preview, save and undo a personal mapping while the system runs.
+Changing an available visual binding should require no new service,
+compilation or restart.
+
+**Try it with two people.** Give someone new to the domain and someone
+who operates the system the same situation and permissions. Work is
+gathering at one queue. The apparent spare worker is waiting on the same
+decision. Ask each, without a tour, “Where would you look first? What
+would you do, and why?” Let them choose different routes, inspect the
+evidence, contact the right person and get back to an unfinished sentence.
+Listen for what the picture led each to believe. If either person needs
+the other to interpret the display or carry out the decision, record
+where the design stopped being useful. Keep the specialist's route to
+exact values and the newcomer's route to real action equally short.
 
 ## Design principles
 

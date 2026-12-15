@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="en" data-motion="system">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossing the sand bar</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #f6f3ec; --ink: #1f2328; --soft: #646a72; --line: #1f232826;
+  --accent: #2b59c3; --warn: #9a3d1a;
+  --glass: color-mix(in srgb, var(--paper) 84%, transparent);
+  --mark: color-mix(in srgb, var(--accent) 15%, transparent);
+  --dur: 280ms; --move: 1; --ease: cubic-bezier(.2, .7, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #15171a; --ink: #e7e3da; --soft: #9ba1a9; --line: #e7e3da2b; --accent: #93b2ff; --warn: #f0a27c; }
+}
+@media (prefers-reduced-motion: reduce) { :root[data-motion=system] { --dur: 90ms; --move: 0; } }
+:root[data-motion=reduced] { --dur: 90ms; --move: 0; }
+:root[data-motion=off] { --dur: 0ms; --move: 0; }
+@media (prefers-reduced-transparency: reduce) { :root { --glass: var(--paper); } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; border-radius: 7px; min-height: 34px; padding: 4px 9px; cursor: pointer; }
+button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-disabled=true] { color: var(--soft); cursor: default; }
+button[aria-pressed=true] { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; vertical-align: middle; }
+svg .dir { stroke: var(--accent); }
+
+/* One stage. The space that is put away folds toward the place that holds it. */
+main { position: relative; height: 100dvh; }
+.space {
+  position: absolute; inset: 0; overflow: auto; display: flex; flex-direction: column;
+  padding: 4.6rem 1.15rem 1rem; transform-origin: 3rem 1.6rem;
+  opacity: 0; visibility: hidden; transform: scale(calc(1 - .07 * var(--move)));
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease), visibility 0s linear var(--dur);
+}
+.space.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+#space-guide { padding-bottom: 6rem; }
+.page { width: 100%; max-width: 34rem; align-self: center; flex: none; }
+h1 { font: 600 1.55rem/1.25 Georgia, "Iowan Old Style", serif; margin: 0 0 .2rem; }
+h1:focus-visible { outline-offset: 6px; }
+.sub, .lede { color: var(--soft); margin: 0 0 1.6rem; }
+#guide-page section { margin: 0 0 1.5rem; }
+#guide-page h2 { font: 600 1.05rem/1.3 system-ui, sans-serif; margin: 0 0 .35rem; }
+#guide-page p.text { font: 1.13rem/1.75 Georgia, "Iowan Old Style", serif; margin: 0; }
+.s { border-radius: 2px; }
+.marked { background: var(--mark); box-shadow: 0 1.5px 0 var(--accent); }
+.here { outline: 1px dotted var(--soft); outline-offset: 3px; }
+body[data-marking] .space.on .s { cursor: crosshair; box-shadow: 0 1px 0 var(--line); }
+body[data-marking] .space.on .s:is(:hover, :focus-visible) { background: var(--mark); }
+body[data-marking] .space.on :is(.spec, .fam) button[data-subject] { outline: 1px dashed var(--soft); outline-offset: 1px; }
+
+/* A note is a baseline beside its subject. */
+.note { margin: .9rem 0 .4rem; padding-left: .8rem; border-left: 1.5px solid var(--accent); }
+.note-head, .note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: .86rem; color: var(--soft); }
+.note-head label { font-weight: 600; color: var(--ink); }
+.note textarea {
+  display: block; width: 100%; resize: vertical; min-height: 4.6rem; margin: .25rem 0; padding: .3rem 0;
+  font: 1rem/1.6 system-ui, sans-serif; color: var(--ink); background: transparent;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+}
+.note textarea:focus-visible { outline: 0; border-bottom: 2px solid var(--accent); }
+.note button { min-height: 30px; padding: 2px 6px; text-decoration: underline; text-underline-offset: 3px; }
+.note .status { margin-right: auto; }
+
+/* Fixed landmark: where I am, and what is held elsewhere. */
+#rail { position: fixed; z-index: 6; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; }
+#rail > * { pointer-events: auto; }
+#where, #held, #say, #bar, #place { background: var(--glass); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); border: 1px solid var(--line); }
+#where, #held { display: inline-flex; align-items: center; gap: 6px; text-align: left; max-width: 100%; }
+#where { font-weight: 600; }
+#held { border-style: dashed; }
+#held small { color: var(--soft); font-size: .84rem; }
+#say { margin: 0; flex-basis: 100%; width: max-content; max-width: 100%; flex: 0 1 auto; padding: 3px 9px; border-radius: 7px; font-size: .86rem; color: var(--soft); }
+#say:empty { display: none; }
+
+#place { position: fixed; z-index: 7; top: 54px; left: 10px; width: min(23rem, calc(100vw - 20px)); max-height: calc(100dvh - 66px); overflow: auto; padding: .7rem .8rem 1rem; border-radius: 10px; box-shadow: 0 10px 30px #0003; }
+#place h2 { font-size: 1.02rem; margin: 0; }
+#place h3 { font-size: .8rem; font-weight: 600; color: var(--soft); margin: 1rem 0 .15rem; }
+#place p { margin: .1rem 0; font-size: .86rem; color: var(--soft); }
+#place ul, #place ol { list-style: none; margin: 0; padding: 0; }
+#place li li { padding-left: 1.5rem; }
+#place li button { text-align: left; min-height: 30px; padding: 2px 6px; font-size: .92rem; }
+#place .row { display: flex; align-items: flex-start; }
+#place .twist svg { transition: rotate var(--dur) var(--ease); rotate: -90deg; }
+#place .twist[aria-expanded=true] svg { rotate: 0deg; }
+#place [aria-current] { font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+#place .seg { display: flex; flex-wrap: wrap; gap: 2px; }
+#place .ask { border-left: 1.5px solid var(--warn); padding-left: .6rem; margin-top: .3rem; }
+#place kbd { font: .8rem ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+
+/* The toolbar opens on the selection, which is the trouble being reported. */
+#bar { z-index: 3; display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: 10px; width: max-content; max-width: calc(100% - 16px); box-shadow: 0 6px 18px #0002; }
+#bar[data-dock=selection] { position: absolute; }
+#bar[data-dock=foot] { position: sticky; bottom: 14px; margin-top: auto; align-self: center; flex: none; }
+#bar button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#turn { font-weight: 600; font-size: .92rem; }
+[data-tip] { position: relative; }
+[data-tip]:is(:hover, :focus-visible)::after {
+  content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 50%; translate: -50% 0;
+  white-space: nowrap; font: 12px/1.3 system-ui, sans-serif; padding: 3px 7px; border-radius: 5px;
+  background: var(--ink); color: var(--paper); pointer-events: none; z-index: 9;
+}
+
+/* Review tools: two environments in one project space. */
+.envs { display: flex; gap: 4px; margin: .5rem 0 1.2rem; border-bottom: 1px solid var(--line); }
+.envs button { border-radius: 7px 7px 0 0; }
+.stage { position: relative; --t: 0; padding: 18px 18px 78px; margin: 0 0 .6rem; }
+.lines i { display: block; height: 9px; margin: 21px 0; border-radius: 2px; background: var(--line); }
+.lines i:nth-child(1) { width: 92%; } .lines i:nth-child(2) { width: 97%; } .lines i:nth-child(4) { width: 95%; } .lines i:nth-child(5) { width: 61%; }
+.lines i.sel { width: 88%; background: var(--mark); box-shadow: 0 1.5px 0 var(--accent); }
+.spec {
+  position: absolute; top: 85px; left: 30%; display: flex; gap: 1px; padding: 3px; border-radius: 10px;
+  background: var(--glass); border: 1px solid var(--line); box-shadow: 0 6px 18px #0002;
+  transform: translate(calc(var(--t) * -24%), calc(var(--t) * 95px));
+  transition: transform var(--dur) var(--ease);
+}
+.stage.scrub .spec { transition: none; }
+.spec button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.spec button.marked, .fam button.marked { background: var(--mark); box-shadow: 0 0 0 1.5px var(--accent); }
+.trial { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: .92rem; margin-bottom: 1.4rem; }
+.trial label { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); }
+.trial output { font-variant-numeric: tabular-nums; min-width: 3ch; }
+input[type=range] { accent-color: var(--accent); width: 9rem; }
+.fam { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: .5rem 0; border-top: 1px solid var(--line); }
+.fam h3 { font-size: .95rem; margin: 0; flex-basis: 6.5rem; }
+.fam button[data-act] { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; min-width: 3.6rem; font-size: .78rem; }
+.nolabels .fam button[data-act] .t { visibility: hidden; }
+.mono svg .dir, .mono .badge svg { stroke: currentColor; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: .84rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+.fam .use { margin-left: auto; font-size: .84rem; }
+
+@media (max-width: 520px) {
+  .space { padding-left: .9rem; padding-right: .9rem; }
+  #guide-page p.text { font-size: 1.06rem; }
+  #turn .t { max-width: 11.5rem; overflow: hidden; text-overflow: ellipsis; }
+  .spec { left: 4%; transform: translate(0, calc(var(--t) * 95px)); }
+  .spec .t { display: none; }
+}
+@media (forced-colors: active) {
+  .marked, .lines i.sel { outline: 2px solid Highlight; }
+  .lines i { background: GrayText; }
+  svg .dir { stroke: currentColor; }
+  button[aria-pressed=true] { outline: 1px solid ButtonText; }
+}
+</style>
+<body>
+<div id="rail">
+  <button id="where" type="button" aria-expanded="false" aria-controls="place"></button>
+  <button id="held" type="button" hidden></button>
+  <p id="say" role="status" aria-live="polite"></p>
+</div>
+<aside id="place" aria-label="This space" hidden></aside>
+<main>
+  <section class="space" id="space-guide" data-space="guide" aria-labelledby="guide-h">
+    <article id="guide-page" class="page">
+      <h1 id="guide-h" tabindex="-1">Crossing the sand bar</h1>
+      <p class="sub">A field guide to the tidal causeway, third draft</p>
+    </article>
+  </section>
+  <section class="space" id="space-tools" data-space="tools" aria-labelledby="tools-h">
+    <div id="tools-page" class="page">
+      <h1 id="tools-h" tabindex="-1">Review tools</h1>
+      <div class="envs" role="group" aria-label="Environment">
+        <button type="button" data-go-env="toolbar">Toolbar trial</button>
+        <button type="button" data-go-env="clock">Clock family</button>
+      </div>
+      <div class="bench" data-env="toolbar">
+        <p class="lede">The toolbar opens on the selected line and covers it. Choose the control you mean, then try letting the toolbar step aside. The lines stand in for text. No words came with you.</p>
+        <div class="stage" id="stage">
+          <div class="lines" aria-hidden="true"><i></i><i></i><i class="sel"></i><i></i><i></i></div>
+          <div class="spec" id="spec" role="group" aria-label="Toolbar under review"></div>
+        </div>
+        <div class="trial">
+          <button type="button" data-t="0">Covers the line</button>
+          <button type="button" data-t="1">Steps aside</button>
+          <label>Travel <input id="travel" type="range" min="0" max="100" step="1" value="0"></label>
+          <output id="travel-out" for="travel">0%</output>
+        </div>
+      </div>
+      <div class="bench" data-env="clock" id="clock-bench" hidden>
+        <p class="lede">One clock, two ways to say which way it will take you. Both rows work. They step through this space's own history and nothing else.</p>
+        <div id="families"></div>
+        <div class="trial">
+          <button type="button" id="labels" aria-pressed="true">Labels</button>
+          <button type="button" id="mono" aria-pressed="false">One colour</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="bar" role="toolbar" aria-label="Review toolbar" data-dock="foot"></div>
+<script>
+'use strict'
+// ---- Model. No DOM. Each space owns its environment, tree state, history,
+// mark, note and caret. Nothing here lists every space's contents together.
+const PREFIX = 'ob.study.feedback-spaces.b.v1.'
+const LIMIT = 4000
+const SPACES = {
+  guide: { name: 'Tidewater field guide', short: 'the guide', whole: 'the whole guide', envs: { page: 'Reading' } },
+  tools: {
+    name: 'Review tools', short: 'the tools', whole: 'the tools as a whole',
+    envs: { toolbar: 'Toolbar trial', clock: 'Clock family' },
+  },
+}
+const NOTE = 'Posted where? If the slipway copy is the only safe one, say so before the walker reaches section 4.'
+const CARET = NOTE.indexOf(', say so')
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
+const words = (text) => (text.trim().match(/\S+/g) || []).length
+
+function seed() {
+  return {
+    current: 'guide', motion: 'system', family: 'hands', clock: 0, order: ['guide', 'tools'],
+    spaces: {
+      guide: {
+        env: 'page', scroll: null, t: 0, focus: 'draft', open: ['sec-3'], cite: null, leftAt: 0,
+        mark: { env: 'page', id: 's3-2', label: '§3, sentence 2', detail: '' },
+        draft: { text: NOTE, start: CARET, end: CARET },
+        history: [
+          { label: 'Opened §1 Before you set out', env: 'page', ref: 'sec-1' },
+          { label: 'Read §2 Reading the table', env: 'page', ref: 'sec-2' },
+          { label: 'Marked §3, sentence 2', env: 'page', ref: 's3-2' },
+        ],
+        cursor: 2,
+      },
+      tools: {
+        env: 'toolbar', scroll: 0, t: 0, focus: null, open: ['env-toolbar'], cite: null, leftAt: 0,
+        mark: null, draft: { text: '', start: 0, end: 0 },
+        history: [{ label: 'Opened Toolbar trial', env: 'toolbar', ref: null }],
+        cursor: 0,
+      },
+    },
+  }
+}
+const holds = (s) => !!s.mark || !!s.draft.text.trim()
+// Other spaces with unfinished work, most recently left first.
+function held(state) {
+  return state.order.filter((id) => id !== state.current && holds(state.spaces[id]))
+    .sort((a, b) => state.spaces[b].leftAt - state.spaces[a].leftAt)
+}
+// A citation carries a location only. It never copies the other space's note.
+function citeFor(state, id) {
+  const from = state.order.filter((o) => o !== id && state.spaces[o].mark)
+    .sort((a, b) => state.spaces[b].leftAt - state.spaces[a].leftAt)[0]
+  if (!from) return null
+  const { id: ref, label } = state.spaces[from].mark
+  return { space: from, id: ref, label }
+}
+function log(s, label, env, ref, t) {
+  s.history.push({ label: label.slice(0, 120), env: env || s.env, ref: ref || null, ...(t === undefined ? {} : { t }) })
+  if (s.history.length > 40) s.history.shift()
+  s.cursor = s.history.length - 1
+}
+const canStep = (s, d) => s.cursor + d >= 0 && s.cursor + d < s.history.length
+function step(s, d) {
+  if (!canStep(s, d)) return null
+  s.cursor += d
+  return s.history[s.cursor]
+}
+// Leaving records the place. Arriving reads the other space's own record.
+function switchTo(state, id, snap) {
+  if (id === state.current || !state.spaces[id]) return null
+  const from = state.spaces[state.current]
+  if (snap) {
+    if (Number.isFinite(snap.scroll)) from.scroll = Math.max(0, snap.scroll)
+    if (typeof snap.text === 'string') from.draft.text = snap.text.slice(0, LIMIT)
+    const n = from.draft.text.length
+    if (Number.isInteger(snap.start) && Number.isInteger(snap.end)) {
+      from.draft.start = clamp(snap.start, 0, n)
+      from.draft.end = clamp(snap.end, from.draft.start, n)
+    }
+  }
+  state.clock++
+  from.leftAt = state.clock
+  state.current = id
+  return state.spaces[id]
+}
+const text = (v, max) => typeof v === 'string' && v.length <= max
+// Stored data is input. Take a space only when every field is usable.
+function accept(raw, id) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const envs = Object.keys(SPACES[id].envs)
+  const d = raw.draft, m = raw.mark, c = raw.cite
+  if (!envs.includes(raw.env) || !d || !text(d.text, LIMIT)) return null
+  if (!Number.isInteger(d.start) || !Number.isInteger(d.end) || d.start < 0 || d.end < d.start || d.end > d.text.length) return null
+  if (raw.scroll !== null && !(Number.isFinite(raw.scroll) && raw.scroll >= 0)) return null
+  if (m !== null && !(m && envs.includes(m.env) && text(m.id, 40) && text(m.label, 80) && text(m.detail, 40))) return null
+  if (c !== null && !(c && SPACES[c.space] && c.space !== id && text(c.id, 40) && text(c.label, 80))) return null
+  if (![null, 'draft', 'page'].includes(raw.focus) || !(Number.isFinite(raw.t) && raw.t >= 0 && raw.t <= 1)) return null
+  if (!Array.isArray(raw.open) || raw.open.length > 40 || !raw.open.every((o) => text(o, 40))) return null
+  if (!Array.isArray(raw.history) || raw.history.length > 40 || !Number.isInteger(raw.leftAt)) return null
+  const history = []
+  for (const h of raw.history) {
+    if (!h || !text(h.label, 120) || !envs.includes(h.env) || !(h.ref === null || text(h.ref, 40))) return null
+    history.push({ label: h.label, env: h.env, ref: h.ref, ...(Number.isFinite(h.t) ? { t: clamp(h.t, 0, 1) } : {}) })
+  }
+  if (!Number.isInteger(raw.cursor) || raw.cursor < (history.length ? 0 : -1) || raw.cursor >= Math.max(1, history.length)) return null
+  return {
+    env: raw.env, scroll: raw.scroll, t: raw.t, focus: raw.focus, open: [...raw.open], leftAt: raw.leftAt,
+    cite: c ? { space: c.space, id: c.id, label: c.label } : null,
+    mark: m ? { env: m.env, id: m.id, label: m.label, detail: m.detail, ...(Number.isFinite(m.t) ? { t: clamp(m.t, 0, 1) } : {}) } : null,
+    draft: { text: d.text, start: d.start, end: d.end }, history, cursor: raw.cursor,
+  }
+}
+function load(store) {
+  const state = seed()
+  try {
+    const session = JSON.parse(store.getItem(PREFIX + 'session') || 'null')
+    if (session && typeof session === 'object') {
+      if (SPACES[session.current]) state.current = session.current
+      if (['system', 'reduced', 'off'].includes(session.motion)) state.motion = session.motion
+      if (['hands', 'rim'].includes(session.family)) state.family = session.family
+      if (Number.isSafeInteger(session.clock) && session.clock >= 0) state.clock = session.clock
+    }
+    for (const id of state.order) {
+      const s = accept(JSON.parse(store.getItem(PREFIX + 'space.' + id) || 'null'), id)
+      if (s) state.spaces[id] = s
+    }
+  } catch {
+    state.volatile = true
+  }
+  return state
+}
+// One record per space, so clearing or losing one leaves the other intact.
+function save(store, state) {
+  try {
+    const { current, motion, family, clock } = state
+    store.setItem(PREFIX + 'session', JSON.stringify({ current, motion, family, clock }))
+    for (const id of state.order) store.setItem(PREFIX + 'space.' + id, JSON.stringify(state.spaces[id]))
+    return true
+  } catch {
+    state.volatile = true
+    return false
+  }
+}
+function wipe(store, state) {
+  try {
+    store.removeItem(PREFIX + 'session')
+    for (const id of state.order) store.removeItem(PREFIX + 'space.' + id)
+  } catch { /* Nothing was stored. */ }
+}
+if (typeof module !== 'undefined') {
+  module.exports = { PREFIX, SPACES, NOTE, CARET, seed, holds, held, citeFor, log, canStep, step, switchTo, accept, load, save, wipe, words }
+}
+
+// ---- Page. Synthetic content. Nothing is sent anywhere.
+if (typeof document !== 'undefined') {
+  const GUIDE = [
+    ['Before you set out', [
+      'The causeway is dry for a little under four hours around each low water.',
+      'Outside that window the middle third floods first, well before either end looks wet.',
+      'Carry a watch you can read without your phone.',
+    ]],
+    ['Reading the table', [
+      'The table lists low water for the harbour mouth, not for the causeway.',
+      'Add twenty minutes to find the moment the middle third clears.',
+      'Times are printed in local time and already include the summer hour.',
+      'A dash means the tide does not fall far enough to open the crossing that day.',
+    ]],
+    ['Crossing the bar', [
+      'Start no earlier than the corrected time and no later than ninety minutes after it.',
+      'Use the printed table at the slipway, because the posted one is only updated on weekdays.',
+      'Walk on the seaward side of the marker posts, where the sand is firmest.',
+      'If the posts ahead of you stand in water, turn round at once.',
+    ]],
+    ['If the water returns early', [
+      'A strong onshore wind can bring the tide back half an hour ahead of the table.',
+      'The refuge platform stands at the ninth post from the mainland side.',
+      'Climb it, stay on it, and wait for the next low water.',
+    ]],
+    ['After the crossing', [
+      'Rinse sand from your boots before the boardwalk, which is slippery when gritty.',
+      'Write the time you arrived in the log at the island gate.',
+      'The next safe return window is posted beside the log.',
+    ]],
+  ]
+  const CONTROLS = [['ctl-turn', 'Review this toolbar'], ['ctl-mark', 'Mark'], ['ctl-note', 'Note'], ['ctl-earlier', 'Earlier'], ['ctl-later', 'Later']]
+  const FAMILIES = [['hands', 'Hands turn'], ['rim', 'Rim opens']]
+  const ACTS = [['earlier', 'Earlier'], ['open', 'History'], ['later', 'Later']]
+
+  const $ = (q, r = document) => r.querySelector(q)
+  const el = (tag, textContent) => {
+    const e = document.createElement(tag)
+    if (textContent !== undefined) e.textContent = textContent
+    return e
+  }
+  const btn = (label) => {
+    const b = el('button', label)
+    b.type = 'button'
+    return b
+  }
+  // Drawings share one grid. The clock keeps its rim and index in every form.
+  const svg = (d, size = 19) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false">${d}</svg>`
+  const P = (d, c) => `<path${c ? ' class="dir"' : ''} d="${d}"/>`
+  const RIM = '<circle cx="12" cy="12" r="8"/>', INDEX = P('M12 4v2.2'), HANDS = P('M12 12V8M12 12l2.8 1.7')
+  function clock(kind, family, size) {
+    if (kind === 'open') return svg(RIM + INDEX + HANDS, size)
+    const back = kind === 'earlier'
+    if (family === 'rim') {
+      return svg(P(back ? 'M8 5.07A8 8 0 1 0 16 5.07' : 'M16 5.07A8 8 0 1 1 8 5.07') + INDEX + HANDS +
+        P(back ? 'M19.15 4.5 16 5.07l1.1 3' : 'M4.85 4.5 8 5.07 6.9 8.07', true), size)
+    }
+    return svg(RIM + INDEX + P(back ? 'M15.5 12h-7M11 9.5 8.5 12l2.5 2.5' : 'M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5', true), size)
+  }
+  const G = {
+    mark: P('M5 9V6h3M19 9V6h-3M5 15v3h3M19 15v3h-3M8.5 12h7'),
+    note: P('M5 18h14M6 13h7M16 7.5v7'),
+    turn: '<rect x="4" y="13" width="16" height="6" rx="3"/>' + P('M8 10a4 4 0 0 1 8 0') + P('M14.3 8.6 16 10l1.5-1.7', true),
+    back: P('M9.5 7l-4 4 4 4M5.5 11H14a4 4 0 0 1 0 8h-2'),
+    held: P('M6 7h9M6 12h12M6 17h5') + P('M14.5 14.5v5', true),
+    chev: P('M8 10l4 4 4-4'),
+  }
+
+  const storage = (() => {
+    try {
+      const s = window.localStorage
+      s.setItem(PREFIX + 'probe', '1')
+      s.removeItem(PREFIX + 'probe')
+      return s
+    } catch {
+      const m = new Map()
+      return { volatile: true, getItem: (k) => m.has(k) ? m.get(k) : null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }
+    }
+  })()
+  const fresh = storage.getItem(PREFIX + 'session') === null
+  let state = load(storage)
+  if (storage.volatile) state.volatile = true
+  let marking = false, timer = 0, lastCleared = null, confirming = false
+  const view = { labels: true, mono: false }
+  const root = document.documentElement, main = $('main'), bar = $('#bar'), place = $('#place')
+  const where = $('#where'), heldBtn = $('#held'), sayEl = $('#say'), stage = $('#stage'), travel = $('#travel')
+  const panels = { guide: $('#space-guide'), tools: $('#space-tools') }
+  const heads = { guide: $('#guide-h'), tools: $('#tools-h') }
+  const page = $('#guide-page')
+  const cur = () => state.spaces[state.current]
+  const say = (message) => { sayEl.textContent = message }
+  const persist = () => { save(storage, state) }
+  const later = () => {
+    clearTimeout(timer)
+    timer = setTimeout(persist, 300)
+  }
+  const subject = (id, ref) => ref ? panels[id].querySelector('[data-subject="' + CSS.escape(ref) + '"]') : null
+  // Measure inside a space even while it is scaled in transit.
+  function topOf(sec, e) {
+    const b = sec.getBoundingClientRect(), k = b.width / sec.offsetWidth || 1
+    return (e.getBoundingClientRect().top - b.top) / k + sec.scrollTop
+  }
+
+  // Build the guide and the two benches once.
+  GUIDE.forEach(([title, lines], i) => {
+    const sec = el('section'), p = el('p')
+    sec.id = sec.dataset.subject = 'sec-' + (i + 1)
+    sec.dataset.label = '§' + (i + 1) + ' ' + title
+    p.className = 'text'
+    lines.forEach((line, j) => {
+      const s = el('span', line)
+      s.className = 's'
+      s.dataset.subject = 's' + (i + 1) + '-' + (j + 1)
+      s.dataset.label = '§' + (i + 1) + ', sentence ' + (j + 1)
+      p.append(s, ' ')
+    })
+    sec.append(el('h2', title), p)
+    page.append(sec)
+  })
+  for (const [id, label] of CONTROLS) {
+    const b = btn()
+    b.dataset.subject = id
+    b.dataset.label = 'Toolbar · ' + label
+    b.setAttribute('aria-label', 'Choose the ' + label + ' control')
+    b.setAttribute('aria-pressed', 'false')
+    b.innerHTML = id === 'ctl-turn' ? svg(G.turn) + '<span class="t"></span>' : ''
+    if (id === 'ctl-turn') $('.t', b).textContent = label
+    if (id === 'ctl-mark') b.innerHTML = svg(G.mark)
+    if (id === 'ctl-note') b.innerHTML = svg(G.note)
+    $('#spec').append(b)
+  }
+  for (const [family, name] of FAMILIES) {
+    const row = el('div')
+    row.className = 'fam'
+    row.dataset.family = family
+    row.append(el('h3', name))
+    for (const [act, label] of ACTS) {
+      const b = btn()
+      b.dataset.subject = family + '-' + act
+      b.dataset.label = name + ' · ' + label
+      b.dataset.act = act
+      b.innerHTML = clock(act, family) + '<span class="t"></span>'
+      $('.t', b).textContent = label
+      row.append(b)
+    }
+    const badge = el('span')
+    badge.className = 'badge'
+    badge.innerHTML = clock('open', family, 16) + '<span></span>'
+    const use = btn('In the toolbar')
+    use.className = 'use'
+    use.dataset.use = family
+    row.append(badge, use)
+    $('#families').append(row)
+  }
+
+  function composer(id) {
+    const wrap = el('div'), head = el('div'), foot = el('div'), label = el('label'), field = el('textarea')
+    wrap.className = 'note'
+    head.className = 'note-head'
+    foot.className = 'note-foot'
+    field.id = 'note-' + id
+    label.htmlFor = field.id
+    field.maxLength = LIMIT
+    field.rows = 3
+    const clearMark = btn('Clear mark'), status = el('span'), cite = btn(''), clear = btn('Clear note'), undo = btn('Undo clear')
+    status.className = 'status'
+    head.append(label, clearMark)
+    foot.append(status, cite, clear, undo)
+    wrap.append(head, field, foot)
+    const track = () => {
+      const d = state.spaces[id].draft
+      d.text = field.value
+      d.start = field.selectionStart
+      d.end = field.selectionEnd
+      later()
+    }
+    for (const type of ['select', 'keyup', 'pointerup']) field.addEventListener(type, track)
+    field.addEventListener('input', () => {
+      lastCleared = null
+      track()
+      paintSpace(id)
+    })
+    clearMark.onclick = () => {
+      const s = state.spaces[id]
+      s.mark = null
+      log(s, 'Cleared the mark', s.env, null)
+      paint()
+      persist()
+      say('Mark cleared in ' + SPACES[id].short + '. The note stays, now about ' + SPACES[id].whole + '.')
+      field.focus({ preventScroll: true })
+    }
+    cite.onclick = () => {
+      const s = state.spaces[id]
+      s.cite = s.cite ? null : citeFor(state, id)
+      paintSpace(id)
+      persist()
+      say(s.cite ? 'Cited by location only. No words from the other note are attached.' : 'Citation removed.')
+    }
+    clear.onclick = () => {
+      const d = state.spaces[id].draft
+      lastCleared = { id, text: d.text, start: d.start, end: d.end }
+      d.text = ''
+      d.start = d.end = 0
+      field.value = ''
+      paintSpace(id)
+      persist()
+      say('Note cleared in ' + SPACES[id].short + ' only. Undo is beside it until you type.')
+      undo.focus()
+    }
+    undo.onclick = () => {
+      if (!lastCleared || lastCleared.id !== id) return
+      Object.assign(state.spaces[id].draft, { text: lastCleared.text, start: lastCleared.start, end: lastCleared.end })
+      lastCleared = null
+      field.value = state.spaces[id].draft.text
+      paintSpace(id)
+      persist()
+      caret(id)
+      say('Note restored.')
+    }
+    return { root: wrap, label, field, clearMark, status, cite, clear, undo }
+  }
+  const notes = { guide: composer('guide'), tools: composer('tools') }
+  $('#tools-page').append(notes.tools.root)
+
+  bar.innerHTML = '<button id="turn" type="button"><span class="g"></span><span class="t"></span></button>' +
+    '<button id="b-mark" type="button" aria-pressed="false">' + svg(G.mark) + '</button>' +
+    '<button id="b-note" type="button" aria-label="Go to the note" data-tip="Go to the note">' + svg(G.note) + '</button>' +
+    '<button id="b-earlier" type="button"></button><button id="b-later" type="button"></button>'
+
+  function caret(id) {
+    const f = notes[id].field, d = state.spaces[id].draft
+    f.focus({ preventScroll: true })
+    try {
+      f.setSelectionRange(d.start, d.end)
+    } catch { /* The field keeps its own caret. */ }
+  }
+  function snapshot() {
+    const f = notes[state.current].field
+    return { scroll: panels[state.current].scrollTop, text: f.value, start: f.selectionStart, end: f.selectionEnd }
+  }
+  const turnTarget = () => state.current === 'guide' ? 'tools' : held(state)[0] || 'guide'
+  function describe(id) {
+    const s = state.spaces[id], n = words(s.draft.text)
+    return (s.mark ? s.mark.label : SPACES[id].whole) + (n ? ' · note of ' + n + (n === 1 ? ' word' : ' words') : '')
+  }
+
+  function placeNote() {
+    const s = state.spaces.guide, wrap = notes.guide.root
+    const at = s.mark && subject('guide', s.mark.id)
+    const p = at && at.closest('p')
+    if (p) {
+      if (wrap.previousElementSibling !== p) p.after(wrap)
+    } else if (wrap.parentElement !== page || wrap.nextElementSibling) page.append(wrap)
+  }
+  // The toolbar opens on the marked sentence. With no mark it rests at the foot.
+  function dock() {
+    const id = state.current, sec = panels[id], s = cur()
+    if (bar.parentElement !== sec) sec.append(bar)
+    const at = id === 'guide' && s.mark && subject(id, s.mark.id)
+    if (!at) {
+      bar.dataset.dock = 'foot'
+      bar.style.left = bar.style.top = ''
+      return
+    }
+    bar.dataset.dock = 'selection'
+    const box = sec.getBoundingClientRect(), k = box.width / sec.offsetWidth || 1
+    let best
+    for (const r of at.getClientRects()) if (!best || r.width > best.width) best = r
+    if (!best) return
+    const w = bar.offsetWidth, h = bar.offsetHeight
+    const left = (best.left - box.left) / k + best.width / k * .3
+    bar.style.left = clamp(left, 8, Math.max(8, sec.clientWidth - w - 8)) + 'px'
+    bar.style.top = (best.top - box.top) / k + sec.scrollTop + (best.height / k - h) / 2 + 'px'
+  }
+  function paintBench() {
+    const s = state.spaces.tools, pct = Math.round(s.t * 100)
+    stage.style.setProperty('--t', String(s.t))
+    if (Number(travel.value) !== pct) travel.value = String(pct)
+    $('#travel-out').textContent = pct + '%'
+    for (const b of document.querySelectorAll('[data-t]')) b.setAttribute('aria-pressed', String(Math.abs(s.t - Number(b.dataset.t)) < .02))
+    const bench = $('#clock-bench')
+    bench.classList.toggle('nolabels', !view.labels)
+    bench.classList.toggle('mono', view.mono)
+    $('#labels').setAttribute('aria-pressed', String(view.labels))
+    $('#mono').setAttribute('aria-pressed', String(view.mono))
+    $('#spec [data-subject=ctl-earlier]').innerHTML = clock('earlier', state.family)
+    $('#spec [data-subject=ctl-later]').innerHTML = clock('later', state.family)
+    for (const row of bench.querySelectorAll('.fam')) {
+      for (const b of row.querySelectorAll('[data-act]')) {
+        const d = b.dataset.act === 'earlier' ? -1 : b.dataset.act === 'later' ? 1 : 0
+        const none = d !== 0 && !canStep(s, d)
+        b.setAttribute('aria-disabled', String(none))
+        b.setAttribute('aria-label', b.dataset.label + (none ? ' · no ' + b.dataset.act + ' place here' : ''))
+      }
+      $('.badge span', row).textContent = 'Place ' + (s.cursor + 1) + ' of ' + s.history.length + ' here'
+      $('.use', row).setAttribute('aria-pressed', String(state.family === row.dataset.family))
+    }
+  }
+  function paintSpace(id) {
+    const s = state.spaces[id], sec = panels[id], n = notes[id]
+    for (const b of sec.querySelectorAll('[data-env]')) b.hidden = b.dataset.env !== s.env
+    for (const b of sec.querySelectorAll('[data-go-env]')) b.setAttribute('aria-pressed', String(b.dataset.goEnv === s.env))
+    for (const e of sec.querySelectorAll('[data-subject]')) {
+      const on = !!s.mark && s.mark.id === e.dataset.subject
+      e.classList.toggle('marked', on)
+      if (e.closest('.spec')) e.setAttribute('aria-pressed', String(on))
+      if (!e.classList.contains('s')) continue
+      if (marking && id === state.current) {
+        e.tabIndex = 0
+        e.setAttribute('role', 'button')
+      } else {
+        e.removeAttribute('tabindex')
+        e.removeAttribute('role')
+      }
+    }
+    const m = s.mark
+    n.label.textContent = 'Private note on ' + (m
+      ? m.label + (m.detail ? ' (' + m.detail + ')' : '') + (subject(id, m.id) ? '' : ' · not found here')
+      : SPACES[id].whole)
+    n.clearMark.hidden = !m
+    const count = words(s.draft.text)
+    n.status.textContent = (count ? count + (count === 1 ? ' word' : ' words') + ' · unsent' : 'Nothing written') +
+      (state.volatile ? ' · this tab only' : ' · kept in this browser only')
+    n.clear.hidden = !s.draft.text
+    n.undo.hidden = !(lastCleared && lastCleared.id === id)
+    const offer = s.cite || citeFor(state, id)
+    n.cite.hidden = !offer
+    if (offer) {
+      n.cite.textContent = s.cite
+        ? 'Cites ' + SPACES[s.cite.space].name + ' · ' + s.cite.label + ' · location only'
+        : 'Cite where I was · ' + offer.label
+      n.cite.setAttribute('aria-pressed', String(!!s.cite))
+    }
+    if (id === 'guide') placeNote()
+    else paintBench()
+  }
+  function paintBar() {
+    const id = state.current, to = turnTarget(), other = state.spaces[to], turn = $('#turn')
+    $('.g', turn).innerHTML = svg(id === 'guide' ? G.turn : G.back)
+    const label = id === 'guide'
+      ? 'Review this toolbar'
+      : holds(other) ? 'Return to ' + (other.mark ? other.mark.label : SPACES[to].short) : 'Back to ' + SPACES[to].short
+    $('.t', turn).textContent = label
+    turn.title = id === 'guide'
+      ? 'Leave this page exactly as it is and review the toolbar in Review tools'
+      : 'Go back to ' + SPACES[to].name + ' as you left it'
+    const mark = $('#b-mark'), tip = marking ? 'Stop choosing' : 'Mark what you mean'
+    mark.setAttribute('aria-pressed', String(marking))
+    mark.setAttribute('aria-label', tip)
+    mark.dataset.tip = tip
+    for (const [kind, d] of [['earlier', -1], ['later', 1]]) {
+      const b = $('#b-' + kind), ok = canStep(cur(), d)
+      b.innerHTML = clock(kind, state.family)
+      const name = (d < 0 ? 'Earlier' : 'Later') + ' place in this space' + (ok ? '' : ' · none')
+      b.setAttribute('aria-disabled', String(!ok))
+      b.setAttribute('aria-label', name)
+      b.dataset.tip = name
+    }
+    dock()
+  }
+  function paintRail() {
+    const id = state.current, s = cur(), names = SPACES[id].envs
+    where.innerHTML = '<span></span>' + svg(G.chev, 16)
+    where.firstChild.textContent = SPACES[id].name + (Object.keys(names).length > 1 ? ' · ' + names[s.env] : '')
+    where.setAttribute('aria-label', 'You are in ' + where.firstChild.textContent + '. Outline and history of this space')
+    const h = held(state)[0]
+    heldBtn.hidden = !h
+    if (h) {
+      heldBtn.innerHTML = svg(G.held) + '<span></span><small></small>'
+      heldBtn.children[1].textContent = 'Held: ' + SPACES[h].name
+      heldBtn.children[2].textContent = describe(h)
+      heldBtn.setAttribute('aria-label', 'Return to ' + SPACES[h].name + ', held at ' + describe(h))
+    }
+    document.title = id === 'guide' ? 'Crossing the sand bar' : 'Review tools'
+  }
+  function tree(id) {
+    if (id === 'guide') {
+      return GUIDE.map(([title, lines], i) => ({
+        id: 'sec-' + (i + 1), label: '§' + (i + 1) + ' ' + title, env: 'page', ref: 'sec-' + (i + 1),
+        children: lines.map((line, j) => ({
+          id: 's' + (i + 1) + '-' + (j + 1), ref: 's' + (i + 1) + '-' + (j + 1), env: 'page',
+          label: line.length > 44 ? line.slice(0, 42) + '…' : line,
+        })),
+      }))
+    }
+    return [
+      { id: 'env-toolbar', label: 'Toolbar trial', env: 'toolbar', ref: null, children: CONTROLS.map(([ref, label]) => ({ id: ref, ref, env: 'toolbar', label })) },
+      {
+        id: 'env-clock', label: 'Clock family', env: 'clock', ref: null,
+        children: FAMILIES.flatMap(([f, name]) => ACTS.map(([a, label]) => ({ id: f + '-' + a, ref: f + '-' + a, env: 'clock', label: name + ' · ' + label }))),
+      },
+    ]
+  }
+  // Only the current space is drawn here. Other spaces appear as held places.
+  function paintPanel() {
+    if (place.hidden) return
+    const id = state.current, s = cur()
+    const keep = place.contains(document.activeElement) ? document.activeElement.dataset.k : null
+    const key = (b, k) => {
+      b.dataset.k = k
+      return b
+    }
+    const title = el('h2', SPACES[id].name)
+    title.tabIndex = -1
+    title.dataset.k = 'title'
+    const list = el('ul')
+    for (const node of tree(id)) {
+      const li = el('li'), row = el('div'), open = s.open.includes(node.id)
+      row.className = 'row'
+      const twist = key(btn(), 'twist:' + node.id)
+      twist.className = 'twist'
+      twist.innerHTML = svg(G.chev, 16)
+      twist.setAttribute('aria-expanded', String(open))
+      twist.setAttribute('aria-label', (open ? 'Fold ' : 'Unfold ') + node.label)
+      twist.onclick = () => {
+        s.open = open ? s.open.filter((o) => o !== node.id) : [...s.open, node.id]
+        paintPanel()
+        later()
+      }
+      const go = key(btn(node.label), 'go:' + node.id)
+      go.onclick = () => visit(node)
+      row.append(twist, go)
+      li.append(row)
+      if (open) {
+        const inner = el('ul')
+        for (const leaf of node.children) {
+          const b = key(btn(leaf.label + (s.mark && s.mark.id === leaf.ref ? ' · marked' : '')), 'go:' + leaf.id)
+          b.onclick = () => visit(leaf)
+          const item = el('li')
+          item.append(b)
+          inner.append(item)
+        }
+        li.append(inner)
+      }
+      list.append(li)
+    }
+    const past = el('ol')
+    past.id = 'past'
+    s.history.forEach((h, i) => {
+      const b = key(btn(h.label), 'past:' + i)
+      if (i === s.cursor) b.setAttribute('aria-current', 'step')
+      b.onclick = () => {
+        s.cursor = i
+        show(h)
+        paint()
+        persist()
+      }
+      const item = el('li')
+      item.append(b)
+      past.append(item)
+    })
+    const others = el('ul')
+    for (const h of held(state)) {
+      const b = key(btn(SPACES[h].name + ' · ' + describe(h)), 'held:' + h)
+      b.onclick = () => go(h)
+      const item = el('li')
+      item.append(b)
+      others.append(item)
+    }
+    const motion = el('div')
+    motion.className = 'seg'
+    for (const [value, label] of [['system', 'As the system asks'], ['reduced', 'Reduced'], ['off', 'Off']]) {
+      const b = key(btn(label), 'motion:' + value)
+      b.setAttribute('aria-pressed', String(state.motion === value))
+      b.onclick = () => {
+        state.motion = value
+        root.dataset.motion = value
+        paintPanel()
+        persist()
+        say('Motion: ' + label.toLowerCase() + '. Destinations and focus stay the same.')
+      }
+      motion.append(b)
+    }
+    const again = el('div')
+    if (confirming) {
+      again.className = 'ask'
+      const stay = key(btn('Keep my work'), 'stay'), yes = key(btn('Start again'), 'yes')
+      stay.onclick = () => {
+        confirming = false
+        paintPanel()
+        $('[data-k=again]', place)?.focus()
+      }
+      yes.onclick = restart
+      again.append(el('p', 'Both notes, both marks and both histories go back to the opening scene. The motion setting stays.'), stay, yes)
+    } else {
+      const b = key(btn('Start again…'), 'again')
+      b.onclick = () => {
+        confirming = true
+        paintPanel()
+        $('[data-k=stay]', place)?.focus()
+      }
+      again.append(b)
+    }
+    const keys = el('p')
+    keys.innerHTML = '<kbd>Alt</kbd> <kbd>J</kbd> flips to the held place. <kbd>Alt</kbd> <kbd>K</kbd> opens this. <kbd>Esc</kbd> closes it, then stops marking.'
+    place.replaceChildren(
+      title, el('p', 'Only this space is listed. Nothing here reads another space.'),
+      el('h3', 'Outline'), list, el('h3', 'History here'), past,
+      ...(others.children.length ? [el('h3', 'Held elsewhere'), others] : []),
+      el('h3', 'Motion'), motion, el('h3', 'This study'), again, keys,
+    )
+    if (keep) $('[data-k="' + CSS.escape(keep) + '"]', place)?.focus({ preventScroll: true })
+  }
+  function paint() {
+    document.body.toggleAttribute('data-marking', marking)
+    for (const id of state.order) paintSpace(id)
+    paintBar()
+    paintRail()
+    paintPanel()
+  }
+
+  // Bring a recorded place into view without changing the mark or the note.
+  function show(entry) {
+    const s = cur()
+    if (SPACES[state.current].envs[entry.env]) s.env = entry.env
+    if (Number.isFinite(entry.t)) s.t = entry.t
+    paintSpace(state.current)
+    for (const e of document.querySelectorAll('.here')) e.classList.remove('here')
+    const e = subject(state.current, entry.ref)
+    if (e) {
+      e.classList.add('here')
+      e.scrollIntoView({ block: 'center' })
+    }
+  }
+  function visit(node) {
+    const s = cur()
+    log(s, 'Went to ' + node.label, node.env, node.ref)
+    show(s.history[s.cursor])
+    paint()
+    persist()
+    say('Went to ' + node.label + '.')
+  }
+  function stepHistory(d) {
+    const s = cur(), entry = step(s, d)
+    if (!entry) return say('No ' + (d < 0 ? 'earlier' : 'later') + ' place in ' + SPACES[state.current].short + '.')
+    show(entry)
+    paint()
+    persist()
+    say((d < 0 ? 'Earlier' : 'Later') + ' here: ' + entry.label + ' · ' + (s.cursor + 1) + ' of ' + s.history.length + '.')
+  }
+  function setMarking(on) {
+    marking = on
+    paint()
+    if (on) say(state.current === 'guide' ? 'Choose a sentence. Escape stops.' : 'Choose a control or a clock. Escape stops.')
+  }
+  function mark(id, e) {
+    const s = state.spaces[id], pct = Math.round(s.t * 100)
+    const detail = s.env !== 'toolbar' ? '' : pct <= 2 ? 'covers the line' : pct >= 98 ? 'stepped aside' : 'travel ' + pct + '%'
+    s.mark = { env: s.env, id: e.dataset.subject, label: e.dataset.label, detail, ...(s.env === 'toolbar' ? { t: s.t } : {}) }
+    log(s, 'Marked ' + e.dataset.label, s.env, e.dataset.subject, s.env === 'toolbar' ? s.t : undefined)
+    marking = false
+    paint()
+    persist()
+    say('Marked ' + e.dataset.label + ' in ' + SPACES[id].short + '. The note beside it is separate from any other space.')
+    caret(id)
+  }
+
+  function activate() {
+    for (const id of state.order) {
+      panels[id].classList.toggle('on', id === state.current)
+      panels[id].inert = id !== state.current
+    }
+  }
+  function go(id, how) {
+    if (id === state.current || !state.spaces[id]) return
+    const arrived = switchTo(state, id, snapshot())
+    if (how === 'report') {
+      arrived.env = 'toolbar'
+      log(arrived, 'Arrived to review the toolbar', 'toolbar', 'ctl-turn')
+    }
+    marking = confirming = false
+    closePanel(false)
+    activate()
+    const f = notes[id].field
+    if (f.value !== arrived.draft.text) f.value = arrived.draft.text
+    paint()
+    if (arrived.scroll === null) arrived.scroll = 0
+    panels[id].scrollTop = arrived.scroll
+    dock()
+    if (arrived.focus === 'draft') caret(id)
+    else heads[id].focus({ preventScroll: true })
+    persist()
+    const n = words(arrived.draft.text)
+    say(how === 'report'
+      ? 'Now in Review tools. ' + SPACES.guide.name + ' is held exactly as you left it.'
+      : 'Back in ' + SPACES[id].name + ' at ' + (arrived.mark ? arrived.mark.label : SPACES[id].whole) +
+        (n ? ' · note, caret and scroll as you left them.' : ' · scroll as you left it.'))
+  }
+  function flip() {
+    const h = held(state)[0]
+    if (h) go(h)
+    else say('Nothing is held in another space yet.')
+  }
+  function openPanel(section) {
+    place.hidden = false
+    where.setAttribute('aria-expanded', 'true')
+    paintPanel()
+    const target = section === 'history' ? $('#past button[aria-current]', place) : $('[data-k=title]', place)
+    ;(target || place).focus({ preventScroll: section !== 'history' })
+  }
+  function closePanel(refocus) {
+    if (place.hidden) return
+    const inside = place.contains(document.activeElement)
+    place.hidden = true
+    confirming = false
+    where.setAttribute('aria-expanded', 'false')
+    if (refocus && inside) where.focus()
+  }
+  function restart() {
+    wipe(storage, state)
+    const motion = state.motion
+    state = seed()
+    state.motion = motion
+    if (storage.volatile) state.volatile = true
+    marking = confirming = false
+    lastCleared = null
+    view.labels = true
+    view.mono = false
+    closePanel(false)
+    start()
+    persist()
+    caret('guide')
+    say('Opening scene restored. Both spaces are back to how the study began.')
+  }
+  function start() {
+    root.dataset.motion = state.motion
+    for (const id of state.order) {
+      const f = notes[id].field, d = state.spaces[id].draft
+      f.value = d.text
+      try {
+        f.setSelectionRange(d.start, d.end)
+      } catch { /* Applied again on focus. */ }
+    }
+    activate()
+    paint()
+    for (const id of state.order) {
+      const s = state.spaces[id], at = s.mark && subject(id, s.mark.id)
+      if (s.scroll === null) s.scroll = at ? Math.max(0, topOf(panels[id], at) - panels[id].clientHeight * .36) : 0
+      panels[id].scrollTop = s.scroll
+    }
+    dock()
+  }
+
+  // Events.
+  where.onclick = () => place.hidden ? openPanel() : closePanel(true)
+  heldBtn.onclick = flip
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('button')
+    if (!b) return
+    if (b.id === 'turn') go(turnTarget(), state.current === 'guide' ? 'report' : undefined)
+    else if (b.id === 'b-mark') setMarking(!marking)
+    else if (b.id === 'b-note') caret(state.current)
+    else stepHistory(b.id === 'b-earlier' ? -1 : 1)
+  })
+  bar.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    const all = [...bar.querySelectorAll('button')], i = all.indexOf(document.activeElement)
+    if (i < 0) return
+    e.preventDefault()
+    all[(i + (e.key === 'ArrowLeft' ? all.length - 1 : 1)) % all.length].focus()
+  })
+  main.addEventListener('click', (e) => {
+    const sec = e.target.closest('.space')
+    if (!sec || bar.contains(e.target)) return
+    const id = sec.dataset.space, s = state.spaces[id]
+    const env = e.target.closest('[data-go-env]'), use = e.target.closest('[data-use]'), t = e.target.closest('[data-t]')
+    if (env) {
+      if (s.env === env.dataset.goEnv) return
+      s.env = env.dataset.goEnv
+      log(s, 'Opened ' + SPACES[id].envs[s.env], s.env, null)
+      paint()
+      persist()
+      return say(SPACES[id].envs[s.env] + ', in the same project space. The mark and the note stayed.')
+    }
+    if (use) {
+      state.family = use.dataset.use
+      paint()
+      persist()
+      return say('The toolbar now draws its clocks the “' + use.closest('.fam').firstChild.textContent + '” way.')
+    }
+    if (t) {
+      s.t = Number(t.dataset.t)
+      paintBench()
+      return later()
+    }
+    if (e.target.closest('#labels')) view.labels = !view.labels
+    else if (e.target.closest('#mono')) view.mono = !view.mono
+    if (e.target.closest('#labels, #mono')) return paintBench()
+    const sub = e.target.closest('[data-subject]')
+    if (!sub) return
+    if (sub.closest('.spec')) return mark(id, sub)
+    if (marking && (sub.classList.contains('s') || sub.dataset.act)) return mark(id, sub)
+    if (sub.dataset.act === 'open') openPanel('history')
+    else if (sub.dataset.act) stepHistory(sub.dataset.act === 'earlier' ? -1 : 1)
+  })
+  main.addEventListener('keydown', (e) => {
+    if (!marking || (e.key !== 'Enter' && e.key !== ' ')) return
+    const s = e.target.closest?.('.s')
+    if (!s) return
+    e.preventDefault()
+    mark(state.current, s)
+  })
+  // Remember which part of a space had the work, apart from the toolbar.
+  main.addEventListener('focusin', (e) => {
+    const sec = e.target.closest('.space')
+    if (!sec || bar.contains(e.target)) return
+    state.spaces[sec.dataset.space].focus = e.target === notes[sec.dataset.space].field ? 'draft' : 'page'
+  })
+  travel.addEventListener('input', () => {
+    stage.classList.add('scrub')
+    state.spaces.tools.t = Number(travel.value) / 100
+    paintBench()
+  })
+  travel.addEventListener('change', () => {
+    stage.classList.remove('scrub')
+    persist()
+  })
+  for (const id of state.order) {
+    panels[id].addEventListener('scroll', () => {
+      if (id !== state.current) return
+      state.spaces[id].scroll = panels[id].scrollTop
+      later()
+    }, { passive: true })
+  }
+  document.addEventListener('selectionchange', () => {
+    const f = notes[state.current].field
+    if (document.activeElement !== f) return
+    Object.assign(cur().draft, { start: f.selectionStart, end: f.selectionEnd })
+    later()
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing) return
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyJ' || e.code === 'KeyK')) {
+      e.preventDefault()
+      if (e.code === 'KeyJ') flip()
+      else if (place.hidden) openPanel()
+      else closePanel(true)
+      return
+    }
+    if (e.key !== 'Escape') return
+    if (confirming) {
+      confirming = false
+      paintPanel()
+      $('[data-k=again]', place)?.focus()
+    } else if (!place.hidden) closePanel(true)
+    else if (marking) {
+      setMarking(false)
+      $('#b-mark').focus()
+    }
+  })
+  document.addEventListener('pointerdown', (e) => {
+    if (!place.hidden && !place.contains(e.target) && !where.contains(e.target)) closePanel(false)
+  })
+  addEventListener('pagehide', () => {
+    Object.assign(cur().draft, { text: notes[state.current].field.value })
+    persist()
+  })
+  new ResizeObserver(dock).observe(page)
+
+  start()
+  // The scene opens mid-thought. Leave a touch keyboard down until asked for.
+  if (fresh && state.current === 'guide' && matchMedia('(pointer: fine)').matches) caret('guide')
+  else if (!fresh) say('Restored from this browser: ' + SPACES[state.current].name + ' · ' + describe(state.current) + '.')
+}
+</script>
+</body>
+</html>
