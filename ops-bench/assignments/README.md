@@ -105,6 +105,8 @@ For work in another checkout, run `python3 -B /path/to/qat/ops-bench/assignments
 
 Each stage under `work/` or `review/` records the brief, fitted schemas, Markdown views, validated JSON and a `run.json` receipt with session, revision and elapsed time. Exit zero means the replies validated. Read the open items and findings before accepting work. The runner does not apply review suggestions or dispatch repairs automatically.
 
+Before each Lyx call the runner replaces that stage's `run.json` in one rename with the stage, the `--as` label, profile, working directory, requested model, UTC `attempted_at` and status `attempting`, then prints `STAGE LABEL PATH`. Run `lyx status LABEL` from another terminal to look up that run while the runner waits or after it fails. Do not dispatch again to find out. `attempting` means only that the runner asked Lyx for the run. It does not show that a worker picked it up. When the call returns, the same receipt keeps its label and becomes `validated` or `failed`. `failed` describes this runner's call. The Lyx run may still be going. The receipt never holds the prompt, schema, reply or error text.
+
 ### Embed the compiler
 
 Bind again whenever the brief changes. Supply the generated schema object through the harness. The worker needs no write permission to reply. This example shows the host side with a Lyx dispatch callable supplied by the caller.
@@ -120,6 +122,14 @@ record = pair.attach(task, reply["result"])
 ```
 
 Keep the request and its actual reply paired in the host. Store the run identifier alongside the record. The host derives an assignment revision from the canonical brief and attaches the kind. Identical briefs have the same revision across runs. The schema alone cannot detect a swapped reply with the same keys.
+
+### When the caller loses a reply
+
+In a five-brief trial, the synchronous tool reported a 300-second timeout while work continued. A queued call could time out before the worker even appeared. The time spent waiting for a tool reply is a poor measure of implementation time.
+
+For long assignments prefer the CLI above, or request asynchronous delivery where the host supports it. Reserve each writer's paths under a unique label before submission. Record submission, observed pickup, completion, return validation and independent acceptance separately. An unknown status leaves the reservation in place until the original dispatch can be accounted for.
+
+Before retrying, check the original run and any files it owns. Where authorised history is available, a completed run may contain a successful structured answer alongside an earlier rejected attempt. Match the original brief and session, require a unique successful answer and run the same host checks on it. Record the recovery separately from the original timeout. If the answer is ambiguous, leave it open. A work log or finished file alone cannot supply an agent's attestation.
 
 ## Checks
 
