@@ -1,6 +1,38 @@
 # Assignment pairs
 
-The commissioner supplies the stories and success criteria. Every item gets its own required answer. The worker returns that answer through the harness. The host keeps the assignment identity and the independent acceptance record.
+Give each goal, story, question or check an ID. `assignments dispatch` turns those IDs into required response keys for one headless Lyx call. The harness enforces the schema. The lead can follow each claim to its evidence and decide what to accept.
+
+## Install once
+
+Use an authorised checkout of this repository. Build with Go 1.22 or newer, or copy the resulting native binary to another machine with the same OS and architecture. It contains the 13 editable examples, schema generator, Markdown renderer and [Claude Code profile](profile.nix). It runs from any project without the source tree, Go or Python.
+
+```sh
+# From the qat root, with ~/.local/bin on PATH
+just install-assignments
+assignments setup
+```
+
+To update, run `just install-assignments` again from the desired revision. Without Just, the install command is `GOWORK=off CGO_ENABLED=0 GOBIN="$HOME/.local/bin" go -C ops-bench/assignments install -trimpath -buildvcs=false .`.
+
+Dispatch needs Lyx, Nix (`nix-instantiate` on PATH) and a signed-in harness. Set `CLAUDE_CONFIG_DIR` to your own absolute configuration path before setup if you use a separate Claude account. Setup writes `assignments-claude.nix` in the Lyx profiles directory once. It copies no credentials, leaves existing profiles intact and defaults to Opus. For a different local profile, pass `--profile NAME`. Use `--model MODEL` for a model override or `--reviewer NAME` for a separate review profile.
+
+## Run from the intended working directory
+
+```sh
+assignments list
+assignments example plan > plan.json
+assignments example review-intent > review.json
+# Replace the example material with your own brief and review questions.
+assignments dispatch plan.json run-01 --review review.json
+```
+
+Use a new output directory for each run. Omit `--review` for one run. The optional reviewer gets the original brief and complete worker response as an additional exhibit, with its own questions, fitted schema and session. Both calls use the invoking directory. Use trusted briefs and profiles. Prompts and schemas pass as process arguments. Keep sensitive material out of them.
+
+From the qat checkout, `just dispatch TASK OUT` builds and runs the same command. For a worked case see the [linked reader plan](linked-reader/plan.json) and [independent review](linked-reader/review.json). The earlier reviewer found that recognising a changed document by its hash still leaves the reader needing the original bytes.
+
+For a Claude Code worker that needs tools, `assignments dispatch TASK OUT --auto` requests Claude’s automatic permission review for that worker only. A follow-up reviewer keeps its own profile settings. No persistent permissions change. A tool can still be refused. Without the flag the profile’s normal settings apply, so a permission prompt can leave headless work waiting.
+
+Only use native structured output for typed work. Before starting either stage the CLI reads the harness of each selected local Nix profile. It supports simple profiles declaring `claude-code` or `codex` and stops on an unknown or prompt-only harness. Each call uses `lyx dispatch --headless --schema`. A conversation or a worker-authored reply file cannot substitute for that call.
 
 ## Choose the work
 
@@ -53,84 +85,35 @@ The 13 pairs above are the runnable assignments. No specialist profile is instal
 | Situation | A model or run shows a recurring failure | *Example.* Add Labels, Repetition, Explanation or Opinions for the observed problem only | The matching situational review |
 | Personal | The owner authorises transcript excerpts | *Example.* Supply the excerpts as context entries and cite them as supplied evidence | [Intent](pairs/review-intent/task.json) or [Research](pairs/research/task.json) |
 
-### Sign-off and trial
-
-**[See the sign-off for these 13 pairs](acceptance/output.md)** · [Original assignment](acceptance/input.md) · [Result JSON](acceptance/result.json)
-
-**[Live Opus review](trial/output.md)** · [Brief](trial/input.md) · [Raw response](trial/result.json). Opus reviewed all three labels and marked both criteria and the listener story unmet. The supplied exhibit and the owner's correction were separate context entries. This was a text review of the exhibit.
-
 ## Write a brief
 
-Copy a task from the first column. Keep its fixed kind. Give the work a title. Add sources to the context array, one source and its content per entry. Use an empty array when no context is needed.
-
-Include the lists that matter. Goals, requirements, stories, criteria and questions each take an array of objects with an ID and text. The stage can add a more specific list, such as standards or checks. Put one independently checkable obligation in each item. Give it a unique ID across the brief.
-
-## What comes back
-
-For each story or criterion, the worker answers **yes or no** and explains how they met it. A no leaves the item open and calls for a specific explanation. The evidence for that item identifies a reference, an observation and whether it was observed, supplied or inferred.
-
-A question gets an answer and an indication of whether it was answered. Review prompts get an assessment and an indication of whether the review was performed. A finding stays with the item it concerns and records the location and issue. An empty notes array means there is nothing to add. The Markdown view hides empty lists.
-
-The schema enforces the presence of every answer. The local validator additionally rejects duplicate IDs, empty briefs, blank text, yes answers without evidence and implementation checks passed solely on supplied or inferred evidence. A valid response can still describe unfinished work. A reviewer checks the claims against the cited material.
-
-## Use the compiler
-
-Run these from this directory with Python 3.10 or newer.
+Use a title, a fixed kind and an array of context entries, each with `source` and `content`. An empty context is `[]`. Use the relevant lists from the example, with one independently answerable obligation per `{id, text}`. IDs begin with a letter and may contain letters, digits, underscores and hyphens. Keep them unique across the brief. An empty assignment, duplicate keys and unsupported fields stop the run before submission.
 
 ```sh
-python3 pair.py input implement
-python3 pair.py bind pairs/implement/task.json
-python3 pair.py render pairs/implement/task.json
-python3 pair.py check pairs/implement/task.json pairs/implement/result.json
-python3 pair.py render pairs/implement/task.json pairs/implement/result.json
-python3 pair.py attach pairs/implement/task.json pairs/implement/result.json
+assignments input implement
+assignments bind plan.json
+assignments render plan.json
+assignments render run-01/work/task.json run-01/work/result.json
 ```
 
-The template is [projection.py](projection.py). The JSON examples are editable. Rebuild the static schemas and Markdown with `python3 publish.py`.
+Binding generates an inline output schema for the actual brief. No hand-written response keys or external references are needed. To use a host's native headless Lyx dispatch tool, `assignments request TASK` prints its `profile`, `prompt` and `schema` arguments. Pass the schema as the dispatch argument with a native structured-output profile. The host keeps the brief, label and session together.
 
-## Dispatch
+## Read the result
 
-From the qat root, run a brief through Lyx and optionally hand the checked reply to a fresh reviewer. Choose a new output directory each time.
+Each item has an answer, evidence and room for notes. A story or criterion asks whether it was met and how. A question asks whether it was answered and what the answer is. A review asks whether the examination took place and records any findings on the same item. A completed review can identify a failed design.
 
-```sh
-briefs=ops-bench/assignments/linked-reader
-just dispatch "$briefs/plan.json" /tmp/reader-plan-01 --review "$briefs/review.json"
-```
+Each evidence list requires at least one entry giving the reference, observation and basis. Use `observed`, `supplied` or `inferred`. For missing evidence use `none supplied` as both basis and reference and explain the gap. An unperformed check stays open.
 
-The [plan](linked-reader/plan.json) and [review](linked-reader/review.json) above ran through two live Claude sessions. The reviewer caught a gap in the proposed plan. A stored hash can detect a changed source, but reopening the old passage also needs access to its original bytes. The reviewer receives its own instructions plus the original task and complete validated reply. The runner binds a fresh schema at each stage. It stops on invalid output. Open items still reach the reviewer.
+Under `work/` and optional `review/`, read `input.md` and `output.md`. The task, both fitted schemas and raw `result.json` stay alongside them. The host attaches the kind and a SHA-256 revision of the brief. The [renderer](render.go) presents the answer without revalidating it or deciding whether the work is good. The lead checks the cited work against the caller's outcome.
 
-The local default is the installed `qat-assignment` profile. Use `--profile NAME`, `--reviewer NAME` or `--model MODEL` for another setup. The profile controls permissions and credentials. The local default allows unattended shell access. Use trusted briefs and profiles. Lyx receives prompts on the command line. Keep secrets out of them.
+## Find a run
 
-For work in another checkout, run `python3 -B /path/to/qat/ops-bench/assignments/dispatch.py TASK OUT` from that checkout. Both workers use that working directory. Use absolute paths in the brief when the reviewer needs a file from elsewhere.
+The CLI prints the label and receipt path before each call. `run.json` records the profile, requested model, directory, start time and status. `attempting` means the runner is making the call. Check `lyx status LABEL` for pickup. `returned` means Lyx supplied a result and session. The receipt lists open items and counts findings separately. `failed` means the call or saving the reply failed. The worker may still be active. The CLI never resubmits automatically.
 
-Each stage under `work/` or `review/` records the brief, fitted schemas, Markdown views, validated JSON and a `run.json` receipt with session, revision and elapsed time. Exit zero means the replies validated. Read the open items and findings before accepting work. The runner does not apply review suggestions or dispatch repairs automatically.
+A prior synchronous tool call timed out after 300 seconds while its worker continued. For long jobs use the CLI or a host supporting asynchronous delivery. Check the original label and session before reassigning a writer's paths. The runner cannot infer completion from a finished file.
 
-Before each Lyx call the runner replaces that stage's `run.json` in one rename with the stage, the `--as` label, profile, working directory, requested model, UTC `attempted_at` and status `attempting`, then prints `STAGE LABEL PATH`. Run `lyx status LABEL` from another terminal to look up that run while the runner waits or after it fails. Do not dispatch again to find out. `attempting` means only that the runner asked Lyx for the run. It does not show that a worker picked it up. When the call returns, the same receipt keeps its label and becomes `validated` or `failed`. `failed` describes this runner's call. The Lyx run may still be going. The receipt never holds the prompt, schema, reply or error text.
+## Maintenance
 
-### Embed the compiler
+Run `just check-assignments` at the repository root. The tests cover the generated schemas and Markdown examples, headless arguments, review handoff and failure receipts. Process tests use a substitute for Lyx. For a live check run the linked reader pair with Lyx and inspect the two sessions and cited work.
 
-Bind again whenever the brief changes. Supply the generated schema object through the harness. The worker needs no write permission to reply. This example shows the host side with a Lyx dispatch callable supplied by the caller.
-
-```python
-import pair
-
-task = pair.load("trial/task.json")
-request = dict(profile="qat-assignment", label="review_footer",
-               prompt=pair.dump(task), schema=pair.output_schema(task))
-reply = dispatch(**request)
-record = pair.attach(task, reply["result"])
-```
-
-Keep the request and its actual reply paired in the host. Store the run identifier alongside the record. The host derives an assignment revision from the canonical brief and attaches the kind. Identical briefs have the same revision across runs. The schema alone cannot detect a swapped reply with the same keys.
-
-### When the caller loses a reply
-
-In a five-brief trial, the synchronous tool reported a 300-second timeout while work continued. A queued call could time out before the worker even appeared. The time spent waiting for a tool reply is a poor measure of implementation time.
-
-For long assignments prefer the CLI above, or request asynchronous delivery where the host supports it. Reserve each writer's paths under a unique label before submission. Record submission, observed pickup, completion, return validation and independent acceptance separately. An unknown status leaves the reservation in place until the original dispatch can be accounted for.
-
-Before retrying, check the original run and any files it owns. Where authorised history is available, a completed run may contain a successful structured answer alongside an earlier rejected attempt. Match the original brief and session, require a unique successful answer and run the same host checks on it. Record the recovery separately from the original timeout. If the answer is ambiguous, leave it open. A work log or finished file alone cannot supply an agent's attestation.
-
-## Checks
-
-Run `python3 -m unittest discover` for the standard-library checks. The optional `python3 verify.py` uses the independent `jsonschema` package to check the examples and reject each omission in turn. The generated schemas are inline with no external references. The [footer trial](trial/output.schema.json) exercised one output schema through Lyx with Claude Opus. Every kind has local schema checks.
+The [original sign-off](acceptance/output.md) and [footer trial](trial/output.md) describe the earlier implementation. Their files are preserved as historical evidence.

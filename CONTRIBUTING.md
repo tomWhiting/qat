@@ -27,6 +27,11 @@ current test discards and find two implementations it cannot distinguish.
 
 ## Divide the work
 
+For a [typed assignment](ops-bench/assignments/README.md), use
+`assignments dispatch` from the intended checkout. Each headless run gets
+a response schema fitted to its brief. Read the findings and inspect the
+work before accepting it. A regular agent conversation is a separate route.
+
 1. **Agree on the question.** Pick one [reader](SPEC.md) or
    [bench](ops-bench/NORTH_STAR.md#outcomes-under-review) outcome and
    check its [progress row](#keep-gaps-visible). State what the

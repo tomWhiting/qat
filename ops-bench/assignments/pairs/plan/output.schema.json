@@ -31,7 +31,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -41,7 +42,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",
@@ -65,7 +68,7 @@
           "properties": {
             "met": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when the plan covers this milestone and its completion check. This makes no claim of implementation."
             },
             "how": {
               "type": "string",
@@ -87,7 +90,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -97,7 +101,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",
@@ -121,7 +127,7 @@
           "properties": {
             "met": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when the plan covers this milestone and its completion check. This makes no claim of implementation."
             },
             "how": {
               "type": "string",
@@ -143,7 +149,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -153,7 +160,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",

@@ -218,7 +218,19 @@ proof-tools:
         cargo kani setup --use-local-bundle "$tmp/kani.tar.gz"
     fi
 
-# Run a typed assignment through Lyx with an optional independent review.
+# Build the standalone assignment command. No libraries outside the Go standard library.
+assignments:
+    GOWORK=off CGO_ENABLED=0 go -C ops-bench/assignments build -trimpath -buildvcs=false -o ../../target/assignments .
+
+# Install for all checkouts. Run assignments setup once for the default profile.
+install-assignments:
+    GOWORK=off CGO_ENABLED=0 GOBIN="$HOME/.local/bin" go -C ops-bench/assignments install -trimpath -buildvcs=false .
+
+check-assignments: assignments
+    GOWORK=off go -C ops-bench/assignments test -count=1 ./...
+    sh ops-bench/assignments/smoke.sh target/assignments
+
+# Run one headless Lyx assignment and an optional separate review.
 [positional-arguments]
-dispatch +args:
-    @python3 -B ops-bench/assignments/dispatch.py "$@"
+dispatch +args: assignments
+    @target/assignments dispatch "$@"

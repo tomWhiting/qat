@@ -31,7 +31,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -41,7 +42,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",
@@ -87,7 +90,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -97,7 +101,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",
@@ -143,7 +149,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -153,7 +160,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",
@@ -199,7 +208,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -209,7 +219,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "notes": {
               "type": "array",

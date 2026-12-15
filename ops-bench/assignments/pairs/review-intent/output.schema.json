@@ -9,7 +9,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -31,7 +31,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -41,7 +42,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
@@ -85,7 +88,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -107,7 +110,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -117,7 +121,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
@@ -161,7 +167,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -183,7 +189,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -193,7 +200,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
@@ -237,7 +246,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -259,7 +268,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -269,7 +279,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
@@ -313,7 +325,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -335,7 +347,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -345,7 +358,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
@@ -389,7 +404,7 @@
           "properties": {
             "reviewed": {
               "type": "boolean",
-              "description": "True only when fully supported. If false, explain the specific gap."
+              "description": "True when you performed this review, even if the target failed. Record defects in findings. False when you could not complete the review."
             },
             "assessment": {
               "type": "string",
@@ -411,7 +426,8 @@
                     "enum": [
                       "observed",
                       "supplied",
-                      "inferred"
+                      "inferred",
+                      "none supplied"
                     ]
                   }
                 },
@@ -421,7 +437,9 @@
                   "basis"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Cite the evidence for this item. If absent, use basis and reference 'none supplied' and explain what is missing.",
+              "minItems": 1
             },
             "findings": {
               "type": "array",
