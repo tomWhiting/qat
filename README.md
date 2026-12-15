@@ -207,6 +207,11 @@ for the last message. A trailing `?` skips a type error at that step.
 It cannot suppress work limits. Lookup uses the last
 occurrence of a decoded key. The table keeps all occurrences.
 
+Use `select(has("decision"))` to keep every record with a decision field,
+including `false` and explicit `null`. A missing field or one found only
+inside a nested object drops out. The same [query runs on pinned
+Haematite records](ops-bench/haematite/README.md#query-a-pinned-range).
+
 Move by visible records with `j/k`, Space and `b`. Line numbers and `42g`
 refer to physical input. The selected row stays put if it qualifies.
 Otherwise qat looks ahead, then back. Press `f` again to replace the filter.

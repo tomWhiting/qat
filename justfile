@@ -63,6 +63,10 @@ evidence: claims
 station mono="../../ablative-mono" recording="":
     python3 -IB ops-bench/liminal/trial.py {{quote(mono)}} {{quote(recording)}}
 
+# Build and check the pinned Lodestone query caller outside both checkouts.
+haematite-query scratch mono="../../ablative-mono":
+    python3 -IB ops-bench/haematite/trial.py {{quote(mono)}} {{quote(scratch)}} --query-only
+
 # Revisit a recorded public exchange offline. Both paths belong to the caller.
 replay recording output:
     node ops-bench/review/trace.mjs {{quote(recording)}} {{quote(output)}}

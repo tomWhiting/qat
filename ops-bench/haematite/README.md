@@ -32,8 +32,18 @@ services stay unchanged.
 
 ## Query a pinned range
 
-Use the build above. The first command writes a new private store and
-prints its committed root. Only query stores made by this loader.
+For just the query caller, run the following from the qat root with the
+same sibling checkout and offline cache. This builds the executable and
+exercises it against fresh stores without building the other trials.
+
+```sh
+scratch=$(mktemp -d)
+just haematite-query "$scratch" ../../ablative-mono
+```
+
+Either build produces the following executable. The loader writes a new
+private store and prints its committed root. Only query stores made by
+this loader.
 
 ```sh
 query="$scratch/target/debug/bench-query"
@@ -49,6 +59,20 @@ The two matches have the same spelling and different addresses.
 2	24..27	"a"
 2	28..31	"a"
 ```
+
+To find decisions including explicit null and false, select by presence
+before projecting the stored value.
+
+```sh
+decisions=$(mktemp -d)/rows
+pin=$(printf '%s\n' '{"id":1}' '{"id":2,"decision":null}' '{"id":3,"decision":false}' |
+    "$query" "$decisions" load)
+"$query" "$decisions" query "$pin" 1 'select(has("decision")) | .decision'
+```
+
+The result is record 2 at `19..23` (`null`) and record 3 at `19..24`
+(`false`). Record 1 has no decision. With duplicate names the object is
+selected once and the projection returns its last value.
 
 The first two tabs separate the one-based record number, half-open
 byte span within its stored value and original JSON token. A computed

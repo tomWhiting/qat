@@ -1,6 +1,7 @@
 """Probe a real one-shard store from separate processes, with hand-written answers."""
 
 import hashlib
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -72,6 +73,68 @@ def check(binary, root):
     call("query", before_pin, 1, ".n", error="root mismatch")
     assert call("query", pin, 1, 'select(.n == 9007199254740993) | .n') == (
         b'2\t5..21\t9007199254740993\n')
+
+    # Cross page boundaries at sizes 1, 2, 3 and 5, with 64 as the
+    # single-page control. A decoded duplicate projects its last value.
+    root = root.with_name("presence")
+    present = [
+        b'{"k":1,"v":"a"}',
+        b'{"v":"b"}',
+        b'{"k":null,"v":"c"}',
+        b'{"k":false,"v":"d"}',
+        b'{"\\u006b":"e1","k":"e2"}',
+        b'{"kk":1,"K":2}',
+        b'{"q\\"":7}',
+    ]
+    pin = call("load", data=b"\n".join(present) + b"\n").decode().strip()
+    has = 'select(has("k"))'
+    whole = b"".join(b"%d\t0..%d\t%s\n" % (n, len(present[n - 1]), present[n - 1])
+                     for n in (1, 3, 4, 5))
+    picked = b'1\t5..6\t1\n3\t5..9\tnull\n4\t5..10\tfalse\n5\t19..23\t"e2"\n'
+    # Control: treating missing as null selects absent records 2, 6 and 7
+    # alongside the explicit null in record 3.
+    assert call("query", pin, 64, 'select(.k == null) | .v') == (
+        b'2\t5..8\t"b"\n3\t14..17\t"c"\n6\t-\tnull\n7\t-\tnull\n')
+    # One unit per select plus the whole bytes of each opened object.
+    work = sum(len(r) + 1 for r in present)
+    for size in SIZES:
+        assert call("query", pin, size, has) == whole
+        assert call("query", pin, size, has + " | .k") == picked
+        assert call("query", pin, size, 'select(has("q\\""))') == b'7\t0..9\t{"q\\"":7}\n'
+        assert call("query", pin, size, 'select(has("\\u006b")) | .v') == (
+            b'1\t11..14\t"a"\n3\t14..17\t"c"\n4\t15..18\t"d"\n5\t-\tnull\n')
+        assert call("query", pin, size, 'select(has("K")) | .K') == b'6\t12..13\t2\n'
+        assert call("query", pin, size, 'select(has("x"))') == b""
+        assert call("query", pin, size, has, work) == whole
+        call("query", pin, size, has, work - 1, error="query budget exhausted")
+    for query in ('has("k")', 'select(has(1))', 'select(has(k))', 'select(has("\\x"))',
+                  'select(has("k")'):
+        call("query", pin, 1, query, error="invalid query")
+    if shutil.which("jq"):
+        source = b"\n".join(present) + b"\n"
+        def jq(program):
+            return subprocess.run(["jq", "-c", program], input=source, capture_output=True,
+                                  timeout=30, check=True).stdout.splitlines()
+        assert [n for n, v in enumerate(jq('has("k")'), 1) if v == b"true"] == [1, 3, 4, 5]
+        assert jq(has + " | .k") == [line.split(b"\t", 2)[2] for line in picked.splitlines()]
+        print("jq control matched presence rows and projected values")
+    else:
+        print("jq control skipped: jq not installed")
+
+    # A late record of the wrong kind refuses the whole query with no partial
+    # rows on every page size. Null is not an object but jq reports false.
+    root = root.with_name("late")
+    pin = call("load", data=b"\n".join(present[:5] + [b'null', b'[1]']) + b"\n").decode().strip()
+    for size in SIZES:
+        call("query", pin, size, has, error="query type error")
+    root = root.with_name("scalar")
+    pin = call("load", data=b'{"k":0}\n"k"\n').decode().strip()
+    for size in SIZES:
+        call("query", pin, size, has, error="query type error")
+    root = root.with_name("null")
+    pin = call("load", data=b'{"k":0}\nnull\n').decode().strip()
+    for size in SIZES:
+        assert call("query", pin, size, has) == b'1\t0..7\t{"k":0}\n'
 
     # Spans index the LF-split stored line, which keeps leading spaces and
     # CR. A container token keeps inner tabs, so split at most twice.

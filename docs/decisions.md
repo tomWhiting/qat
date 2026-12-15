@@ -10,7 +10,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
 | Crates, input and terminal | D6–D10, D13, D18, D34, D60 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
-| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D62 |
+| Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -993,3 +993,21 @@ names and the key and value spans. Apply a verdict only once the document
 validates. Keep the query and position. D61 still covers invalid input.
 Reopen for a direct action before validation, a concurrent edit or a need
 to verify value contents rather than spans.
+
+## 2026-12-16 · D63 · Select objects by field presence
+
+A decision may be pending (`null`), negative (`false`) or absent. Testing
+the field for truth drops all three. Comparing it with null groups the
+first and last together. A second object walker would duplicate the
+decoded-name, budget and cancellation rules.
+
+Compile `select(has("decision"))` as one selection. The existing lookup
+retains a source value even for an explicit null. On a hit, publish the
+whole input once. A later projection can recover the last duplicate's
+source span. [Library checks](../lodestone/crates/lodestone-jq/tests/has.rs)
+cover both name paths. The [pager](../tests/records.py) keeps type errors
+visible. The [pinned caller](../ops-bench/haematite/check_query.py) refuses
+a late error before emitting any rows.
+
+Reopen when a caller needs a computed Boolean, a dynamic key or an array
+index. Those need their own result and error rules.

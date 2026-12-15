@@ -431,7 +431,7 @@ impl<'a, const N: usize> Run<'_, 'a, N> {
                 match op {
                     Op::Identity | Op::Field(_) | Op::Quoted(_) | Op::Index(_) | Op::FromEnd(_) => {
                     }
-                    Op::Select(..) | Op::Compare { .. } => {
+                    Op::Select(..) | Op::Compare { .. } | Op::Has(_) => {
                         if !self.test(item, op, offset, cancelled)? {
                             continue 'branch;
                         }
@@ -449,7 +449,8 @@ impl<'a, const N: usize> Run<'_, 'a, N> {
     }
 
     /// Whether a selection keeps its input. Errors are those of the field
-    /// lookup. Only a string equals text, and names and string values share
+    /// lookup, so presence and comparison share kind errors and charges.
+    /// Only a string equals text, and names and string values share
     /// decoded equality. A number literal also charges its own length,
     /// which bounds the query side of an exact decimal comparison.
     fn test(
@@ -465,6 +466,12 @@ impl<'a, const N: usize> Run<'_, 'a, N> {
                 return Ok(
                     matches!(field, Output::Source(v) if v.equals_str_with(text, &mut *cancelled)?),
                 );
+            }
+            // A member holding null is a source value. Absence, a null
+            // input and a computed null are not.
+            Op::Has(key) => {
+                let field = self.field(item, key, offset, cancelled)?;
+                return Ok(matches!(field, Output::Source(_)));
             }
             Op::Compare {
                 key,

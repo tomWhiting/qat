@@ -60,6 +60,7 @@ def exercise():
     filtering(path)
     filter_errors(path)
     filter_projection(path)
+    filter_presence(path)
     filter_objects(path)
     filter_decimal(path)
     filtered_search(path)
@@ -553,6 +554,31 @@ def filter_projection(path):
         rows = frame(trial, b'f.a[]|select(.k=="yes")|.v\r', b"filtered byte %d " % first)
         assert [row.split()[:2] for row in rows[2:4]] == [[b"2", b"2"], [b"4", b"4"]], rows
         assert not any(rows[5:]) and rows[4].startswith(b"5 ") and b"filter type" in rows[4], rows
+        frame(trial, b"jj", b"filtered byte %d " % last)
+        frame(trial, b"kk", b"filtered byte %d " % first)
+        trial.finish()
+
+
+def filter_presence(path):
+    # The table tests the whole selected record for truth. Testing the
+    # value of .decision instead would drop both of the first two hits.
+    records = [
+        b'{"id":1}',
+        b'{"id":2,"decision":null}',
+        b'{"id":3,"decision":false}',
+        b'{"id":4,"nested":{"decision":true}}',
+        rb'{"id":5,"decisi\u006fn":0,"decision":1}',
+        b'[]',
+    ]
+    path.write_bytes(b"\n".join(records))
+    first = len(records[0]) + 1
+    last = sum(len(r) + 1 for r in records[:4])
+    with pager.run("--table=jsonl", "-n", path, height=7) as trial:
+        frame(trial)
+        body = frame(trial, b'fselect( has("decision") )\r', b"filtered byte %d " % first)
+        assert [r.split()[:2] for r in body[2:5]] == [[b"2", b"2"], [b"3", b"3"], [b"5", b"5"]], body
+        assert b"null" in body[2] and b"false" in body[3], body
+        assert body[5].startswith(b"6 ") and b"filter type" in body[5], body
         frame(trial, b"jj", b"filtered byte %d " % last)
         frame(trial, b"kk", b"filtered byte %d " % first)
         trial.finish()

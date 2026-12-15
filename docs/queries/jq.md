@@ -8,10 +8,26 @@ identity, ASCII identifier fields, quoted names such as `.["a b"]`,
 array iteration, constant array
 indices such as `.[0]`, `.a[2]` or `.[-1]`, a trailing `?` on one field,
 index or array iteration, paths, pipes and
-`select(KEY == CONSTANT)` or `select(KEY != CONSTANT)`, where the constant is
+`select(has("key"))`, `select(KEY == CONSTANT)` or `select(KEY != CONSTANT)`, where the constant is
 a JSON string, number, `null`, `true` or `false`. A query borrows
 at most 4,096 bytes and has at most 64 operations. Invalid syntax rejects
 the query before execution. Further rows below describe planned work.
+
+### Field presence
+
+`select(has("decision"))` emits the original object once if it has that
+immediate member. The value can be `null` or `false`. Missing members and
+null inputs yield no output. Other non-object inputs give a type error.
+Quoted names compare by decoded spelling. A following `.decision` returns
+the last matching member with its own source span.
+
+The [selection](../../lodestone/crates/lodestone-jq/tests/has.rs) costs
+one instruction plus the bytes of the object opened for lookup, including
+on a miss. It uses the existing cancellable field walk. Only a single
+constant JSON string inside this predicate is supported. Standalone
+`has`, numeric arguments and computed keys are rejected at compile time.
+
+### Names and comparisons
 
 A quoted name is a JSON string token, validated by the JSON grammar when
 the query compiles and borrowed from the query. It matches an input name

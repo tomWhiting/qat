@@ -80,9 +80,20 @@ impl<'q> Parser<'q> {
     /// `(KEY == LITERAL)` or `(KEY != LITERAL)`. KEY is any name spelling.
     /// LITERAL is a JSON string, number, null, true or false. An unescaped
     /// name and text under `==` compile to [`Op::Select`], which keeps the
-    /// paired walk. Everything else compiles to [`Op::Compare`].
+    /// paired walk. Other comparisons compile to [`Op::Compare`].
+    ///
+    /// `(has(TEXT))` with one JSON string constant compiles to [`Op::Has`].
     fn predicate(&mut self) -> Result<Op<'q>, CompileError> {
         self.require("(")?;
+        self.space();
+        if self.take("has") {
+            self.require("(")?;
+            self.space();
+            let key = self.token()?.name();
+            self.require(")")?;
+            self.require(")")?;
+            return Ok(Op::Has(key));
+        }
         self.require(".")?;
         let key = if let Some(key) = self.name() {
             Name::Ident(key)
@@ -306,7 +317,8 @@ impl<'q> Parser<'q> {
 impl<'q> Query<'q> {
     /// Accept identity, identifier and quoted fields, array iteration,
     /// constant array indices, optional `?` on a field, index or iteration,
-    /// paths, pipe and select(.field == "text") with JSON string constants.
+    /// paths, pipe, select(.field == "text") with JSON string constants and
+    /// select(has("key")) with a JSON string key.
     ///
     /// # Errors
     /// Reject syntax outside this subset or either compile limit.

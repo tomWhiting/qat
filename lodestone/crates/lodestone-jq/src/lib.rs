@@ -56,6 +56,10 @@ enum Op<'q> {
     FromEnd(usize),
     /// Unescaped name and text, eligible for the paired walk.
     Select(&'q str, &'q str),
+    /// `select(has(KEY))`: keep an object with a member of that decoded
+    /// name, whatever its value. Null has no member. The lookup charges as
+    /// [`Op::Compare`] and any other kind is a type error.
+    Has(Name<'q>),
     /// Any other selection: `==` or `!=` against decoded text, an exact
     /// decimal number, null or a Boolean. The general path charges as
     /// [`Op::Select`], plus the literal's length for a number.

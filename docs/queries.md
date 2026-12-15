@@ -157,8 +157,9 @@ Choose the access pattern before deciding what to retain.
 
 **Available independently.** The [selection interpreter](queries/jq.md)
 runs identity, field lookup, object and array iteration, constant indexing from
-either end, optional access, a string equality predicate and pipe on a
-validated value. General literals, equality, `has` and comma remain open.
+either end, optional access, scalar comparisons, field presence via
+`select(has("key"))` and pipe on a validated value. General expressions,
+standalone `has` and comma remain open.
 Keep jq's own pipe operator inside jq. Accept parsed values so another
 host need not serialise and reparse every record. Compare borrowed traversal
 against a simple owned tree. Make retention beyond the input lifetime
