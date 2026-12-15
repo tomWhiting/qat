@@ -100,6 +100,12 @@ Adapter contracts, exactly:
 | `w` | save the current session |
 | `?` · `q` | help · quit |
 
+Scroll to hold your place. Each spoken rendition remembers its own place
+while you resize, switch views with `t` or visit another rendition with
+`n`. Press `f` to follow the voice again in the current view. Switching
+views leaves playback alone. When a highlighted word wraps, all visible
+parts of the word light up.
+
 Quitting stops the sound first, then kills any running koko or rewrite,
 joins the worker and removes the private audio files, whether playing,
 paused or still generating.
@@ -112,7 +118,8 @@ update that folder. Choose a different destination with `--session DIR`.
 The directory contains the original source, rendition data, timing,
 playback position and available audio. Saves made while generation is
 in progress are marked incomplete. Open a trusted saved directory with
-`just listen open DIR` from the repository root.
+`just listen open DIR` from the repository root. Manual scroll positions
+last for the current session. Reopening follows the saved playback position.
 
 ## Checks
 
@@ -122,10 +129,16 @@ Kokoro model, from this directory run
 
 ```sh
 cargo build --release --locked
+python3 -IB tests/held_pty.py
 python3 -IB tests/native_pty.py run
 python3 -IB tests/native.py pcm
 python3 -IB tests/native.py long
 ```
+
+The held-place test saves two renditions with synthetic speech, opens
+them in a foreground terminal and checks the first visible word across
+an 80-to-60-column resize and a round trip through the other rendition.
+It also checks that `f` returns to the paused word. It needs mpv only.
 
 The native tests use a disposable foreground terminal. The player
 uses null output or writes a PCM file. The long case streams generated

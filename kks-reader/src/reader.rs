@@ -113,6 +113,11 @@ pub struct Now {
 }
 
 pub const SCRUB_MS: u64 = 5000;
+/// The view state of a place that follows the voice.
+const FOLLOW: ViewState = ViewState {
+    follow: true,
+    anchor: Anchor { item: 0, offset: 0 },
+};
 /// Rows moved by one notch of the wheel.
 pub const WHEEL_ROWS: i64 = 3;
 
@@ -129,6 +134,13 @@ pub struct Reader {
     pub pos_ms: u64,
     /// Furthest position heard, per rendition.
     pub played_ms: Vec<u64>,
+    /// The Spoken view of each rendition while another is active: a held
+    /// place stays held when its rendition returns.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "one view state per rendition, grown only with renditions"
+    )]
+    spoken: Vec<ViewState>,
     pub positions: Vec<u64>,
     pub help: bool,
     /// Invert the current word in addition to marking its section.
@@ -143,21 +155,18 @@ pub struct Reader {
 impl Reader {
     #[must_use]
     pub fn new(doc: Document, clock: Box<dyn PlaybackClock>, rows: usize, cols: usize) -> Self {
-        let state = ViewState {
-            follow: true,
-            anchor: Anchor::default(),
-        };
         Self {
             doc,
             renditions: Vec::new(),
             active: 0,
             clock,
             view: View::Spoken,
-            views: [state; 2],
+            views: [FOLLOW; 2],
             rows,
             cols,
             pos_ms: 0,
             played_ms: Vec::new(),
+            spoken: Default::default(),
             positions: Vec::new(),
             help: false,
             emphasize_word: true,
@@ -173,6 +182,7 @@ impl Reader {
         self.renditions.push(rendition);
         self.played_ms.push(0);
         self.positions.push(0);
+        self.spoken.push(FOLLOW);
         let index = self.renditions.len() - 1;
         self.activate(index, 0);
         index
@@ -185,6 +195,10 @@ impl Reader {
         self.renditions = renditions;
         self.positions.resize(self.renditions.len(), 0);
         self.played_ms.resize(self.renditions.len(), 0);
+        self.spoken.clear();
+        self.spoken.resize(self.renditions.len(), FOLLOW);
+        // Saved places start following; nothing carries over from before.
+        self.views = [FOLLOW; 2];
         if !self.renditions.is_empty() {
             let index = active.min(self.renditions.len() - 1);
             self.pause(true);
@@ -197,12 +211,15 @@ impl Reader {
             // The player still holds another rendition's audio.
             self.clock.close();
         }
+        // Keep the leaving rendition's Spoken place and bring back the
+        // arriving one's. A rendition never seen yet follows its voice.
+        let spoken = View::Spoken.index();
+        if let Some(saved) = self.spoken.get_mut(self.active) {
+            *saved = self.views[spoken];
+        }
         self.active = index;
         self.fed = 0;
-        self.views[View::Spoken.index()] = ViewState {
-            follow: true,
-            anchor: Anchor::default(),
-        };
+        self.views[spoken] = self.spoken.get(index).copied().unwrap_or(FOLLOW);
         self.sync();
         self.seek(pos_ms);
     }

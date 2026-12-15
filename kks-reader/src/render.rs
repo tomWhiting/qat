@@ -5,7 +5,11 @@
 //! word (`select`); `screen::Screen` in the host repaints only what changed.
 //! Local substitutes, because qat keeps them private to its pager: word
 //! wrapping (LFs inserted here, honoured by `Line::with_breaks`), the
-//! viewport (`top`, `scroll`), view switching and the scrub bar.
+//! viewport (`top`, `scroll`), view switching and the scrub bar. A prose
+//! token wider than a row breaks where qat-view would wrap it
+//! (`Line::offset`). Each piece keeps exactly the source bytes it paints,
+//! and the heard word is inverted on every row that holds a piece of it.
+//! Table cells use the same boundaries when a token exceeds its column.
 
 use std::io::{self, Write};
 use std::ops::Range;
@@ -36,7 +40,7 @@ fn width(bytes: &[u8]) -> usize {
 /// A token's place in the source text and on the screen.
 #[derive(Clone, Debug)]
 pub struct Tok {
-    /// Bytes of the item's own text.
+    /// Bytes of the item's own text painted by this piece.
     pub src: Range<usize>,
     /// Bytes of the styled, wrapped item.
     pub out: Range<usize>,
@@ -53,7 +57,14 @@ pub struct Item {
     /// Source offset at which each wrapped row starts.
     pub row_src: Vec<usize>,
     pub marked: bool,
+    /// First highlighted fragment for callers using the single-row API.
     pub select: Option<Range<usize>>,
+    /// One styled range per row of the current word, excluding padding.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "only rows touched by the timed word"
+    )]
+    pub highlights: Vec<(usize, Range<usize>)>,
     /// Spoken view: (sentence index, offset of its text in the group).
     pub sentences: Vec<(usize, usize)>,
 }
@@ -81,6 +92,8 @@ impl Builder {
 
     /// Start a row: left pad, two gutter cells, then `indent` spaces.
     fn row(&mut self, src: usize, mark: &str, indent: usize) {
+        // Leave space for a double-width character after the gutter.
+        let indent = indent.min(self.cols.saturating_sub(self.pad.len() + 4));
         if !self.item.row_src.is_empty() {
             self.item.bytes.push(b'\n');
         }
@@ -114,36 +127,30 @@ impl Builder {
     /// Add one token after `gap` spaces, wrapping first if it does not fit.
     fn word(&mut self, token: &str, src: Range<usize>, gap: usize, mark: &str, indent: usize) {
         let clean = sanitize(token);
-        let cells = width(clean.as_bytes());
         let gap = if self.fresh { 0 } else { gap };
-        if !self.fresh && self.used + gap + cells > self.cols {
+        if !self.fresh && !fits(&clean, self.cols.saturating_sub(self.used + gap)) {
             self.row(src.start, mark, indent);
         } else {
             self.item.bytes.extend(std::iter::repeat_n(b' ', gap));
             self.used += gap;
         }
-        if self.used + cells <= self.cols {
-            self.put(clean.as_bytes(), cells, src);
-            return;
-        }
-        // Wider than a whole row: break inside the token.
-        let mut piece = String::new();
-        for c in clean.chars() {
-            let mut next = piece.clone();
-            next.push(c);
-            if self.used + width(next.as_bytes()) > self.cols && !piece.is_empty() {
-                let cells = width(piece.as_bytes());
-                self.put(piece.as_bytes(), cells, src.clone());
-                self.row(src.start, mark, indent);
-                piece.clear();
-                piece.push(c);
-            } else {
-                piece = next;
+        // Wider than the room left breaks where qat-view wraps, so joined
+        // and combining sequences stay whole. Each piece and each
+        // continuation row records its own source bytes. Every probe stops
+        // at the first wrapped row, and both cursors only move forward.
+        let (mut at, mut from) = (0, src.start);
+        while at < clean.len() {
+            let rest = &clean[at..];
+            let room = self.cols.saturating_sub(self.used);
+            let cut = piece_len(rest, room);
+            let piece = &rest[..cut];
+            let to = from + source_len(&token[from - src.start..], cut);
+            self.put(piece.as_bytes(), width(piece.as_bytes()), from..to);
+            at += cut;
+            from = to;
+            if at < clean.len() {
+                self.row(to, mark, indent);
             }
-        }
-        if !piece.is_empty() {
-            let cells = width(piece.as_bytes());
-            self.put(piece.as_bytes(), cells, src);
         }
     }
 
@@ -216,12 +223,14 @@ impl Builder {
             src = rows[r].first().map_or(src, |c| c.start.max(src));
             if loose && r > 1 {
                 self.style(RESET);
-                self.row(src, "  ", 0);
+                // The separator owns the byte before the row's first cell.
+                self.row(src.saturating_sub(1), "  ", 0);
             }
             self.style(if r == 0 { BOLD } else { RESET });
             let height = cells.iter().map(Vec::len).max().unwrap_or(0).max(1);
             for k in 0..height {
-                self.row(src, mark, 0);
+                let leading = cells.iter().find_map(|lines| lines.get(k)?.first());
+                self.row(leading.map_or(src, |piece| piece.2.start), mark, 0);
                 if on && first.is_none() {
                     first = Some(self.item.row_src.len() - 1);
                 }
@@ -240,7 +249,7 @@ impl Builder {
             }
             if r == 0 {
                 self.style(DIM);
-                self.row(src, "  ", 0);
+                self.row(text.find('\n').map_or(src, |end| end + 1), "  ", 0);
                 self.item
                     .bytes
                     .extend_from_slice("─".repeat(total).as_bytes());
@@ -262,31 +271,24 @@ fn wrap(text: &str, base: usize, room: usize) -> Vec<Vec<Piece>> {
     let mut used = 0;
     for range in tokens(text) {
         let src = base + range.start..base + range.end;
-        let clean = sanitize(&text[range]);
+        let token = &text[range];
+        let clean = sanitize(token);
+        let mut from = src.start;
         let mut rest = clean.as_str();
         while !rest.is_empty() {
-            let cells = width(rest.as_bytes());
-            if lines.is_empty() || (used > 0 && used + 1 + cells > room) {
+            if lines.is_empty() || (used > 0 && !fits(rest, room.saturating_sub(used + 1))) {
                 lines.push(Vec::new());
                 used = 0;
             }
             let gap = usize::from(used > 0);
-            let mut cut = rest.len();
-            if used + gap + cells > room {
-                // Wider than the whole column: take what fits.
-                cut = 0;
-                for (i, c) in rest.char_indices() {
-                    let next = i + c.len_utf8();
-                    if cut > 0 && width(rest[..next].as_bytes()) > room {
-                        break;
-                    }
-                    cut = next;
-                }
-            }
+            let cut = piece_len(rest, room.saturating_sub(used + gap));
             let (head, tail) = rest.split_at(cut);
+            let to = from + source_len(&token[from - src.start..], cut);
+            let cells = width(head.as_bytes());
             if let Some(line) = lines.last_mut() {
-                line.push((head.to_owned(), width(head.as_bytes()), src.clone()));
+                line.push((head.to_owned(), cells, from..to));
             }
+            from = to;
             used = if tail.is_empty() {
                 used + gap + cells
             } else {
@@ -419,6 +421,38 @@ fn literal(text: &str, within: &[Range<usize>], spoken: &str) -> Option<Range<us
         }
     }
     found
+}
+
+fn piece_len(rest: &str, room: usize) -> usize {
+    let cut = Line::plain(rest.as_bytes(), room.max(1), Label::Off).offset(1);
+    if cut == 0 {
+        // Even if a single cluster is too wide, make progress.
+        rest.chars().next().map_or(rest.len(), char::len_utf8)
+    } else {
+        cut
+    }
+}
+
+/// Source bytes of `token` whose sanitized form is the first `clean` bytes.
+fn source_len(token: &str, clean: usize) -> usize {
+    let mut seen = 0;
+    for (i, c) in token.char_indices() {
+        if seen >= clean {
+            return i;
+        }
+        seen += if c == '\u{1b}' {
+            '\u{241b}'.len_utf8()
+        } else {
+            c.len_utf8()
+        };
+    }
+    token.len()
+}
+
+/// Whether `clean` fits in `room` cells without wrapping. The probe stops
+/// at the first wrapped cell, so its cost is bounded by `room`.
+fn fits(clean: &str, room: usize) -> bool {
+    room > 0 && Line::plain(clean.as_bytes(), room, Label::Off).offset(1) == clean.len()
 }
 
 /// Keep document bytes from acting as terminal controls or styles.
@@ -569,11 +603,13 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
                 let mut item = b.item;
                 item.marked = marked;
                 if marked {
-                    let found = target.and_then(|r| covering(&item.toks, &r));
-                    if current.is_none() {
-                        current = Some((items.len(), found.as_ref().map_or(lead, |f| f.0)));
+                    if let Some(range) = target {
+                        highlight(&mut item, 0, &text, 0, range);
                     }
-                    item.select = found.map(|f| f.1);
+                    if current.is_none() {
+                        current =
+                            Some((items.len(), item.highlights.first().map_or(lead, |f| f.0)));
+                    }
                 }
                 items.push(item);
             }
@@ -602,7 +638,6 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
                 let mut b = Builder::new(right, left);
                 b.row(0, mark, 0);
                 let mut base = 0;
-                let mut selected = None;
                 for (k, sentence) in group.iter().enumerate() {
                     b.style(if sentence.timing.is_some() {
                         RESET
@@ -617,7 +652,9 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
                             .word
                             .and_then(|w| sentence.timing.as_ref()?.words.get(w))
                             .map(|w| base + w.range.start..base + w.range.end);
-                        selected = range.and_then(|r| covering(&b.item.toks[first..], &r));
+                        if let Some(range) = range {
+                            highlight(&mut b.item, first, &sentence.text, base, range);
+                        }
                     }
                     base += sentence.text.len() + 1;
                 }
@@ -625,8 +662,7 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
                 let mut item = b.item;
                 item.marked = marked;
                 if marked {
-                    current = Some((items.len(), selected.as_ref().map_or(0, |f| f.0)));
-                    item.select = selected.map(|f| f.1);
+                    current = Some((items.len(), item.highlights.first().map_or(0, |f| f.0)));
                 }
                 items.push(item);
                 i = j;
@@ -651,19 +687,28 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
     }
 }
 
-/// The row and painted bytes of the tokens a word touches. An engine times
-/// words without their punctuation and may split one token in two, so a
-/// word rarely equals a whole token. The selection stays on one row.
-fn covering(toks: &[Tok], word: &Range<usize>) -> Option<(usize, Range<usize>)> {
-    let mut touched = toks
-        .iter()
-        .filter(|t| t.src.start < word.end && word.start < t.src.end);
-    let first = touched.next()?;
-    let last = touched
-        .take_while(|t| t.row == first.row)
-        .last()
-        .unwrap_or(first);
-    Some((first.row, first.out.start..last.out.end))
+/// A speech engine can time parts of a single token separately. Intersect
+/// the timing with each piece while its original spelling is available.
+fn highlight(item: &mut Item, first: usize, text: &str, base: usize, word: Range<usize>) {
+    for t in &item.toks[first..] {
+        let start = word.start.max(t.src.start);
+        let end = word.end.min(t.src.end);
+        if start >= end {
+            continue;
+        }
+        let painted = |at: usize| {
+            let prefix = &text.as_bytes()[t.src.start - base..at - base];
+            // Each escaped ESC expands from one byte to three.
+            t.out.start + prefix.len() + 2 * prefix.iter().filter(|&&b| b == 0x1b).count()
+        };
+        let range = painted(start)..painted(end);
+        if let Some((_, prior)) = item.highlights.last_mut().filter(|(row, _)| *row == t.row) {
+            prior.end = range.end;
+        } else {
+            item.highlights.push((t.row, range));
+        }
+    }
+    item.select = item.highlights.first().map(|(_, range)| range.clone());
 }
 
 /// On the direct path a spoken word is an exact run of original bytes.
@@ -693,10 +738,22 @@ pub fn top(reader: &Reader, view: View, lay: &Layout) -> usize {
         return 0;
     }
     let index = state.anchor.item.min(lay.items.len() - 1);
-    let rows = &lay.items[index].row_src;
+    let item = &lay.items[index];
+    let rows = &item.row_src;
     let row = rows
         .partition_point(|&s| s <= state.anchor.offset)
         .saturating_sub(1);
+    // A wider table can bring an earlier column back onto the held
+    // row. In that case the row's leading byte belongs to another cell.
+    if rows.get(row) != Some(&state.anchor.offset) {
+        if let Some(piece) = item
+            .toks
+            .iter()
+            .find(|t| t.src.contains(&state.anchor.offset))
+        {
+            return lay.starts[index] + piece.row;
+        }
+    }
     lay.starts[index] + row
 }
 
@@ -861,11 +918,37 @@ pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
             let Some(item) = lay.items.get(index) else {
                 break;
             };
-            let mut line = Line::new(&item.bytes, reader.cols, Label::Off).with_breaks();
-            if let Some(select) = item.select.as_ref().filter(|_| reader.emphasize_word) {
-                line.select(select.clone());
+            // Paint in runs: each emphasised row alone with its own
+            // selection, the rows between them without one.
+            let mut marks = item
+                .highlights
+                .iter()
+                .filter(|(r, _)| *r >= skip)
+                .peekable();
+            let mut row = skip;
+            while painted < body {
+                let next = if reader.emphasize_word {
+                    marks.peek().copied()
+                } else {
+                    None
+                };
+                let mut line = Line::new(&item.bytes, reader.cols, Label::Off).with_breaks();
+                let limit = match next {
+                    Some((r, select)) if *r == row => {
+                        line.select(select.clone());
+                        marks.next();
+                        1
+                    }
+                    Some((r, _)) => r - row,
+                    None => body - painted,
+                };
+                let n = line.paint(out, row, painted + 1, limit.min(body - painted))?;
+                painted += n;
+                row += n;
+                if n < limit {
+                    break;
+                }
             }
-            painted += line.paint(out, skip, painted + 1, body - painted)?;
             skip = 0;
             index += 1;
         }
