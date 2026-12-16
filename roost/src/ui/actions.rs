@@ -1,0 +1,263 @@
+use super::*;
+use crate::json::Json;
+use lodestone_json::Value;
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "up to 48 bounded search excerpts per view"
+)]
+pub(super) struct Hit {
+    pub turn: String,
+    pub item: String,
+    kind: String,
+    text: String,
+    full: bool,
+    offset: isize,
+}
+
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "one helper per task, 48 search excerpts, one 128 KiB draft per slot"
+)]
+impl View {
+    pub(super) fn start_job(&mut self, task: Task, query: &str) -> bool {
+        if let Some(i) = self.jobs.iter().position(|j| j.task == task) {
+            if task == Task::Dictate {
+                self.jobs[i].finish();
+                return true;
+            }
+            self.jobs.remove(i);
+            if task == Task::Read {
+                return true;
+            }
+        }
+        let (turn, id, text) = if matches!(task, Task::Read | Task::Copy | Task::Get) {
+            if let Some(hit) = self.hits.get(self.hit) {
+                (hit.turn.as_str(), hit.item.as_str(), hit.text.as_str())
+            } else if let Some(m) = self
+                .selected
+                .and_then(|id| self.messages.get(&id))
+                .or_else(|| self.messages.values().rev().find(|m| m.kind == "agent"))
+            {
+                (m.turn.as_str(), m.key.as_str(), m.body.as_str())
+            } else {
+                self.notice = "No reply to read or copy yet".into();
+                return false;
+            }
+        } else {
+            ("", "", query)
+        };
+        match Job::launch(
+            task,
+            self.slot,
+            &self.meta[self.slot - 1].thread,
+            turn,
+            id,
+            text,
+            self.demo,
+        ) {
+            Ok(job) => {
+                self.jobs.push(job);
+                if task == Task::Search {
+                    self.query = query.into();
+                    self.hits.clear();
+                    self.hit = 0;
+                }
+                true
+            }
+            Err(e) => {
+                self.notice = e.to_string();
+                false
+            }
+        }
+    }
+    pub(super) fn check_jobs(&mut self) -> bool {
+        let mut changed = false;
+        for i in (0..self.jobs.len()).rev() {
+            let Some(output) = self.jobs[i].check() else {
+                continue;
+            };
+            let job = self.jobs.remove(i);
+            changed = true;
+            let data = match output {
+                Ok(s) => s,
+                Err(e) => {
+                    self.notice = e.to_string();
+                    continue;
+                }
+            };
+            match job.task {
+                Task::Read => self.notice = "Speech finished".into(),
+                Task::Copy => self.notice = "Copied".into(),
+                Task::Dictate => {
+                    let d = self.drafts.entry(job.slot).or_default();
+                    let text = wire::safe(data.trim_end_matches(['\n', '\r']));
+                    if text.is_empty() {
+                        self.notice = "No speech returned".into();
+                        continue;
+                    }
+                    if d.text.len() + text.len() > PROMPT {
+                        self.notice = "Dictation exceeds remaining draft space".into();
+                        continue;
+                    }
+                    d.text.splice(d.caret..d.caret, text.bytes());
+                    d.caret += text.len();
+                    d.pasted = true;
+                    d.resume_id = false;
+                    self.notice =
+                        format!("Dictated into slot {} · review before sending", job.slot);
+                }
+                Task::Get => {
+                    if job.slot == self.slot
+                        && let Some(hit) = self.hits.get_mut(self.hit)
+                    {
+                        if data.contains(&self.query) {
+                            hit.full = true;
+                            hit.text = data;
+                            self.notice =
+                                "Full message · Page Up/Down scroll · F2 read · Ctrl-Y copy".into();
+                        } else {
+                            self.notice = "Message changed since search".into()
+                        }
+                    }
+                }
+                Task::Recent => {
+                    self.picker = Some(Picker::saved(&data));
+                }
+                Task::Search => {
+                    if self.slot != job.slot {
+                        continue;
+                    }
+                    for line in data.lines().take(48) {
+                        if let Ok(v) = Value::parse(line.as_bytes()) {
+                            self.hits.push(Hit {
+                                turn: v.text("turn"),
+                                item: v.text("id"),
+                                kind: v.text("kind"),
+                                text: v.text("text"),
+                                full: false,
+                                offset: 0,
+                            });
+                        }
+                    }
+                    if self.hits.is_empty() {
+                        self.notice = "No history matches".into()
+                    }
+                }
+            }
+        }
+        changed
+    }
+    pub(super) fn tool_key(&mut self, input: Input) -> bool {
+        match input {
+            Input::Key(Key::Escape, _) if !self.jobs.is_empty() => {
+                self.jobs.clear();
+                self.notice = "Cancelled".into();
+            }
+            Input::Key(Key::F(2), _) => {
+                self.start_job(Task::Read, "");
+            }
+            Input::Key(Key::F(3), _) => {
+                self.start_job(Task::Dictate, "");
+            }
+            Input::Byte(25) => {
+                self.start_job(Task::Copy, "");
+            }
+            Input::Key(Key::F(4), _) => {
+                let d = self.drafts.get_mut(&self.slot).unwrap();
+                d.auto = !d.auto;
+                self.notice = if d.auto {
+                    "Speak new replies · on"
+                } else {
+                    "Speak new replies · off"
+                }
+                .into()
+            }
+            _ if self.jobs.iter().any(|j| j.task == Task::Get) => {}
+            _ if !self.hits.is_empty() => match input {
+                Input::Key(Key::PageUp, _) => self.hits[self.hit].offset -= self.page() as isize,
+                Input::Key(Key::PageDown, _) => self.hits[self.hit].offset += self.page() as isize,
+                Input::Byte(24)
+                    if self.hits[self.hit].kind == "you"
+                        && self.hits[self.hit].full
+                        && !self.hits[self.hit].turn.is_empty() =>
+                {
+                    let turn = self.hits[self.hit].turn.clone();
+                    let text = self.hits[self.hit].text.clone();
+                    self.edit_before(&turn, text);
+                }
+                Input::Key(Key::Escape, _) => self.hits.clear(),
+                Input::Key(Key::Down, _) | Input::Byte(b'n') => {
+                    self.hit = (self.hit + 1) % self.hits.len()
+                }
+                Input::Key(Key::Up, _) | Input::Byte(b'p') => {
+                    self.hit = (self.hit + self.hits.len() - 1) % self.hits.len()
+                }
+                Input::Byte(b'f') if !self.hits[self.hit].turn.is_empty() => {
+                    self.command("fork", &self.hits[self.hit].turn.clone());
+                }
+                Input::Byte(10 | 13) => {
+                    let hit = &self.hits[self.hit];
+                    if let Some((&id, _)) = self.messages.iter().find(|(_, m)| {
+                        !hit.item.is_empty()
+                            && m.key == hit.item
+                            && m.turn == hit.turn
+                            && !m.body.ends_with("[item clipped]")
+                            && m.body.contains(&self.query)
+                    }) {
+                        self.selected = Some(id);
+                        self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, 0));
+                        self.hits.clear()
+                    } else if !hit.item.is_empty() {
+                        self.start_job(Task::Get, "");
+                    } else {
+                        self.notice = "Source has no message ID · F2 reads the excerpt".into();
+                    }
+                }
+                _ => {}
+            },
+            _ => return false,
+        }
+        true
+    }
+    pub(super) fn render_hit(&self, rows: &mut impl RowSink, w: usize, h: usize) -> io::Result<()> {
+        let hit = &self.hits[self.hit];
+        field(
+            rows,
+            0,
+            w,
+            TEAL,
+            &format!(
+                "  History  {}/{}{}  ·  {}   {}",
+                self.hit + 1,
+                self.hits.len(),
+                if self.hits.len() == 48 { "+" } else { "" },
+                hit.kind,
+                self.query
+            ),
+        )?;
+        field(
+            rows,
+            1,
+            w,
+            DIM,
+            &format!("  Turn {}    Item {}", hit.turn, hit.item),
+        )?;
+        let mut text = plain(&hit.text, w - 2);
+        let start = hit.text.find(&self.query).unwrap_or(0);
+        text.select(start..start + self.query.len());
+        let skip = text
+            .row(start)
+            .saturating_sub((h - 3) / 3)
+            .saturating_add_signed(hit.offset)
+            .min(text.count().saturating_sub(h - 3));
+        text.paint_rows(&mut Indent(rows, b"  "), skip, 2, h - 3)?;
+        let hint = if !self.notice.is_empty() {
+            &self.notice
+        } else {
+            "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
+        };
+        field(rows, h - 1, w, GOLD, hint)
+    }
+}

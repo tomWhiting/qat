@@ -1,0 +1,154 @@
+# Roost adapters
+
+Each setting names one trusted executable. Use an absolute path and a wrapper
+script for arguments. Roost invokes the executable directly in the project
+directory. Helpers inherit your environment and can see the text sent to them.
+Choose them accordingly. The examples use Python 3.11+, the shell or Swift.
+None is required to run the native Codex client.
+
+## Voice and clipboard
+
+Set these in the **attaching terminal**. You can change helpers by detaching
+and reattaching while the host keeps working.
+
+| Variable | Contract |
+| --- | --- |
+| `ROOST_TTS` | Read UTF-8 text from stdin through EOF, speak, exit. F2 again stops the helper. |
+| `ROOST_COPY` | Read UTF-8 text from stdin through EOF and place it on the clipboard. |
+| `ROOST_STT` | Start listening on launch. Return one UTF-8 draft on stdout and exit when ready. A newline then EOF on stdin requests completion. |
+
+All three receive `ROOST_SLOT`, `ROOST_THREAD`, `ROOST_TURN` and `ROOST_ITEM`.
+Missing IDs are empty. Speech and copy use the displayed message body, including
+any clipping. Opening an older result by ID can retrieve more text. Dictation
+strips trailing CR/LF, replaces unsafe controls and inserts up to the remaining
+128 KiB draft capacity. If the text would overflow, insertion fails. A nonzero
+exit fails the job. A short first diagnostic on stderr helps explain a dictation
+failure. Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
+the work. Reading has a 30 minute deadline. Other helpers have five minutes.
+
+For example, a Mac speech wrapper can contain the following two lines.
+
+```sh
+#!/bin/sh
+exec /usr/bin/say -r 215
+```
+
+[On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
+from the package directory. `target/release/roost-dictate --check` checks launch
+only. F3 starts microphone access. An empty helper setting disables that action.
+
+## History
+
+Set `ROOST_HISTORY` on the client to replace the read side of search, lookup and
+export for a slot with a thread ID. The host still owns live messages and the
+provider still owns writes. The helper gets no stdin. Write one JSON object
+per line to stdout, in the order results should appear.
+
+```json
+{"thread":"session-5","turn":"turn-4","id":"message-9","kind":"agent","text":"Keep the cursor fixed."}
+```
+
+Use a single top-level string `text` and short string IDs (up to 256 bytes).
+Keep IDs intact. Omit absent IDs or use empty strings. An explicit nonempty
+thread must match the requested thread. Use `you` for user messages. A message
+ID supports lookup. A real Codex turn ID also supports branching on that
+conversation. Synthetic IDs cannot create provider history.
+
+- `ROOST_THREAD` and `ROOST_SLOT` identify the request.
+- `ROOST_OPERATION` is `export`, `search` or `get`. The simplest helper
+  returns all rows for that thread every time.
+- Indexed stores can use `ROOST_ITEM` and optional `ROOST_TURN` to fetch a
+  single row, or `ROOST_QUERY` to narrow search candidates. Roost still checks
+  the ID or scans the decoded text with Lodestone.
+- Exit zero on success. The reader may close early after a lookup or 48 UI
+  matches. Search validates the entire matching record before publishing it.
+  A later invalid row fails the command. Earlier output may already be visible.
+
+The [archive example](archive) reads a normalized export. Save a snapshot
+from a running host before setting the override. Supply an actual thread ID
+from `list --json` for the slot. The example accepts letters, digits, dashes
+and underscores in IDs.
+
+```sh
+mkdir -p .roost/archive
+"$roost" export 3 > ".roost/archive/$thread.jsonl"
+ROOST_HISTORY="$package/plugins/archive" "$roost" attach 3
+```
+
+Here `package` is the absolute Roost package directory. Change `ROOST_ARCHIVE`
+to select another archive directory. A snapshot stays fixed until replaced.
+For standalone search, use `"$roost" search - 'cursor' < exported.jsonl`.
+Normalize native provider logs to the record above before feeding them in.
+
+## Live data
+
+`list --json` reports the provider, offline reason and slots. Each slot includes
+its number, state, thread, current turn, model, title, usage label and pending
+request number (zero when absent). `events 3` follows one slot as JSONL.
+`events 3 --once` produces a snapshot. Example records follow.
+
+```jsonl
+{"event":"state","slot":3,"thread":"session-5","state":"working","model":"example","title":"Reader","usage":"","request":0,"offline":"","first":1,"evicted":false}
+{"event":"item","slot":3,"thread":"session-5","turn":"turn-4","id":"message-9","kind":"agent","local":2,"revision":8,"text":"Keep the cursor fixed."}
+```
+
+Replace a prior item with the same slot and local number within a host.
+The state field `first` gives the oldest retained local number. Clear old
+view state on reconnect. Updates coalesce and contain display text. For
+durable references keep provider, thread, turn and item ID when present.
+Local notes may have empty IDs. Use export for a normalized history snapshot.
+
+## Provider
+
+Before host startup, choose `ROOST_CODEX` for a compatible Codex app server or
+`ROOST_PROVIDER` for a custom executable. Run `roost capabilities` on the
+running host. Use a separate directory or stop an idle host to change provider.
+
+```sh
+ROOST_PROVIDER="$package/plugins/claude" "$roost" start
+"$roost" capabilities
+```
+
+The [Claude example](claude) launches one Claude Code print process per
+active turn, using `ROOST_CLAUDE` or `claude`. It reads streaming output,
+reports tool names and usage, interrupts, and passes the session ID to the
+next invocation. Normal CLI permissions and charges apply. It does not bridge
+interactive approvals, steering, saved-thread discovery or forks. Supply a
+history reader for older material. A bridge resume selects an ID locally and
+contacts the provider on the next send.
+
+A custom executable uses newline-delimited UTF-8 JSON over stdin/stdout.
+Flush each line, reserve stderr for diagnostics and exit on stdin EOF. Emit
+a greeting within six seconds, including newline within 4096 bytes.
+
+```json
+{"version":1,"provider":"example","capabilities":["resume","steer","interrupt","usage"]}
+```
+
+Use a unique name of 1–64 ASCII letters, digits, underscores or dashes.
+Names `demo` and `codex` are reserved. Send is implicit. Advertise only the
+optional operations you implement. Roost sends requests like this one.
+
+```json
+{"op":"send","slot":3,"run":"r402-1","thread":"","text":"What changed?"}
+```
+
+Each new send has an opaque run ID. Steer and interrupt refer to an active
+run. Thread is empty for new sessions. Interleave runs freely and echo the
+exact run ID on every event. Output after a run finishes is ignored.
+
+```jsonl
+{"run":"r402-1","event":"session","thread":"session-5"}
+{"run":"r402-1","event":"delta","id":"m1","text":"The cursor"}
+{"run":"r402-1","event":"item","id":"m1","kind":"agent","text":"The cursor stays fixed."}
+{"run":"r402-1","event":"usage","text":"42 in · 7 out"}
+{"run":"r402-1","event":"done"}
+```
+
+Thread and item IDs must be nonempty when supplied, control-free and
+at most 128 bytes. Keep the thread stable and unique across open slots.
+`delta` appends and `item` replaces by ID within the run. Item kinds are
+`agent`, `command`, `files`, `plan`, `tool` and `system`. Reserve `prompt-*`
+for local user items. Complete with `done`, `done` plus
+`"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
+serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.

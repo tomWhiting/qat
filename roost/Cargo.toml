@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "roost"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+roost-markup = {path = "markup"}
+lodestone-search = {path = "../lodestone/crates/lodestone-search"}
+qat-terminal = {path = "../crates/qat-terminal"}
+qat-view = {path = "../crates/qat-view"}
+lodestone-json = {path = "../lodestone/crates/lodestone-json"}
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Example Roost provider. One Claude Code print process per active turn."""
+import asyncio
+import json
+import os
+import sys
+
+
+def emit(**fields):
+    print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+
+async def turn(req, cancel):
+    run = req["run"]
+    def event(kind, **values):
+        emit(run=run, event=kind, **values)
+
+    cmd = [os.environ.get("ROOST_CLAUDE", "claude"), "--print", "--verbose",
+           "--output-format", "stream-json", "--include-partial-messages"]
+    if req["thread"]:
+        cmd.extend(["--resume", req["thread"]])
+    proc = None
+    stopper = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, limit=16 << 20)
+        async def stop():
+            await cancel.wait()
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 0.5)
+                except TimeoutError:
+                    proc.kill()
+        stopper = asyncio.create_task(stop())
+        proc.stdin.write(req["text"].encode())
+        proc.stdin.close()
+        result = None
+        message = ""
+        completed = False
+        async for line in proc.stdout:
+            row = json.loads(line)
+            kind = row.get("type")
+            if kind == "system" and row.get("session_id"):
+                event("session", thread=row["session_id"])
+            elif kind == "stream_event":
+                item = row.get("event", {})
+                if item.get("type") == "message_start":
+                    message = item["message"]["id"]
+                elif item.get("delta", {}).get("type") == "text_delta" and message:
+                    event("delta", id=message, text=item["delta"]["text"])
+            elif kind == "assistant":
+                body = row["message"]
+                parts = body.get("content", [])
+                text = "".join(p["text"] for p in parts if p["type"] == "text")
+                if text:
+                    event("item", id=body.get("id") or message or run, text=text)
+                    completed = True
+                for p in parts:
+                    if p["type"] == "tool_use":
+                        event("item", id=p["id"], kind="tool", text=p["name"])
+            elif kind == "result":
+                result = row
+        code = await proc.wait()
+        if cancel.is_set():
+            event("done", status="interrupted")
+        elif code or not result or result.get("is_error"):
+            event("error", text=(result or {}).get("result") or f"Claude exited {code} without success")
+        else:
+            if not completed and result.get("result"):
+                event("item", id=message or run, text=result["result"])
+            if u := result.get("usage"):
+                event("usage", text=f'{u.get("input_tokens", 0)} in · '
+                      f'{u.get("cache_read_input_tokens", 0)} cache read · '
+                      f'{u.get("output_tokens", 0)} out')
+            event("done")
+    except Exception as e:
+        if cancel.is_set():
+            event("done", status="interrupted")
+        else:
+            event("error", text=f"Claude adapter: {e}")
+    finally:
+        if stopper:
+            stopper.cancel()
+        if proc and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
+async def main():
+    reader = asyncio.StreamReader(limit=1 << 20)
+    await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    active = {}
+    emit(version=1, provider="claude", capabilities=["resume", "interrupt", "usage"])
+    try:
+        async for line in reader:
+            req = json.loads(line)
+            run = req["run"]
+            if req["op"] == "interrupt":
+                if run in active:
+                    active[run][1].set()
+            elif req["op"] == "send":
+                flag = asyncio.Event()
+                task = asyncio.create_task(turn(req, flag))
+                active[run] = (task, flag)
+                task.add_done_callback(lambda _, key=run: active.pop(key, None))
+    finally:
+        for _, flag in active.values():
+            flag.set()
+        await asyncio.gather(*(t for t, _ in active.values()))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

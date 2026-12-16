@@ -3,6 +3,7 @@
 //! if the record fails validation, including at end of input.
 #![forbid(unsafe_code)]
 
+mod fields;
 mod grammar;
 mod keys;
 mod select;
@@ -10,6 +11,7 @@ mod text;
 mod token;
 mod value;
 
+pub use fields::{Field, FieldScanner};
 use grammar::{Grammar, Observer};
 pub use keys::{Held, Key, KeyHit, KeyOrder, KeyScan};
 pub use select::{SelectError, Selector, Step};
@@ -194,7 +196,13 @@ fn escape<'a>(input: &'a [u8], more: bool, buf: &'a mut [u8; 4]) -> Option<(&'a 
 /// an omitted suffix, malformed input or an item that did not fit. Isolated
 /// surrogate escapes stay intact. Decoded controls need escaping for display.
 #[must_use]
-pub fn decode_prefix(mut input: &[u8], more: bool, output: &mut [u8]) -> (usize, bool) {
+pub fn decode_prefix(input: &[u8], more: bool, output: &mut [u8]) -> (usize, bool) {
+    let (written, used) = decode_window(input, more, output);
+    (written, more || used != input.len())
+}
+
+fn decode_window(mut input: &[u8], more: bool, output: &mut [u8]) -> (usize, usize) {
+    let original = input.len();
     let mut n = 0;
     while !input.is_empty() && n < output.len() {
         let room = output.len() - n;
@@ -220,5 +228,5 @@ pub fn decode_prefix(mut input: &[u8], more: bool, output: &mut [u8]) -> (usize,
         n += part.len();
         input = &input[used..];
     }
-    (n, more || !input.is_empty())
+    (n, original - input.len())
 }

@@ -13,6 +13,9 @@ It uses the terminal, session and view libraries in this repository and
 builds separately. Run `just listen` to rewrite the clipboard with Haiku
 and start listening, or `just listen read FILE` to read a local file directly.
 
+[Roost](roost/README.md) uses the terminal and view libraries to watch
+headless Codex conversations. It builds separately and includes an offline demo.
+
 ## Use
 
 ```sh
