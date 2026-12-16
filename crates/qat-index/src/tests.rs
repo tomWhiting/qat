@@ -290,3 +290,91 @@ fn last_addressable_byte_is_accepted_but_overflow_is_atomic() {
     assert_eq!(index.for_line(u64::MAX), (at, at));
     assert_eq!(index.for_byte(u64::MAX - 1), (at, at));
 }
+
+#[test]
+fn cursor_matches_one_byte_walk_across_replay_and_extension() {
+    use super::Goal;
+
+    let text = b"\nabc\n\n\r\0\xff\nand a final line";
+    for cut in 0..=text.len() {
+        for target in 0..=text.len() as u64 + 1 {
+            for goal in [Goal::Line(target), Goal::Byte(target)] {
+                let mut index = Index::new();
+                assert!(index.feed(0, &text[..cut]));
+                let mut point = goal.start(&index);
+                while !goal.reached(point) && offset(point.0) < text.len() {
+                    let start = offset(point.0);
+                    let end = text.len().min(start + 3);
+                    point = goal
+                        .advance(point, &text[start..end], Some(&mut index))
+                        .expect("step");
+                    assert!(offset(point.0) > start && offset(point.0) <= end);
+                }
+                let mut expected = (0, 0);
+                for &byte in text {
+                    if match goal {
+                        Goal::Line(n) => expected.1 == n.saturating_sub(1),
+                        Goal::Byte(at) => expected.0 == at,
+                    } {
+                        break;
+                    }
+                    expected.0 += 1;
+                    expected.1 += u64::from(byte == b'\n');
+                }
+                assert_eq!(point, expected);
+                let (len, rank) = index.prefix();
+                assert!((cut as u64..=text.len() as u64).contains(&len));
+                assert_eq!(rank, count(&text[..offset(len)]));
+            }
+        }
+    }
+}
+
+#[test]
+fn cursor_keeps_live_origin_and_leaves_eof_to_the_caller() {
+    use super::Goal::{Byte, Line};
+
+    let origin = (4096, 92);
+    let tail = b"rest\n\n";
+    assert_eq!(Line(27).advance(origin, tail, None), Some(origin));
+    assert_eq!(Byte(1).advance(origin, tail, None), Some(origin));
+    assert_eq!(Byte(4100).advance(origin, tail, None), Some((4100, 92)));
+    assert_eq!(Line(94).advance(origin, tail, None), Some((4101, 93)));
+    assert_eq!(Line(95).advance(origin, tail, None), Some((4102, 94)));
+    assert_eq!(Line(96).advance(origin, tail, None), Some((4102, 94)));
+    assert!(!Line(96).reached((4102, 94)));
+}
+
+#[test]
+fn cursor_limits_and_failed_advances() {
+    use super::Goal::{Byte, Line};
+
+    let mut index = Index::new();
+    let goal = Line(u64::MAX);
+    for (point, data) in [
+        ((0, 0), b"".as_slice()),
+        ((0, 0), vec![0; MAX_FEED + 1].as_slice()),
+        ((0, 1), b"\n"),
+        ((1, 0), b"\n"),
+        ((u64::MAX, 0), b"x"),
+    ] {
+        assert_eq!(goal.advance(point, data, Some(&mut index)), None);
+        assert_eq!(index.prefix(), (0, 0));
+    }
+    let window = [b'\n'; MAX_FEED];
+    assert_eq!(
+        Byte(1).advance((0, 0), &window, Some(&mut index)),
+        Some((1, 1))
+    );
+    assert_eq!(index.prefix(), (1, 1));
+    // A cursor pointing into a different prefix must not publish the suffix.
+    assert_eq!(goal.advance((0, 0), b"x!", Some(&mut index)), None);
+    assert_eq!(goal.advance((1, 0), b"!", Some(&mut index)), None);
+    assert_eq!(index.prefix(), (1, 1));
+    assert_eq!(
+        Line(2).advance((0, 0), &window, Some(&mut index)),
+        Some((1, 1))
+    );
+    assert_eq!(index.prefix(), (MAX_FEED as u64, MAX_FEED as u64));
+    assert_eq!(goal.advance((u64::MAX, 0), b"x", None), None);
+}

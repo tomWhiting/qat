@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-/// Maximum bytes accepted in one call to [`Index::feed`].
+/// Maximum window length for [`Index::feed`] or [`Goal::advance`].
 pub const MAX_FEED: usize = 16_384;
 
 const WORDS: usize = 504;
@@ -15,7 +15,91 @@ const INITIAL_SHIFT: u32 = 8;
 // 1008 checkpoints * 2^22 bytes < 2^32. Beyond that use whole words.
 const PACKED_SHIFT: u32 = 22;
 
-type Point = (u64, u64);
+/// Byte offset and number of LF bytes strictly before that offset.
+pub type Point = (u64, u64);
+
+/// Resolve either coordinate of a position using bounded forward reads.
+/// Keep the returned (byte offset, preceding LF count) pair between windows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Goal {
+    /// Start of a one-based line. Zero also means the first line.
+    Line(u64),
+    /// Number of LF bytes strictly before this zero-based byte offset.
+    Byte(u64),
+}
+
+impl Goal {
+    /// Start from a checkpoint in the supplied source's index.
+    #[must_use]
+    pub const fn start(self, index: &Index) -> Point {
+        match self {
+            Self::Line(n) => index.for_line(n),
+            Self::Byte(at) => index.for_byte(at),
+        }
+    }
+
+    /// True at or beyond the target. A live origin may already be past it.
+    /// The caller checks whether a line at the exclusive end exists.
+    #[must_use]
+    pub const fn reached(self, (byte, before): Point) -> bool {
+        match self {
+            Self::Line(n) => before >= n.saturating_sub(1),
+            Self::Byte(at) => byte >= at,
+        }
+    }
+
+    /// Supply bytes beginning exactly at the cursor from [`Self::start`] or
+    /// a previous step. For a rolling source, begin at the retained offset
+    /// and its preceding LF count, and pass no index. A satisfied goal stays
+    /// put. Otherwise stop at the target or the end of the window.
+    ///
+    /// The optional index must cover the cursor and refer to the same stable
+    /// source. A line search may index the whole window past its answer.
+    /// Returns `None` if the rank exceeds the offset, the consumed byte
+    /// range overflows, the window exceeds [`MAX_FEED`] or is empty before
+    /// the goal, or an extension leaves a gap or disagrees on prefix rank.
+    #[must_use]
+    pub fn advance(self, point: Point, window: &[u8], index: Option<&mut Index>) -> Option<Point> {
+        let (byte, before) = point;
+        if before > byte || window.len() > MAX_FEED {
+            return None;
+        }
+        if self.reached(point) {
+            return Some(point);
+        }
+        if window.is_empty() {
+            return None;
+        }
+        let len = match self {
+            Self::Byte(at) => (at - byte).min(window.len() as u64),
+            Self::Line(_) => window.len() as u64,
+        };
+        let end = byte.checked_add(len)?;
+        let part = &window[..small(len)];
+        let rank = if let Some(index) = index
+            && index.prefix.0 < end
+        {
+            let (prefix, prior) = index.prefix;
+            let skip = small(prefix.checked_sub(byte)?);
+            // On replay, validate the overlap before publishing any suffix.
+            let overlap = if skip == 0 { 0 } else { count(&part[..skip]) };
+            if prior != before + overlap || !index.feed(prefix, &part[skip..]) {
+                return None;
+            }
+            index.prefix.1
+        } else {
+            before + count(part)
+        };
+        if let Self::Line(n) = self
+            && rank >= n - 1
+        {
+            let take = select(part, n - 1 - before)?;
+            Some((byte + take as u64, n - 1))
+        } else {
+            Some((end, rank))
+        }
+    }
+}
 
 /// A fixed-size index, extended only as the caller supplies input.
 ///

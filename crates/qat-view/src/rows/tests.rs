@@ -374,3 +374,29 @@ fn scrollback_omits_cursor_motion_and_final_line_ending() {
     line.paint_stream(&mut out).expect("paint short line");
     assert_eq!(out, b"short");
 }
+
+#[test]
+fn hits_follow_painted_cells_across_wrap_and_breaks() {
+    let line = Line::new("ab\x1b[0;31m界\tc\nz".as_bytes(), 10, Label::Number(1)).with_breaks();
+    assert_eq!(line.hit(0, 4), None);
+    assert_eq!(line.hit(0, 6), Some(1..2));
+    for col in 7..=8 {
+        assert_eq!(line.hit(0, col), Some(9..12));
+    }
+    assert_eq!(line.hit(0, 9), Some(12..13));
+    assert_eq!(line.hit(0, 10), None);
+    assert_eq!(line.hit(1, 5), Some(13..14));
+    assert_eq!(line.hit(1, 6), None);
+    assert_eq!(line.hit(2, 5), Some(15..16));
+    assert_eq!(line.hit(3, 5), None);
+    let raw = Line::plain(b"\t\x01\xff", 16, Label::Off);
+    for col in 0..14 {
+        let byte = usize::from(col >= 8) + usize::from(col >= 10);
+        assert_eq!(raw.hit(0, col), Some(byte..byte + 1));
+    }
+    let narrow = Line::plain("界a\u{301}b".as_bytes(), 1, Label::Off);
+    assert_eq!(narrow.hit(0, 0), Some(0..3));
+    assert_eq!(narrow.hit(1, 0), Some(3..4));
+    assert_eq!(narrow.hit(2, 0), Some(6..7));
+    assert_eq!(raw.hit(usize::MAX, usize::MAX), None);
+}

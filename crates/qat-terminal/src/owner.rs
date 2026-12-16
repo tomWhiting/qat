@@ -8,8 +8,8 @@ use std::os::unix::{fs::OpenOptionsExt, net::UnixStream};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::sys::{self, Attributes, BAD, IN, OUT, Watch};
-use super::{Checked, Event, Pager, Profile, REDRAW, Size, io};
+use super::sys::{self, Attributes};
+use super::{BAD, Checked, Event, IN, OUT, Pager, Profile, REDRAW, Size, Watch, io};
 
 // The default profile's transitions, kept by name for fault injection.
 #[cfg_attr(not(test), expect(dead_code, reason = "named for patched builds"))]
@@ -165,43 +165,82 @@ impl<P: Profile> Control<P> {
         self.size
     }
 
+    /// After a key, sample the terminal input queue without reading it or
+    /// acknowledging the key. Otherwise return false. This hint includes
+    /// control bytes, hangups and errors. Use a bounded wait for the next
+    /// event because a readable terminal need not produce another key.
+    ///
+    /// # Errors
+    /// Reports polling errors, including interruption.
+    pub fn input_pending(&self) -> io::Result<bool> {
+        if self.received_key {
+            readable(self.tty, 0)
+        } else {
+            Ok(false)
+        }
+    }
+
     /// Prefer keys to auxiliary readiness. Negative timeouts wait indefinitely.
     /// An interrupted wait returns `Timeout`.
     ///
     /// # Errors
     /// Reports polling failures, a lost owner or a failed size query.
     pub fn poll(&mut self, document: Option<i32>, timeout_ms: i32) -> io::Result<Event> {
+        self.poll_many(
+            &mut [Watch::CONTROL, Watch::read(document.unwrap_or(-1))],
+            timeout_ms,
+        )
+    }
+
+    /// Wait once for input, resize, or any of the caller's descriptors.
+    /// Start the slice with [`Watch::CONTROL`]. Remaining slots report
+    /// readiness independently, even when a control event wins. Service
+    /// them in the order and within the budget your application chooses.
+    ///
+    /// As with [`Self::poll`], a valid wait acknowledges the previous key.
+    /// A negative timeout sleeps until activity, zero only samples readiness.
+    /// An interrupted wait returns [`Event::Timeout`].
+    ///
+    /// # Errors
+    /// A missing control slot is invalid. Reports the same I/O failures as
+    /// [`Self::poll`]. Ignore readiness on error.
+    pub fn poll_many(&mut self, fds: &mut [Watch], timeout_ms: i32) -> io::Result<Event> {
+        if fds.first().is_none_or(|w| w.events != 0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         // A request for another event acknowledges the previous key. A
         // renderer that exits on quit never reads ahead into shell input.
         if self.received_key {
             self.ack.write_all(&[1])?;
             self.received_key = false;
         }
-        let mut fds = [
-            Watch::new(self.socket.as_raw_fd(), IN),
-            Watch::new(document.unwrap_or(-1), IN),
-        ];
-        match sys::poll(&mut fds, timeout_ms) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(Event::Timeout),
-            result => result?,
-        }
-        if fds[0].has(IN | BAD) {
-            let mut key = [0];
-            self.socket.read_exact(&mut key)?;
-            if key[0] == REDRAW {
-                let size = sys::size(self.tty)?;
-                if size.usable(P::MIN) {
-                    self.size = size;
+        fds[0] = Watch::read(self.socket.as_raw_fd());
+        let result = sys::poll(fds, timeout_ms);
+        let key_ready = fds[0].ready();
+        fds[0] = Watch::CONTROL;
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                for slot in fds {
+                    slot.ready = 0;
                 }
-                return Ok(Event::Resize(self.size));
+                return Ok(Event::Timeout);
             }
-            self.received_key = true;
-            return Ok(Event::Key(key[0]));
+            Err(error) => return Err(error),
+            Ok(0) => return Ok(Event::Timeout),
+            Ok(_) if !key_ready => return Ok(Event::Document),
+            Ok(_) => (),
         }
-        if fds[1].has(IN | BAD) {
-            return Ok(Event::Document);
+        let mut key = [0];
+        self.socket.read_exact(&mut key)?;
+        if key[0] == REDRAW {
+            let size = sys::size(self.tty)?;
+            if size.usable(P::MIN) {
+                self.size = size;
+            }
+            return Ok(Event::Resize(self.size));
         }
-        Ok(Event::Timeout)
+        self.received_key = true;
+        Ok(Event::Key(key[0]))
     }
 }
 
@@ -244,9 +283,9 @@ impl<P: Profile> Terminal<P> {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     let mut watch = [Watch::new(fd, OUT)];
                     match sys::poll(&mut watch, self.timeout()?) {
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                         result => result?,
-                    }
+                    };
                     if watch[0].has(BAD) {
                         return Err(io::ErrorKind::BrokenPipe.into());
                     }
@@ -467,7 +506,7 @@ impl<P: Profile> Terminal<P> {
             match sys::poll(&mut watches, timeout) {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 result => result?,
-            }
+            };
             if watches[3].has(IN | BAD) {
                 if wake.read(&mut [0; 256])? == 0 {
                     return Err(io::ErrorKind::UnexpectedEof.into());
@@ -570,6 +609,94 @@ mod tests {
     use std::io::{self, Read, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn wait_reports_all_sources_without_reading_ahead() -> io::Result<()> {
+        use crate::{Control, Event, Watch};
+        use std::os::fd::AsRawFd;
+
+        let (mut owner, socket) = UnixStream::pair()?;
+        let (mut receipt, ack) = io::pipe()?;
+        let mut control = Control::<Pager> {
+            socket,
+            ack,
+            received_key: false,
+            tty: -1,
+            size: Size { rows: 2, cols: 1 },
+            profile: PhantomData,
+        };
+        let (mut left, mut a) = io::pipe()?;
+        let (right, b) = io::pipe()?;
+        let mut set = [
+            Watch::CONTROL,
+            Watch::read(left.as_raw_fd()),
+            Watch::read(right.as_raw_fd()),
+        ];
+        assert_eq!(control.poll_many(&mut set, 0)?, Event::Timeout);
+        assert!(set.iter().all(|slot| !slot.ready()));
+        a.write_all(b"x")?;
+        owner.write_all(b"a")?;
+        assert_eq!(control.poll_many(&mut set, 0)?, Event::Key(b'a'));
+        assert!(set[1].ready() && !set[2].ready());
+        for bad in [&mut set[1..], &mut []] {
+            assert_eq!(
+                control
+                    .poll_many(bad, 0)
+                    .expect_err("missing control")
+                    .kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert!(!super::readable(receipt.as_raw_fd(), 0)?);
+        drop(b);
+        assert_eq!(control.poll_many(&mut set, 0)?, Event::Document);
+        assert!(set[1].ready() && set[2].ready());
+        assert!(super::readable(receipt.as_raw_fd(), 0)?);
+        let mut byte = [0];
+        receipt.read_exact(&mut byte)?;
+        assert_eq!(byte, [1]);
+        left.read_exact(&mut byte)?;
+        assert_eq!(byte, *b"x");
+        assert_eq!(control.poll_many(&mut set, 0)?, Event::Document);
+        assert!(!set[1].ready() && set[2].ready());
+        assert_eq!(control.poll_many(&mut set[..2], 0)?, Event::Timeout);
+        set[1] = Watch::write(a.as_raw_fd());
+        assert_eq!(control.poll_many(&mut set[..2], 0)?, Event::Document);
+        assert!(set[1].ready());
+        assert!(!super::readable(receipt.as_raw_fd(), 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_input_neither_reads_nor_acknowledges_a_key() -> io::Result<()> {
+        use crate::{Control, Event};
+        use std::os::fd::AsRawFd;
+
+        let (mut owner, socket) = UnixStream::pair()?;
+        let (receipt, ack) = io::pipe()?;
+        let (mut tty, mut writer) = io::pipe()?;
+        let mut control = Control::<Pager> {
+            socket,
+            ack,
+            received_key: false,
+            tty: tty.as_raw_fd(),
+            size: Size { rows: 2, cols: 1 },
+            profile: PhantomData,
+        };
+        writer.write_all(b"b")?;
+        assert!(!control.input_pending()?);
+        owner.write_all(b"a")?;
+        assert_eq!(control.poll(None, 0)?, Event::Key(b'a'));
+        assert!(control.input_pending()?);
+        assert!(!super::readable(receipt.as_raw_fd(), 0)?);
+        let mut byte = [0];
+        tty.read_exact(&mut byte)?;
+        assert_eq!(&byte, b"b");
+        assert!(!control.input_pending()?);
+        assert_eq!(control.poll(None, 0)?, Event::Timeout);
+        assert!(super::readable(receipt.as_raw_fd(), 0)?);
+        Ok(())
+    }
 
     #[test]
     fn default_transitions_keep_their_names() {

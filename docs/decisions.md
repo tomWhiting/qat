@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D67 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1037,3 +1037,73 @@ Reopen if a caller needs runtime choices, more than one auxiliary
 descriptor, a different keyboard mode or no fork. Also reopen if the
 caller PTY tests or the [fault driver](../research/session_failures.py)
 show changed restoration.
+
+[D65](#2026-12-16--d65--independent-reader-libraries) reopens the
+single-descriptor limit.
+
+## 2026-12-16 · D65 · Independent reader libraries
+
+Keep the four [existing crates](../README.md#reuse-the-reader-libraries)
+individually usable with the standard library. A combined session object
+would make screen geometry depend on input ownership. Duplicating the
+pager in each caller would also duplicate recovery and scroll arithmetic.
+
+Let a host lend watch slots to one blocking poll and service ready sources
+even when a key wins. Keep the single-key acknowledgement. Accept borrowed
+row starts and a byte anchor per view. The host chooses a full-width scroll
+range, a frame budget and when to publish. A partial input report alone
+requires no paint. Keep window advancement in the index, file cache release
+in the source and cancellation, EOF, follow mode and query policy with
+the caller. Reuse Lodestone through ordinary byte windows.
+
+[R68](research/runtime.md#experiment-r68) measures both the benefit with
+fixed controls and the full repaint beyond the image budget. Keep the
+pager defaults. Revisit if an application needs independent horizontal
+regions, runtime-sized images or an owner without a fork, or if a caller
+cannot meet its latency budget with bounded work between waits.
+
+[D66](#2026-12-16--d66--publication-input-and-retention) revisits terminal
+ownership, abandonment and when to pay for retained data.
+
+## 2026-12-16 · D66 · Publication, input and retention
+
+An application that already owns its terminal needs no second owner. Expose
+the same descriptor operations used by the supervisor. Keep lifecycle and
+signal policy with the host in that mode. The [byte test](../tests/byte.py)
+covers literal Ctrl-C and 0xff, typeahead and restoration. The supervised
+[scratch example](../crates/qat-terminal/examples/scratch.rs) exercises
+independent editing, mouse, paste and pipe readiness.
+
+The streaming writer in D65 cannot guarantee cancellation after overflow.
+Let the caller stage trusted rows without a writer and choose whether to
+present or discard them. Reject excess input before publication. Retain
+the last successful image until a device write is attempted. Preserve
+the streaming alternative for hosts that must keep progress on huge rows.
+Use the same geometry, row differences and failure recovery for both.
+
+The pager applies queued movements in order. Combining signed distances
+loses reversals at a boundary. Defer a bounded number of intermediate
+paints only while more movement is pending. Keep acknowledgement per key.
+Release idle file caches at ordinary multi-file paints outside search.
+[D67](#2026-12-16--d67--reuse-file-storage) refines jumps between files.
+The listener chooses its own single-layout retention limit. Keep host
+policies out of the four libraries.
+
+[R69](research/runtime.md#experiment-r69) records the costs, including
+variable tail latency. Revisit on an input-order mismatch, a missed
+playback deadline, a repeatable isolated-key latency regression or a
+caller needing a hard peak layout budget.
+
+## 2026-12-16 · D67 · Reuse file storage
+
+[R70](research/runtime.md#experiment-r70) found a new 64 KiB allocation on
+every jump between the first and last files. Keeping all caches would lose
+the opening memory saving. A spare would retain another page. Instead,
+transfer ownership of the previous top file's buffer on a jump to a
+parked regular file. Keep validity, file identity and history separate.
+The pager decides when the previous view can be abandoned. The source
+library can refuse a transfer without changing either side.
+
+[R71](research/runtime.md#experiment-r71) checks the two endpoints.
+Reopen if small files spanning several views cause repeated reads or
+allocations, or an active search needs to retain an evicted page.

@@ -40,13 +40,7 @@ impl View {
     }
 }
 
-/// A place in a view that survives rewrapping: an item (block, or group of
-/// sentences) and a byte offset into its text.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Anchor {
-    pub item: usize,
-    pub offset: usize,
-}
+pub use qat_view::viewport::Anchor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewState {
@@ -256,19 +250,28 @@ impl Reader {
 
     /// Take one step of a production run for rendition `index`.
     pub fn ingest(&mut self, index: usize, produced: Produced) {
-        let Some(rendition) = self.renditions.get_mut(index) else {
-            return;
-        };
+        self.ingest_item(index, produced);
+    }
+
+    // Report the sentence actually changed. Spoken messages fill pending
+    // sentences in order regardless of the producer's index hint.
+    pub(crate) fn ingest_item(&mut self, index: usize, produced: Produced) -> Option<usize> {
+        let rendition = self.renditions.get_mut(index)?;
+        let mut changed = None;
         match produced {
-            Produced::Pending(line) => rendition.sentences.push(Sentence {
-                text: line.text,
-                refs: line.refs,
-                flags: line.flags,
-                source: line.source,
-                timing: None,
-            }),
+            Produced::Pending(line) => {
+                changed = Some(rendition.sentences.len());
+                rendition.sentences.push(Sentence {
+                    text: line.text,
+                    refs: line.refs,
+                    flags: line.flags,
+                    source: line.source,
+                    timing: None,
+                });
+            }
             Produced::Spoken(_, spoken) => {
                 if let Some(next) = rendition.sentences.iter().position(|s| s.timing.is_none()) {
+                    changed = Some(next);
                     rendition.set_spoken(next, spoken);
                 }
             }
@@ -291,6 +294,7 @@ impl Reader {
         if index == self.active {
             self.sync();
         }
+        changed
     }
 
     /// Tell the player how much audio exists and hand over the new part.
@@ -415,9 +419,13 @@ impl Reader {
     }
 
     pub fn apply(&mut self, command: Command) -> Effect {
+        self.apply_with(command, &mut render::Cache::default())
+    }
+
+    pub(crate) fn apply_with(&mut self, command: Command, cache: &mut render::Cache) -> Effect {
         self.tick();
         self.message.clear();
-        let current = self.now().sentence;
+        let current = || self.rendition()?.sentence_at(self.pos_ms);
         match command {
             Command::Quit => return Effect::Quit,
             Command::Save => return Effect::Save,
@@ -430,24 +438,24 @@ impl Reader {
                 let paused = self.clock.paused();
                 self.pause(!paused);
             }
-            Command::LineUp => render::scroll(self, Scroll::Lines(-1)),
-            Command::LineDown => render::scroll(self, Scroll::Lines(1)),
-            Command::PageUp => render::scroll(self, Scroll::Pages(-1)),
-            Command::PageDown => render::scroll(self, Scroll::Pages(1)),
-            Command::WheelUp => render::scroll(self, Scroll::Lines(-WHEEL_ROWS)),
-            Command::WheelDown => render::scroll(self, Scroll::Lines(WHEEL_ROWS)),
-            Command::Top => render::scroll(self, Scroll::Top),
-            Command::Bottom => render::scroll(self, Scroll::Bottom),
+            Command::LineUp => render::scroll_with(self, Scroll::Lines(-1), cache),
+            Command::LineDown => render::scroll_with(self, Scroll::Lines(1), cache),
+            Command::PageUp => render::scroll_with(self, Scroll::Pages(-1), cache),
+            Command::PageDown => render::scroll_with(self, Scroll::Pages(1), cache),
+            Command::WheelUp => render::scroll_with(self, Scroll::Lines(-WHEEL_ROWS), cache),
+            Command::WheelDown => render::scroll_with(self, Scroll::Lines(WHEEL_ROWS), cache),
+            Command::Top => render::scroll_with(self, Scroll::Top, cache),
+            Command::Bottom => render::scroll_with(self, Scroll::Bottom, cache),
             Command::Restart => self.seek(0),
             Command::ScrubBack => self.seek(self.pos_ms.saturating_sub(SCRUB_MS)),
             Command::ScrubForward => self.seek(self.pos_ms + SCRUB_MS),
             Command::ReplaySentence => {
-                if let Some(start) = current.and_then(|i| self.sentence_start(i)) {
+                if let Some(start) = current().and_then(|i| self.sentence_start(i)) {
                     self.seek(start);
                 }
             }
             Command::PreviousSentence => {
-                if let Some(start) = current
+                if let Some(start) = current()
                     .and_then(|i| i.checked_sub(1))
                     .and_then(|i| self.sentence_start(i))
                 {
@@ -457,7 +465,7 @@ impl Reader {
                 }
             }
             Command::NextSentence => {
-                if let Some(start) = current.and_then(|i| self.sentence_start(i + 1)) {
+                if let Some(start) = current().and_then(|i| self.sentence_start(i + 1)) {
                     self.seek(start);
                 }
             }
@@ -472,7 +480,7 @@ impl Reader {
                 self.cols = cols;
             }
             Command::Click { row, col } => {
-                if let Some(ms) = render::hit(self, row, col) {
+                if let Some(ms) = render::hit_with(self, row, col, cache) {
                     self.seek(ms);
                 }
             }

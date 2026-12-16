@@ -15,6 +15,8 @@ mod table;
 use std::io::{self, Write};
 
 use qat_terminal::Size;
+use qat_view::rows::RowSink;
+use qat_view::screen::Screen;
 
 use crate::Options;
 use crate::args::When;
@@ -61,48 +63,11 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
     let Some(inputs) = Inputs::open(options)? else {
         return Ok(None);
     };
-    let Some(first) = inputs.docs.first() else {
+    if inputs.docs.is_empty() {
         return Ok(Some(inputs.failed));
-    };
-    // Never infer one dialect for a list of unrelated operands.
-    let dialect = options.table.or_else(|| {
-        if !options.json_table
-            && options.settings.auto_table
-            && options.files == 1
-            && options.lang.is_none()
-        {
-            first.dialect()
-        } else {
-            None
-        }
-    });
-    let mut pager = Pager {
-        top: first.first(0, inputs.headers),
-        inputs,
-        dialect,
-        prefs: table::TablePrefs {
-            detail: options.settings.detail,
-            row: options.settings.header_row,
-            column: options.settings.header_column,
-        },
-        grid: None,
-        json_table: options.json_table,
-        records: None,
-        cache: rank::Cache::default(),
-        size: terminal.size(),
-        numbers: options.number,
-        end_origin: None,
-        search: search::Search::new(
-            options.settings.keys,
-            options.settings.max_query_bytes,
-            options.settings.search_mode == crate::config::SearchMode::Regex,
-        ),
-        filter_prompt: None,
-        depth,
-        scratch: Scratch::default(),
-        column: None,
-    };
-    if options.settings.paging == When::Auto && dialect.is_none() && !options.json_table {
+    }
+    let mut pager = Pager::new(inputs, options, terminal.size(), depth);
+    if options.settings.paging == When::Auto && pager.dialect.is_none() && !options.json_table {
         let live = pager.inputs.docs.iter().any(|d| d.pages.is_live());
         if (live || pager.fits()?) && pager.publish(live)? {
             return Ok(Some(pager.inputs.failed));
@@ -118,6 +83,47 @@ pub fn run(options: &Options, depth: Depth) -> io::Result<Option<bool>> {
 }
 
 impl Pager {
+    fn new(inputs: Inputs, options: &Options, size: Size, depth: Depth) -> Self {
+        // Never infer one dialect for a list of unrelated operands.
+        let dialect = options.table.or_else(|| {
+            if !options.json_table
+                && options.settings.auto_table
+                && options.files == 1
+                && options.lang.is_none()
+            {
+                inputs.docs[0].dialect()
+            } else {
+                None
+            }
+        });
+        Self {
+            top: inputs.first(),
+            inputs,
+            dialect,
+            prefs: table::TablePrefs {
+                detail: options.settings.detail,
+                row: options.settings.header_row,
+                column: options.settings.header_column,
+            },
+            grid: None,
+            json_table: options.json_table,
+            records: None,
+            cache: rank::Cache::default(),
+            size,
+            numbers: options.number,
+            end_origin: None,
+            search: search::Search::new(
+                options.settings.keys,
+                options.settings.max_query_bytes,
+                options.settings.search_mode == crate::config::SearchMode::Regex,
+            ),
+            filter_prompt: None,
+            depth,
+            scratch: Scratch::default(),
+            column: None,
+        }
+    }
+
     const fn height(&self) -> usize {
         self.size.rows.saturating_sub(1)
     }
@@ -338,23 +344,32 @@ impl Pager {
         }
     }
 
-    fn draw(&mut self, output: &mut impl Write, recovering: bool) -> io::Result<()> {
+    fn draw(
+        &mut self,
+        screen: &mut Screen,
+        output: &mut impl Write,
+        recovering: bool,
+    ) -> io::Result<()> {
         for doc in &self.inputs.docs {
             doc.pages.verify()?;
         }
+        let mut frame = screen.begin(output, self.size.rows);
         if self.records() {
-            return self.paint_records(output);
+            self.paint_records(&mut frame)?;
+            return frame.finish();
         }
         if let Some(grid) = self.grid.as_ref().filter(|g| g.active) {
-            return grid.paint(
+            grid.paint(
                 &mut self.inputs.docs[self.top.file].pages,
                 self.size,
                 self.numbers,
                 self.search.keys,
                 self.depth,
-                output,
-            );
+                &mut frame,
+            )?;
+            return frame.finish();
         }
+        let mut rows = frame.into_rows()?;
         let mut cursor = self.top;
         let mut painted = 0;
         let mut revealed = false;
@@ -383,17 +398,27 @@ impl Pager {
             if painted == 0 && (pos.anchor == usize::MAX || item.selected.is_some()) {
                 self.top.anchor = item.line.offset(row);
             }
-            painted += item.line.paint(output, row, painted + 1, remaining)?;
+            painted += item.line.paint_rows(&mut rows, row, painted, remaining)?;
             cursor = item.next;
         }
-        write!(output, "\x1b[{};1H", self.size.rows)?;
-        if let Some(prompt) = &self.filter_prompt {
-            return prompt.draw(self.size.cols, output);
+        if self.inputs.docs.len() > 1
+            && !self.search.retains_pages()
+            && self.inputs.park_outside(self.top.file..=cursor.file) != 0
+        {
+            self.cache.select(self.top.file);
         }
-        if let Some(direction) = self.search.editing() {
-            return self.search.draw_prompt(direction, self.size.cols, output);
+        {
+            let mut status = rows.writer(self.height())?;
+            if let Some(prompt) = &self.filter_prompt {
+                prompt.draw(self.size.cols, &mut status)?;
+            } else if let Some(direction) = self.search.editing() {
+                self.search
+                    .draw_prompt(direction, self.size.cols, &mut status)?;
+            } else {
+                self.status(&mut status, revealed, recovering)?;
+            }
         }
-        self.status(output, revealed, recovering)
+        rows.finish()
     }
 
     fn status(&self, output: &mut impl Write, revealed: bool, recovering: bool) -> io::Result<()> {

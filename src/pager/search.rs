@@ -212,6 +212,11 @@ impl Search {
         matches!(&self.job, Some(job) if !job.waiting)
     }
 
+    /// A suspended scan or preview can still need off-screen comparison bytes.
+    pub const fn retains_pages(&self) -> bool {
+        self.job.is_some() || self.editing.is_some() || self.member.is_some()
+    }
+
     pub fn member(&self, hit: Hit) -> Option<Member> {
         self.member
             .filter(|m| self.job.is_none() && (hit == m.key || hit == m.value))

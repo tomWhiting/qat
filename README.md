@@ -354,7 +354,7 @@ filter key, `/` opens the filter.
 The source and query budgets take positive decimal integers. An overlong query stays in
 the editor with an error. Filters also have a 4,096-byte compiler limit. An invocation with more than `max_sources`
 operands streams. Raising it permits paging more files at the cost of one
-descriptor, a 64 KiB cache and syntax state per open regular file.
+descriptor, syntax state and up to 64 KiB of page storage per open regular file.
 
 Use one assignment per line without quotes. Lines beginning with `#` are
 comments. Files are limited to 4 KiB. Unknown or repeated settings are errors.
@@ -376,17 +376,81 @@ fixtures require Python 3.11 or newer. [Linux CI](.github/workflows/linux.yml)
 runs both recipes on native runners. `just setup-check` installs the test
 runner. `just setup` also installs the proof and mutation tools.
 
+The [file-switch guard](src/pager/interaction/switches.rs) runs during
+`just check`. On macOS, `just bench-switches` also checks 4,096 switches
+per round in a private terminal and reports timing and memory as JSON lines.
+Pass saved release executables as extra arguments for a rotating comparison
+against the current build. See [R71](docs/research/runtime.md#experiment-r71).
+
 `just all` adds proofs and mutation testing.
 The [process tests](tests/cli.rs) exercise the built executable.
 Run `just claims` separately with the [pinned Git history](ops-bench/README.md#challenge-two-claims-about-one-row)
 available locally. It checks competing interpretations and reopens
 synthetic review history in fresh processes.
 
+### Reuse the reader libraries
+
+Each of these four Rust 2024 crates builds with the standard library alone.
+Use any one as a Cargo path dependency under `crates/`. The manifests inherit
+the edition and lints from this workspace. The [standalone test](tests/primitives.rs)
+joins the four APIs to [Lodestone](lodestone/README.md). A split search and
+a mouse press on a wrapped wide character find the same live bytes.
+Run `cargo test --locked -p qat --test primitives` on Unix.
+
+| Library | What a caller can do |
+|---|---|
+| [qat-source](crates/qat-source/src/pages.rs) | Borrow forward or backward windows on Unix. Open with `Pages::parked_file` for allocation on first read. Release an idle file’s 64 KiB buffer with `Pages::park` or move it to a parked file with `Pages::recycle_into`. Discard old positions on either eviction. Check `verify_replay` and discard derived positions on a changed generation. Live history stays resident. |
+| [qat-index](crates/qat-index/src/lib.rs) | Start a `Goal::Byte` or `Goal::Line` from a checkpoint. Feed `advance` up to 16 KiB per call and stop between windows. The caller decides what EOF means. |
+| [qat-view](crates/qat-view/src/lib.rs) | Borrow item starts with `Viewport`. Keep one byte `Anchor` per view. Use `Line::plain` for untrusted bytes and `Line::hit` for the input range under a cell. |
+| [qat-terminal](crates/qat-terminal/src/lib.rs) | Own and restore a foreground terminal, wait on multiple sources, or use the input decoder by itself. |
+
+For a full alternate screen, choose which full-width rows may scroll.
+For example, `1..height - 2` leaves one header and two controls fixed.
+Use `0..0` to disable scrolling commands. Invalidate after a resize, resume
+or external write. The range, `Line::hit` and `Line::paint_rows` use
+zero-based coordinates. Mouse reports and ANSI addresses start at one.
+
+- **Ready frame.** Use [`Screen::defer`](crates/qat-view/src/screen.rs)
+  and paint in ascending order with `line.paint_rows(&mut frame, …)`,
+  `frame.row(index, bytes)` or `write!(frame.writer(index)?, …)`.
+  Pass only trusted, independently styled row payloads. Use `Line::plain`
+  for file or network bytes. Omitted rows clear. Drop to abandon, or call
+  `frame.present(&mut out)` to compare with the last successful flush.
+  An overfull frame fails before touching the device. An output failure
+  can be partial and forces a full repaint next time.
+- **Streaming.** `begin_region` takes an output writer up front.
+  Use `into_rows()` for the same row interface, or supply existing
+  addressed output through `Write`. Call `finish`. Overflow starts
+  writing immediately. The [pager](src/pager.rs) uses `begin` to reserve
+  the bottom status row and `into_rows()` for text. The
+  [listener](kks-reader/src/render/cache.rs) streams only when a staged
+  image would exceed its budget.
+
+`Screen` stores two 16 KiB images inline, each with 256 row slots.
+`CachedScreen::<32768, 80>::default()` changes both limits. See the
+[byte counts](docs/research/runtime.md#experiment-r68) and
+[queued input measurements](docs/research/runtime.md#experiment-r69).
+
 ### Terminal library
 
-[`qat-terminal`](crates/qat-terminal/src/lib.rs) gives another full-screen
-application the ownership and restoration that the pager has. It uses only
-the standard library.
+Try an independent [scratch editor](crates/qat-terminal/examples/scratch.rs)
+with a live stdin counter. Type, paste, move with arrows, click or resize.
+Ctrl-D discards the line and exits. The example chooses ASCII, a 2 KiB
+line, two rows and a four-millisecond paint interval.
+
+```sh
+printf 'background data' | cargo run --release --locked -p qat-terminal --example scratch
+```
+
+If the host already owns a terminal, use [`native`](crates/qat-terminal/src/lib.rs)
+for size, foreground checks, mode snapshots and polling caller-owned slots.
+The [one-byte example](crates/qat-terminal/examples/byte.rs) shows the
+entire sequence. It has no child, signal handlers, reserved bytes or automatic
+cleanup. Restore the saved modes even after a failed change. The host owns
+suspension, resume and exit handling.
+
+Use the supervised path below for foreground ownership and restoration.
+Both paths use only the standard library.
 
 ```rust
 let Some(terminal) = qat_terminal::probe_with::<MyProfile>()? else {
@@ -410,6 +474,10 @@ let finished = unsafe { terminal.run(|control| app(control)) }?;
   through the owner. `Control::poll` returns `Key`, `Resize(size)`,
   `Document` (the auxiliary descriptor is readable) or `Timeout`, and
   forwards one key per acknowledgement. `Ok(None)` means setup was refused.
+  `Control::poll_many` takes a caller-owned slice such as
+  `[Watch::CONTROL, Watch::read(a), Watch::write(b)]`. Check each auxiliary
+  slot's `ready()` even on a key or resize. Drain within a budget and remove
+  closed descriptors and completed writes before sleeping again.
   - *Pause.* `SUSPEND` or `SIGTSTP` stops the renderer without reaping it,
     writes `LEAVE`, restores the attributes and stops the owner. In the
     foreground again, the owner takes a fresh snapshot, rewrites `ENTER`,
@@ -429,8 +497,7 @@ let finished = unsafe { terminal.run(|control| app(control)) }?;
 - **Limits.** Native support covers macOS and Linux on x86-64 and Arm64.
   Elsewhere `probe` returns `None`. A process can have only one owner,
   because the signal handlers are process-wide. The keyboard mode is fixed.
-  Byte `0xff` is reserved. Each poll can watch only one auxiliary
-  descriptor. A mode enabled inside a frame is not restored. With a full
+  Byte `0xff` is reserved. A mode enabled inside a frame is not restored. With a full
   output queue, `LEAVE` gets only the remaining write deadline and may be
   cut short, though the owner still tries to restore the attributes.
   `SIGKILL` or `SIGSTOP` of the owner bypasses restoration. The owner does

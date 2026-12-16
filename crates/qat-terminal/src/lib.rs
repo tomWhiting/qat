@@ -1,4 +1,7 @@
-//! Foreground terminal ownership and renderer supervision.
+//! Terminal access with optional foreground ownership and renderer supervision.
+//!
+//! [`native`] works with a caller's existing descriptors and event loop.
+//! The rest of this introduction describes the supervised path.
 //!
 //! Only the owner changes the terminal or reads its input queue. The renderer
 //! receives keys over a private socket. Its stdout is the opposite direction
@@ -15,8 +18,8 @@
 //! signal handlers are process-wide. The keyboard mode is fixed: canonical
 //! input, echo, signals, extended editing, flow control, stripping and
 //! carriage-return dropping are off, reads return each byte. Byte `0xff` is
-//! reserved for redraw and never delivered. Only one auxiliary descriptor can
-//! be watched per poll. A mode switched on from inside a frame is not restored.
+//! reserved for redraw and never delivered. Use [`Control::poll_many`] for multiple
+//! auxiliary descriptors. Modes switched on inside frames are not restored.
 //!
 //! ```
 //! use qat_terminal::{Profile, Size};
@@ -59,6 +62,20 @@
 use std::io;
 
 pub mod input;
+
+/// Independent descriptor operations for hosts that own their terminal.
+///
+/// No fork, signal handlers, screen transitions, reserved bytes, key decoding
+/// or automatic cleanup. Keep each descriptor open for its entire use.
+/// Accessing a shared terminal requires coordination with its other users.
+/// The host owns job control, resize notifications, errors and restoration,
+/// including on suspension and exit. Use [`crate::Terminal`] for supervision.
+///
+/// On unsupported targets `foreground` returns false and I/O reports
+/// [`std::io::ErrorKind::Unsupported`].
+pub mod native {
+    pub use super::sys::{Attributes as Modes, foreground, poll, size};
+}
 
 #[cfg(any(
     target_os = "macos",
@@ -195,13 +212,63 @@ impl<P: Profile> Checked<P> {
     const DEADLINE: i32 = P::DEADLINE_MS as i32;
 }
 
-/// Keyboard events are separate from the auxiliary descriptor.
+const IN: i16 = 1;
+const OUT: i16 = 4;
+const BAD: i16 = 8 | 16 | 32;
+
+/// One caller-owned slot for [`native::poll`] or [`Control::poll_many`].
+/// Keep each file open until the call returns. Neither wait reads auxiliary data.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Watch {
+    fd: i32,
+    events: i16,
+    ready: i16,
+}
+
+impl Watch {
+    /// Reserve the first slot for [`Control::poll_many`]. Its result is the returned
+    /// [`Event`]. The slot itself stays unready and can be reused.
+    pub const CONTROL: Self = Self::new(-1, 0);
+
+    /// Watch a descriptor for input. Negative descriptors are ignored.
+    #[must_use]
+    pub const fn read(fd: i32) -> Self {
+        Self::new(fd, IN)
+    }
+
+    /// Watch a descriptor for output space while a write is pending.
+    #[must_use]
+    pub const fn write(fd: i32) -> Self {
+        Self::new(fd, OUT)
+    }
+
+    /// The requested operation may proceed, or the descriptor has closed
+    /// or failed. Use nonblocking I/O when readiness can change.
+    #[must_use]
+    pub const fn ready(&self) -> bool {
+        self.has(self.events | BAD)
+    }
+
+    const fn new(fd: i32, events: i16) -> Self {
+        Self {
+            fd,
+            events,
+            ready: 0,
+        }
+    }
+    const fn has(self, flags: i16) -> bool {
+        self.ready & flags != 0
+    }
+}
+
+/// Keyboard events are separate from auxiliary readiness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
     Key(u8),
     /// The current usable size, after a change or a resume.
     Resize(Size),
-    /// The auxiliary descriptor passed to `poll` is readable or closed.
+    /// At least one auxiliary descriptor is ready or closed.
     /// qat watches its document; other applications may watch any pipe.
     Document,
     Timeout,
@@ -214,9 +281,42 @@ pub enum Event {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 )))]
-mod fallback {
-    use super::{Checked, Event, Pager, Profile, Size, io};
+mod sys {
+    use super::{Checked, Event, Pager, Profile, Size, Watch, io};
     use std::marker::PhantomData;
+    /// No supported native terminal ABI on this target.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    pub enum Attributes {}
+    impl Attributes {
+        /// # Errors
+        /// Always returns [`io::ErrorKind::Unsupported`].
+        pub fn get(_: i32) -> io::Result<Self> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        #[must_use]
+        pub const fn keys(self) -> Self {
+            match self {}
+        }
+        /// # Errors
+        /// Unreachable on this platform.
+        pub fn apply(self, _: i32) -> io::Result<()> {
+            match self {}
+        }
+    }
+    #[must_use]
+    pub const fn foreground(_: i32) -> bool {
+        false
+    }
+    /// # Errors
+    /// No native terminal size on this target.
+    pub fn size(_: i32) -> io::Result<Size> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// # Errors
+    /// No native descriptor polling on this target.
+    pub fn poll(_: &mut [Watch], _: i32) -> io::Result<usize> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     enum Never {}
     pub struct Terminal<P: Profile = Pager>(Never, PhantomData<fn() -> P>);
     pub struct Control<P: Profile = Pager>(Never, PhantomData<fn() -> P>);
@@ -263,6 +363,16 @@ mod fallback {
         }
         /// # Errors
         /// Unreachable on this platform.
+        pub fn input_pending(&self) -> io::Result<bool> {
+            match self.0 {}
+        }
+        /// # Errors
+        /// Unreachable on this platform.
+        pub fn poll_many(&mut self, _: &mut [Watch], _: i32) -> io::Result<Event> {
+            match self.0 {}
+        }
+        /// # Errors
+        /// Unreachable on this platform.
         pub fn poll(&mut self, _: Option<i32>, _: i32) -> io::Result<Event> {
             match self.0 {}
         }
@@ -275,7 +385,7 @@ mod fallback {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 )))]
-pub use fallback::{Control, Terminal, probe, probe_with, readable};
+pub use sys::{Control, Terminal, probe, probe_with, readable};
 
 #[cfg(test)]
 mod tests {

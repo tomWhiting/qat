@@ -1,24 +1,42 @@
 //! Compare complete rendered rows on the alternate screen.
 //!
 //! Keep two bounded images and swap their roles after a successful flush.
-//! Larger frames bypass the cache and stream a complete repaint instead.
+//! The streaming paths repaint on overflow. [`Screen::defer`] keeps all
+//! output private until [`Deferred::present`] and rejects oversized frames.
 
 use std::io::{self, Write};
+use std::ops::Range;
 
 const BYTES: usize = 16 * 1024;
 const ROWS: usize = 256;
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J";
 const ERASE: &[u8] = b"\x1b[2K";
 
-/// Last confirmed screen and staging buffer. No storage grows with input.
+/// Default frame cache. Two 16 KiB images with 256 row slots each.
+pub type Screen = CachedScreen<BYTES>;
+
+/// Last confirmed screen and staging buffer. Both live inline and never grow.
+///
+/// Budget two copies of `CAP` bytes and `H` four-byte row slots, plus metadata.
+/// Choose at most 65,535 bytes per image (16-bit offsets). [`Self::begin`]
+/// and [`Self::begin_region`] stream excess input as a full repaint and the
+/// following frame starts fresh. [`Self::defer`] can always be abandoned.
+///
+/// Use over a full alternate screen with default scroll margins. Supply
+/// independently styled rows in order, each starting at column one. Keep
+/// untrusted control bytes out of this stream using [`crate::rows::Line::plain`].
+///
+/// ```compile_fail,E0080
+/// let _ = qat_view::screen::CachedScreen::<65536>::default();
+/// ```
 #[derive(Default)]
-pub struct Screen {
-    images: [Image; 2],
+pub struct CachedScreen<const CAP: usize, const H: usize = ROWS> {
+    images: [Image<CAP, H>; 2],
     active: usize,
     height: usize,
 }
 
-impl Screen {
+impl<const CAP: usize, const H: usize> CachedScreen<CAP, H> {
     /// Force a complete repaint after a resize, resume or external change.
     pub const fn invalidate(&mut self) {
         self.height = 0;
@@ -32,7 +50,7 @@ impl Screen {
         &'a mut self,
         output: &'a mut W,
         height: usize,
-    ) -> Frame<'a, W> {
+    ) -> Frame<'a, W, CAP, H> {
         let reusable = self.height == height;
         self.invalidate();
         Frame {
@@ -40,17 +58,202 @@ impl Screen {
             output,
             height,
             reusable,
+            region: None,
             len: 0,
             stream: None,
             failed: false,
         }
     }
+
+    /// Begin a complete frame without reserving a status row. The optional
+    /// scroll optimisation applies to the zero-based, half-open `region` of
+    /// full-width rows. An empty range disables it. All other rows can still
+    /// change independently. Omitted rows are blank.
+    ///
+    /// Supply one-based terminal addresses as in [`crate::rows::Line::paint`].
+    /// Call [`Frame::finish`] before positioning a visible cursor. Scrolling
+    /// requires insert/delete line support or, for the full screen, SU/SD.
+    ///
+    /// # Errors
+    /// Rejects zero height, a reversed range or an end beyond the screen.
+    pub fn begin_region<'a, W: Write>(
+        &'a mut self,
+        output: &'a mut W,
+        height: usize,
+        region: Range<usize>,
+    ) -> io::Result<Frame<'a, W, CAP, H>> {
+        if height == 0 || region.start > region.end || region.end > height {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut frame = self.begin(output, height);
+        frame.region = Some(region);
+        Ok(frame)
+    }
+
+    /// Stage a complete frame in the spare image. Dropping it leaves the
+    /// confirmed screen intact. The scroll range follows [`Self::begin_region`].
+    /// Call [`Self::invalidate`] first after a resize or a change of terminal.
+    ///
+    /// # Errors
+    /// Rejects invalid regions and heights outside `1..=H`.
+    pub fn defer(
+        &mut self,
+        height: usize,
+        region: Range<usize>,
+    ) -> io::Result<Deferred<'_, CAP, H>> {
+        if height == 0 || height > H || region.start > region.end || region.end > height {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let pending = &mut self.images[self.active ^ 1];
+        pending.body_bytes = 0;
+        pending.spans[..height].fill((0, 0));
+        Ok(Deferred {
+            screen: self,
+            height,
+            region,
+            next: 0,
+            failed: false,
+        })
+    }
+
+    fn publish(
+        &mut self,
+        out: &mut impl Write,
+        height: usize,
+        region: Option<Range<usize>>,
+        reusable: bool,
+    ) -> io::Result<()> {
+        // Any partial output makes a later delta unsafe until a full repaint.
+        self.invalidate();
+        let image = &self.images[self.active ^ 1];
+        let status = region.is_none();
+        let body = height - usize::from(status);
+        if reusable {
+            image.update(
+                out,
+                &self.images[self.active],
+                body,
+                region.unwrap_or(0..body),
+            )?;
+        } else {
+            image.repaint(out)?;
+        }
+        if status {
+            image.replace(out, body)?;
+        }
+        out.flush()?;
+        self.active ^= 1;
+        self.height = height;
+        Ok(())
+    }
+}
+
+/// An unpublished frame. Submit zero-based rows once each in ascending order.
+///
+/// Gaps are blank. Each payload is trusted text with optional self-contained
+/// SGR styling, confined to one line. The caller owns clipping and sanitisation.
+/// The byte budget includes each generated cursor address. No payload is parsed.
+/// A staging error invalidates only this candidate.
+pub struct Deferred<'a, const CAP: usize = BYTES, const H: usize = ROWS> {
+    screen: &'a mut CachedScreen<CAP, H>,
+    height: usize,
+    region: Range<usize>,
+    next: usize,
+    failed: bool,
+}
+
+impl<const CAP: usize, const H: usize> Deferred<'_, CAP, H> {
+    /// Stage a single row.
+    ///
+    /// # Errors
+    /// Same ordering and capacity errors as [`Self::writer`].
+    pub fn row(&mut self, index: usize, bytes: &[u8]) -> io::Result<()> {
+        self.writer(index)?.write_all(bytes)
+    }
+
+    /// Start a row for incremental writes, including `write!`. Flushing this
+    /// writer has no effect on the terminal.
+    ///
+    /// # Errors
+    /// Out-of-order and out-of-bounds rows fail with `InvalidInput`.
+    /// Exceeding `CAP` here or during a write returns `WriteZero`.
+    /// Further attempts after either error return `InvalidData`.
+    pub fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        if self.failed {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if index < self.next || index >= self.height {
+            self.failed = true;
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.next = index + 1;
+        let mut row = Row {
+            image: &mut self.screen.images[self.screen.active ^ 1],
+            index,
+            failed: &mut self.failed,
+        };
+        write!(row, "\x1b[{};1H", self.next)?;
+        let span = &mut row.image.spans[index];
+        span.0 = span.1;
+        Ok(row)
+    }
+
+    /// Write the delta against the last confirmed screen or a full repaint.
+    ///
+    /// # Errors
+    /// A failed stage returns `InvalidData` before touching the writer.
+    /// Device errors propagate and force a fresh repaint next time.
+    pub fn present(self, out: &mut impl Write) -> io::Result<()> {
+        if self.failed {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let reusable = self.height == self.screen.height;
+        self.screen
+            .publish(out, self.height, Some(self.region), reusable)
+    }
+}
+
+impl<const CAP: usize, const H: usize> crate::rows::RowSink for Deferred<'_, CAP, H> {
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        Self::writer(self, index)
+    }
+}
+
+struct Row<'a, const CAP: usize, const H: usize> {
+    image: &'a mut Image<CAP, H>,
+    index: usize,
+    failed: &'a mut bool,
+}
+
+impl<const CAP: usize, const H: usize> Write for Row<'_, CAP, H> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.flush()?;
+        let from = self.image.body_bytes;
+        if bytes.len() > CAP - from {
+            *self.failed = true;
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        let end = from + bytes.len();
+        self.image.data[from..end].copy_from_slice(bytes);
+        self.image.body_bytes = end;
+        self.image.spans[self.index].1 = u16::try_from(end).expect("CAP fits in u16");
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if *self.failed {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
 }
 
 /// A write transaction for [`Screen`]. Supply the trusted row-addressed
-/// output of [`crate::rows::Line::paint`] followed by the status line.
-pub struct Frame<'a, W> {
-    screen: &'a mut Screen,
+/// output of [`crate::rows::Line::paint`]. Only [`Screen::begin`] requires
+/// a final status row.
+pub struct Frame<'a, W, const CAP: usize = BYTES, const H: usize = ROWS> {
+    screen: &'a mut CachedScreen<CAP, H>,
+    region: Option<Range<usize>>,
     output: &'a mut W,
     height: usize,
     reusable: bool,
@@ -59,8 +262,86 @@ pub struct Frame<'a, W> {
     failed: bool,
 }
 
-impl<W: Write> Frame<'_, W> {
-    /// Publish changes, always writing the entire status row last.
+/// Ordered rows with the streaming fallback of [`Frame`]. Each row's
+/// boundaries are known at paint time, so no address parser is needed.
+pub struct Ordered<'a, W, const CAP: usize, const H: usize> {
+    frame: Frame<'a, W, CAP, H>,
+    next: usize,
+}
+
+impl<W: Write, const CAP: usize, const H: usize> Ordered<'_, W, CAP, H> {
+    fn end_row(&mut self) {
+        let frame = &mut self.frame;
+        if self.next > 0 && frame.stream.is_none() && !frame.failed {
+            let image = &mut frame.screen.images[frame.screen.active ^ 1];
+            image.spans[self.next - 1].1 = u16::try_from(frame.len).expect("bounded image");
+        }
+    }
+
+    /// Publish the collected rows. Omitted rows clear.
+    ///
+    /// # Errors
+    /// Rejects a missing required status row and propagates output failures.
+    pub fn finish(mut self) -> io::Result<()> {
+        self.end_row();
+        let frame = self.frame;
+        if frame.failed || (frame.region.is_none() && self.next != frame.height) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if frame.stream.is_some() || frame.height > H {
+            return frame.finish();
+        }
+        if frame.region.is_some() {
+            frame.screen.images[frame.screen.active ^ 1].body_bytes = frame.len;
+        }
+        frame
+            .screen
+            .publish(frame.output, frame.height, frame.region, frame.reusable)
+    }
+}
+
+impl<W: Write, const CAP: usize, const H: usize> crate::rows::RowSink for Ordered<'_, W, CAP, H> {
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        self.end_row();
+        let frame = &mut self.frame;
+        if index < self.next || index >= frame.height {
+            frame.failed = true;
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.next = index + 1;
+        let before = frame.len;
+        write!(frame, "\x1b[{};1H", self.next)?;
+        if frame.stream.is_none() {
+            let image = &mut frame.screen.images[frame.screen.active ^ 1];
+            image.spans[index].0 = u16::try_from(frame.len).expect("bounded image");
+            if frame.region.is_none() && self.next == frame.height {
+                image.body_bytes = before;
+            }
+        }
+        Ok(frame)
+    }
+}
+
+impl<'a, W: Write, const CAP: usize, const H: usize> Frame<'a, W, CAP, H> {
+    /// Supply trusted row payloads through [`crate::rows::RowSink`] instead
+    /// of writing addresses. Overflow still streams immediately.
+    ///
+    /// # Errors
+    /// Only a fresh frame of nonzero height can switch to row input.
+    pub fn into_rows(self) -> io::Result<Ordered<'a, W, CAP, H>> {
+        if self.height == 0 || self.len != 0 || self.failed || self.stream.is_some() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if self.height <= H {
+            self.screen.images[self.screen.active ^ 1].spans[..self.height].fill((0, 0));
+        }
+        Ok(Ordered {
+            frame: self,
+            next: 0,
+        })
+    }
+
+    /// Publish changes, writing a reserved status row last.
     ///
     /// # Errors
     /// Propagates device failures. Rejects a missing status row, attempts
@@ -77,24 +358,19 @@ impl<W: Write> Frame<'_, W> {
             return self.output.flush();
         }
 
-        if self.len == 0 {
-            return Err(io::ErrorKind::InvalidData.into());
+        let status = self.region.is_none();
+        if self.height > H {
+            // A completely blank frame can finish without a write.
+            if status {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.output.write_all(CLEAR)?;
+            return self.output.flush();
         }
         let next = self.screen.active ^ 1;
-        self.screen.images[next].index(self.len, self.height)?;
-        let image = &self.screen.images[next];
-        let body = self.height - 1;
-        if self.reusable {
-            image.update(self.output, &self.screen.images[self.screen.active], body)?;
-        } else {
-            self.output.write_all(CLEAR)?;
-            self.output.write_all(&image.data[..image.status])?;
-        }
-        image.replace(self.output, body)?;
-        self.output.flush()?;
-        self.screen.active = next;
-        self.screen.height = self.height;
-        Ok(())
+        self.screen.images[next].index(self.len, self.height, status)?;
+        self.screen
+            .publish(self.output, self.height, self.region, self.reusable)
     }
 
     fn append(&mut self, bytes: &[u8], flush: bool) -> io::Result<()> {
@@ -103,12 +379,12 @@ impl<W: Write> Frame<'_, W> {
         }
         let data = &mut self.screen.images[self.screen.active ^ 1].data;
         if self.stream.is_none() {
-            if !flush && self.height <= ROWS && bytes.len() <= BYTES - self.len {
+            if !flush && self.height <= H && bytes.len() <= CAP - self.len {
                 data[self.len..self.len + bytes.len()].copy_from_slice(bytes);
                 self.len += bytes.len();
                 return Ok(());
             }
-            let mut stream = Stream::new(self.height)?;
+            let mut stream = Stream::new(self.height, self.region.is_none())?;
             self.output.write_all(CLEAR)?;
             stream.send(self.output, &data[..self.len])?;
             self.stream = Some(stream);
@@ -123,7 +399,7 @@ impl<W: Write> Frame<'_, W> {
     }
 }
 
-impl<W: Write> Write for Frame<'_, W> {
+impl<W: Write, const CAP: usize, const H: usize> Write for Frame<'_, W, CAP, H> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let result = self.append(bytes, false);
         self.failed = result.is_err();
@@ -139,26 +415,28 @@ impl<W: Write> Write for Frame<'_, W> {
     }
 }
 
-struct Image {
-    data: [u8; BYTES],
-    spans: [(u16, u16); ROWS],
-    status: usize,
+struct Image<const CAP: usize, const H: usize> {
+    data: [u8; CAP],
+    spans: [(u16, u16); H],
+    body_bytes: usize,
 }
 
-impl Default for Image {
+impl<const CAP: usize, const H: usize> Default for Image<CAP, H> {
     fn default() -> Self {
+        const { assert!(CAP <= u16::MAX as usize, "row spans use 16-bit offsets") }
         Self {
-            data: [0; BYTES],
-            spans: [(0, 0); ROWS],
-            status: 0,
+            data: [0; CAP],
+            spans: [(0, 0); H],
+            body_bytes: 0,
         }
     }
 }
 
-impl Image {
+impl<const CAP: usize, const H: usize> Image<CAP, H> {
     // The renderer emits only CUP and SGR. CUP always uses column one.
     // Absolute addresses are excluded from comparison so moved rows match.
-    fn index(&mut self, len: usize, height: usize) -> io::Result<()> {
+    fn index(&mut self, len: usize, height: usize, status: bool) -> io::Result<()> {
+        self.body_bytes = len;
         let data = &self.data[..len];
         self.spans[..height].fill((0, 0));
         let mut last = 0;
@@ -175,8 +453,8 @@ impl Image {
             if row <= last || row > height || !rest[digits..].starts_with(b";1H") {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            if row == height {
-                self.status = at;
+            if status && row == height {
+                self.body_bytes = at;
             }
             let from = at + digits + 5;
             at = from;
@@ -204,7 +482,7 @@ impl Image {
             );
             last = row;
         }
-        if last != height {
+        if status && last != height {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(())
@@ -221,47 +499,77 @@ impl Image {
         out.write_all(self.row(i))
     }
 
-    fn update(&self, out: &mut impl Write, old: &Self, body: usize) -> io::Result<()> {
-        // Shift the full alternate screen only if the entire overlap is
-        // identical and reusing it saves bytes. Both directions overwrite
-        // the exposed body row and the status, even for an empty last row.
-        let mut dirty = 0;
-        let mut up = body >= 2;
+    fn repaint(&self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(CLEAR)?;
+        out.write_all(&self.data[..self.body_bytes])
+    }
+
+    fn update(
+        &self,
+        out: &mut impl Write,
+        old: &Self,
+        body: usize,
+        region: Range<usize>,
+    ) -> io::Result<()> {
+        let address = |i: usize| 6 + (i + 1).ilog10() as usize;
+        let cost = |i| address(i) + ERASE.len() + self.row(i).len();
+        let changed = |&i: &usize| self.row(i) != old.row(i);
+        let fixed = (0..region.start).chain(region.end..body).filter(changed);
+        let outside = fixed.clone().map(cost).sum::<usize>();
+        let mut dirty = outside;
+        let mut up = region.len() >= 2;
         let mut down = up;
-        for i in 0..body {
+        for i in region.clone() {
             let row = self.row(i);
             if row != old.row(i) {
-                let address = 6 + usize::from(i >= 9) + usize::from(i >= 99);
-                dirty += address + ERASE.len() + row.len();
+                dirty += cost(i);
             }
-            if up && i + 1 < body {
+            if up && i + 1 < region.end {
                 up = row == old.row(i + 1);
             }
-            if down && i != 0 {
+            if down && i != region.start {
                 down = row == old.row(i - 1);
             }
         }
         if dirty == 0 {
             return Ok(());
         }
-        if up && dirty > 14 + self.row(body - 1).len() {
-            out.write_all(b"\x1b[1S")?;
-            return self.replace(out, body - 1);
-        }
-        if down && dirty > 14 + self.row(0).len() {
-            out.write_all(b"\x1b[1T")?;
-            return self.replace(out, 0);
-        }
-        // Avoid an erase and a formatted address per row when an
-        // unrelated page can be published in one contiguous write.
-        if dirty > CLEAR.len() + self.status {
-            out.write_all(CLEAR)?;
-            return out.write_all(&self.data[..self.status]);
-        }
-        for i in 0..body {
-            if self.row(i) != old.row(i) {
-                self.replace(out, i)?;
+        let repaint = CLEAR.len() + self.body_bytes;
+        if up || down {
+            let first = region.start;
+            let last = region.end - 1;
+            let rise = up && (!down || self.row(last).len() <= self.row(first).len());
+            let (remove, expose) = if rise { (first, last) } else { (last, first) };
+            let limit = dirty.min(repaint);
+            if first == 0 && region.end == body {
+                if 4 + cost(expose) < limit {
+                    out.write_all(if rise { b"\x1b[1S" } else { b"\x1b[1T" })?;
+                    return self.replace(out, expose);
+                }
+            } else if outside + address(remove) + address(expose) + 6 + self.row(expose).len()
+                < limit
+            {
+                // DL shifts the suffix up, then IL moves the fixed footer
+                // back down and leaves a blank line at the exposed edge.
+                // No persistent scroll margins to restore after an I/O error.
+                write!(
+                    out,
+                    "\x1b[{};1H\x1b[M\x1b[{};1H\x1b[L",
+                    remove + 1,
+                    expose + 1
+                )?;
+                out.write_all(self.row(expose))?;
+                for i in fixed {
+                    self.replace(out, i)?;
+                }
+                return Ok(());
             }
+        }
+        if dirty > repaint {
+            return self.repaint(out);
+        }
+        for i in (0..body).filter(changed) {
+            self.replace(out, i)?;
         }
         Ok(())
     }
@@ -278,16 +586,18 @@ struct Stream {
 }
 
 impl Stream {
-    fn new(height: usize) -> io::Result<Self> {
+    fn new(height: usize, status: bool) -> io::Result<Self> {
         let mut address = [0; 25];
         let mut rest = &mut address[..];
-        write!(rest, "\x1b[{height};1H")?;
+        if status {
+            write!(rest, "\x1b[{height};1H")?;
+        }
         let len = 25 - rest.len();
         Ok(Self {
             address,
             len,
             matched: 0,
-            sent: false,
+            sent: !status,
         })
     }
 
@@ -312,11 +622,15 @@ impl Stream {
 }
 
 #[cfg(test)]
+#[path = "screen/regions.rs"]
+mod regions;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     // Encode the full reference independently of the delta implementation.
-    fn draw(screen: &mut Screen, body: &[&str], status: &str) -> Vec<u8> {
+    pub fn draw(screen: &mut Screen, body: &[&str], status: &str) -> Vec<u8> {
         let mut out = Vec::new();
         let mut frame = screen.begin(&mut out, body.len() + 1);
         for (i, text) in body.iter().chain([&status]).enumerate() {
@@ -395,7 +709,7 @@ mod tests {
 
     // ASCII terminal model. Printing a shorter row leaves its tail present
     // until erased. A whole-screen scroll shifts the status along with text.
-    fn apply<const N: usize>(rows: &mut [Vec<u8>; N], mut data: &[u8]) {
+    pub fn apply<const N: usize>(rows: &mut [Vec<u8>; N], mut data: &[u8]) {
         let mut row = 0;
         while let Some((_, rest)) = data.split_at_checked(1) {
             if data[0] != 0x1b {
@@ -416,6 +730,14 @@ mod tests {
                 (b"", b'H') => row = 0,
                 (b"2", b'J') => rows.iter_mut().for_each(Vec::clear),
                 (b"2", b'K') => rows[row].clear(),
+                (b"", b'M') => {
+                    rows[row..].rotate_left(1);
+                    rows[N - 1].clear();
+                }
+                (b"", b'L') => {
+                    rows[row..].rotate_right(1);
+                    rows[row].clear();
+                }
                 (b"1", b'S') => {
                     rows.rotate_left(1);
                     rows[N - 1].clear();
@@ -556,6 +878,11 @@ mod tests {
         frame.write_all(b"\x1b[1;1Hb\x1b[2;1Hs").expect("stage");
         assert!(frame.finish().is_err());
         assert_eq!(draw(&mut screen, &["a"], "s"), original);
+        let mut pending = screen.defer(2, 0..2).expect("defer");
+        pending.row(0, b"new").expect("row");
+        assert!(pending.present(&mut broken).is_err());
+        assert_eq!(draw(&mut screen, &["a"], "s"), original);
+
         let mut tiny = io::Cursor::new([0; 2]);
         let mut frame = screen.begin(&mut tiny, 2);
         assert!(frame.write_all(&vec![b'x'; BYTES + 1]).is_err());

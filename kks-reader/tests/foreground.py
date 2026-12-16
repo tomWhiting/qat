@@ -64,6 +64,16 @@ class Screen:
             self.grid = self.grid[1:] + [[(" ", False)] * self.cols]
         elif final == "T":
             self.grid = [[(" ", False)] * self.cols] + self.grid[:-1]
+        elif final in ("L", "M") and 0 <= self.r < self.rows:
+            for _ in range(min(self.rows, (nums or [1])[0] or 1)):
+                blank = [(" ", False)] * self.cols
+                if final == "M":
+                    self.grid.pop(self.r)
+                    self.grid.append(blank)
+                else:
+                    self.grid.insert(self.r, blank)
+                    self.grid.pop()
+            self.c = 0
         elif final == "m":
             for n in nums or [0]:
                 if n == 7:
@@ -107,6 +117,7 @@ class Session:
             before = termios.tcgetattr(0)
             # No pbpaste, claude, koko or mpv can be found unless a test names one.
             env = {"TERM": "xterm-256color", "PATH": path, "HOME": "/nonexistent"}
+            env["TMPDIR"] = tempfile.gettempdir()
             kid = os.fork()
             if kid == 0:
                 os.execve(argv[0], argv, env)

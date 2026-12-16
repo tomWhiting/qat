@@ -40,7 +40,10 @@ implementation or a release date.
   resizing and changing views preserve the selected source location where
   it exists. Count physical source lines from one. Wrapping never increments
   a number. Show unknown numbers as unknown. Distinguish the received
-  end of a stream from final EOF.
+  end of a stream from final EOF. When a host exposes several views,
+  each can hold a place independently. A cell lookup uses the same
+  wrapping and width rules as the painted line. Queued movements may share
+  a repaint. Apply their bounds in order, including reversals at either end.
 - **N2 · Find source bytes.** Start, repeat, reverse and cancel a keyboard
   search in either direction. Preview the match while typing. Allow movement
   between hits before acceptance. Start in literal mode and allow an
@@ -57,6 +60,11 @@ implementation or a release date.
   Restore terminal state on normal and handled error exits and before a
   handled suspension. On resume respect changed shell settings and geometry.
   State exactly which failures the chosen ownership model can recover from.
+  An application waiting on several sources can observe ready work alongside
+  a key without giving up control of input order or reading ahead.
+  A host that owns its terminal can keep its own event loop and cleanup.
+  Abandoning an unpublished frame must leave the terminal and last
+  confirmed image untouched, including when staging exceeded its budget.
 
 ### Configure
 

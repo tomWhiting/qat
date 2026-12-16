@@ -13,9 +13,15 @@ stream. Skip acquisition for missing or dumb TERM, a shared document and
 command terminal, uncertain device ownership, named special files or more
 than the configured `max_sources` operands (default 16). Forced paging still respects these exclusions.
 
-- [Source storage](../crates/qat-source/src/pages.rs) uses 64 KiB per regular
-  file and a 1 MiB ring allocation for stdin, including boundary and pending
-  input space. [Reverse row scans](decisions.md#2026-12-14--d51--backward-source-windows)
+- [Source storage](../crates/qat-source/src/pages.rs) allocates 64 KiB
+  on first read unless the file receives an existing buffer. A `g` or `G`
+  jump can move that storage directly from the previous top file to a
+  parked destination. This invalidates the old byte range, lexer history
+  and line index before reading the destination. Pipes never participate.
+  Normal multi-file paints release offscreen
+  caches, lexer history and stale line ranks when search no longer needs them. Returning to
+  an evicted file can require fresh reads and replay. Allow up to one cache
+  per operand. Stdin has a 1 MiB ring including boundary and pending input. [Reverse row scans](decisions.md#2026-12-14--d51--backward-source-windows)
   consume up to 16 KiB of cached suffix before refilling. Regular files
   use positioned reads. Size and modification time detect some changes.
   Stdin is sequential even when redirected from
@@ -66,7 +72,9 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   skipped input and preserve accepted moves. An absolute jump supersedes
   queued moves. Quit and cancellation remain available during the scan.
 - [Number resolution](../src/pager/rank.rs) scans at most four 16 KiB
-  windows per batch. One 4,088-byte grid follows the last indexed regular
+  windows per batch. [Goal](../crates/qat-index/src/lib.rs) advances one
+  window. The pager checks cancellation, EOF and syntax recovery.
+  One 4,088-byte grid follows the last indexed regular
   file. Live counts start at the retained physical line. A numbered jump
   settles syntax before publication. A gutter request can show unknown
   numbers while counting.
@@ -270,6 +278,14 @@ than the configured `max_sources` operands (default 16). Forced paging still res
   rows, erases replacements and can scroll by one row on the full alternate
   screen using CSI S/T. It writes status last. Larger frames stream a full
   redraw. Resize, resume and failed publication invalidate reuse.
+  Normal text supplies row boundaries directly. Table and record views
+  still supply addressed bytes. Both use the same comparison and fallback.
+  During queued row movements the pager can defer up to 15 intermediate
+  paints, including arrow prefixes. Each move still takes effect in order.
+  A partial report alone cannot hold a completed move offscreen. No timer
+  polls the idle terminal. See [R69](research/runtime.md#experiment-r69).
+  Other hosts can [choose the moving rows](../README.md#reuse-the-reader-libraries)
+  and omit the status row. The pager retains its original budget and modes.
 - The single-threaded CLI starts the renderer only on interactive entry.
   The owner handles keyboard reads, frame delivery, mode changes and reaping.
   Probe the concrete terminal for poll support before entry. Wait indefinitely

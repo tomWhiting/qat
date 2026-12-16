@@ -142,6 +142,9 @@ shell and resume turns them on again, that every key, wheel and click
 reaches its command, and that the terminal is restored after a renderer
 kill or Ctrl-C. A build whose terminal profile does not turn mouse
 reports off fails it.
+The `frames` case checks five completed movements, including two wheel
+reports, against five paints with playback stopped. It checks the return
+to the original top after scrolling between fixed controls.
 
 The held-place test saves two renditions with synthetic speech, opens
 them in a foreground terminal and checks the first visible word across
@@ -174,7 +177,19 @@ block: the call to `qat_terminal::Terminal::run`, made before any thread or
 child process exists. The `Host` profile declares the alternate screen,
 hidden cursor and SGR mouse reports, so the terminal owner switches all of
 them off on exit and suspend and on again on resume. Keys are decoded by
-`qat_terminal::input::Decoder`. The clipboard is read before that. koko, mpv and the
+`qat_terminal::input::Decoder`. Partial reports keep the next playback
+deadline. The reader uses `qat_view::viewport` for position lookup and
+keeps follow mode, table cells and speech timing here.
+
+[Display](src/render/cache.rs) shares the active layout across scrolling,
+clicks and paints. The TUI retains up to 8 MiB of vector capacity for one
+layout. A width, rendition or view change discards it. Speech additions
+refresh the affected tail and word changes refresh affected groups. Cold
+layout still walks the active document and can exceed that budget temporarily.
+The [direct row path](../crates/qat-view/src/screen.rs) keeps audio controls
+fixed. The host switches to streaming for oversized frames.
+
+The clipboard is read before entry. koko, mpv and the
 rewrite start inside the renderer.
 
 ## Limits

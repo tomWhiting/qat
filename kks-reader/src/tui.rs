@@ -8,6 +8,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use kks_reader::clock::PlaybackClock;
 use kks_reader::document::Document;
@@ -19,7 +20,7 @@ use kks_reader::speech::SpeechEngine;
 use kks_reader::store::{self, DirStore, Saved, SessionStore};
 use kks_reader::transform::{Produced, Transformer, produce};
 use qat_terminal::input::{Button, Decoder, Input, Key, Mouse, MouseKind};
-use qat_terminal::{Control, Event, Profile, Size};
+use qat_terminal::{Control, Event, Profile, Size, Watch};
 use qat_view::screen::Screen;
 
 /// Worker threads started by this process image. Read before the terminal
@@ -303,41 +304,53 @@ fn turn(
     events: &mut Events,
     log: &mut Option<File>,
 ) -> io::Result<()> {
+    let mut reader = render::Display::new(reader, 8 * 1024 * 1024);
     let mut screen = Screen::default();
     let mut keys = Keys::default();
     let mut frames = 0_u64;
+    let mut watches = [Watch::CONTROL, Watch::read(events.wake.as_raw_fd())];
+    let mut redraw = true;
+    let mut deadline: Option<Instant> = None;
     loop {
-        reader.tick();
-        {
-            let mut out = io::stdout().lock();
-            let mut frame = screen.begin(&mut out, reader.rows);
-            render::frame(reader, &mut frame)?;
-            frame.finish()?;
+        // One SGR report can take a dozen bytes. A partial input changes
+        // neither the view nor the absolute deadline of the next word.
+        if redraw || deadline.is_some_and(|due| due <= Instant::now()) {
+            reader.tick();
+            deadline = reader
+                .next_deadline_ms()
+                .map(|ms| Instant::now() + Duration::from_millis(ms.min(i32::MAX as u64)));
+            reader.present(&mut screen, &mut io::stdout().lock())?;
+            if log.is_some() {
+                frames += 1;
+                trace(log, &format!("frame n={frames} {}", reader.describe()));
+            }
         }
-        frames += 1;
-        trace(
-            log,
-            &format!("frame n={frames} {}", render::describe(reader)),
-        );
-        // Block while nothing moves. While playing, wake at the next word.
-        let timeout = reader
-            .next_deadline_ms()
-            .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX));
-        match control.poll(Some(events.wake.as_raw_fd()), timeout)? {
+        let timeout = deadline.map_or(-1, |due| {
+            let left = due.saturating_duration_since(Instant::now());
+            i32::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+        });
+        redraw = true;
+        match control.poll_many(&mut watches, timeout)? {
             Event::Key(byte) => {
+                redraw = false;
                 for pressed in keys.feed(byte) {
+                    redraw = true;
                     // Read the player first, so the trace compares like with like.
-                    reader.tick();
-                    let before = reader.pos_ms;
+                    let before = log.as_ref().map(|_| {
+                        reader.tick();
+                        reader.pos_ms
+                    });
                     let effect = reader.apply(pressed);
-                    trace(
-                        log,
-                        &format!("cmd {pressed:?} before={before} after={}", reader.pos_ms),
-                    );
+                    if let Some(before) = before {
+                        trace(
+                            log,
+                            &format!("cmd {pressed:?} before={before} after={}", reader.pos_ms),
+                        );
+                    }
                     match effect {
                         Effect::Quit => return Ok(()),
                         Effect::Save => {
-                            reader.message = save(reader, &mut events.session)
+                            reader.edit().message = save(&reader, &mut events.session)
                                 .unwrap_or_else(|error| format!("not saved: {error}"));
                             trace(log, &format!("save {}", reader.message));
                         }
@@ -352,24 +365,27 @@ fn turn(
                     cols: size.cols,
                 });
             }
-            Event::Document => {
-                let mut buf = [0; 64];
-                let _ = events.wake.read(&mut buf)?;
-                while let Ok(produced) = events.rx.try_recv() {
-                    if let Some(index) = events.producing {
-                        reader.ingest(index, produced);
-                    }
+            Event::Document | Event::Timeout => {}
+        }
+        if watches[1].ready() {
+            redraw = true;
+            let mut buf = [0; 64];
+            // The producer writes one byte per message. Leave later work
+            // and its wakeups together for the next turn.
+            let count = events.wake.read(&mut buf)?;
+            for produced in events.rx.try_iter().take(count) {
+                if let Some(index) = events.producing {
+                    reader.ingest(index, produced);
                 }
-                trace(
-                    log,
-                    &format!(
-                        "audio generated={} pos={}",
-                        reader.generated_ms(),
-                        reader.pos_ms
-                    ),
-                );
             }
-            Event::Timeout => {}
+            trace(
+                log,
+                &format!(
+                    "audio generated={} pos={}",
+                    reader.generated_ms(),
+                    reader.pos_ms
+                ),
+            );
         }
     }
 }

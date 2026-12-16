@@ -60,8 +60,10 @@ pub use abi::{CONT, OPEN_FLAGS, STOP};
 const ISTRIP: Flag = 0x20;
 const IGNCR: Flag = 0x80;
 
+/// Opaque terminal mode snapshot. Keep the original for restoration on
+/// the same terminal. Copying or dropping a snapshot has no system effects.
 #[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Attributes {
     input: Flag,
     output: Flag,
@@ -75,13 +77,31 @@ pub struct Attributes {
 }
 
 impl Attributes {
+    /// Read the current terminal modes without changing them.
+    ///
+    /// # Errors
+    /// Reports the operating system error if `tcgetattr` fails.
     pub fn get(fd: i32) -> io::Result<Self> {
-        let mut value = Self::default();
+        let mut value = Self {
+            input: 0,
+            output: 0,
+            control: 0,
+            local: 0,
+            #[cfg(target_os = "linux")]
+            line: 0,
+            cc: [0; CC],
+            input_speed: 0,
+            output_speed: 0,
+        };
         // SAFETY: value is a writable, fully sized termios for this platform.
         check(unsafe { tcgetattr(fd, &raw mut value) })?;
         Ok(value)
     }
 
+    /// Derive the supervisor's single-byte input settings without applying
+    /// them. Disables canonical mode, echo, signals, extended editing, IXON,
+    /// stripping and ignoring CR. Other translations and output modes remain.
+    #[must_use]
     pub const fn keys(mut self) -> Self {
         // Extended editing can intercept shortcuts even in noncanonical
         // mode. Preserve UTF-8 bytes and let the renderer handle Enter.
@@ -99,6 +119,13 @@ impl Attributes {
         self
     }
 
+    /// Set modes immediately, then verify by reading them back. Ignore
+    /// only the line discipline's pending-input flag. The caller must own
+    /// the terminal and arrange restoration with the original snapshot.
+    ///
+    /// # Errors
+    /// Reports a failed set, read or mismatch. The terminal may already
+    /// have changed on error. Attempt restoration even after a failed set.
     pub fn apply(self, fd: i32) -> io::Result<()> {
         // SAFETY: self has native termios layout and lives through TCSANOW.
         check(unsafe { tcsetattr(fd, 0, &raw const self) })?;
@@ -129,6 +156,9 @@ pub fn duplex_stdout() -> bool {
     flags >= 0 && flags & 3 == 2
 }
 
+/// Whether the calling process currently belongs to the terminal's
+/// foreground group. Returns false on lookup failure. This is a snapshot.
+#[must_use]
 pub fn foreground(fd: i32) -> bool {
     // SAFETY: both queries take only scalar arguments. tcgetpgrp fails
     // for an unrelated terminal.
@@ -138,6 +168,10 @@ pub fn foreground(fd: i32) -> bool {
     }
 }
 
+/// Read the terminal's actual dimensions, including any zero values.
+///
+/// # Errors
+/// Reports a failed window size query.
 pub fn size(fd: i32) -> io::Result<Size> {
     let mut value = [0_u16; 4];
     // SAFETY: TIOCGWINSZ writes four consecutive unsigned shorts.
@@ -148,35 +182,22 @@ pub fn size(fd: i32) -> io::Result<Size> {
     })
 }
 
-pub const IN: i16 = 1;
-pub const OUT: i16 = 4;
-pub const BAD: i16 = 8 | 16 | 32;
+use super::Watch;
 
-#[repr(C)]
-pub struct Watch {
-    fd: i32,
-    events: i16,
-    ready: i16,
-}
-
-impl Watch {
-    pub const fn new(fd: i32, events: i16) -> Self {
-        Self {
-            fd,
-            events,
-            ready: 0,
-        }
-    }
-    pub const fn has(&self, flags: i16) -> bool {
-        self.ready & flags != 0
-    }
-}
-
-pub fn poll(fds: &mut [Watch], timeout: i32) -> io::Result<()> {
+/// Wait once for [`Watch::read`] or [`Watch::write`] slots. No reserved
+/// slot. Returns the number of ready slots, including errors and hangups.
+///
+/// Zero milliseconds probes immediately. A negative timeout waits indefinitely.
+///
+/// # Errors
+/// Reports invalid lengths and system errors, including interruption.
+/// Ignore slot results after an error and recompute any deadline on retry.
+pub fn poll(fds: &mut [Watch], timeout_ms: i32) -> io::Result<usize> {
     let count = Count::try_from(fds.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: each Watch has the native pollfd layout, with exactly count
     // writable elements. poll borrows the array only until it returns.
-    check(unsafe { c_poll(fds.as_mut_ptr(), count, timeout) })
+    usize::try_from(unsafe { c_poll(fds.as_mut_ptr(), count, timeout_ms) })
+        .map_err(|_| io::Error::last_os_error())
 }
 
 pub const KILL: i32 = 9;
@@ -336,4 +357,48 @@ unsafe extern "C" {
     fn dup2(fd: c_int, target: c_int) -> c_int;
     fn signal(sig: c_int, disposition: usize) -> usize;
     fn _exit(status: c_int) -> !;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Watch;
+    use crate::native::{Modes, foreground, poll, size};
+    use std::io::{self, Read, Write};
+    use std::os::fd::AsRawFd;
+
+    #[test]
+    fn standalone_poll_reports_every_ready_slot_without_consuming_data() -> io::Result<()> {
+        let (mut reader, mut writer) = io::pipe()?;
+        let mut slots = [
+            Watch::read(reader.as_raw_fd()),
+            Watch::read(-1),
+            Watch::write(writer.as_raw_fd()),
+        ];
+        assert_eq!(poll(&mut slots[..1], 0)?, 0);
+        assert_eq!(poll(&mut slots, 0)?, 1);
+        assert!(!slots[0].ready() && !slots[1].ready() && slots[2].ready());
+        writer.write_all(b"x")?;
+        assert_eq!(poll(&mut slots, 0)?, 2);
+        assert!(slots[0].ready() && !slots[1].ready() && slots[2].ready());
+        let mut byte = [0];
+        reader.read_exact(&mut byte)?;
+        assert_eq!(byte, *b"x");
+        assert_eq!(poll(&mut slots[..2], 0)?, 0);
+        assert!(!slots[0].ready());
+        drop(writer);
+        assert_eq!(poll(&mut slots[..2], 0)?, 1);
+        assert!(slots[0].ready());
+        assert_eq!(reader.read(&mut byte)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pipe_has_no_terminal_properties() -> io::Result<()> {
+        let (reader, _writer) = io::pipe()?;
+        let fd = reader.as_raw_fd();
+        assert!(!foreground(fd));
+        assert!(size(fd).is_err());
+        assert!(Modes::get(fd).is_err());
+        Ok(())
+    }
 }

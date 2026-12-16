@@ -11,6 +11,36 @@ mod cells;
 use cells::{Cells, Paint};
 pub use cells::{cell, suffix};
 
+/// Destination for complete lines. Acquire rows in ascending, zero-based
+/// order. The writer receives only that row's text and style changes.
+pub trait RowSink {
+    /// # Errors
+    /// The destination can reject a position or fail to start the row.
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_>;
+}
+
+/// Encode row starts as one-based terminal cursor addresses.
+pub struct Addressed<W>(pub W);
+
+impl<W: Write> RowSink for Addressed<W> {
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        let row = index.checked_add(1).ok_or(io::ErrorKind::InvalidInput)?;
+        write!(self.0, "\x1b[{row};1H")?;
+        Ok(&mut self.0)
+    }
+}
+
+struct Stream<W>(W);
+
+impl<W: Write> RowSink for Stream<W> {
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        if index != 0 {
+            self.0.write_all(b"\n")?;
+        }
+        Ok(&mut self.0)
+    }
+}
+
 /// Number shown on the first row. Subsequent rows reserve the same margin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Label {
@@ -138,6 +168,19 @@ impl<'a> Line<'a> {
         count
     }
 
+    /// Input byte range under a zero-based display cell, counting the label
+    /// margin. Labels, padding and zero-width bytes have no hit. All columns
+    /// of a tab, escaped byte or wide unit refer to the same input range.
+    /// Walks only as far as the requested cell using the paint rules.
+    #[must_use]
+    pub fn hit(&self, row: usize, column: usize) -> Option<Range<usize>> {
+        let col = column.checked_sub(self.margin)?;
+        if col >= self.width {
+            return None;
+        }
+        Cells::new(self).hit(row, col)
+    }
+
     /// Byte offset of a zero-based wrapped row, or line length past the end.
     #[must_use]
     pub fn offset(&self, row: usize) -> usize {
@@ -170,7 +213,28 @@ impl<'a> Line<'a> {
         first_screen_row: usize,
         max_rows: usize,
     ) -> io::Result<usize> {
-        self.draw(out, skip, Some(first_screen_row), max_rows)
+        if max_rows == 0 {
+            return Ok(0);
+        }
+        let first = first_screen_row
+            .checked_sub(1)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        self.paint_rows(&mut Addressed(out), skip, first, max_rows)
+    }
+
+    /// As [`Self::paint`], with zero-based row indices and a typed row
+    /// destination such as [`crate::screen::Deferred`].
+    ///
+    /// # Errors
+    /// Propagates row, capacity, position and write failures.
+    pub fn paint_rows(
+        &self,
+        out: &mut impl RowSink,
+        skip: usize,
+        first: usize,
+        max_rows: usize,
+    ) -> io::Result<usize> {
+        self.draw(out, skip, first, max_rows, true)
     }
 
     /// Paint a plain preview, marking omitted rows or an omitted byte suffix
@@ -280,61 +344,57 @@ impl<'a> Line<'a> {
     /// # Errors
     /// Propagates device errors.
     pub fn paint_stream(&self, out: &mut impl Write) -> io::Result<()> {
-        self.draw(out, 0, None, usize::MAX).map(drop)
+        self.draw(&mut Stream(out), 0, 0, usize::MAX, false)
+            .map(drop)
     }
 
     fn draw(
         &self,
-        out: &mut impl Write,
+        out: &mut impl RowSink,
         skip: usize,
-        screen: Option<usize>,
+        first: usize,
         max_rows: usize,
+        screen: bool,
     ) -> io::Result<usize> {
         if max_rows == 0 {
             return Ok(0);
         }
+        let mut cells = Cells::painting(self, screen).peekable();
         let mut style: &[u8] = b"";
-        let mut painted = if skip == 0 {
-            self.begin(out, screen, 0, true)?;
-            1
-        } else {
-            0
-        };
-        let mut inverse = false;
-        for cell in Cells::painting(self, screen.is_some()) {
-            let visible = cell.row >= skip;
-            let new_row = visible && cell.row - skip >= painted;
-            if inverse && (new_row || !cell.selected) {
-                out.write_all(NORMAL)?;
-                inverse = false;
-            }
-            if new_row {
-                if painted != 0 && !style.is_empty() {
-                    out.write_all(RESET)?;
-                }
-                if painted == max_rows {
-                    return Ok(painted);
-                }
-                self.begin(out, screen, painted, false)?;
-                out.write_all(style)?;
-                painted += 1;
-            }
+        while let Some(cell) = cells.next_if(|c| c.row < skip) {
             if let Paint::Style(seq) = cell.paint {
                 style = if seq == RESET { b"" } else { seq };
             }
-            if visible {
-                if cell.selected && !inverse {
-                    out.write_all(INVERSE)?;
-                    inverse = true;
-                }
-                cell.paint.write(out)?;
+        }
+        let mut painted = 0;
+        while painted < max_rows && (skip == 0 && painted == 0 || cells.peek().is_some()) {
+            let index = first
+                .checked_add(painted)
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            let mut row = out.writer(index)?;
+            self.label
+                .write(&mut row, self.margin, skip == 0 && painted == 0)?;
+            if !style.is_empty() {
+                row.write_all(style)?;
             }
-        }
-        if inverse {
-            out.write_all(NORMAL)?;
-        }
-        if painted != 0 && !style.is_empty() {
-            out.write_all(RESET)?;
+            let mut inverse = false;
+            while let Some(cell) = cells.next_if(|c| c.row - skip == painted) {
+                if inverse != cell.selected {
+                    row.write_all(if inverse { NORMAL } else { INVERSE })?;
+                    inverse = cell.selected;
+                }
+                if let Paint::Style(seq) = cell.paint {
+                    style = if seq == RESET { b"" } else { seq };
+                }
+                cell.paint.write(&mut row)?;
+            }
+            if inverse {
+                row.write_all(NORMAL)?;
+            }
+            if !style.is_empty() {
+                row.write_all(RESET)?;
+            }
+            painted += 1;
         }
         Ok(painted)
     }

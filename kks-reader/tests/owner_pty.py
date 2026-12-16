@@ -15,6 +15,7 @@ provider, clipboard or network is used.
              Worker wakeups arrive as audio records in the trace.
   keys       every reader binding, arrows, pages, wheel and click reach
              the reader's own commands, in order, then q exits cleanly.
+  frames     incomplete mouse and arrow reports produce no extra frames.
   malformed  a count before g runs nothing, as it did under qat-session,
              and an unrequested paste start or end leaves every later
              key working, q included.
@@ -194,6 +195,33 @@ MALFORMED = [
 ]
 
 
+def frames(dir):
+    # Stop the synthetic producer at the first sentence. No playback ticks
+    # compete with input. The original remains independently scrollable.
+    with open(os.path.join(dir, "koko-mode"), "w") as mode:
+        mode.write("fail")
+    r = Reader(dir)
+    opened(r)
+    r.until("the failed speech frame", lambda: any(
+        k == "frame" and fields.get("failure", "-") != "-" for k, fields, _ in r.records()))
+    r.press(b"g", "Top")
+    # Count frames strictly between adjacent commands. A command is traced
+    # before its own paint. No timing threshold can make extra frames pass.
+    r.s.send(b"\x1b[B\x1b[A" + WHEEL_DOWN + WHEEL_UP + b"q")
+    result = r.s.finish()
+    trace = [(k, line) for k, _, line in r.records() if k in ("cmd", "frame")]
+    start = next(i for i, (k, _) in enumerate(trace) if k == "cmd")
+    events = trace[start:]
+    names = [line.split()[1] for k, line in events if k == "cmd"]
+    say(names == ["Top", "LineDown", "LineUp", "WheelDown", "WheelUp", "Quit"],
+        "all commands in order", names)
+    say([k for k, _ in events] == ["cmd", "frame"] * 5 + ["cmd"],
+        "one frame per completed movement", sum(k == "frame" for k, _ in events))
+    say(b"\x1b[M" in r.s.raw and b"\x1b[L" in r.s.raw, "scroll inside fixed controls")
+    say("Harbour" in r.s.screen.line(0), "returned to the original top")
+    P.cleanup(result, "failed producer with navigation", 3)
+
+
 def malformed(dir):
     r = Reader(dir)
     opened(r)
@@ -233,7 +261,7 @@ def interrupt(dir):
     restored(r.s.finish(), "Ctrl-C", 2)
 
 
-CASES = {"suspend": suspend, "keys": keys, "malformed": malformed, "kill": kill, "interrupt": interrupt}
+CASES = {"suspend": suspend, "keys": keys, "frames": frames, "malformed": malformed, "kill": kill, "interrupt": interrupt}
 
 
 def main():

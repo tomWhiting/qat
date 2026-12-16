@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import subprocess
 
+STANDALONE = {"qat-terminal", "qat-view", "qat-source", "qat-index"}
+
 
 def violations(packages):
     by_path = {Path(p["manifest_path"]).parent.resolve(): p["name"] for p in packages}
@@ -19,6 +21,8 @@ def violations(packages):
                 yield f"{owner} depends on host {target}"
             elif target == "ops-bench" or (owner == "ops-bench" and target.startswith("qat")):
                 yield f"{owner} crosses the bench boundary to {target}"
+            elif owner in STANDALONE:
+                yield f"{owner} requires {target} to build standalone"
 
 
 def main():
@@ -33,6 +37,9 @@ def main():
     caller = next(p for p in packages if p["name"] == "lodestone-json")
     host = next(p for p in packages if p["name"] == "qat-source")
     bench = next(p for p in packages if p["name"] == "ops-bench")
+    view = next(p for p in packages if p["name"] == "qat-view")
+    view["dependencies"].append(dict(kind="build", name=host["name"], optional=True,
+                                     path=str(Path(host["manifest_path"]).parent)))
     for owner, target in ((host, bench), (bench, host)):
         owner["dependencies"].append(dict(kind=None, name=target["name"],
                                          path=str(Path(target["manifest_path"]).parent)))
@@ -46,6 +53,7 @@ def main():
         "lodestone-json depends on host qat-source",
         "ops-bench crosses the bench boundary to qat-source",
         "qat-source crosses the bench boundary to ops-bench",
+        "qat-view requires qat-source to build standalone",
     ]:
         raise SystemExit("dependency guard missed an illegal edge")
 

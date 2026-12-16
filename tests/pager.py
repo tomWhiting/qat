@@ -381,7 +381,70 @@ def record_scroll():
         trial.finish()
 
 
+def parked_rank():
+    # Merging two lines while the first file is parked must discard its
+    # old rank even when both length and mtime stay unchanged.
+    first, second = Path("first.txt"), Path("second.txt")
+    first.write_bytes(b"".join(b"r%02d\n" % i for i in range(1, 90)))
+    second.write_bytes(b"other\n" * 30)
+    with run(first, second, mono=True) as trial:
+        trial.frame()
+        assert b"r42" in trial.frame(b"42g")[1]
+        assert b"other" in trial.frame(b"G")[1]
+        rewrite(first, 3, b"+")
+        assert b"r01+r02" in trial.frame(b"g")[2]
+        row = trial.frame(b"42g")[1]
+        assert b"r43" in row, row
+        trial.finish()
+
+
+def shared_last_screen():
+    # G transfers the first file's buffer before walking back into that
+    # same file. Both sources must remain readable in the resulting frame.
+    first, last = Path("head.txt"), Path("tail.txt")
+    first.write_bytes(b"one\ntwo\nthree\nfour\nfive\nsix\n")
+    last.write_bytes(b"final\n")
+    with run(first, last, mono=True) as trial:
+        start = trial.frame()
+        check_body(start, [b"head.txt", b"one", b"two", b"three"])
+        for _ in range(2):
+            check_body(trial.frame(b"G"), [b"five", b"six", b"tail.txt", b"final"])
+            assert trial.frame(b"g") == start
+        trial.finish()
+
+
+def queued_motion():
+    # Cross both edges and reverse without waiting for intermediate frames.
+    # The sequence clamps at line 40, then returns to 17. A net delta
+    # applied just once, or a stale trailing repaint, gives the wrong answer.
+    path = Path("motion.txt")
+    path.write_bytes(b"".join(b"r%02d\n" % i for i in range(1, 41)))
+    for keys, count in [(b"k" * 8 + b"j" * 55 + b"k" * 23, 86),
+                        (b"\x1b[B" * 24 + b"\x1bOA" * 8, 32)]:
+        with run(path, mono=True, typeahead=b"next\n") as trial:
+            trial.frame()
+            start = len(trial.trace)
+            # A non-motion key is a fence. Validate its effect before quit.
+            assert os.write(master, keys + b"n") == len(keys) + 1
+            trial.observe(lambda: b"line 17" in trial.screen.pending and
+                          CSI.sub(b"", trial.screen.body[1]).split() == [b"17", b"r17"])
+            assert [CSI.sub(b"", v).split() for v in trial.screen.body.values()] == [
+                [str(i).encode(), b"r%02d" % i] for i in range(17, 21)], trial.screen.body
+            trial.finish(b"qnext\n")
+            frames = trial.trace[start:].count(b"q quit")
+            assert frames < count, ("one repaint per queued key", frames)
+    with run(path, mono=True) as trial:
+        trial.frame()
+        # An unfinished arrow must not hold back an already completed move.
+        trial.frame(b"jj\x1b", marker=b"line 3")
+        trial.frame(b"[A", marker=b"line 2")
+        trial.finish(b"q")
+
+
 def exercise():
+    parked_rank()
+    shared_last_screen()
+    queued_motion()
     record_restarts()
     record_scroll()
     short, long = Path("short"), Path("long.rs")

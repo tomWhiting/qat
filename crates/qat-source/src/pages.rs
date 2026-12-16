@@ -49,7 +49,7 @@ pub struct Pages {
     first_line: u64,
     #[expect(
         clippy::disallowed_types,
-        reason = "one fallible allocation per source, capped at 1 MiB"
+        reason = "at most one resident cache per source, capped at 1 MiB"
     )]
     buf: Vec<u8>,
 }
@@ -60,16 +60,56 @@ impl Pages {
             clippy::disallowed_types,
             reason = "reserve the fixed cache once without a large stack temporary"
         )]
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(size)
-            .map_err(|_| io::ErrorKind::OutOfMemory)?;
-        buf.resize(size, 0);
-        Ok(Self {
+        let buf = Vec::new();
+        let mut pages = Self {
             source,
             end,
             first_line: 1,
             buf,
-        })
+        };
+        pages.allocate(size)?;
+        Ok(pages)
+    }
+
+    fn allocate(&mut self, size: usize) -> io::Result<()> {
+        self.buf
+            .try_reserve_exact(size)
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        self.buf.resize(size, 0);
+        Ok(())
+    }
+
+    /// Drop a regular file's page cache, retaining its open file and extent.
+    /// Returns bytes of buffer capacity released. Live history, even at EOF,
+    /// cannot be reconstructed and stays resident. Repeated calls return zero.
+    ///
+    /// The next fill checks the file and may fail to allocate. Call
+    /// [`Self::verify_replay`] before reusing any derived positions. Parking
+    /// discards old comparison bytes and cannot preserve a file snapshot.
+    pub fn park(&mut self) -> usize {
+        let Source::Disk { base, .. } = &mut self.source else {
+            return 0;
+        };
+        *base = None;
+        std::mem::take(&mut self.buf).capacity()
+    }
+
+    /// Move this file's allocation to a parked file without copying bytes.
+    /// On success discard positions derived from the old cache, as for
+    /// [`Self::park`]. Neither file has readable cached bytes after the move.
+    /// Leave both unchanged for pipes, an empty donor or a resident recipient.
+    pub fn recycle_into(&mut self, next: &mut Self) -> bool {
+        let (Source::Disk { base, .. }, Source::Disk { base: None, .. }) =
+            (&mut self.source, &next.source)
+        else {
+            return false;
+        };
+        if self.buf.is_empty() || !next.buf.is_empty() {
+            return false;
+        }
+        *base = None;
+        next.buf = std::mem::take(&mut self.buf);
+        true
     }
 
     /// Open a positioned cache. No data reads occur before the first lookup.
@@ -77,6 +117,18 @@ impl Pages {
     /// # Errors
     /// Fails on non-regular inputs, metadata errors or allocation failure.
     pub fn file(file: File) -> io::Result<Self> {
+        let mut pages = Self::parked_file(file)?;
+        pages.allocate(FILE_BYTES)?;
+        Ok(pages)
+    }
+
+    /// Open a regular file without allocating its page cache until the
+    /// first read. Equivalent to [`Self::file`] followed by [`Self::park`].
+    ///
+    /// # Errors
+    /// Fails on non-regular inputs or metadata errors. A later read can
+    /// fail to reserve the buffer.
+    pub fn parked_file(file: File) -> io::Result<Self> {
         let stat = file.metadata()?;
         if !stat.is_file() {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -88,7 +140,7 @@ impl Pages {
             generation: 0,
             base: None,
         };
-        Self::new(source, stat.len(), FILE_BYTES)
+        Self::new(source, stat.len(), 0)
     }
 
     /// Create an empty rolling history.
@@ -259,6 +311,9 @@ impl Pages {
 
     fn fill(&mut self, lo: u64) -> io::Result<()> {
         self.verify()?;
+        if self.buf.is_empty() {
+            self.allocate(FILE_BYTES)?;
+        }
         let Source::Disk { file, base, .. } = &mut self.source else {
             return Ok(());
         };
@@ -350,7 +405,8 @@ impl Pages {
     /// seen through `changed` advances the replay generation, so one flag
     /// covers one scan and equal bytes change nothing. An uncached window
     /// is read as usual and compared with nothing. Costs one positioned
-    /// read of the window into fixed scratch and no allocation.
+    /// read of the window into fixed scratch. Only a parked file needs to
+    /// reallocate its page cache.
     ///
     /// # Errors
     /// As for [`Self::window`].
@@ -782,6 +838,76 @@ mod tests {
         std::fs::remove_file(&path).expect("unlink owned test input");
         file.write_all(bytes).expect("populate input");
         Pages::file(file).expect("cache")
+    }
+
+    #[test]
+    fn transfer_moves_storage_but_no_cached_range() -> io::Result<()> {
+        let mut a = regular("donor", b"first source");
+        let mut b = regular("recipient", b"two");
+        let storage = a.buf.as_ptr();
+        assert_eq!(a.window(0)?, b"first source");
+        assert_eq!(b.window(0)?, b"two");
+        assert!(!a.recycle_into(&mut b));
+        assert_eq!(b.park(), FILE_BYTES);
+        assert!(a.recycle_into(&mut b));
+        assert_eq!(a.buf.capacity(), 0);
+        assert_eq!((a.resident_head(), b.resident_head()), (0, 0));
+        assert_eq!(b.window_before(3)?, b"two");
+        assert_eq!(b.buf.as_ptr(), storage);
+        assert!(b.recycle_into(&mut a));
+        assert_eq!(a.window(0)?, b"first source");
+        assert_eq!(a.buf.as_ptr(), storage);
+
+        let mut pipe = Pages::live()?;
+        assert!(pipe.ingest(&mut &b"kept"[..], 0)?);
+        assert!(!pipe.recycle_into(&mut b));
+        assert!(pipe.ingest(&mut io::empty(), 0)?);
+        assert!(!pipe.recycle_into(&mut b));
+        assert!(!a.recycle_into(&mut pipe));
+        assert_eq!(pipe.window(0)?, b"kept");
+        assert!(a.recycle_into(&mut b));
+        let Source::Disk { file, .. } = &b.source else {
+            unreachable!()
+        };
+        file.set_len(1)?;
+        assert!(b.window(0).is_err());
+        assert_eq!(b.resident_head(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn only_replayable_storage_can_be_parked() -> io::Result<()> {
+        let text = b"one\ntwo\nthree";
+        let mut pages = regular("park", text);
+        assert_eq!(pages.window(0)?, text);
+        let previous = pages.buf.capacity();
+        assert!(previous >= FILE_BYTES);
+        assert_eq!(pages.park(), previous);
+        assert_eq!(pages.park(), 0);
+        assert_eq!(pages.resident_head(), 0);
+        assert_eq!(pages.verify_replay()?, 0);
+        assert_eq!(pages.end(), text.len() as u64);
+        assert_eq!(pages.buf.capacity(), 0);
+        assert_eq!(pages.window_before(7)?, &text[..7]);
+        assert_eq!(pages.park(), previous);
+        assert_eq!(pages.at(4)?.expect("second line").bytes, b"two\n");
+        assert_eq!(pages.park(), previous);
+        let Source::Disk { file, .. } = &pages.source else {
+            unreachable!()
+        };
+        file.set_len(1)?;
+        assert!(pages.window(0).is_err());
+        assert_eq!(pages.buf.capacity(), 0);
+
+        let mut live = Pages::live()?;
+        assert!(live.ingest(&mut &text[..], 0)?);
+        assert_eq!(live.park(), 0);
+        assert_eq!(live.window(0)?, text);
+        assert!(live.ingest(&mut io::empty(), 0)?);
+        assert!(!live.is_live());
+        assert_eq!(live.park(), 0);
+        assert_eq!(live.window(0)?, text);
+        Ok(())
     }
 
     fn base(pages: &Pages) -> Option<u64> {

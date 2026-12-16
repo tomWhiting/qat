@@ -153,6 +153,9 @@ version = "0.1.0"
 [[package]]
 name = "qat-terminal"
 version = "0.1.0"
+dependencies = [
+ "qat-view",
+]
 
 [[package]]
 name = "qat-view"

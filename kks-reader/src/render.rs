@@ -3,9 +3,9 @@
 //! qat-view does the display work: `rows::Line` measures every token
 //! (`append_stream`), paints wrapped rows (`paint`) and inverts the current
 //! word (`select`); `screen::Screen` in the host repaints only what changed.
-//! Local substitutes, because qat keeps them private to its pager: word
-//! wrapping (LFs inserted here, honoured by `Line::with_breaks`), the
-//! viewport (`top`, `scroll`), view switching and the scrub bar. A prose
+//! `Viewport` maps cached rows for scrolling, painting and hit testing.
+//! The reader owns word wrapping (LFs honoured by `Line::with_breaks`),
+//! voice tracking, view switching and the scrub bar. A prose
 //! token wider than a row breaks where qat-view would wrap it
 //! (`Line::offset`). Each piece keeps exactly the source bytes it paints,
 //! and the heard word is inverted on every row that holds a piece of it.
@@ -14,11 +14,18 @@
 use std::io::{self, Write};
 use std::ops::Range;
 
-use qat_view::rows::{Label, Line};
+use qat_view::rows::{Addressed, Label, Line, RowSink};
+use qat_view::viewport::Viewport;
 
-use crate::document::Kind;
+use crate::document::{Block, Kind};
 use crate::reader::{Anchor, Now, Reader, View, ViewState};
 use crate::rendition::{PromptMode, State, tokens};
+
+mod cache;
+#[cfg(test)]
+mod cache_tests;
+pub(crate) use cache::Cache;
+pub use cache::Display;
 
 const RESET: &[u8] = b"\x1b[0m";
 const BOLD: &[u8] = b"\x1b[0;1m";
@@ -80,6 +87,8 @@ struct Builder {
 
 impl Builder {
     fn new(cols: usize, left: usize) -> Self {
+        #[cfg(test)]
+        cache_tests::BUILDS.update(|count| count + 1);
         Self {
             item: Item::default(),
             cols,
@@ -473,6 +482,16 @@ pub struct Layout {
     pub body: usize,
 }
 
+impl Layout {
+    fn viewport(&self) -> Viewport<'_> {
+        Viewport {
+            starts: &self.starts,
+            total: self.total,
+            height: self.body,
+        }
+    }
+}
+
 #[must_use]
 pub const fn body_rows(rows: usize) -> usize {
     if rows >= 5 {
@@ -498,193 +517,214 @@ fn note(text: &str, cols: usize) -> Item {
     b.item
 }
 
+// Layout a single independently wrapped unit. Playback changes can
+// replace its marks without touching the rest of the document.
+fn original(reader: &Reader, block: &Block, now: &Now) -> (Item, usize) {
+    let (left, right) = geometry(reader.cols);
+    let word = source_word(reader, now);
+    let said = reader
+        .rendition()
+        .and_then(|r| r.sentences.get(now.sentence?))
+        .map_or("", |s| s.text.as_str());
+
+    let marked = now.blocks.contains(&block.id);
+    let mark = if marked { MARK } else { "  " };
+    let text = String::from_utf8_lossy(reader.doc.raw(block));
+    let exact = word
+        .as_ref()
+        .filter(|w| w.start >= block.span.start && w.end <= block.span.end)
+        .map(|w| w.start - block.span.start..w.end - block.span.start);
+    let grid = if matches!(block.kind, Kind::Paragraph) {
+        grid(&text)
+    } else {
+        None
+    };
+    let marks: Vec<bool> = match &grid {
+        Some(rows) if marked => row_marks(&text, rows, exact.as_ref(), said),
+        Some(rows) => vec![false; rows.len()],
+        None => Vec::new(),
+    };
+    // The word inverted in the text itself: the exact source
+    // word on a direct reading, otherwise only a literal,
+    // unambiguous occurrence of the spoken word.
+    let target = if !marked {
+        None
+    } else if exact.is_some() {
+        exact.clone()
+    } else {
+        let within: Vec<Range<usize>> = match &grid {
+            Some(rows) => rows
+                .iter()
+                .zip(&marks)
+                .filter(|(_, on)| **on)
+                .flat_map(|(row, _)| row.iter().cloned())
+                .collect(),
+            None => vec![0..text.len()],
+        };
+        literal(&text, &within, &now.word_text)
+    };
+    let mut b = Builder::new(right, left);
+    let table = grid.as_ref().and_then(|rows| b.table(&text, rows, &marks));
+    let lead = table.unwrap_or(0);
+    if table.is_none() {
+        match block.kind {
+            Kind::Heading(_) => {
+                b.style(BOLD);
+                b.row(0, mark, 0);
+                b.prose(&text, 0, mark, 0, 0);
+            }
+            Kind::Paragraph => {
+                b.row(0, mark, 0);
+                b.prose(&text, 0, mark, 0, 0);
+            }
+            Kind::ListItem { depth, .. } => {
+                let indent = usize::from(depth.min(6)) * 2;
+                let hang = text
+                    .trim_start()
+                    .split_whitespace()
+                    .next()
+                    .map_or(0, |m| width(m.as_bytes()) + 1)
+                    .min(6);
+                b.row(0, mark, indent);
+                let mut first = true;
+                for range in tokens(&text) {
+                    let hang = if first { 0 } else { hang };
+                    first = false;
+                    b.word(&text[range.clone()], range, 1, mark, indent + hang);
+                }
+            }
+            Kind::Code => {
+                b.style(CODE);
+                let mut at = 0;
+                for line in text.split('\n') {
+                    let lead = line.len() - line.trim_start().len();
+                    b.row(at, mark, 2 + lead.min(40));
+                    let mut end = lead;
+                    for range in tokens(line) {
+                        let gap = line[end..range.start].chars().count();
+                        end = range.end;
+                        let src = at + range.start..at + range.end;
+                        b.word(&line[range], src, gap, mark, 2);
+                    }
+                    at += line.len() + 1;
+                }
+            }
+        }
+    }
+    b.spacer(text.len());
+    let mut item = b.item;
+    item.marked = marked;
+    if marked {
+        if let Some(range) = target {
+            highlight(&mut item, 0, &text, 0, range);
+        }
+    }
+    (item, lead)
+}
+
+fn spoken(reader: &Reader, i: usize, now: &Now) -> Item {
+    let (left, right) = geometry(reader.cols);
+    let sentences = reader.rendition().map_or(&[][..], |r| &r.sentences[..]);
+
+    let mut j = i + 1;
+    while j < sentences.len()
+        && sentences[j].refs == sentences[i].refs
+        && sentences[j].flags.is_empty()
+    {
+        j += 1;
+    }
+    let group = &sentences[i..j];
+    let marked = now.sentence.is_some_and(|s| (i..j).contains(&s));
+    let flagged = group.iter().any(|s| !s.flags.is_empty());
+    let mark = if marked {
+        MARK
+    } else if flagged {
+        FLAG
+    } else {
+        "  "
+    };
+    let mut b = Builder::new(right, left);
+    b.row(0, mark, 0);
+    let mut base = 0;
+    for (k, sentence) in group.iter().enumerate() {
+        b.style(if sentence.timing.is_some() {
+            RESET
+        } else {
+            DIM
+        });
+        b.item.sentences.push((i + k, base));
+        let first = b.item.toks.len();
+        b.prose(&sentence.text, base, mark, 0, 0);
+        if now.sentence == Some(i + k) {
+            let range = now
+                .word
+                .and_then(|w| sentence.timing.as_ref()?.words.get(w))
+                .map(|w| base + w.range.start..base + w.range.end);
+            if let Some(range) = range {
+                highlight(&mut b.item, first, &sentence.text, base, range);
+            }
+        }
+        base += sentence.text.len() + 1;
+    }
+    b.spacer(base);
+    let mut item = b.item;
+    item.marked = marked;
+
+    item
+}
+
+fn current_row(item: &Item, lead: usize) -> usize {
+    item.highlights.first().map_or(lead, |f| f.0)
+}
+
+impl Layout {
+    fn push(&mut self, item: Item, lead: usize) {
+        if item.marked && self.current.is_none() {
+            self.current = Some((self.items.len(), current_row(&item, lead)));
+        }
+        self.starts.push(self.total);
+        self.total += item.row_src.len();
+        self.items.push(item);
+    }
+
+    fn extend_spoken(&mut self, reader: &Reader, now: &Now, mut i: usize) {
+        while reader.rendition().is_some_and(|r| i < r.sentences.len()) {
+            let item = spoken(reader, i, now);
+            i += item.sentences.len();
+            self.push(item, 0);
+        }
+        if self.items.is_empty() {
+            self.push(note("Waiting for the first sentence.", reader.cols), 0);
+        }
+    }
+}
+
 #[must_use]
 pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
-    let (left, right) = geometry(reader.cols);
-    let mut items = Vec::new();
-    let mut current = None;
-    match view {
-        View::Original if !reader.doc.available => items.push(note(
-            "Original unavailable: this session kept only the spoken script.",
-            reader.cols,
-        )),
-        View::Original => {
-            let word = source_word(reader, now);
-            let said = reader
-                .rendition()
-                .and_then(|r| r.sentences.get(now.sentence?))
-                .map_or("", |s| s.text.as_str());
-            for block in &reader.doc.blocks {
-                let marked = now.blocks.contains(&block.id);
-                let mark = if marked { MARK } else { "  " };
-                let text = String::from_utf8_lossy(reader.doc.raw(block));
-                let exact = word
-                    .as_ref()
-                    .filter(|w| w.start >= block.span.start && w.end <= block.span.end)
-                    .map(|w| w.start - block.span.start..w.end - block.span.start);
-                let grid = if matches!(block.kind, Kind::Paragraph) {
-                    grid(&text)
-                } else {
-                    None
-                };
-                let marks: Vec<bool> = match &grid {
-                    Some(rows) if marked => row_marks(&text, rows, exact.as_ref(), said),
-                    Some(rows) => vec![false; rows.len()],
-                    None => Vec::new(),
-                };
-                // The word inverted in the text itself: the exact source
-                // word on a direct reading, otherwise only a literal,
-                // unambiguous occurrence of the spoken word.
-                let target = if !marked {
-                    None
-                } else if exact.is_some() {
-                    exact.clone()
-                } else {
-                    let within: Vec<Range<usize>> = match &grid {
-                        Some(rows) => rows
-                            .iter()
-                            .zip(&marks)
-                            .filter(|(_, on)| **on)
-                            .flat_map(|(row, _)| row.iter().cloned())
-                            .collect(),
-                        None => vec![0..text.len()],
-                    };
-                    literal(&text, &within, &now.word_text)
-                };
-                let mut b = Builder::new(right, left);
-                let table = grid.as_ref().and_then(|rows| b.table(&text, rows, &marks));
-                let lead = table.unwrap_or(0);
-                if table.is_none() {
-                    match block.kind {
-                        Kind::Heading(_) => {
-                            b.style(BOLD);
-                            b.row(0, mark, 0);
-                            b.prose(&text, 0, mark, 0, 0);
-                        }
-                        Kind::Paragraph => {
-                            b.row(0, mark, 0);
-                            b.prose(&text, 0, mark, 0, 0);
-                        }
-                        Kind::ListItem { depth, .. } => {
-                            let indent = usize::from(depth.min(6)) * 2;
-                            let hang = text
-                                .trim_start()
-                                .split_whitespace()
-                                .next()
-                                .map_or(0, |m| width(m.as_bytes()) + 1)
-                                .min(6);
-                            b.row(0, mark, indent);
-                            let mut first = true;
-                            for range in tokens(&text) {
-                                let hang = if first { 0 } else { hang };
-                                first = false;
-                                b.word(&text[range.clone()], range, 1, mark, indent + hang);
-                            }
-                        }
-                        Kind::Code => {
-                            b.style(CODE);
-                            let mut at = 0;
-                            for line in text.split('\n') {
-                                let lead = line.len() - line.trim_start().len();
-                                b.row(at, mark, 2 + lead.min(40));
-                                let mut end = lead;
-                                for range in tokens(line) {
-                                    let gap = line[end..range.start].chars().count();
-                                    end = range.end;
-                                    let src = at + range.start..at + range.end;
-                                    b.word(&line[range], src, gap, mark, 2);
-                                }
-                                at += line.len() + 1;
-                            }
-                        }
-                    }
-                }
-                b.spacer(text.len());
-                let mut item = b.item;
-                item.marked = marked;
-                if marked {
-                    if let Some(range) = target {
-                        highlight(&mut item, 0, &text, 0, range);
-                    }
-                    if current.is_none() {
-                        current =
-                            Some((items.len(), item.highlights.first().map_or(lead, |f| f.0)));
-                    }
-                }
-                items.push(item);
-            }
-        }
-        View::Spoken => {
-            let sentences = reader.rendition().map_or(&[][..], |r| &r.sentences[..]);
-            let mut i = 0;
-            while i < sentences.len() {
-                let mut j = i + 1;
-                while j < sentences.len()
-                    && sentences[j].refs == sentences[i].refs
-                    && sentences[j].flags.is_empty()
-                {
-                    j += 1;
-                }
-                let group = &sentences[i..j];
-                let marked = now.sentence.is_some_and(|s| (i..j).contains(&s));
-                let flagged = group.iter().any(|s| !s.flags.is_empty());
-                let mark = if marked {
-                    MARK
-                } else if flagged {
-                    FLAG
-                } else {
-                    "  "
-                };
-                let mut b = Builder::new(right, left);
-                b.row(0, mark, 0);
-                let mut base = 0;
-                for (k, sentence) in group.iter().enumerate() {
-                    b.style(if sentence.timing.is_some() {
-                        RESET
-                    } else {
-                        DIM
-                    });
-                    b.item.sentences.push((i + k, base));
-                    let first = b.item.toks.len();
-                    b.prose(&sentence.text, base, mark, 0, 0);
-                    if now.sentence == Some(i + k) {
-                        let range = now
-                            .word
-                            .and_then(|w| sentence.timing.as_ref()?.words.get(w))
-                            .map(|w| base + w.range.start..base + w.range.end);
-                        if let Some(range) = range {
-                            highlight(&mut b.item, first, &sentence.text, base, range);
-                        }
-                    }
-                    base += sentence.text.len() + 1;
-                }
-                b.spacer(base);
-                let mut item = b.item;
-                item.marked = marked;
-                if marked {
-                    current = Some((items.len(), item.highlights.first().map_or(0, |f| f.0)));
-                }
-                items.push(item);
-                i = j;
-            }
-            if items.is_empty() {
-                items.push(note("Waiting for the first sentence.", reader.cols));
-            }
-        }
-    }
-    let mut starts = Vec::with_capacity(items.len());
-    let mut total = 0;
-    for item in &items {
-        starts.push(total);
-        total += item.row_src.len();
-    }
-    Layout {
-        items,
-        starts,
-        total,
-        current,
+    let mut image = Layout {
+        items: Vec::new(),
+        starts: Vec::new(),
+        total: 0,
+        current: None,
         body: body_rows(reader.rows),
+    };
+    match view {
+        View::Original if !reader.doc.available => image.push(
+            note(
+                "Original unavailable: this session kept only the spoken script.",
+                reader.cols,
+            ),
+            0,
+        ),
+        View::Original => {
+            for block in &reader.doc.blocks {
+                let (item, lead) = original(reader, block, now);
+                image.push(item, lead);
+            }
+        }
+        View::Spoken => image.extend_spoken(reader, now, 0),
     }
+    image
 }
 
 /// A speech engine can time parts of a single token separately. Intersect
@@ -731,7 +771,7 @@ pub fn top(reader: &Reader, view: View, lay: &Layout) -> usize {
             if target + 1 >= top + lay.body {
                 top = target.saturating_sub(lay.body / 2);
             }
-            return top.min(lay.total.saturating_sub(lay.body));
+            return top.min(lay.viewport().bottom());
         }
     }
     if lay.items.is_empty() {
@@ -740,9 +780,7 @@ pub fn top(reader: &Reader, view: View, lay: &Layout) -> usize {
     let index = state.anchor.item.min(lay.items.len() - 1);
     let item = &lay.items[index];
     let rows = &item.row_src;
-    let row = rows
-        .partition_point(|&s| s <= state.anchor.offset)
-        .saturating_sub(1);
+    let row = state.anchor.row(rows).unwrap_or(0);
     // A wider table can bring an earlier column back onto the held
     // row. In that case the row's leading byte belongs to another cell.
     if rows.get(row) != Some(&state.anchor.offset) {
@@ -768,24 +806,34 @@ pub enum Scroll {
 /// Move the shown view and detach it from the voice. Playback is not
 /// consulted or changed.
 pub fn scroll(reader: &mut Reader, by: Scroll) {
-    let now = reader.now();
-    let view = reader.view;
-    let lay = layout(reader, view, &now);
-    if lay.items.is_empty() || reader.help {
+    scroll_with(reader, by, &mut Cache::default());
+}
+
+pub(crate) fn scroll_with(reader: &mut Reader, by: Scroll, cache: &mut Cache) {
+    if reader.help {
         return;
     }
-    let at = i64::try_from(top(reader, view, &lay)).unwrap_or(0);
-    let page = i64::try_from(lay.body.saturating_sub(1).max(1)).unwrap_or(1);
-    let last = i64::try_from(lay.total.saturating_sub(1)).unwrap_or(0);
-    let target = match by {
-        Scroll::Lines(n) => at + n,
-        Scroll::Pages(n) => at + n * page,
+    let now = reader.now();
+    let view = reader.view;
+    let lay = cache.get(reader, &now);
+    if lay.items.is_empty() {
+        return;
+    }
+    let viewport = lay.viewport();
+    let at = top(reader, view, lay);
+    let flat = match by {
+        Scroll::Lines(n) => viewport.scroll(at, n),
+        Scroll::Pages(n) => {
+            let page = i64::try_from(lay.body.saturating_sub(1).max(1)).unwrap_or(i64::MAX);
+            viewport.scroll(at, n.saturating_mul(page))
+        }
         Scroll::Top => 0,
-        Scroll::Bottom => i64::try_from(lay.total.saturating_sub(lay.body)).unwrap_or(0),
+        Scroll::Bottom => viewport.bottom(),
     };
-    let flat = usize::try_from(target.clamp(0, last)).unwrap_or(0);
-    let item = lay.starts.partition_point(|&s| s <= flat) - 1;
-    let offset = lay.items[item].row_src[flat - lay.starts[item]];
+    let Some((item, row)) = viewport.locate(flat) else {
+        return;
+    };
+    let offset = lay.items[item].row_src[row];
     reader.views[view.index()] = ViewState {
         follow: false,
         anchor: Anchor { item, offset },
@@ -897,22 +945,24 @@ fn clip(text: &str, cols: usize) -> String {
 /// # Errors
 /// Propagates write failures.
 pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
+    frame_with(reader, &mut Addressed(out), &mut Cache::default())
+}
+
+fn frame_with(reader: &Reader, out: &mut impl RowSink, cache: &mut Cache) -> io::Result<()> {
     let now = reader.now();
     let body = body_rows(reader.rows);
     if reader.help {
         for (i, line) in HELP.iter().enumerate().take(body) {
             write!(
-                out,
-                "\x1b[{};1H  {}",
-                i + 1,
+                out.writer(i)?,
+                "  {}",
                 clip(line, reader.cols.saturating_sub(2))
             )?;
         }
     } else {
-        let lay = layout(reader, reader.view, &now);
-        let flat = top(reader, reader.view, &lay);
-        let mut index = lay.starts.partition_point(|&s| s <= flat).saturating_sub(1);
-        let mut skip = flat - lay.starts.get(index).copied().unwrap_or(0);
+        let lay = cache.get(reader, &now);
+        let flat = top(reader, reader.view, lay);
+        let (mut index, mut skip) = lay.viewport().locate(flat).unwrap_or_default();
         let mut painted = 0;
         while painted < body {
             let Some(item) = lay.items.get(index) else {
@@ -942,7 +992,7 @@ pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
                     Some((r, _)) => r - row,
                     None => body - painted,
                 };
-                let n = line.paint(out, row, painted + 1, limit.min(body - painted))?;
+                let n = line.paint_rows(out, row, painted, limit.min(body - painted))?;
                 painted += n;
                 row += n;
                 if n < limit {
@@ -955,9 +1005,8 @@ pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
     }
     if reader.rows >= 5 {
         write!(
-            out,
-            "\x1b[{};1H\x1b[0;2m{}\x1b[0m",
-            reader.rows - 1,
+            out.writer(reader.rows - 2)?,
+            "\x1b[0;2m{}\x1b[0m",
             clip(&info(reader), reader.cols)
         )?;
     }
@@ -988,15 +1037,26 @@ pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
         });
     }
     write!(
-        out,
-        "\x1b[{};1H{}{}{}",
-        reader.rows, bar.label, cells, bar.tail
+        out.writer(
+            reader
+                .rows
+                .checked_sub(1)
+                .ok_or(io::ErrorKind::InvalidInput)?
+        )?,
+        "{}{}{}",
+        bar.label,
+        cells,
+        bar.tail
     )
 }
 
 /// Where a click lands, as a seek target. Bar cells map to their centre.
 #[must_use]
 pub fn hit(reader: &Reader, row: usize, col: usize) -> Option<u64> {
+    hit_with(reader, row, col, &mut Cache::default())
+}
+
+pub(crate) fn hit_with(reader: &Reader, row: usize, col: usize, cache: &mut Cache) -> Option<u64> {
     let now = reader.now();
     let col = col.checked_sub(1)?;
     if row == reader.rows {
@@ -1008,14 +1068,14 @@ pub fn hit(reader: &Reader, row: usize, col: usize) -> Option<u64> {
     if reader.help || row == 0 || row > body_rows(reader.rows) {
         return None;
     }
-    let lay = layout(reader, reader.view, &now);
-    let flat = top(reader, reader.view, &lay) + row - 1;
-    let index = lay.starts.partition_point(|&s| s <= flat).checked_sub(1)?;
+    let lay = cache.get(reader, &now);
+    let flat = top(reader, reader.view, lay) + row - 1;
+    let (index, local) = lay.viewport().locate(flat)?;
     let item = lay.items.get(index)?;
     let tok = item
         .toks
         .iter()
-        .find(|t| t.row == flat - lay.starts[index] && t.cols.contains(&col))?;
+        .find(|t| t.row == local && t.cols.contains(&col))?;
     let rendition = reader.rendition()?;
     // The sentence the token belongs to, and where its text starts in the
     // token's own coordinates.
@@ -1058,9 +1118,13 @@ pub fn hit(reader: &Reader, row: usize, col: usize) -> Option<u64> {
 /// One line of facts about what a frame shows, for traces and checks.
 #[must_use]
 pub fn describe(reader: &Reader) -> String {
+    describe_with(reader, &mut Cache::default())
+}
+
+fn describe_with(reader: &Reader, cache: &mut Cache) -> String {
     let now = reader.now();
-    let lay = layout(reader, reader.view, &now);
-    let flat = top(reader, reader.view, &lay);
+    let lay = cache.get(reader, &now);
+    let flat = top(reader, reader.view, lay);
     let state = &reader.views[reader.view.index()];
     let blocks: Vec<String> = now.blocks.iter().map(ToString::to_string).collect();
     format!(

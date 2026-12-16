@@ -44,6 +44,26 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    pub fn first(&self) -> Place {
+        self.docs[0].first(0, self.headers)
+    }
+
+    /// Forget cached bytes and dependent lexer positions outside this
+    /// frame. A live source always keeps its history.
+    pub fn park_outside(&mut self, visible: std::ops::RangeInclusive<usize>) -> usize {
+        let mut released = 0;
+        for (i, doc) in self.docs.iter_mut().enumerate() {
+            if !visible.contains(&i) {
+                let bytes = doc.pages.park();
+                if bytes != 0 {
+                    doc.history = History::new();
+                    released += bytes;
+                }
+            }
+        }
+        released
+    }
+
     #[expect(
         clippy::disallowed_types,
         reason = "at most max_sources operands, checked before reservation"
@@ -111,7 +131,7 @@ impl Inputs {
                         continue;
                     }
                 };
-                (Pages::file(file)?, None)
+                (Pages::parked_file(file)?, None)
             };
             docs.push(Document {
                 floor: options
@@ -509,8 +529,46 @@ fn settled(bytes: &[u8]) -> &[u8] {
 }
 
 #[cfg(test)]
+impl Inputs {
+    pub(super) fn fixture(paths: &[&str]) -> io::Result<Self> {
+        let mut docs = Vec::new();
+        for path in paths {
+            docs.push(Document {
+                pages: Pages::parked_file(File::open(path)?)?,
+                pipe: None,
+                floor: None,
+                name: PathBuf::from(path),
+                language: Some(&lang::PLAIN),
+                history: History::new(),
+            });
+        }
+        Ok(Self {
+            docs,
+            failed: false,
+            headers: paths.len() > 1,
+        })
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_visible_files_keep_read_buffers() -> io::Result<()> {
+        let mut inputs = Inputs::fixture(&[file!(); 4])?;
+        assert_eq!(inputs.park_outside(1..=2), 0);
+        for doc in &mut inputs.docs {
+            assert!(doc.pages.window(0)?.starts_with(b"//!"));
+        }
+        assert_eq!(inputs.park_outside(1..=2), 2 * 65536);
+        assert_eq!(inputs.park_outside(1..=2), 0);
+        for (i, doc) in inputs.docs.iter_mut().enumerate() {
+            assert_eq!(doc.pages.resident_head() > 0, (1..=2).contains(&i));
+            assert!(doc.pages.window(0)?.starts_with(b"//!"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn keep_only_incomplete_suffixes() {

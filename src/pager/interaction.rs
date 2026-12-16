@@ -15,9 +15,16 @@ use super::search::{Bookmark, Column, Edit, Member};
 use super::{Budget, Pager, Place};
 
 #[derive(Default)]
+struct Motion {
+    eligible: bool,
+    skipped: u8,
+}
+
+#[derive(Default)]
 struct Work {
     escape: Option<Instant>,
     deferred: Option<io::Result<Event>>,
+    motion: Motion,
     back: usize,
     rank: Option<Rank>,
     jumping: bool,
@@ -26,6 +33,32 @@ struct Work {
 }
 
 impl Work {
+    // Acknowledge only a completed movement. Commit every move in order
+    // (including clamping and reversals), but skip intermediate paints
+    // when another row key is already queued. Stop at the first other
+    // event. A reserved owner byte can disappear, so bound the wait too.
+    fn next_motion(&mut self, control: &mut Control, keys: &Keys) -> io::Result<bool> {
+        if self.motion.eligible
+            && self.motion.skipped < 15
+            && self.deferred.is_none()
+            && control.input_pending().unwrap_or(false)
+        {
+            let event = control.poll(None, 1)?;
+            self.deferred = Some(Ok(event));
+            if let Event::Key(byte) = event {
+                let mut preview = keys.clone();
+                if matches!(preview.feed(byte), Some(Action::Up | Action::Down))
+                    || preview.arrow_pending()
+                {
+                    self.motion.skipped += 1;
+                    return Ok(true);
+                }
+            }
+        }
+        self.motion.skipped = 0;
+        Ok(false)
+    }
+
     const fn redraw_selection(&mut self) {
         self.rank = None;
         self.back = 0;
@@ -512,6 +545,10 @@ impl Pager {
                 self.end_origin = None;
             }
             movement => {
+                work.motion.eligible = matches!(movement, Action::Up | Action::Down)
+                    && live.is_none()
+                    && self.scratch.expansion.is_none()
+                    && !self.table();
                 self.end_origin = None;
                 self.scratch.cell = None;
                 if self.scratch.expansion.is_none() {
@@ -523,9 +560,9 @@ impl Pager {
                     Action::Down => self.down(1)?,
                     Action::PageUp => work.back = pending.saturating_add(self.height()),
                     Action::PageDown => self.down(self.height())?,
-                    Action::Start => self.top = self.inputs.docs[0].first(0, self.inputs.headers),
+                    Action::Start => self.jump_to(self.inputs.first()),
                     Action::End => {
-                        self.top = self.end(live.unwrap_or(self.inputs.docs.len() - 1));
+                        self.jump_to(self.end(live.unwrap_or(self.inputs.docs.len() - 1)));
                         self.end_origin = Some(self.top);
                         if self.inputs.docs[self.top.file].records() {
                             work.back = self.height();
@@ -543,6 +580,22 @@ impl Pager {
             }
         }
         Ok(false)
+    }
+
+    // Transfer before the first destination read (including the backwards
+    // walk for G). As in park_outside, invalidate both lexer and line state.
+    fn jump_to(&mut self, target: Place) {
+        if !self.search.retains_pages()
+            && let Ok([from, to]) = self
+                .inputs
+                .docs
+                .get_disjoint_mut([self.top.file, target.file])
+            && from.pages.recycle_into(&mut to.pages)
+        {
+            from.history = super::syntax::History::new();
+            self.cache.select(target.file);
+        }
+        self.top = target;
     }
 
     fn select_hit(&mut self, hit: super::search::Hit, row: Option<u64>) -> io::Result<()> {
@@ -818,15 +871,17 @@ impl Pager {
                         &mut Budget::new(),
                         &mut self.scratch,
                     )?;
-                if !work.recovering
-                    || (work.dirty
-                        && !self.inputs.docs[self.top.file].records()
-                        && self.scratch.expansion.is_none())
+                let provisional = work.dirty
+                    && !self.inputs.docs[self.top.file].records()
+                    && self.scratch.expansion.is_none();
+                if (provisional || !work.recovering)
+                    && (work.recovering
+                        || work.rank.is_some()
+                        || !work.next_motion(control, &keys)?)
                 {
-                    let mut frame = screen.begin(&mut output, self.size.rows);
-                    self.draw(&mut frame, work.recovering)?;
-                    frame.finish()?;
+                    self.draw(&mut screen, &mut output, work.recovering)?;
                     work.dirty = false;
+                    work.motion.skipped = 0;
                 }
             }
             let live = self.inputs.docs.iter().position(|d| d.pages.is_live());
@@ -838,10 +893,17 @@ impl Pager {
                     .filter(|_| !doc.pages.paused(protect))
                     .map(AsRawFd::as_raw_fd)
             });
+            work.motion.eligible = false;
             match self.event(control, input, &mut work, &mut keys)? {
                 Event::Key(key) => {
                     if self.key(key, &mut keys, &mut work, live)? {
                         return Ok(self.inputs.failed);
+                    }
+                    // A held Escape can cancel its own paint, never the
+                    // movement preceding it. A split report may stop here.
+                    if work.motion.skipped > 0 && keys.arrow_pending() {
+                        work.dirty = true;
+                        work.motion.eligible = true;
                     }
                 }
                 Event::Resize(size) => {
@@ -886,3 +948,6 @@ impl Pager {
         }
     }
 }
+
+#[cfg(test)]
+mod switches;

@@ -110,14 +110,14 @@ const fn fixed(key: u8) -> Option<Action> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Keys {
     digits: Option<u64>,
     escape: Escape,
     bindings: Bindings,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Escape {
     #[default]
     None,
@@ -141,6 +141,12 @@ impl Keys {
     #[must_use]
     pub const fn introduces_sequence(key: u8) -> bool {
         matches!(key, b'[' | b'O')
+    }
+
+    /// The next byte may still complete or introduce an arrow key.
+    #[must_use]
+    pub const fn arrow_pending(&self) -> bool {
+        matches!(self.escape, Escape::Prefix | Escape::Csi)
     }
 
     /// Decode one key byte. Always feed Escape here, even when it also

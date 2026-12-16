@@ -5,7 +5,6 @@ verus_version := "0.2026.11.29.f823b28"
 kani_version := "0.68.0"
 verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
-source_args := "crates/qat-source/src/lib.rs --edition=2024 --crate-type lib --crate-name qat_source --no-cheating"
 
 # Must pass before every commit.
 check: lint test
@@ -18,6 +17,14 @@ listen *args:
 # The standalone speech reader exercises mpv with a null output device.
 check-listener:
     cd kks-reader && cargo fmt --all && cargo test --locked --offline -j1 -- --test-threads=1
+
+# Fast allocation guard plus R70 physical footprint and latency on macOS.
+[positional-arguments]
+bench-switches *before:
+    mkdir -p target
+    TMPDIR="$PWD/target" cargo nextest run --locked --offline -p qat --bin qat --no-tests=fail -E 'test(=pager::interaction::switches::file_switches_reuse_the_first_page)'
+    TMPDIR="$PWD/target" cargo build --locked --offline --release -p qat
+    TMPDIR="$PWD/target" python3 -IB research/switches.py "$@" target/release/qat
 
 # Everything, slowest last.
 all: check prove mutants
@@ -101,8 +108,10 @@ release-pty:
     for suite in pager search table records pretty detail; do
         python3 -IB "tests/$suite.py" "$output/release/qat" --require-device
     done
-    cargo build --release --locked --target-dir "$output" -p qat-terminal --example prompt
-    python3 -IB tests/prompt.py "$output/release/examples/prompt" --require-device
+    cargo build --release --locked --target-dir "$output" -p qat-terminal --examples
+    for example in byte prompt scratch; do
+        python3 -IB "tests/$example.py" "$output/release/examples/$example" --require-device
+    done
 
 prove: kani verus
 
@@ -110,7 +119,7 @@ prove: kani verus
 kani:
     cargo kani --workspace
 
-# The two crates with Verus specs share the same checked dependency build.
+# Use the verified libraries when checking the executable.
 verus: (verify "summary")
 
 # Include only workspace functions in the verification report.
@@ -124,15 +133,19 @@ verify report: verus-cfg
     trap 'rm -rf "$work"' EXIT
     prove() {
         if [[ '{{ report }}' == functions ]]; then
-            {{ quote(verus) }} "$@" --output-json | jq -r '."func-details" | keys[] | select(test("^(qat|qat_source)::"))'
+            {{ quote(verus) }} "$@" --output-json | jq -r '."func-details" | keys[] | select(test("^(qat|qat_source|qat_view)::"))'
         else
             {{ quote(verus) }} "$@"
         fi
     }
-    prove {{ source_args }} --compile --out-dir "$work" --export "$work/qat_source.vir"
-    # Build dependencies without specs with the compiler bundled with Verus.
     deps=()
-    for package in index session table terminal view; do
+    for package in source view; do
+        name="qat_$package"
+        prove "crates/qat-$package/src/lib.rs" --edition=2024 --crate-type lib --crate-name "$name" --no-cheating --compile --out-dir "$work" --export "$work/$name.vir"
+        deps+=(--extern "$name=$work/lib$name.rlib" --import "$name=$work/$name.vir")
+    done
+    # Build dependencies without specs with the compiler bundled with Verus.
+    for package in index session table terminal; do
         rustc +1.100.0 --edition=2024 "crates/qat-$package/src/lib.rs" --crate-type lib --crate-name "qat_$package" --out-dir "$work"
         deps+=(--extern "qat_$package=$work/libqat_$package.rlib")
     done
@@ -142,7 +155,7 @@ verify report: verus-cfg
     done
     rustc +1.100.0 --edition=2024 lodestone/crates/lodestone-jq/src/lib.rs --crate-type lib --crate-name lodestone_jq --extern "lodestone_json=$work/liblodestone_json.rlib" --out-dir "$work"
     deps+=(-L "dependency=$work" --extern "lodestone_jq=$work/liblodestone_jq.rlib")
-    prove {{ verus_args }} "${deps[@]}" --extern qat_source="$work/libqat_source.rlib" --import qat_source="$work/qat_source.vir"
+    prove {{ verus_args }} "${deps[@]}"
 
 # A surviving mutant is behaviour no test pins down.
 mutants:

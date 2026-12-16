@@ -69,6 +69,23 @@ impl<'a> Cells<'a> {
         self.column
     }
 
+    pub(super) fn hit(mut self, row: usize, col: usize) -> Option<Range<usize>> {
+        while let Some(unit) = self.next() {
+            if unit.row > row {
+                break;
+            }
+            if unit.row == row && col < self.column {
+                // Printable ASCII runs batch one byte per column.
+                if matches!(self.line.bytes[unit.offset], b' '..=b'~') {
+                    let at = self.offset - (self.column - col);
+                    return Some(at..at + 1);
+                }
+                return Some(unit.offset..self.offset);
+            }
+        }
+        None
+    }
+
     fn unit(&self, bytes: &'a [u8]) -> (usize, usize, Paint<'a>) {
         let b = bytes[0];
         let remaining = self.line.width - self.column;
