@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'">
+<title>Within · Page</title>
+<style>/*STYLE*/</style>
+<header>
+  <span class="file"><b id="name"></b><span id="change"></span></span>
+  <button id="new">New</button>
+  <input type="file" id="file" hidden>
+  <button id="open">Open…</button>
+  <button id="save" title="Download a copy · ⌘S">Save copy</button>
+  <span class="divider"></span>
+  <button id="undo" title="Undo · ⌘Z" disabled>Undo</button>
+  <button id="redo" title="Redo · ⇧⌘Z" disabled>Redo</button>
+  <div class="search">
+    <input id="find" type="search" placeholder="Find   ⌘F" aria-label="Find text" spellcheck="false">
+    <span id="matches"></span>
+    <button id="prev" title="Previous match · Shift Enter" disabled>↑</button>
+    <button id="next" title="Next match · Enter" disabled>↓</button>
+  </div>
+</header>
+<main>
+  <div id="scroll">
+    <canvas id="ink" aria-hidden="true"></canvas>
+    <div id="paper"></div>
+  </div>
+  <textarea id="edit" wrap="off" aria-label="Edit document" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off"></textarea>
+</main>
+<footer>
+  <span id="mode"></span>
+  <span id="where"></span>
+  <span id="count"></span>
+  <nav aria-label="Distance">
+    <button id="point">Point</button>
+    <input type="range" min="0" max="2000" value="2000" id="zoom" aria-label="Distance" title="Option + scroll to zoom">
+    <button id="page">Page</button>
+  </nav>
+</footer>
+<script>/*HOST*/</script>
+</html>

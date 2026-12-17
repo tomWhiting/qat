@@ -1,0 +1,42 @@
+:root{color-scheme:dark;background:#0e1216;color:#d9dee0;font:13px system-ui,sans-serif;--blue:#90d3fa}
+*{box-sizing:border-box}
+body{height:100dvh;margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+header,footer,nav,.search,.file{display:flex;align-items:center}
+header,footer{padding:7px clamp(12px,2vw,32px);gap:6px;background:#141a20;flex-wrap:wrap}
+header{border-bottom:1px solid #283139}
+footer{border-top:1px solid #283139;color:#a8b4bf;font-size:12px;gap:20px;padding-block:4px;font-variant-numeric:tabular-nums}
+.file{margin-right:16px;gap:6px}
+#name{max-width:22vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:550}
+#change,#mode{color:var(--blue)}
+.divider{width:1px;height:17px;background:#34404a;margin:0 6px}
+button,input{font:inherit;color:inherit}
+button{border:none;background:transparent;cursor:pointer;padding:7px 9px;border-radius:4px}
+button:hover:enabled{background:#26323c;color:white}
+button:disabled{color:#697684;cursor:default}
+button:focus-visible,input:focus-visible{outline:1px solid var(--blue)}
+.search,nav{margin-left:auto;gap:4px}
+.search{border:1px solid #32404b;background:#0e1216;border-radius:5px;padding-right:2px}
+.search button{padding:5px 8px}
+#find{background:transparent;outline:0;border:0;width:min(140px,15vw);padding:6px 9px}
+.search:focus-within{border-color:#659cbc}
+#matches{font-size:12px;color:#acbfcf}
+main{position:relative;min-height:0;overflow:hidden}
+#scroll{position:absolute;inset:0}
+#scroll{overflow-y:scroll;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable}
+#paper{width:1px}
+canvas{position:sticky;top:0;display:block;cursor:text;touch-action:pan-y}
+#edit{position:absolute;width:1px;height:1em;opacity:0;pointer-events:none;padding:0;border:0;font-size:16px;resize:none}
+#zoom{width:min(225px,20vw);margin:0;cursor:ew-resize;accent-color:var(--blue)}
+nav button{padding-inline:5px}
+#page{color:var(--blue)}
+@media(max-width:760px){
+  header,footer{gap:4px 9px;font-size:12px}
+  .file{margin-right:auto}
+  button{padding:6px 4px}
+  #name{max-width:32vw}
+  .divider{display:none}
+  #find{width:105px}
+  #where{display:none}
+  #zoom{width:22vw}
+}
+@media(max-width:510px){.search{flex:1}#find{flex:1;min-width:60px}#mode{display:none}}

@@ -2,6 +2,13 @@
 
 What has to stay the same for you to come back to something?
 
+## VI · Page
+
+[Edit a 500-word passage in place](page/README.md). The page opens at
+reading distance. Type, select, find a word or pull the document back
+into the point. Build with `./build.sh` in [page](page/) and open
+`page/target/within.html` from here.
+
 ## V · Through a word
 
 [Within V](v/README.md) follows a word through the page to its source.
