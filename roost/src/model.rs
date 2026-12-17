@@ -1,5 +1,6 @@
 //! The provider owns the actual conversation. Each slot keeps a bounded
 //! recent presentation and monotonic local item IDs for detached views.
+use crate::data::catalog::{Choices, Kind, Listing};
 #[expect(
     clippy::disallowed_types,
     reason = "dequeue history on the 512-item or 256 KiB limit"
@@ -14,6 +15,10 @@ pub const SLOTS: usize = 128;
 
 pub enum Action<'a> {
     Send(&'a str),
+    Skill {
+        name: &'a str,
+        text: &'a str,
+    },
     Resume(&'a str),
     Fork {
         parent: usize,
@@ -30,6 +35,10 @@ pub type Recent = std::sync::mpsc::SyncSender<Result<String, String>>;
     reason = "transfer owned provider errors across the reader boundary"
 )]
 pub trait Provider: Send {
+    fn discover(&mut self, _: &Room, _: Kind, reply: Listing) -> Result<(), String> {
+        let _ = reply.send(Ok(Choices::default()));
+        Ok(())
+    }
     fn page(
         &mut self,
         room: &Room,
@@ -75,6 +84,7 @@ pub enum Change {
 )]
 pub struct Entry {
     pub id: u64,
+    pub observed: u64,
     rev: u64,
     pub key: String,
     pub turn: String,
@@ -85,14 +95,24 @@ pub struct Entry {
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "bounded identifiers and a 256 KiB history window"
+    reason = "bounded identifiers, two 128 KiB listings, 128 KiB queue and 256 KiB history"
 )]
 pub struct Room {
     pub thread: String,
     pub turn: String,
     pub title: String,
+    pub agent: String,
     pub usage: String,
     pub model: String,
+    pub selected: Option<String>,
+    pub cwd: String,
+    pub skills: Choices,
+    pub models: Choices,
+    pub generation: u64,
+    pub catalog_request: u64,
+    pub queue: VecDeque<String>,
+    pub dispatching: bool,
+    pub paused: bool,
     pub pending: bool,
     pub question: Option<u64>,
     pub failed: bool,
@@ -107,6 +127,19 @@ pub struct Room {
     reason = "bounded history storage and an incremental socket reply"
 )]
 impl Room {
+    pub fn model(&self) -> &str {
+        self.selected.as_deref().unwrap_or(&self.model)
+    }
+    pub fn queued(&self) -> usize {
+        self.queue
+            .len()
+            .saturating_sub(usize::from(self.dispatching))
+    }
+    pub fn pause(&mut self) {
+        if !self.queue.is_empty() {
+            self.paused = true;
+        }
+    }
     pub fn status(&self) -> &'static str {
         if self.question.is_some() {
             "input"
@@ -114,6 +147,8 @@ impl Room {
             "sending"
         } else if !self.turn.is_empty() {
             "working"
+        } else if self.paused {
+            "paused"
         } else if self.failed {
             "error"
         } else if self.thread.is_empty() {
@@ -129,6 +164,7 @@ impl Room {
         self.put("", kind, body, false);
     }
     pub fn error(&mut self, body: &str) {
+        self.pause();
         self.failed = true;
         self.note("error", body)
     }
@@ -156,6 +192,10 @@ impl Room {
         let i = found.unwrap_or_else(|| {
             self.entries.push_back(Entry {
                 id: self.rev,
+                observed: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs(),
                 rev: self.rev,
                 key: key.to_string(),
                 turn: turn.into(),
@@ -190,9 +230,12 @@ impl Room {
             self.dropped = true;
         }
     }
-    pub fn emit(&self, out: &mut String, since: u64) {
+    pub fn emit(&self, out: &mut String, since: u64, timed: bool) {
         for m in &self.entries {
             if m.rev > since {
+                if timed {
+                    let _ = write!(out, "{}\t", m.observed);
+                }
                 let _ = write!(
                     out,
                     "{}\t{}\t{}\t{}\t{}\0",
@@ -229,7 +272,7 @@ mod tests {
         assert_eq!(r.bytes, 4);
         assert!(r.entries[0].body.capacity() <= 256);
         let mut out = String::new();
-        r.emit(&mut out, rev);
+        r.emit(&mut out, rev, false);
         assert_eq!(out, "1\tagent\t\ta\tdone\0");
         for _ in 0..12 {
             r.note("tool", &text);

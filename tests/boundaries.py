@@ -1,61 +1,84 @@
-"""Check declared dependency edges, including optional and target-specific ones."""
+"""Check every declared dependency edge across all three Cargo workspaces."""
 import json
 from pathlib import Path
 import subprocess
 
-STANDALONE = {"qat-terminal", "qat-view", "qat-source", "qat-index"}
+ROOT = Path(__file__).resolve().parents[1]
+# No entry means no dependencies. Every addition needs an explicit review.
+QAT = {"qat-terminal", "qat-view", "qat-index", "qat-source", "qat-session", "qat-table"}
+LOD = {"lodestone-" + name for name in ("jq", "json", "search", "pipeline", "regex")}
+PATHS = {
+    **{name: ROOT / "crates" / name for name in QAT},
+    **{name: ROOT / "lodestone/crates" / name for name in LOD},
+    "qat": ROOT, "ops-bench": ROOT / "ops-bench", "kks-reader": ROOT / "kks-reader",
+    "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
+}
+EDGES = {
+    "qat": QAT | (LOD - {"lodestone-pipeline"}),
+    "lodestone-jq": {"lodestone-json"},
+    "kks-reader": {"qat-terminal", "qat-view"},
+    "roost": {"qat-terminal", "qat-view", "lodestone-json", "lodestone-search", "roost-markup"},
+    "roost-markup": {"qat-source"},
+}
+
+
+# The terminal example uses the view. Only two existing property-test
+# suites may pull a registry dependency. None of these edges may ship.
+DEV = {"qat-terminal": {"qat-view"}, "qat": {"lodestone-pipeline"}}
 
 
 def violations(packages):
-    by_path = {Path(p["manifest_path"]).parent.resolve(): p["name"] for p in packages}
     for package in packages:
         owner = package["name"]
+        if PATHS.get(owner) != Path(package["manifest_path"]).resolve().parent:
+            yield f"unreviewed package or location: {owner}"
         for dep in package["dependencies"]:
-            if dep["kind"] == "dev":
+            target = dep["name"]  # actual package even if renamed
+            development = dep["kind"] == "dev"
+            if (development and owner in ("qat", "roost-markup") and target == "proptest"
+                    and dep.get("source") == "registry+https://github.com/rust-lang/crates.io-index"):
                 continue
-            target = by_path.get(Path(dep["path"]).resolve()) if "path" in dep else None
-            # Cargo reports the actual package name separately from any alias.
-            if target is None or target != dep["name"]:
-                yield f"{owner} depends on external {dep['name']}"
-            elif owner.startswith("lodestone-") and not target.startswith("lodestone-"):
-                yield f"{owner} depends on host {target}"
-            elif target == "ops-bench" or (owner == "ops-bench" and target.startswith("qat")):
-                yield f"{owner} crosses the bench boundary to {target}"
-            elif owner in STANDALONE:
-                yield f"{owner} requires {target} to build standalone"
+            allowed = DEV if development else EDGES
+            if not dep.get("path") or Path(dep["path"]).resolve() != PATHS.get(target):
+                yield f"{owner} depends on external {target}"
+            elif target not in allowed.get(owner, ()):
+                yield f"forbidden edge {owner} -> {target}"
 
 
 def main():
-    manifest = subprocess.check_output([
-        "cargo", "metadata", "--format-version", "1", "--locked", "--no-deps"
-    ])
-    packages = json.loads(manifest)["packages"]
+    packages = []
+    for workspace in ("qat", "roost", "kks-reader"):
+        manifest = subprocess.check_output([
+            "cargo", "metadata", "--format-version", "1", "--locked", "--offline",
+            "--no-deps", "--manifest-path", str(PATHS[workspace] / "Cargo.toml")
+        ])
+        packages.extend(json.loads(manifest)["packages"])
+    if sorted(p["name"] for p in packages) != sorted(PATHS):
+        raise SystemExit("workspace package set changed, review the dependency boundary")
     errors = list(violations(packages))
     if errors:
         raise SystemExit("\n".join(errors))
-    # Challenge the same graph with optional, build and cross-project edges.
-    caller = next(p for p in packages if p["name"] == "lodestone-json")
-    host = next(p for p in packages if p["name"] == "qat-source")
-    bench = next(p for p in packages if p["name"] == "ops-bench")
-    view = next(p for p in packages if p["name"] == "qat-view")
-    view["dependencies"].append(dict(kind="build", name=host["name"], optional=True,
-                                     path=str(Path(host["manifest_path"]).parent)))
-    for owner, target in ((host, bench), (bench, host)):
-        owner["dependencies"].append(dict(kind=None, name=target["name"],
-                                         path=str(Path(target["manifest_path"]).parent)))
-    caller["dependencies"].extend([
-        dict(kind="build", name="outside"),
-        dict(kind=None, name=host["name"], path=str(Path(host["manifest_path"]).parent),
-             rename="bytes", optional=True, target="cfg(windows)"),
-    ])
-    if sorted(violations(packages)) != [
-        "lodestone-json depends on external outside",
-        "lodestone-json depends on host qat-source",
-        "ops-bench crosses the bench boundary to qat-source",
-        "qat-source crosses the bench boundary to ops-bench",
-        "qat-view requires qat-source to build standalone",
+
+    # Mutate the real declarations. Challenge both forbidden directions and
+    # look-alike packages, including hidden, inactive and optional build edges.
+    by_name = {p["name"]: p for p in packages}
+    for owner, target in [
+        ("qat-view", "qat-source"), ("qat-terminal", "roost"), ("qat", "roost-markup"),
+        ("lodestone-json", "qat-source"), ("qat-source", "ops-bench"), ("ops-bench", "qat-source"),
+        ("roost", "qat"), ("roost-markup", "roost"), ("kks-reader", "roost"),
+        ("roost", "codex-core"), ("roost", "qat-view"), ("qat-terminal", "outside")
     ]:
-        raise SystemExit("dependency guard missed an illegal edge")
+        dep = dict(name=target, optional=True, rename="alias", target="cfg(windows)")
+        if target in PATHS:
+            dep["path"] = str(ROOT / "vendor/qat-view" if (owner,target)==("roost","qat-view")
+                              else PATHS[target])
+        node = by_name[owner]
+        node["dependencies"].append(dep)
+        for kind in (None, "dev", "build"):
+            dep["kind"] = kind
+            if len(list(violations(packages))) != 1:
+                raise SystemExit(f"dependency guard missed {owner} -> {target} ({kind})")
+        node["dependencies"].pop()
 
 
 if __name__ == "__main__":

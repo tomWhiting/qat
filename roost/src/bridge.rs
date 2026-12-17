@@ -1,6 +1,7 @@
 //! External provider protocol. Run IDs disambiguate late output from a
 //! previous turn in the same slot. An adapter never chooses another slot.
 use crate::{
+    data::catalog::{Choices, Kind, Listing},
     json::{Json, quote},
     model::{Action, Change, Provider, Room},
     wire,
@@ -19,6 +20,8 @@ pub struct Bridge {
     tx: SyncSender<String>,
     name: String,
     capabilities: String,
+    commands: Choices,
+    models: Choices,
     serial: u64,
 }
 #[expect(clippy::disallowed_types, reason = "4 KiB adapter greeting")]
@@ -50,10 +53,29 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
             }
         }
     }
+    let mut choices = |key, kind, field, cap| {
+        let mut rows = Choices::default();
+        if let Some(list) = v.get(key) {
+            for item in list.children().map(|entry| entry.value) {
+                rows.push(
+                    kind,
+                    item.text(field),
+                    String::new(),
+                    &item.text("description"),
+                );
+            }
+            capabilities.push_str(cap);
+        }
+        rows
+    };
+    let commands = choices("commands", Kind::Skill, "name", " skills");
+    let models = choices("models", Kind::Model, "id", " models");
     Ok(Bridge {
         tx,
         name,
         capabilities,
+        commands,
+        models,
         serial: 0,
     })
 }
@@ -72,9 +94,19 @@ impl Provider for Bridge {
     fn shutdown(&mut self) {
         let _ = self.tx.try_send(String::new());
     }
+    fn discover(&mut self, _: &Room, kind: Kind, reply: Listing) -> Result<(), String> {
+        let choices = match kind {
+            Kind::Skill => &self.commands,
+            Kind::Model => &self.models,
+        };
+        let _ = reply.send(Ok(choices.clone()));
+        Ok(())
+    }
     fn act(&mut self, rooms: &mut [Room], slot: usize, action: Action<'_>) -> Result<(), String> {
         let r = &mut rooms[slot];
         let supports = |op| self.capabilities.split_whitespace().any(|c| c == op);
+        let mut fields = String::new();
+        let mut display = String::new();
         let (op, text) = match action {
             Action::Resume(id) if supports("resume") => {
                 if !valid(id) {
@@ -89,19 +121,31 @@ impl Provider for Bridge {
                 return Ok(());
             }
             Action::Send(text) if r.turn.is_empty() => ("send", text),
+            Action::Skill { name, text } if r.turn.is_empty() => {
+                if self.commands.find(name).is_none() {
+                    return Err("unknown provider command".into());
+                }
+                fields = format!(r#","command":{}"#, quote(name));
+                display = format!("/skill {name} {text}");
+                ("send", text)
+            }
+            Action::Skill { .. } => return Err("wait until the active turn finishes".into()),
             Action::Send(text) if supports("steer") => ("steer", text),
             Action::Interrupt if !r.turn.is_empty() && supports("interrupt") => ("interrupt", ""),
             _ => return Err(format!("{} supports {}", self.name, self.capabilities)),
         };
         self.serial += 1;
         let run = if op == "send" {
+            if let Some(id) = &r.selected {
+                fields.push_str(&format!(r#","model":{}"#, quote(id)));
+            }
             format!("r{}-{}", std::process::id(), self.serial)
         } else {
             r.turn.clone()
         };
         self.tx
             .try_send(format!(
-                r#"{{"op":"{op}","slot":{},"run":{},"thread":{},"text":{}}}"#,
+                r#"{{"op":"{op}","slot":{},"run":{},"thread":{},"text":{}{fields}}}"#,
                 slot + 1,
                 quote(&run),
                 quote(&r.thread),
@@ -112,6 +156,7 @@ impl Provider for Bridge {
         r.model = self.name.clone();
         if op != "interrupt" {
             r.failed = false;
+            let text = if display.is_empty() { text } else { &display };
             r.put_at(&run, &format!("prompt-{}", self.serial), "you", text, false);
         }
         Ok(())
@@ -170,6 +215,7 @@ impl Provider for Bridge {
             "done" => {
                 r.turn.clear();
                 if v.text("status") == "interrupted" {
+                    r.pause();
                     r.note("system", "Interrupted")
                 }
             }

@@ -40,6 +40,7 @@ pub fn row(out: &mut String, thread: &str, turn: &str, id: &str, kind: &str, tex
         quote(text)
     );
 }
+pub mod catalog;
 mod search;
 
 #[derive(Clone, Copy)]
@@ -175,7 +176,7 @@ pub fn run(mut conn: Option<UnixStream>, slot: usize, op: &str, query: &str) -> 
     reason = "one bounded incremental view frame and one short state record"
 )]
 pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
-    let mut rev = String::from("0");
+    let mut rev = String::from("0/2");
     let mut previous = String::new();
     let mut out = io::BufWriter::new(io::stdout().lock());
     loop {
@@ -187,6 +188,7 @@ pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
         let evicted = header.next().unwrap_or("false");
         let request = header.next().unwrap_or("0");
         let offline = header.next().unwrap_or("");
+        let timed = header.next() == Some("2");
         let row = parts
             .by_ref()
             .take_while(|r| !r.is_empty())
@@ -199,8 +201,10 @@ pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
         let model = quote(meta.next().unwrap_or(""));
         let title = quote(meta.next().unwrap_or(""));
         let usage = quote(meta.next().unwrap_or(""));
+        let agent = quote(meta.next().unwrap_or(""));
+        let queued = meta.nth(1).unwrap_or("0");
         let state = format!(
-            r#"{{"event":"state","slot":{slot},"thread":{thread},"state":{status},"model":{model},"title":{title},"usage":{usage},"request":{request},"offline":{},"first":{first},"evicted":{evicted}}}"#,
+            r#"{{"event":"state","slot":{slot},"thread":{thread},"state":{status},"model":{model},"title":{title},"agent":{agent},"usage":{usage},"request":{request},"queued":{queued},"offline":{},"first":{first},"evicted":{evicted}}}"#,
             quote(offline)
         );
         if previous != state {
@@ -209,7 +213,8 @@ pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
         }
         for _ in parts.by_ref().take_while(|r| !r.is_empty()) {}
         for entry in parts.filter(|r| !r.is_empty()) {
-            let mut f = entry.splitn(5, '\t');
+            let mut f = entry.splitn(if timed { 6 } else { 5 }, '\t');
+            let observed = if timed { f.next().unwrap_or("0") } else { "0" };
             let local = f.next().unwrap_or("0");
             let kind = quote(f.next().unwrap_or(""));
             let turn = quote(f.next().unwrap_or(""));
@@ -217,12 +222,15 @@ pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
             let text = quote(f.next().unwrap_or(""));
             writeln!(
                 out,
-                r#"{{"event":"item","slot":{slot},"thread":{thread},"turn":{turn},"id":{id},"kind":{kind},"local":{local},"revision":{rev},"text":{text}}}"#
+                r#"{{"event":"item","slot":{slot},"thread":{thread},"turn":{turn},"id":{id},"kind":{kind},"local":{local},"observed":{observed},"revision":{rev},"text":{text}}}"#
             )?;
         }
         out.flush()?;
         if once || !offline.is_empty() {
             return Ok(());
+        }
+        if timed {
+            rev.push_str("/2");
         }
         conn.set_read_timeout(None)?;
         match wire::read(&mut conn) {

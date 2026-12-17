@@ -7,7 +7,12 @@ use super::*;
 pub(super) struct Picker {
     filter: Draft,
     index: usize,
+    top: usize,
+    visible: Vec<usize>,
+    tab: std::ops::Range<usize>,
+    back: std::ops::Range<usize>,
     saved: Option<Vec<Meta>>,
+    attention: Option<Vec<usize>>,
 }
 #[expect(
     clippy::disallowed_types,
@@ -20,7 +25,12 @@ impl Picker {
         Self {
             filter: Draft::default(),
             index: slot - 1,
+            top: 0,
+            visible: Vec::new(),
+            tab: 0..0,
+            back: 0..0,
             saved: None,
+            attention: None,
         }
     }
     pub fn saved(text: &str) -> Self {
@@ -37,6 +47,10 @@ impl Picker {
                         state: "saved".into(),
                         model: String::new(),
                         usage: String::new(),
+                        agent: String::new(),
+                        revision: 0,
+                        queued: 0,
+                        read: 0,
                     })
                 })
                 .collect(),
@@ -50,6 +64,11 @@ impl Picker {
             .unwrap_or(live)
             .iter()
             .enumerate()
+            .filter(|(n, _)| {
+                self.attention
+                    .as_ref()
+                    .is_none_or(|indices| indices.binary_search(n).is_ok())
+            })
             .filter(|(n, m)| {
                 needle.is_empty()
                     || m.title.to_lowercase().contains(&needle)
@@ -60,36 +79,62 @@ impl Picker {
             .collect()
     }
     pub fn draw(
-        &self,
+        &mut self,
         live: &[Meta],
+        drafts: &BTreeMap<usize, Draft>,
         rows: &mut impl RowSink,
         w: usize,
         h: usize,
+        activity: bool,
     ) -> io::Result<()> {
         let hits = self.matches(live);
         let title = if self.saved.is_some() {
             "Saved threads"
+        } else if self.attention.is_some() {
+            "Attention"
         } else {
             "Conversations"
         };
+        let hint = if self.saved.is_some() {
+            ""
+        } else if self.attention.is_some() {
+            "Tab all   "
+        } else {
+            "Tab attention   "
+        };
         let filter = String::from_utf8_lossy(&self.filter.text);
-        field(
-            rows,
-            0,
-            w,
-            TEAL,
-            &format!("  {title}   › {filter}    ↑ ↓ select   Enter open   Esc back"),
-        )?;
+        let prefix = format!("  {title}   › {filter}    ");
+        let header = format!("{prefix}{hint}↑ ↓ select   Enter open   ");
+        let tab = 1 + table::width(prefix.as_bytes(), w);
+        let back = 1 + table::width(header.as_bytes(), w);
+        self.tab = tab..tab + hint.trim_end().len();
+        self.back = back..back + 8;
+        field(rows, 0, w, TEAL, &format!("{header}Esc back"))?;
+        self.visible.clear();
         if hits.is_empty() {
             return field(rows, 1, w, DIM, "  No matches");
         }
-        let start = (self.index + 1).saturating_sub(h - 1);
+        self.index = self.index.min(hits.len() - 1);
+        let start = self
+            .top
+            .min(hits.len().saturating_sub(h - 1))
+            .min(self.index)
+            .max((self.index + 1).saturating_sub(h - 1));
+        self.top = start;
         for (i, &n) in hits.iter().enumerate().skip(start).take(h - 1) {
+            self.visible.push(n);
             let m = &self.saved.as_deref().unwrap_or(live)[n];
+            let draft = if self.saved.is_none() && drafts.get(&(n + 1)).is_some_and(Draft::unsent) {
+                "· draft  "
+            } else {
+                ""
+            };
             let style = if i == self.index {
                 "\x1b[7m"
-            } else if m.state == "input" {
+            } else if matches!(m.state.as_str(), "input" | "error") {
                 GOLD
+            } else if activity && m.unread() {
+                identity::accent(n + 1)
             } else {
                 RESET
             };
@@ -99,9 +144,13 @@ impl Picker {
                 w,
                 style,
                 &format!(
-                    "  {:>3}  {:<8}  {}    {}",
+                    "  {:>3}  {:<8}  {draft}{}    {}",
                     n + 1,
-                    m.state,
+                    if (activity || self.attention.is_some()) && m.unread() {
+                        "new"
+                    } else {
+                        &m.state
+                    },
                     m.title,
                     m.thread
                 ),
@@ -140,7 +189,50 @@ impl View {
         };
         let hits = p.matches(&self.meta);
         let end = hits.len().saturating_sub(1);
+        let input = if let Input::Mouse(m) = input {
+            let (row, col) = (usize::from(m.row), usize::from(m.col));
+            match m.button {
+                Button::Right => Input::Byte(16),
+                Button::Left if row == 1 && p.tab.contains(&col) => Input::Byte(9),
+                Button::Left if row == 1 && p.back.contains(&col) => Input::Byte(16),
+                Button::Left if row >= 2 => {
+                    let Some(slot) = p.visible.get(row - 2) else {
+                        return true;
+                    };
+                    let Some(index) = hits.iter().position(|n| n == slot) else {
+                        return true;
+                    };
+                    p.index = index;
+                    Input::Byte(13)
+                }
+                Button::WheelUp | Button::WheelDown => {
+                    let shift = if m.button == Button::WheelUp { -3 } else { 3 };
+                    p.top = p
+                        .top
+                        .saturating_add_signed(shift)
+                        .min(hits.len().saturating_sub(p.visible.len()));
+                    p.index = p.index.saturating_add_signed(shift).min(end);
+                    return true;
+                }
+                _ => return true,
+            }
+        } else {
+            input
+        };
         match input {
+            Input::Byte(9) if p.saved.is_none() => {
+                // Freeze membership while choosing. A finishing turn must not move Enter.
+                if p.attention.take().is_none() {
+                    p.attention = Some(
+                        self.meta
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, m)| m.attention().then_some(i))
+                            .collect(),
+                    );
+                }
+                p.index = 0;
+            }
             Input::Key(Key::Up, _) => p.index = p.index.saturating_sub(1),
             Input::Key(Key::Down, _) => p.index = (p.index + 1).min(end),
             Input::Key(Key::Home, _) => p.index = 0,

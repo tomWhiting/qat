@@ -14,8 +14,10 @@ pub enum Task {
     Dictate,
     Search,
     Recent,
+    Catalog,
     Get,
     Copy,
+    Status,
 }
 impl Task {
     pub fn name(self) -> &'static str {
@@ -23,8 +25,10 @@ impl Task {
             Self::Read => "Speaking · F2 stop",
             Self::Dictate => "Dictating · F3 finish · Esc cancel",
             Self::Get => "Opening message",
+            Self::Catalog => "Discovering skills and models",
             Self::Recent => "Reading saved threads",
             Self::Search => "Searching · Esc cancel",
+            Self::Status => "Status",
             Self::Copy => "Copying",
         }
     }
@@ -58,12 +62,14 @@ impl Job {
         demo: bool,
     ) -> io::Result<Self> {
         let mut cmd = match task {
-            Task::Recent | Task::Get | Task::Search => {
+            Task::Catalog | Task::Recent | Task::Get | Task::Search => {
                 let mut c = Command::new(std::env::current_exe()?);
                 if demo {
                     c.arg("--demo");
                 }
-                if task == Task::Recent {
+                if task == Task::Catalog {
+                    c.arg("catalog").arg(slot.to_string());
+                } else if task == Task::Recent {
                     c.arg("recent");
                 } else if task == Task::Get {
                     c.arg("get").arg(slot.to_string()).arg(item).arg(turn);
@@ -74,6 +80,7 @@ impl Job {
             }
             _ => {
                 let (var, default) = match task {
+                    Task::Status => ("ROOST_STATUS", ""),
                     Task::Read => ("ROOST_TTS", "/usr/bin/say"),
                     Task::Dictate => ("ROOST_STT", ""),
                     _ => ("ROOST_COPY", "/usr/bin/pbcopy"),
@@ -126,7 +133,10 @@ impl Job {
         let mut output = child.stdout.take().unwrap();
         if task != Task::Dictate {
             let mut input = child.stdin.take().unwrap();
-            if !matches!(task, Task::Search | Task::Recent | Task::Get) {
+            if !matches!(
+                task,
+                Task::Search | Task::Catalog | Task::Recent | Task::Get
+            ) {
                 let data = String::from(text);
                 std::thread::spawn(move || {
                     let _ = input.write_all(data.as_bytes());
@@ -135,7 +145,9 @@ impl Job {
         }
         let (tx, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let max = if task == Task::Search {
+            let max = if task == Task::Status {
+                4096
+            } else if matches!(task, Task::Catalog | Task::Search) {
                 2 * 1024 * 1024
             } else {
                 PROMPT
@@ -161,7 +173,11 @@ impl Job {
             result,
             diagnostic,
             deadline: Instant::now()
-                + Duration::from_secs(if task == Task::Read { 1800 } else { 300 }),
+                + Duration::from_secs(match task {
+                    Task::Read => 1800,
+                    Task::Status => 2,
+                    _ => 300,
+                }),
         })
     }
     pub fn finish(&mut self) {

@@ -1,0 +1,124 @@
+"""Exercise the actual composer, provider catalog, trace and cursor on a private PTY."""
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import shutil
+from smoke import cli, check, directory, env, root, Terminal
+
+
+def interactions():
+    old=env.copy()
+    helper=directory/"copy"
+    if not helper.exists():
+        helper.symlink_to(root/"tests/helper.py")
+    keyfile=directory/"keys"
+    keyfile.write_text("Ctrl-W z z = stash\nCtrl-Enter = send\nEnter = newline\n")
+    env.update(ROOST_COPY=str(helper),ROOST_TOP="name model slot state activity",
+               ROOST_BOTTOM="user help", ROOST_USER="Local")
+    cli("start")
+    try:
+        cli("ask","private-original")
+        check(1,"Completed private-original")
+        cli("name","1","Rook")
+        t=Terminal("attach","1")
+        screen=t.expect(b"F1 help")
+        assert b"Rook" in screen and b"fixture" in screen and b"Local" in screen
+        assert b"\x1b[?1002h" in screen and b"\x1b[>1u" in screen
+        t.send(b"\x1b[<0;3;3M\x1b[<32;6;3M\x1b[<0;6;3m")
+        t.expect(b"Ctrl-Y copy selection")
+        t.send(b"\x19")
+        t.expect(b"Copied")
+        assert json.loads((directory/"copy.json").read_text())["text"]=="priv"
+        t.send(b"/record\r")
+        t.expect(b"Timing capture")
+        t.send("ab界".encode()+b"\x1b[D\x13")
+        t.expect(b"1 stashed")
+        t.send(b"mid\x13")
+        t.expect(b"2 stashed")
+        t.send(b"/na\tFinch\r")
+        t.expect(b"Message Finch")
+        t.send(b"\r")
+        t.expect(b"Completed mid")
+        t.send(b"!\x1b[13;2uhello\x1b\rworld")
+        t.expect("world界".encode())
+        t.send(b"\x15private-draft")
+        t.expect(b"private-draft")
+        t.send(b"\x1b[<0;4;21M\x1b[<32;10;21M\x1b[<0;10;21m")
+        t.expect(b"Ctrl-Y copy selection")
+        t.send(b"\x19")
+        t.expect(b"Copied")
+        assert json.loads((directory/"copy.json").read_text())["text"]=="private"
+        t.mouse(3,1)
+        t.expect(b"/name ")
+        t.send(b"Kite\r")
+        t.expect(b"Message Kite")
+        t.send(b"\x0b")
+        t.expect(b"Saved .roost/perf-")
+        path,=(directory/".roost").glob("perf-*.jsonl")
+        raw=path.read_text()
+        assert not path.stat().st_mode & 0o077
+        assert all(x not in raw for x in ["private","Kite","Finch","Rook","Completed","room-"])
+        rows=[json.loads(line) for line in raw.splitlines()]
+        assert rows[0]["event"]=="start" and rows[0]["paths"] is False
+        frames=[row for row in rows if row["event"]=="frame"]
+        assert any(r["wire_bytes"]>0 for r in frames)
+        assert any(r["input_us"] is not None and r["wrapped"]==0 and r["first"] for r in frames)
+        assert rows[-1]==dict(event="end",dropped=0)
+        output=cli("timings")
+        assert "p95" in output and "Worst input frame" in output and "complete" in output
+        assert output==cli("timings",str(path))
+        t.send(b"\x15/")
+        t.expect(b"Browse saved threads")
+        t.send(b"skills\r")
+        catalog=t.expect(b"Inspect current work")
+        assert b"disabled-skill" not in catalog and b"obsolete" not in catalog
+        t.send(b"work\t")
+        t.expect(b"/skill review-work ")
+        t.send(b"check\r")
+        t.expect(b"skill received")
+        t.mouse(9,1)
+        assert b"hidden" not in t.expect(b"Fast fixture")
+        t.send(b"fast\t")
+        t.expect(b"/model fixture-fast")
+        t.send(b"\r")
+        t.expect(b"fixture-fast")
+        t.send(b"question\r")
+        t.expect(b"/answer ")
+        t.send(b"queued-text\x11")
+        t.expect(b"1 queued")
+        assert "queued-text" not in cli("show","1")
+        request=json.loads(cli("list","--json"))["slots"][0]["request"]
+        assert request
+        cli("reply","1",f"answer {request} blue")
+        t.expect(b"Completed queued-text")
+        check(1,"model fixture-fast")
+        t.send(b"/resumee\r")
+        t.expect(b"Unknown command")
+        assert "resumee" not in cli("show","1")
+        t.send(b"\x15/record\r")
+        t.expect(b"Timing capture")
+        t.detach()
+        assert len(list((directory/".roost").glob("perf-*.jsonl")))==2
+        env["ROOST_KEYS"]=str(keyfile)
+        t=Terminal("attach","1")
+        t.expect(b"Message Kite")
+        t.send(b"save-me\x17zz")
+        t.expect(b"1 stashed")
+        t.send(b"hello\rworld\x1b[13;5u")
+        t.expect(b"Completed hello")
+        assert "hello\nworld" in cli("show","1")
+        t.send(b"\x13\x04")
+        t.expect(b"Unsaved drafts")
+        t.detach()
+        print("Stash, configurable keys, cursor, drag copy, custom bars, skill/model, queue, private trace OK",flush=True)
+    finally:
+        cli("stop","--force")
+        env.clear()
+        env.update(old)
+
+
+if __name__=="__main__":
+    directory.mkdir(mode=0o700)
+    interactions()
+    shutil.rmtree(directory)

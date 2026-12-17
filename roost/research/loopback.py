@@ -12,10 +12,12 @@ import subprocess
 import sys
 import threading
 import time
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from roost_rss import visible_rss
 
 assert __debug__
 app=Path(__file__).resolve().parents[1]
-exe=app/"target/release/roost"
+exe=Path(os.environ.get("ROOST_TEST_BINARY",app/"target/release/roost")).resolve()
 codex=shutil.which(os.environ.get("ROOST_CODEX","codex-channels"))
 assert codex
 total=int(sys.argv[1]) if len(sys.argv)>1 else 2
@@ -157,7 +159,7 @@ try:
     wait_text(1,"Live roost-test-1")
     sys.path.insert(0,str(app/"tests"))
     import smoke
-    smoke.directory,smoke.env=work,{**env,"TERM":"xterm-256color"}
+    smoke.directory,smoke.env,smoke.binary=work,{**env,"TERM":"xterm-256color"},exe
     tty=smoke.Terminal("attach","1")
     tty.expect(b"Live roost-test-1")
     burst.set()
@@ -173,6 +175,9 @@ try:
         tty.expect(f"2/{total}".encode())
         tty.send(b"\x1b[Z")
         tty.expect(b"x"*12)
+    sizes=visible_rss(p.pid,tty.p.pid)
+    sizes["app_server"]=sizes.pop("provider")
+    print("Streaming RSS KiB",sizes,flush=True)
     tty.expect(b"Tick 025")
     tty.send(b"\x1b[5~")
     tty.expect(b"Reading history")
@@ -192,6 +197,12 @@ try:
         assert time.monotonic()<end
         time.sleep(.02)
     print("All completed, isolated and reconciled",flush=True)
+    skill=config/"skills"/"roost-local"
+    skill.mkdir(parents=True)
+    (skill/"SKILL.md").write_text("---\nname: roost-local\ndescription: Local discovery probe\n---\nReturn OK.\n")
+    catalog=cli("catalog","1")
+    assert "skill\troost-local\t" in catalog and "model\t" in catalog,catalog[:500]
+    print("App server discovered local skill and models",flush=True)
     tested=None
     if "--tool" in sys.argv:
         failures=re.findall(r"shell_snapshots/([a-f0-9-]+)\.tmp-", (home/"diagnostics").read_text())

@@ -23,13 +23,217 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo build --release --locked --offline
 python3 -IB tests/smoke.py
 python3 -IB research/history.py 60
+python3 -IB research/typing_latency.py
+python3 -IB research/typing_latency.py --record
+python3 -IB research/tool_switch.py
 python3 -IB research/loopback.py 60 --tool
 ```
 
 From the parent workspace, run `cargo test --locked --offline -p lodestone-json`
 for the shared parser and `python3 -IB tests/boundaries.py` for dependency edges.
 
-## Observations on 2026-12-17
+## Input during long conversations · 2026-12-17
+
+Does a settled prompt pay the stream timer or the cost of laying
+out the entire retained transcript? Require exact draft and cursor bytes,
+visible page markers, all events after submitting the paste, restoration
+and no initial layout of off-screen history. Reject a fast partial frame.
+[Window tests](../src/ui/window.rs) compare sparse IDs, clipping, held
+positions, short pages, folds and extreme deltas with a fully measured
+QAT viewport. Cold layout on 512 items touches at most five in the
+18-row fixture. A visible large item still needs its own layout.
+
+On macOS 26.6.2 arm64, dirty worktree based on `9b45ffa`, release LTO,
+96 × 22 foreground PTY. Both releases include earlier UI work absent
+from that commit. Use `ROOST_TEST_BINARY` for each driver. Compared
+`target/roost-pre-record` (SHA-256 prefix `dd2bfd3bfa38`) with
+`target/release/roost` (`504d4ef9a651`) in new, old, old, new order,
+one [typing](typing_latency.py) and [tool switching](tool_switch.py) run
+at each step. Fresh isolated hosts, settled scripted peer, warm local
+binaries, system load averages 5.46–6.05. Ranges below are per-run medians,
+except the single paste per run. Key timing includes the PTY round trip
+and Python observation. The recorder was off.
+
+| Probe | Previous ms | Updated ms |
+| --- | ---: | ---: |
+| 160 keys, 2 items, 823 bytes | 9.063–9.065 | 0.055–0.060 |
+| 160 keys, 490 items, 201,635 bytes | 9.068 | 0.055 |
+| Page up and down, long history | 9.090–9.125 | 0.118–0.122 |
+| 80-byte burst, long history | 9.303–9.363 | 1.714–1.787 |
+| 1,022-byte bracketed paste, long history | 24.664–24.909 | 18.407–19.460 |
+| Switch across 60 slots with folded tool results, four laps | 9.444–9.470 | 0.420–0.459 |
+
+Long-history p95 went from 9.098–9.115 to 0.062–0.066 ms. Terminal owner
+plus renderer CPU over 160 keys and two clears went from 12.38–12.42 to
+7.46–7.52 ms. Combined endpoint RSS went from 5,200 to 4,816–4,832 KiB.
+Short-history RSS rose from 3,872 to 4,080 KiB. The long typing phase sent
+11,526 PTY bytes, previously 10,692. The native cursor requires positioning.
+Release size rose from 1,018,416 to 1,150,992 bytes. End-of-second-lap
+host plus owner and renderer RSS on the tool fixture rose from
+23,824–23,984 to 24,256–24,272 KiB. RSS can count shared pages twice.
+
+A separate `--record` run checked the first 160 frames for no rewrapping,
+the trace for zero dropped records and absence of fixture text, and the
+offline summary. Long-history median was 0.055 ms. Renderer CPU was 3.85 ms
+versus 1.81–1.86 ms without capture, and renderer RSS 2,480 versus 2,064 KiB.
+Capture has a cost. Keep it off except when diagnosing a slowdown.
+
+A 60-stream localhost run of `loopback.py 60 --tool` used the real Codex
+app server. Sampled RSS in KiB was 2,816 host, 2,128 terminal owner,
+2,096 renderer and 210,128 app server. The 12 key samples ranged from
+0.08 to 0.63 ms. A new skill initially invalidated the listing during
+discovery. [The fixture](../tests/fake_codex.py) forces that event before
+the first response. The host discards the obsolete path and reads the
+changed list once under the same deadline. The real app server returned
+the new skill and models. Local fixtures exercise invocation and model
+selection. No remote inference, physical Mac keyboard, display latency or
+multi-hour growth was measured. The earlier gradual slowdown remains
+unreproduced. Use `/record` around it if it recurs.
+
+## Pointer input · 2026-12-17
+
+The [terminal suite](../tests/smoke.py) sends SGR mouse reports to a
+96 × 22 foreground PTY. The previous header click left the transcript
+open. The picker now handles filtered and scrolled rows, including the
+attention filter. Checks also cover editing around a wide character,
+multiline drafts, message details, split coordinates in both layouts,
+release over a different pane, wheel focus and turning capture off.
+
+Exiting on mouse-down leaked the release report into the shell's next
+read. Detach now consumes a matching release. The test verifies cancellation
+off the button, repeated clicks with an unsent draft, restored terminal
+settings and the exact next input received by the shell. These are protocol
+tests. Physical mouse gestures intercepted by a terminal emulator or its
+window manager remain outside their coverage.
+
+## Formatted blocks and attention · 2026-12-17
+
+The previous client exposed fence punctuation and could not draw a
+flowchart. The [terminal check](../tests/smoke.py) now checks a mixed
+message, toggles back to source and reattaches with diagrams disabled.
+An 18-column split rejected a four-column grid until the renderer shed
+padding. The app tests cover a wide cell, wrapped highlighted code,
+branch and join placement, incomplete fences, cycles and graph limits.
+The picker starts without unread history. It takes a snapshot to keep
+the intended destination steady while other slots change.
+
+One paired run on the same Mac and release settings as below compared
+the previous switching build with release SHA-256
+`b22d936da96e1e9d83d957242f5a9da120810bad1c245926d10ec7e8b1f3d720`.
+The binary grew from 985,344 to 1,001,904 bytes. The 60-stream loopback
+sample was 6,672 KiB combined Roost RSS in both builds. Median key to PTY
+was 9.18 and 9.205 ms across 12 keys each. All replies completed. The
+updated run logged a Codex shell snapshot error as described below.
+The second lap of the separate 960-result switching test measured
+9.696 and 9.663 ms median, with 24,992 and 25,040 KiB of Roost RSS.
+These workloads check ordinary streaming and folded output. They do
+not measure sustained diagram rendering or establish a latency bound.
+
+## Returning to a busy conversation · 2026-12-17
+
+The [terminal test](../tests/smoke.py) caught a 240-row tool opening at
+row 226. It now checks row 000, pages forward, switches slots and verifies
+the same text, item ID and draft on return. A second fixture evicts the
+selection while away. Details previously opened on the newest reply.
+Selection-dependent actions now require clearing the expired selection.
+The request test covers an unsent draft and a second client resolving a
+request during typing.
+
+The same machine and release settings as below were used for three
+alternating pairs of the identity release and the updated client. Both
+executables were 985,344 bytes. The updated SHA-256 was
+`470c67644e1560f8215407aa623f8e85ade3303837319f934a54828c5f7cc831`.
+
+**Large tool results.** [Tool switching](tool_switch.py) feeds each of
+60 slots sixteen 30,000-byte command results through the local stdio
+fixture. It checks the eight retained bodies in every slot. A 96 × 22
+terminal visits all slots twice, waiting for the correct slot-specific
+final reply after each Tab. Each lap measures 60 switches. This isolates
+switching through settled output with tools folded. The provider is a
+scripted peer. Its memory is excluded.
+
+| Measurement | Previous | Updated |
+| --- | ---: | ---: |
+| Median of six lap medians, ms | 9.52 | 9.60 |
+| Slowest switch out of 360, ms | 10.05 | 18.09 |
+| Median host RSS after lap two, KiB | 19,184 | 19,248 |
+| Median terminal pair RSS after lap two, KiB | 5,776 | 5,728 |
+| Median combined Roost RSS after lap two, KiB | 24,976 | 24,960 |
+
+The updated renderer grew 48, 32 and 32 KiB from lap one to lap two.
+The largest delay occurred in the first updated trial. The next two
+updated trials peaked at 10.01 and 10.04 ms. The cause of the outlier
+remains open. Two laps do not establish a long-run memory plateau.
+
+**Streaming.** The separate 60-stream Codex loopback below yielded 9.10
+and 9.09 ms median key-to-PTY time (36 keys per build). Combined Roost
+RSS medians were 6,672 and 6,576 KiB. One updated trial logged the
+intermittent Codex shell snapshot error. All six runs completed. A
+separate four-stream run verified tool output through the app server.
+
+## Identity and tool folding · 2026-12-17
+
+**Short live conversation.** One sample from the previous release after a
+greeting and a few reads. Terminal owner 1,264 KiB, renderer 2,064 KiB,
+host 2,416 KiB, Codex app server 254,560 KiB. That gives 3.25 MiB for the
+terminal pair and 5.61 MiB including the host. This is a young session.
+Its content, tools and configuration differ from the controlled workload.
+
+**Controlled comparison.** Three runs per build, alternating old and new on
+the same Apple M5 Pro, Darwin 25.6, Rust 1.100.1, Codex Channels 0.177.2.
+Each run used `python3 -IB research/loopback.py 60` with a fresh isolated
+home and 60 simultaneous scripted responses. To compare a preserved release,
+set `ROOST_TEST_BINARY` to its absolute path for both host and terminal.
+No status helper was configured. One terminal typed 12 keys, switched slots
+and returned to its draft. The driver sampled RSS at this point during the
+burst, then checked scrolling, detach and isolation of the final replies.
+
+| Metric | 9b45ffa | Updated release |
+| --- | ---: | ---: |
+| Binary bytes | 886,032 | 985,344 |
+| Host before attach, 60 streams, KiB | 2,512 | 2,544 |
+| Host during burst, KiB | 2,624 | 2,704 |
+| Terminal owner, KiB | 1,952 | 2,032 |
+| Renderer, KiB | 1,792 | 1,920 |
+| Terminal pair, KiB | 3,744 | 3,952 |
+| Roost total, KiB | 6,368 | 6,656 |
+| Separate Codex app server, KiB | 212,464 | 213,888 |
+| Key to PTY median, ms | 9.12 | 9.14 |
+| Key to PTY range, ms | 8.13–9.76 | 8.15–9.34 |
+
+RSS rows are medians of three samples. Roost totals in order were
+6,416 / 6,368 / 6,336 and 6,656 / 6,672 / 6,656 KiB. Summing RSS can
+double-count shared pages. These samples exclude the terminal emulator,
+fixture and descendants of the app server. Key times pool 36 observations
+per build. The experiment does not measure display latency, peaks, long
+histories or sustained tool output. All six runs finished. The first old
+run logged Codex shell snapshot errors as described below.
+
+Release SHA-256 values, old then new.
+
+```text
+854d456edd2323ac75783d35a4ffb669aa7686df42d47896e95d03f4c8fae216
+f766664d988118c6b0473315f7037f669ee77772c41b3534a30f2c4a4b1fc287
+```
+
+**Regression checks.** Seven app tests and 97 rendering tests passed.
+Private terminals caught a status helper launched before the terminal
+fork. The renderer now starts it. A delayed first reply was held through
+a slot change to check stale output. Other checks covered names across
+restore, click expansion of an MCP table, the detail panel, source cursor
+mapping and a 13-column grid with wide characters. A separate two-way
+compatibility check attached old and new clients to opposite-version
+hosts and exchanged messages through the fixture.
+
+Parent `just check` passed all 589 tests. The Cargo guard rejected the 12
+injected edges under each of normal, build and development declarations.
+The QAT page-reuse test passed independently in `just bench-switches`.
+Across three passes of 4,096 switches each, all frames matched. Each pass
+ended at 2,654,736 bytes of physical footprint for the pager pair. Median
+switch times were 0.0774, 0.0741 and 0.0767 ms. This checks the specific
+file-switch path. The QAT shipping sources were unchanged.
+
+## Earlier observations on 2026-12-17
 
 Mac arm64, Apple M5 Pro, Darwin 25.6, Rust 1.100.1 release, Python 3.14.10,
 Codex 0.177.2, checkout based on `cfb441b72436` with local library and client

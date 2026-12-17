@@ -12,10 +12,11 @@ pub(super) struct Hit {
     kind: String,
     text: String,
     full: bool,
-    offset: isize,
+    pub(super) offset: isize,
 }
 
 #[expect(
+    clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "one helper per task, 48 search excerpts, one 128 KiB draft per slot"
@@ -32,7 +33,23 @@ impl View {
                 return true;
             }
         }
-        let (turn, id, text) = if matches!(task, Task::Read | Task::Copy | Task::Get) {
+        let selection = if task == Task::Copy && self.hits.is_empty() && self.details.is_none() {
+            match self
+                .selection
+                .copy(&self.messages, &self.drafts[&self.slot].text)
+            {
+                Ok(text) => text,
+                Err(reason) => {
+                    self.notice = reason.into();
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        let (turn, id, text) = if let Some(text) = selection.as_deref() {
+            ("", "", text)
+        } else if matches!(task, Task::Read | Task::Copy | Task::Get) {
             if let Some(hit) = self.hits.get(self.hit) {
                 (hit.turn.as_str(), hit.item.as_str(), hit.text.as_str())
             } else if let Some(m) = self
@@ -73,7 +90,7 @@ impl View {
         }
     }
     pub(super) fn check_jobs(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.status.check();
         for i in (0..self.jobs.len()).rev() {
             let Some(output) = self.jobs[i].check() else {
                 continue;
@@ -83,14 +100,24 @@ impl View {
             let data = match output {
                 Ok(s) => s,
                 Err(e) => {
+                    if job.task == Task::Catalog {
+                        self.menu.failed();
+                    }
                     self.notice = e.to_string();
                     continue;
                 }
             };
             match job.task {
+                Task::Status => unreachable!("status has a separate slot"),
                 Task::Read => self.notice = "Speech finished".into(),
                 Task::Copy => self.notice = "Copied".into(),
+                Task::Catalog => {
+                    self.menu.catalog(&data);
+                }
                 Task::Dictate => {
+                    if job.slot == self.slot {
+                        self.selection.clear_draft();
+                    }
                     let d = self.drafts.entry(job.slot).or_default();
                     let text = wire::safe(data.trim_end_matches(['\n', '\r']));
                     if text.is_empty() {
@@ -152,6 +179,9 @@ impl View {
     pub(super) fn tool_key(&mut self, input: Input) -> bool {
         match input {
             Input::Key(Key::Escape, _) if !self.jobs.is_empty() => {
+                if self.jobs.iter().any(|j| j.task == Task::Catalog) {
+                    self.menu.failed();
+                }
                 self.jobs.clear();
                 self.notice = "Cancelled".into();
             }
@@ -206,6 +236,11 @@ impl View {
                             && !m.body.ends_with("[item clipped]")
                             && m.body.contains(&self.query)
                     }) {
+                        if let Some(message) = self.messages.get_mut(&id)
+                            && message.folded
+                        {
+                            message.toggle();
+                        }
                         self.selected = Some(id);
                         self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, 0));
                         self.hits.clear()
@@ -221,7 +256,12 @@ impl View {
         }
         true
     }
-    pub(super) fn render_hit(&self, rows: &mut impl RowSink, w: usize, h: usize) -> io::Result<()> {
+    pub(super) fn render_hit(
+        &mut self,
+        rows: &mut impl RowSink,
+        w: usize,
+        h: usize,
+    ) -> io::Result<()> {
         let hit = &self.hits[self.hit];
         field(
             rows,
@@ -233,7 +273,11 @@ impl View {
                 self.hit + 1,
                 self.hits.len(),
                 if self.hits.len() == 48 { "+" } else { "" },
-                hit.kind,
+                match hit.kind.as_str() {
+                    "agent" => self.meta[self.slot - 1].recipient(&self.default_agent),
+                    "you" => &self.who,
+                    _ => &hit.kind,
+                },
                 self.query
             ),
         )?;
@@ -244,19 +288,28 @@ impl View {
             DIM,
             &format!("  Turn {}    Item {}", hit.turn, hit.item),
         )?;
-        let mut text = plain(&hit.text, w - 2);
+        let mut styled = Vec::new();
         let start = hit.text.find(&self.query).unwrap_or(0);
-        text.select(start..start + self.query.len());
-        let skip = text
-            .row(start)
-            .saturating_sub((h - 3) / 3)
+        let (mut text, range) = message::editable(
+            hit.text.as_bytes(),
+            w - 2,
+            start..start + self.query.len(),
+            self.rich,
+            &mut styled,
+        );
+        let start = range.start;
+        text.select(range);
+        let base = text.row(start).saturating_sub((h - 3) / 3);
+        let skip = base
             .saturating_add_signed(hit.offset)
             .min(text.count().saturating_sub(h - 3));
         text.paint_rows(&mut Indent(rows, b"  "), skip, 2, h - 3)?;
+        self.hits[self.hit].offset = skip as isize - base as isize;
         let hint = if !self.notice.is_empty() {
             &self.notice
         } else {
-            "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
+            self.pointer.bar = "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back";
+            self.pointer.bar
         };
         field(rows, h - 1, w, GOLD, hint)
     }

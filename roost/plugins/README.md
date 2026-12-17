@@ -6,6 +6,28 @@ directory. Helpers inherit your environment and can see the text sent to them.
 Choose them accordingly. The examples use Python 3.11+, the shell or Swift.
 None is required to run the native Codex client.
 
+## Status line
+
+Set `ROOST_STATUS` in the attaching terminal to an executable path. For
+example, save this as an executable shell script and set
+`export ROOST_STATUS="$HOME/bin/roost-status"` if that’s where you placed it.
+
+```sh
+#!/bin/sh
+printf '  #%s   %s\n' "$ROOST_SLOT" "${PWD##*/}"
+```
+
+Each pane runs at most one copy at a time. Roost sends one JSON line on
+stdin with numeric `slot` and string fields `thread`, `agent`, `user`, `state`,
+`model` and `usage`. It leaves out the draft, messages and prompt preview.
+The helper also receives `ROOST_SLOT` and `ROOST_THREAD`. A metadata change
+queues the latest state and clears the previous line. Keystrokes and text
+deltas alone do not trigger a refresh.
+
+Return plain UTF-8 within two seconds and 4096 bytes of stdout. Roost uses
+up to 512 characters of the first line, replaces control characters with
+spaces and clips to the pane. An empty line restores the shortcuts.
+
 ## Voice and clipboard
 
 Set these in the **attaching terminal**. You can change helpers by detaching
@@ -83,7 +105,8 @@ Normalize native provider logs to the record above before feeding them in.
 ## Live data
 
 `list --json` reports the provider, offline reason and slots. Each slot includes
-its number, state, thread, current turn, model, title, usage label and pending
+its number, state, thread, current turn, model, title, usage label, waiting
+prompt count (`queued`) and pending
 request number (zero when absent). `events 3` follows one slot as JSONL.
 `events 3 --once` produces a snapshot. Example records follow.
 
@@ -127,7 +150,19 @@ a greeting within six seconds, including newline within 4096 bytes.
 
 Use a unique name of 1–64 ASCII letters, digits, underscores or dashes.
 Names `demo` and `codex` are reserved. Send is implicit. Advertise only the
-optional operations you implement. Roost sends requests like this one.
+optional operations you implement. The greeting can also supply commands
+for `/skills` and models for `/model`.
+
+```json
+{"version":1,"provider":"example","commands":[{"name":"review","description":"Review changes"}],"models":[{"id":"large","description":"Large model"}]}
+```
+
+Use unique IDs and command names of 1–128 UTF-8 bytes without whitespace
+or controls. The 4096-byte greeting limit still applies. After choosing a
+model, each new send in that slot includes `"model":"large"`. Invoking
+`/skill review file.rs` adds `"command":"review"` to a single send with
+`"text":"file.rs"`. Commands require an idle slot. Ordinary sends without
+a selected model keep the original shape.
 
 ```json
 {"op":"send","slot":3,"run":"r402-1","thread":"","text":"What changed?"}

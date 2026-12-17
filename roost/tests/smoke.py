@@ -12,7 +12,7 @@ import termios
 import time
 
 root=Path(__file__).resolve().parents[1]
-binary=root/"target/release/roost"
+binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).resolve()
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
@@ -36,12 +36,13 @@ class Terminal:
         termios.tcsetwinsize(self.s,(22,96))
         # Keep the controlling session alive until the shell has checked
         # restoration. Darwin revokes the slave when its session leader exits.
-        self.p=subprocess.Popen([sys.executable,"-IB",__file__,"shell",*args],cwd=directory,env=env,stdin=self.s,stdout=self.s,stderr=self.s)
+        self.p=subprocess.Popen([sys.executable,"-IB",__file__,"shell",*args],cwd=directory,env={**env,"ROOST_TEST_BINARY":str(binary)},stdin=self.s,stdout=self.s,stderr=self.s)
         self.output=b""
-    def expect(self,needle):
+    def expect(self,needle,*,plain=False):
+        import re
         chunk=b""
         end=time.monotonic()+5
-        while needle not in chunk:
+        while needle not in (re.sub(rb"\x1b\[[0-9;]*m",b"",chunk) if plain else chunk):
             if self.p.poll() is not None or not select.select([self.m],[],[],max(0,end-time.monotonic()))[0]:
                 raise AssertionError((needle,self.p.poll(),self.output[-1200:]))
             chunk+=os.read(self.m,65536)
@@ -49,8 +50,12 @@ class Terminal:
         return chunk
     def send(self,keys):
         assert os.write(self.m,keys)==len(keys)
-    def detach(self):
-        self.send(b"\x04")
+    def mouse(self,col,row,button=0,release=True):
+        prefix=f"\x1b[<{button};{col};{row}".encode()
+        self.send(prefix+b"M"+(prefix+b"m" if release and button<64 else b""))
+    def detach(self,click=None):
+        if click is None: self.send(b"\x04")
+        else: self.mouse(*click)
         assert b"\x1b[?1049l" in self.expect(b"SHELL READY")
         self.send(b"sentinel\n")
         self.expect(b"SHELL DONE")
@@ -64,6 +69,14 @@ def demo():
         assert listing.count("working")==60
         a=Terminal("--demo","attach","1")
         a.expect(b"60 active")
+        a.mouse(4,1)
+        a.expect(b"21  working")
+        a.mouse(4,8,65)
+        a.expect(b"24  working")
+        a.mouse(4,2)
+        a.expect(b"4/60")
+        a.send(b"/go 1\r")
+        a.expect(b"1/60")
         b=Terminal("--demo","attach","60")
         b.expect(b"60/60")
         a.send("café".encode())
@@ -149,6 +162,8 @@ def protocol():
         a.detach()
         check(3,"Recovered work")
         cli("resume","saved-7",ok=False)
+        old=[json.loads(row) for row in cli("events","3","--once").splitlines()]
+        assert next(row for row in old if row.get("id")=="old")["observed"]==1735689600
         for text,op,out in [("review","deny","decline"),("question","answer","indigo")]:
             n=cli("ask",text)
             data=check(n,"/"+op)
@@ -159,7 +174,7 @@ def protocol():
             t.expect(b"Request "+token.encode()+b" waiting")
             if op=="deny":
                 t.send(b"\x1b[200~/allow "+token.encode()+b"\x1b[201~\r")
-                t.expect(b"answer it first")
+                t.expect(b"Type the reply directly")
                 t.send(b"\x15")
             cmd="/"+op+" "+token+(" indigo" if op=="answer" else "")
             t.send(cmd.encode()+b"\r")
@@ -177,13 +192,270 @@ def protocol():
         check(n,"## Heading")
         t=Terminal("attach",n)
         frame=t.expect(b"Heading")
-        assert b"## Heading" not in frame and b"removed" in frame
+        assert b"## Heading" not in frame and b"removed" not in frame and b"folded" in frame
+        t.send(b"\x1b[15~")
+        t.expect(b"removed")
         t.send(b"\x1b[15~")
         t.expect(b"folded")
         t.send(b"\x1b[20~")
         t.expect(b"## Heading")
         t.detach()
         print("stdio RPC, independent turns, steer, interrupt, resume, approval and questions OK",flush=True)
+    finally:
+        cli("stop","--force")
+
+def mouse():
+    cli("start")
+    try:
+        for i,name in enumerate(["Planner","Reviewer","Engineer"],1):
+            cli("ask",name)
+            check(i,"Completed "+name)
+            cli("name",str(i),name)
+        t=Terminal("attach","1")
+        t.expect(b"Message Planner")
+        t.mouse(6,1)
+        t.expect(b"Conversations")
+        t.mouse(6,3)
+        t.expect(b"Message Reviewer")
+        t.mouse(4,5)
+        assert b"Kind     agent" in t.expect(b"Esc back")
+        t.mouse(21,22)
+        t.expect(b"Message Reviewer")
+        t.mouse(5,3,2)
+        assert b"Kind     you" in t.expect(b"Esc back")
+        t.mouse(3,3,2)
+        t.expect(b"Message Reviewer")
+        t.send("a青bc".encode())
+        t.expect("a青bc".encode())
+        t.mouse(7,21)
+        t.send(b"X")
+        t.expect("a青Xbc".encode(),plain=True)
+        t.send(b"\x05\x0fsecond")
+        t.expect(b"second")
+        t.mouse(5,20)
+        t.send(b"Y")
+        t.expect(b"aY",plain=True)
+        t.mouse(80,20)
+        t.send(b"!")
+        t.expect("Xbc!".encode())
+        t.send(b"\x15")
+        t.mouse(6,22)
+        t.expect(b"Conversations")
+        t.send(b"Eng")
+        t.expect(b"Eng")
+        t.mouse(4,2)
+        t.expect(b"Message Engineer")
+        t.mouse(48,22)
+        t.expect(b"Message Planner")
+        t.mouse(54,21,release=False)
+        t.send(b"\x1b[<0;6;21mright")
+        t.expect(b"right")
+        t.mouse(4,8,64)
+        t.send(b"-pane")
+        t.expect(b"right-pane")
+        t.mouse(55,21)
+        t.send(b"!")
+        t.expect(b"ri!ght-pane",plain=True)
+        t.mouse(5,21)
+        t.send(b"left")
+        t.expect(b"left")
+        t.send(b"\x1b[17~")
+        t.expect(b"ri!ght-pane",plain=True)
+        t.mouse(5,21)
+        t.send(b"Q")
+        t.expect(b"rQi!ght-pane",plain=True)
+        t.send(b"\x15")
+        t.mouse(5,10)
+        t.send(b"\x15\x1b[17~")
+        t.expect(b"Message Engineer")
+        t.send(b"\x1b[19~")
+        t.expect(b"Native selection")
+        t.mouse(2,1)
+        t.send(b"active")
+        t.expect(b"active")
+        t.send(b"\x1b[19~")
+        t.expect(b"Mouse captured")
+        t.mouse(60,22)
+        t.expect(b"Unsaved drafts")
+        t.mouse(60,22)
+        t.send(b"-still")
+        t.expect(b"active-still")
+        t.send(b"\x15")
+        t.expect(b"\x1b[21;4H\x1b[?25h")
+        # Releasing off the button cancels the detach.
+        t.mouse(60,22,release=False)
+        t.send(b"\x1b[<0;3;10mstill-attached")
+        t.expect(b"still-attached")
+        t.send(b"\x15")
+        t.expect(b"\x1b[21;4H\x1b[?25h")
+        t.detach(click=(60,22))
+        assert "right-pane" not in cli("show","1")
+        print("Mouse picker, details, Unicode draft editing, split routing and native selection OK",flush=True)
+    finally:
+        cli("stop","--force")
+
+def attention():
+    cli("start")
+    try:
+        for i,name in enumerate(["Here","Review","Build","Check"],1):
+            cli("ask",name)
+            check(i,"Completed "+name)
+            cli("name",str(i),name)
+        t=Terminal("attach","1")
+        assert b" new" not in t.expect(b"Message Here")
+        cli("send","2","again")
+        check(2,"Completed again")
+        t.expect(b"1 new")
+        cli("send","3","fail")
+        check(3,"Fixture failure")
+        t.expect(b"1 failed")
+        cli("send","4","question")
+        check(4,"/answer ")
+        t.expect(b"1 waiting")
+        t.mouse(2,1)
+        t.expect(b"Tab attention")
+        t.mouse(27,1)
+        listing=t.expect(b"Check")
+        assert b"Attention" in listing and b"Here" not in listing
+        assert b"Review" in listing and b"Build" in listing
+        # A newly finished earlier slot must not move the highlighted row.
+        cli("send","1","background")
+        check(1,"Completed background")
+        cli("name","3","Changed")
+        t.expect(b"Changed")
+        t.send(b"\r")
+        t.expect(b"Message Review")
+        t.send(b"\x10\t")
+        listing=t.expect(b"Check")
+        assert b"Review" not in listing and b"Changed" in listing and b"Here" in listing
+        t.send(b"\x10")
+        t.expect(b"Message Review")
+        t.detach()
+        print("Quiet initial roster, new replies, failures and pending requests in attention filter OK",flush=True)
+    finally:
+        cli("stop","--force")
+
+def blocks():
+    cli("start")
+    try:
+        cli("ask","blocks")
+        source=check(1,"Finished")
+        assert "flowchart TD" in source and "| **Build** |" in source
+        t=Terminal("attach","1")
+        frame=t.expect(b"Message agent")
+        for marker in ("┼","Build","╭─ rust","check","yes","no","▼","Ship","Revise"):
+            assert marker.encode() in frame,(marker,frame)
+        assert b"flowchart TD" not in frame and b"\x60\x60\x60rust" not in frame
+        t.send(b"\x1b[20~")
+        raw=t.expect(b"Plain text")
+        assert b"flowchart TD" in raw and b"| **Build** |" in raw and b"\x60\x60\x60rust" in raw
+        t.send(b"\x1b[20~")
+        assert "▼".encode() in t.expect(b"Rich text")
+        t.detach()
+        env["ROOST_MERMAID"]="source"
+        try:
+            t=Terminal("attach","1")
+            raw=t.expect(b"Message agent")
+            assert b"flowchart TD" in raw and "▼".encode() not in raw and "╭─ rust".encode() in raw
+            t.detach()
+        finally:
+            env.pop("ROOST_MERMAID")
+        print("Table, code, flowchart and raw source in the same message OK",flush=True)
+    finally:
+        cli("stop","--force")
+
+def switchback():
+    cli("start")
+    try:
+        for text,name in [("deep","Planner"),("two","Critic")]:
+            n=cli("ask",text)
+            check(n,"End of trace" if text=="deep" else "Completed two")
+            cli("name",n,name)
+        t=Terminal("attach","1")
+        t.expect(b"Message Planner")
+        t.send(b"\x1b[<0;4;5M")
+        t.expect(b"trace row 000")
+        t.send(b"\x1b[6~")
+        page=t.expect(b"Reading history")
+        import re
+        marker=re.search(rb"trace row \d+",page).group()
+        t.send(b"draft A\t")
+        t.expect(b"Message Critic")
+        t.send(b"draft B\t")
+        returned=t.expect(b"draft A")
+        assert marker in returned and b"draft B" not in returned,returned
+        t.send(b"\x0c")
+        assert b"Item     trace" in t.expect(b"Esc back")
+        t.send(b"\x0c")
+        t.expect(b"draft A")
+        t.send(b"\x10")
+        picker=t.expect(b"Critic")
+        assert b"draft" in picker
+        t.send(b"\x10\x1d")
+        t.expect(b"draft B")
+        t.send(b"\x15\x1d")
+        t.expect(b"draft A")
+        t.send(b"\x15\x1d")
+        t.expect(b"Message Critic")
+        cli("send","1","flood")
+        check(1,"After flood")
+        assert "trace row" not in cli("show","1")
+        t.send(b"\x1d")
+        t.expect(b"After flood")
+        t.send(b"\x0c")
+        t.expect(b"Selection expired")
+        t.send(b"\x1b")
+        t.expect(b"older entries evicted")
+        t.send(b"\x0c")
+        assert b"Kind     agent" in t.expect(b"Esc back")
+        t.send(b"\x0c")
+        t.expect(b"Message Planner")
+        t.detach()
+        print("Expanded 240-row tool, reading position, selection and both drafts survived switching OK",flush=True)
+    finally:
+        cli("stop","--force")
+
+def waiting():
+    cli("start")
+    try:
+        cli("ask","first")
+        check(1,"Completed first")
+        cli("ask","second")
+        check(2,"Completed second")
+        t=Terminal("attach","2")
+        t.expect(b"2/2")
+        t.send(b"unsent draft\t")
+        t.expect(b"1/2")
+        cli("send","2","question")
+        token=check(2,"/answer ").split("/answer ")[1].split()[0]
+        t.expect(b"1 waiting")
+        t.send(b"\x07")
+        panel=t.expect(b"Esc cancel reply")
+        assert b"unsent draft" not in panel and b"Which colour?" in panel
+        t.send(b"/answer "+token.encode()+b" ochre\r")
+        t.expect(b"Result ochre")
+        t.send(b"!")
+        t.expect(b"unsent draft!")
+        t.send(b"\x1d")
+        t.expect(b"1/2")
+        cli("send","2","review")
+        token=check(2,"/allow ").split("/allow ")[1].split()[0]
+        t.expect(b"1 waiting")
+        t.send(b"\x07")
+        t.expect(b"Esc cancel reply")
+        t.send(b"/allow "+token.encode())
+        t.expect(b"/allow "+token.encode())
+        cli("reply","2","deny",token)
+        t.expect(b"Result decline")
+        t.send(b"\r")
+        t.expect(b"Request closed")
+        t.send(b"\x1b")
+        t.expect(b"unsent draft!")
+        t.send(b"\x15")
+        t.detach()
+        body=cli("show","2")
+        assert "unsent draft" not in body and "Completed /allow" not in body
+        print("Pending question separate from draft, stale reply rejected, draft restored OK",flush=True)
     finally:
         cli("stop","--force")
 
@@ -247,6 +519,13 @@ def helpers():
         t.expect(b"history two")
         t.send(b"\r")
         t.expect(b"unsent")
+        # Restoring the scratch prompt happens at submission, not completion.
+        # Wait for the recalled turn before enabling auto-read for the next one.
+        deadline=time.monotonic()+4
+        while cli("show","1").count("Completed history two")!=2 or json.loads(cli("list","--json"))["slots"][0]["state"]!="ready":
+            assert time.monotonic()<deadline
+        cli("name","1","Auto-ready")
+        t.expect(b"Message Auto-ready")
         t.send(b"\x15\x1bOS")
         t.expect(b"Speak new replies")
         t.send(b"automatic\r")
@@ -264,6 +543,79 @@ def helpers():
         print("Speech, cross-slot draft, external history and copy OK",flush=True)
     finally:
         cli("stop","--force")
+
+def identity():
+    (directory/"status").symlink_to(root/"tests/helper.py")
+    env.update(ROOST_USER="Tom",ROOST_STATUS=str(directory/"status"))
+    cli("start")
+    try:
+        for i,name in enumerate(["Han Solo","Chewie"],1):
+            cli("ask","tables")
+            check(i,"Done with catalogue")
+            cli("name",str(i),name)
+        t=Terminal("attach","1")
+        frame=t.expect(b"Custom 1 Han Solo Tom")
+        assert b"Message Han Solo" in frame and b"Plum" not in frame
+        assert b"catalogue / list" in frame and b"folded" in frame
+        assert frame.count(b"\x1b[2J")==1 and b"hidden second line" not in frame
+        import re
+        assert re.search(rb"Tom  \d\d:\d\d",frame) and re.search(rb"Han Solo  \d\d:\d\d",frame),frame
+        t.send(b"\x0c")
+        details=t.expect(b"Esc back")
+        assert b"Thread   room-" in details and b"Item     a" in details
+        t.send(b"\x0c")
+        t.expect(b"Message Han Solo")
+        t.send(b"\x1b[<0;4;5M")
+        table=t.expect(b"Plum")
+        assert "┼".encode() in table and "│".encode() in table
+        t.send(b"\x0c")
+        assert b"Item     lookup" in t.expect(b"Esc back")
+        t.send(b"\x0c")
+        t.expect(b"Message Han Solo")
+        t.send(b"\x1b[<0;4;5M")
+        t.expect(b"folded")
+        t.send(b"/me Alex\r")
+        t.expect(b"Custom 1 Han Solo Alex")
+        t.send(b"precious draft")
+        t.expect(b"precious draft")
+        t.send(b"\t")
+        switched=t.expect(b"Custom 2 Chewie Alex")
+        assert b"Message Chewie" in switched and b"precious draft" not in switched
+        t.send(b"\t")
+        t.expect(b"Custom 1 Han Solo Alex")
+        t.send(b"\x15")
+        t.detach()
+        calls=[json.loads(x) for x in (directory/"status.jsonl").read_text().splitlines()]
+        assert len(calls)==4,calls
+        assert [x["slot"] for x in calls]==[1,1,2,1]
+        assert "Plum" in cli("show","1")
+        cli("save")
+        cli("stop")
+        cli("start")
+        cli("restore")
+        saved=json.loads(cli("list","--json"))["slots"]
+        assert [s["agent"] for s in saved]==["Han Solo","Chewie"]
+        check(1,"Recovered work")
+        env["ROOST_HOLD_FIRST"]="1"
+        t=Terminal("attach","1")
+        t.expect(b"Message Han Solo")
+        # Hold the old helper while the new recipient is on screen.
+        end=time.monotonic()+2
+        while not (directory/"pending").exists():
+            assert time.monotonic()<end
+            time.sleep(.005)
+        t.send(b"	")
+        t.expect(b"Message Chewie")
+        (directory/"release").touch()
+        switched=t.expect(b"Custom 2 Chewie Tom")
+        assert b"Custom 1" not in switched
+        t.detach()
+        env.pop("ROOST_HOLD_FIRST")
+        print("Names, clocks, details, compact tools, MCP table, status and slot identity OK",flush=True)
+    finally:
+        cli("stop","--force")
+        env.pop("ROOST_STATUS")
+        env.pop("ROOST_USER")
 
 def bridge():
     env["ROOST_PROVIDER"]=str(root/"plugins/claude")
@@ -321,6 +673,13 @@ if __name__=="__main__":
             print("Eight simultaneous cold launches share a host OK")
         finally:
             cli("stop","--force")
+        mouse()
+        attention()
+        blocks()
+        switchback()
+        waiting()
+        identity()
         helpers()
         bridge()
+        subprocess.run([sys.executable,"-IB",root/"tests/interactions.py"],check=True)
         shutil.rmtree(directory)

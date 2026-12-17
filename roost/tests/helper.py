@@ -6,7 +6,17 @@ from pathlib import Path
 import sys
 
 op = Path(sys.argv[0]).name
-if op == "stt":
+if op=="status":
+    meta=json.load(sys.stdin)
+    assert "text" not in meta and meta["thread"]==os.environ["ROOST_THREAD"]
+    if meta["slot"]==1 and "ROOST_HOLD_FIRST" in os.environ:
+        import time
+        Path("pending").touch()
+        while not Path("release").exists(): time.sleep(.005)
+    with Path("status.jsonl").open("a") as log: print(json.dumps(meta),file=log)
+    print(f'Custom {meta["slot"]} {meta["agent"]} {meta["user"]}\033[2J')
+    print("hidden second line")
+elif op == "stt":
     if os.environ["ROOST_SLOT"]=="2":
         print("No microphone available",file=sys.stderr)
         sys.exit(1)

@@ -6,6 +6,7 @@ mod host;
 mod job;
 mod json;
 mod model;
+mod timings;
 mod transport;
 mod ui;
 mod wire;
@@ -29,6 +30,7 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost attach [N]              join an existing host, optionally at slot N
   roost ask 'prompt'            start work headlessly and print the slot
   roost ask - | send N -        read a UTF-8 prompt from stdin
+  roost timings [FILE]          summarise Ctrl-K recording (latest by default)
   roost capabilities            provider and supported operations
   roost events N [--once]       follow current state and item revisions as JSONL
   roost reply N 'deny 42'       respond to a pending request in slot N
@@ -43,6 +45,11 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost resume THREAD_ID        resume a saved Codex thread in a new slot
   roost list [--json] | show N  inspect activity or recent conversation
   roost send N 'message'        start a turn or steer the active turn
+  roost catalog N               discover available skills and models
+  roost skill N NAME [TEXT]     invoke a discovered skill
+  roost model N ID              choose a model for subsequent turns
+  roost queue N TEXT            send after the current turn
+  roost dequeue N | unqueue N   resume or clear pending prompts
   roost interrupt N             interrupt only that turn
   roost stop [--force]          stop host, refusing busy sessions by default
 
@@ -138,6 +145,12 @@ fn main() -> io::Result<()> {
         args.next();
         return data::run(None, 0, &op, &args.collect::<Vec<_>>().join(" "));
     }
+    if op == "timings" {
+        if args.len() > 1 {
+            return Err(io::Error::other("expected timings [FILE]"));
+        }
+        return timings::run(args.next());
+    }
     let path = socket(demo)?;
     let count = if demo && matches!(op.as_str(), "start" | "serve" | "demo") {
         args.next().unwrap_or_else(|| "60".into())
@@ -167,6 +180,12 @@ fn main() -> io::Result<()> {
             | "recent"
             | "resume"
             | "list"
+            | "catalog"
+            | "model"
+            | "skill"
+            | "queue"
+            | "dequeue"
+            | "unqueue"
             | "events"
             | "reply"
             | "show"
@@ -213,6 +232,12 @@ fn main() -> io::Result<()> {
     let slot = if matches!(
         op.as_str(),
         "send"
+            | "catalog"
+            | "model"
+            | "skill"
+            | "queue"
+            | "dequeue"
+            | "unqueue"
             | "events"
             | "reply"
             | "show"
@@ -242,7 +267,7 @@ fn main() -> io::Result<()> {
     } else {
         rest.join(" ")
     };
-    if matches!(op.as_str(), "send" | "ask") && body == "-" {
+    if matches!(op.as_str(), "send" | "ask" | "queue") && body == "-" {
         body.clear();
         io::stdin()
             .lock()

@@ -1,4 +1,5 @@
 use crate::{
+    data::catalog::{Kind, TIMEOUT},
     model::{Action, Change, PROMPT, Provider, Room, SLOTS},
     transport, wire,
 };
@@ -31,6 +32,54 @@ struct Host {
     reason = "format one bounded snapshot or command reply per request"
 )]
 impl Host {
+    // A queued prompt starts a new turn. Keep the front until asynchronous
+    // thread creation and turn submission have both been acknowledged.
+    fn advance(&mut self, slot: usize) {
+        loop {
+            let r = &mut self.rooms[slot];
+            if r.dispatching && !r.pending {
+                r.dispatching = false;
+                if !r.failed {
+                    r.queue.pop_front();
+                }
+            }
+            if r.queue.is_empty() {
+                r.paused = false;
+                return;
+            }
+            if r.busy() || r.paused || self.stopping.is_some() {
+                return;
+            }
+            let prompt = r.queue.front().unwrap().clone();
+            if let Err(error) = self
+                .provider
+                .act(&mut self.rooms, slot, Action::Send(&prompt))
+            {
+                self.rooms[slot].error(&error);
+                return;
+            }
+            let r = &mut self.rooms[slot];
+            if r.title.is_empty() {
+                r.title = wire::label(&prompt);
+            }
+            r.dispatching = true;
+        }
+    }
+    fn advance_queues(&mut self) {
+        for slot in 0..self.rooms.len() {
+            if !self.rooms[slot].queue.is_empty() {
+                self.advance(slot);
+            }
+        }
+    }
+    fn event(&mut self, line: &str) -> Result<(), String> {
+        let change = self.provider.event(&mut self.rooms, line)?;
+        if matches!(change, Change::All) {
+            self.advance_queues();
+        }
+        self.wake(change);
+        Ok(())
+    }
     fn wake(&mut self, change: Change) {
         if matches!(change, Change::None) {
             return;
@@ -48,29 +97,45 @@ impl Host {
             false
         });
     }
-    fn view(&self, n: usize, since: u64) -> Result<String, String> {
+    fn view(&self, n: usize, revision: &str) -> Result<String, String> {
+        let timed = revision.ends_with("/2");
+        let since = revision.trim_end_matches("/2").parse().unwrap_or(0);
         let room = self.rooms.get(n).ok_or("no such slot")?;
         let first = room.entries.front().map_or(0, |m| m.id);
         let mut out = format!(
-            "{}\t{first}\t{}\t{}\t{}\0",
+            "{}\t{first}\t{}\t{}\t{}",
             room.rev,
             room.dropped,
             room.question.unwrap_or(0),
             wire::label(self.offline.as_deref().unwrap_or(""))
         );
+        if timed {
+            out.push_str("\t2");
+        }
+        out.push('\0');
         for r in &self.rooms {
             let _ = write!(
                 out,
-                "{}\t{}\t{}\t{}\t{}\0",
+                "{}\t{}\t{}\t{}\t{}",
                 r.status(),
                 wire::token(&r.thread),
-                wire::label(&r.model),
+                wire::label(r.model()),
                 wire::label(&r.title),
                 wire::label(&r.usage)
             );
+            if timed {
+                let _ = write!(
+                    out,
+                    "\t{}\t{}\t{}",
+                    wire::label(&r.agent),
+                    r.rev,
+                    r.queued()
+                );
+            }
+            out.push('\0');
         }
         out.push('\0');
-        room.emit(&mut out, since);
+        room.emit(&mut out, since, timed);
         Ok(out)
     }
     fn command(&mut self, op: &str, number: usize, arg: &str) -> Result<String, String> {
@@ -111,15 +176,17 @@ impl Host {
                     }
                     let _ = write!(
                         out,
-                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"usage":{},"request":{}}}"#,
+                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"agent":{},"usage":{},"request":{},"queued":{}}}"#,
                         i + 1,
                         quote(r.status()),
                         quote(wire::token(&r.thread)),
                         quote(wire::token(&r.turn)),
-                        quote(&wire::label(&r.model)),
+                        quote(r.model()),
                         quote(&wire::label(&r.title)),
+                        quote(&r.agent),
                         quote(&wire::label(&r.usage)),
-                        r.question.unwrap_or(0)
+                        r.question.unwrap_or(0),
+                        r.queued()
                     );
                 }
                 out.push_str("]}");
@@ -149,6 +216,7 @@ impl Host {
                     return Err("expected a name".into());
                 }
                 r.title = wire::label(arg.trim());
+                r.agent.clone_from(&r.title);
                 self.wake(Change::All);
                 return Ok("Renamed".into());
             }
@@ -161,7 +229,16 @@ impl Host {
             }
             "show" => {
                 let r = self.rooms.get(slot).ok_or("no such slot")?;
-                let mut out = format!("#{}   {}   {}   {}", number, r.status(), r.model, r.thread);
+                let mut out = format!(
+                    "#{}   {}   {}   {}",
+                    number,
+                    r.status(),
+                    r.model(),
+                    r.thread
+                );
+                if r.queued() > 0 {
+                    let _ = write!(out, "\n{} queued", r.queued());
+                }
                 if r.dropped {
                     out.push_str("\n[older items evicted]")
                 }
@@ -171,12 +248,24 @@ impl Host {
                 return Ok(out);
             }
             "stop" => {
-                if arg != "--force" && self.rooms.iter().any(Room::busy) {
+                if arg != "--force" && self.rooms.iter().any(|r| r.busy() || !r.queue.is_empty()) {
                     return Err("work still active. Detach instead or use stop --force".into());
                 }
                 return Ok("stopped".into());
             }
-            "view" => return self.view(slot, arg.parse().unwrap_or(0)),
+            "view" => return self.view(slot, arg),
+            "dequeue" | "unqueue" if !arg.is_empty() => {
+                return Err("queue controls take no arguments".into());
+            }
+            "unqueue" => {
+                let r = self.rooms.get_mut(slot).ok_or("no such slot")?;
+                // The in-flight send is no longer a waiting message. Keep
+                // its recovery copy until we know whether it was accepted.
+                r.queue.truncate(usize::from(r.dispatching));
+                r.paused = false;
+                self.wake(Change::All);
+                return Ok(number.to_string());
+            }
             _ => {}
         }
         if let Some(error) = &self.offline {
@@ -185,7 +274,12 @@ impl Host {
         if arg.len() > PROMPT {
             return Err("prompt exceeds 128 KiB".into());
         }
-        if arg.trim().is_empty() && matches!(op, "ask" | "send" | "resume" | "answer") {
+        if arg.trim().is_empty()
+            && matches!(
+                op,
+                "ask" | "send" | "resume" | "answer" | "queue" | "skill" | "model"
+            )
+        {
             return Err("empty request".into());
         }
         let create = matches!(op, "new" | "ask" | "resume" | "fork" | "before");
@@ -204,15 +298,48 @@ impl Host {
         let r = self.rooms.get_mut(index).ok_or("no such slot")?;
         let action = match op {
             "new" => None,
+            "model" => {
+                let choice = r
+                    .models
+                    .find(arg)
+                    .ok_or("unknown model here · open /model to refresh")?;
+                r.selected = Some(choice.id.clone());
+                None
+            }
+            "queue" => {
+                if r.queue.len() >= 8
+                    || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT
+                {
+                    return Err("queue full (8 messages or 128 KiB)".into());
+                }
+                r.queue.push_back(arg.into());
+                self.advance(index);
+                None
+            }
+            "dequeue" => {
+                if !r.paused {
+                    return Err("no paused queue here".into());
+                }
+                r.paused = false;
+                self.advance(index);
+                None
+            }
             "fork" | "before" => Some(Action::Fork {
                 parent: slot,
                 turn: arg,
                 before: op == "before",
             }),
-            "send" | "ask" if r.pending || r.question.is_some() => {
+            "send" | "ask" | "skill" if r.pending || r.question.is_some() => {
                 return Err("wait for the pending request or answer it first".into());
             }
             "send" | "ask" => Some(Action::Send(arg)),
+            "skill" => {
+                let (name, text) = arg.split_once(' ').unwrap_or((arg, ""));
+                r.skills
+                    .find(name)
+                    .ok_or("unknown skill here · open /skills to refresh")?;
+                Some(Action::Skill { name, text })
+            }
             "resume" => Some(Action::Resume(arg)),
             "interrupt" => Some(Action::Interrupt),
             "answer" => Some(Action::Answer(arg)),
@@ -226,7 +353,7 @@ impl Host {
                 return Err(e);
             }
             let r = &mut self.rooms[index];
-            if r.title.is_empty() && matches!(op, "send" | "ask") {
+            if r.title.is_empty() && matches!(op, "send" | "ask" | "skill") {
                 r.title = wire::label(arg);
             }
         }
@@ -240,6 +367,76 @@ impl Host {
     reason = "one shared host across connection threads"
 )]
 type Shared = Arc<Mutex<Host>>;
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "two bounded listings per client, with one deadline outside the host lock"
+)]
+fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
+    let (skills, skill_rx) = std::sync::mpsc::sync_channel(1);
+    let (models, model_rx) = std::sync::mpsc::sync_channel(1);
+    let (request, mut generation) = {
+        let mut h = shared.lock().unwrap();
+        if let Some(error) = &h.offline {
+            return Err(error.clone());
+        }
+        let Host {
+            rooms, provider, ..
+        } = &mut *h;
+        let room = rooms.get_mut(slot).ok_or("no such slot")?;
+        room.catalog_request += 1;
+        provider.discover(room, Kind::Skill, skills)?;
+        provider.discover(room, Kind::Model, models)?;
+        (room.catalog_request, room.generation)
+    };
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    let mut skills = skill_rx
+        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or_else(|_| Err("skills unavailable".into()));
+    let models = model_rx
+        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or_else(|_| Err("models unavailable".into()));
+    let mut h = shared.lock().unwrap();
+    // A workspace edit may invalidate skills while model/list is
+    // outstanding. Only the latest caller can re-read, within its original
+    // deadline. Never publish a superseded path or hold the lock across IO.
+    if h.rooms[slot].catalog_request == request
+        && h.rooms[slot].generation != generation
+        && std::time::Instant::now() < deadline
+    {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let Host {
+            rooms, provider, ..
+        } = &mut *h;
+        generation = rooms[slot].generation;
+        provider.discover(&rooms[slot], Kind::Skill, tx)?;
+        drop(h);
+        skills = rx
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .unwrap_or_else(|_| Err("skills unavailable".into()));
+        h = shared.lock().unwrap();
+    }
+    let mut out = format!("provider\t{}\n", h.provider.key());
+    let room = &mut h.rooms[slot];
+    if room.catalog_request != request {
+        return Err("newer catalog requested".into());
+    }
+    if room.generation != generation {
+        skills = Err("skills changed again · refresh to retry".into());
+    }
+    if let Err(error) = &skills {
+        let _ = writeln!(out, "error\tskill\t{}", wire::label(error));
+    }
+    if let Err(error) = &models {
+        let _ = writeln!(out, "error\tmodel\t{}", wire::label(error));
+    }
+    room.skills = skills.unwrap_or_default();
+    room.models = models.unwrap_or_default();
+    room.skills.emit("skill", &mut out);
+    room.models.emit("model", &mut out);
+    Ok(out)
+}
 
 #[expect(
     clippy::disallowed_types,
@@ -264,10 +461,11 @@ fn workspace(shared: &Shared, save: bool) -> Result<String, String> {
                 if !r.thread.is_empty() {
                     let _ = writeln!(
                         text,
-                        r#"{{"provider":{},"thread":{},"name":{}}}"#,
+                        r#"{{"provider":{},"thread":{},"name":{},"agent":{}}}"#,
                         quote(&key),
                         quote(&r.thread),
-                        quote(&r.title)
+                        quote(&r.title),
+                        quote(&r.agent)
                     );
                 }
             }
@@ -294,9 +492,9 @@ fn workspace(shared: &Shared, save: bool) -> Result<String, String> {
     }
     let mut text = String::new();
     File::open(path)
-        .and_then(|f| f.take(131073).read_to_string(&mut text))
+        .and_then(|f| f.take(262145).read_to_string(&mut text))
         .map_err(|e| e.to_string())?;
-    if text.len() > 131072 || text.lines().count() > SLOTS {
+    if text.len() > 262144 || text.lines().count() > SLOTS {
         return Err("oversized workspace".into());
     }
     let mut entries = Vec::new();
@@ -309,16 +507,22 @@ fn workspace(shared: &Shared, save: bool) -> Result<String, String> {
         if tid.is_empty() || tid.len() > 128 {
             return Err("bad workspace thread".into());
         }
-        entries.push((tid, wire::label(&v.text("name"))));
+        entries.push((
+            tid,
+            wire::label(&v.text("name")),
+            wire::label(&v.text("agent")),
+        ));
     }
     let mut h = shared.lock().unwrap();
     let mut opened = 0;
-    for (id, title) in entries {
+    for (id, title, agent) in entries {
         if h.rooms.iter().any(|r| r.thread == id) {
             continue;
         }
         h.command("resume", 0, &id)?;
-        h.rooms.last_mut().unwrap().title = title;
+        let r = h.rooms.last_mut().unwrap();
+        r.title = title;
+        r.agent = agent;
         opened += 1;
     }
     Ok(format!(
@@ -391,6 +595,10 @@ fn client(mut stream: UnixStream, shared: Shared, path: &Path) -> io::Result<()>
                 Ok(()) => stream.write_all(b"\0\n"),
                 Err(e) => writeln!(stream, "!{}", wire::label(&e)),
             };
+        }
+        if op == "catalog" {
+            let result = catalog(&shared, n.wrapping_sub(1));
+            return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
         }
         if op == "recent" {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -495,15 +703,7 @@ pub fn serve(path: &Path, count: usize) -> io::Result<()> {
     if let Some((process, reader)) = engine {
         app_server = Some(process);
         thread::spawn(move || {
-            let result = transport::read(reader, |line| {
-                let mut h = state.lock().unwrap();
-                let Host {
-                    rooms, provider, ..
-                } = &mut *h;
-                let change = provider.event(rooms, line)?;
-                h.wake(change);
-                Ok(())
-            });
+            let result = transport::read(reader, |line| state.lock().unwrap().event(line));
             let mut h = state.lock().unwrap();
             let reason = result
                 .err()
@@ -512,6 +712,7 @@ pub fn serve(path: &Path, count: usize) -> io::Result<()> {
                 r.pending = false;
                 r.turn.clear();
                 r.question = None;
+                r.dispatching = false;
                 r.error(&reason);
             }
             h.offline = Some(reason);
@@ -535,6 +736,7 @@ pub fn serve(path: &Path, count: usize) -> io::Result<()> {
                         }
                     }
                 }
+                h.advance_queues();
                 h.wake(Change::All);
             }
         });
@@ -579,6 +781,7 @@ impl Provider for Demo {
         let r = &mut rooms[slot];
         match a {
             Action::Send(text) => {
+                r.failed = false;
                 if r.thread.is_empty() {
                     r.thread = format!("demo-{}", slot + 1);
                     r.model = "simulator".into()
@@ -590,6 +793,7 @@ impl Provider for Demo {
                 );
             }
             Action::Interrupt => {
+                r.pause();
                 r.turn.clear();
                 r.note("system", "Interrupted")
             }
@@ -599,5 +803,125 @@ impl Provider for Demo {
     }
     fn event(&mut self, _: &mut [Room], _: &str) -> Result<Change, String> {
         Ok(Change::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::Json;
+    use lodestone_json::Value;
+    use std::sync::mpsc::sync_channel;
+
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        reason = "one two-slot host fixture"
+    )]
+    fn host(provider: impl Provider + 'static) -> Host {
+        Host {
+            provider: Box::new(provider),
+            rooms: vec![Room::default(), Room::default()],
+            watchers: vec![],
+            revision: 0,
+            stopping: None,
+            offline: None,
+        }
+    }
+
+    #[test]
+    fn queue_waits_for_approval_and_retries_only_on_request() {
+        let (tx, rx) = sync_channel(8);
+        let mut h = host(crate::codex::new(tx));
+        h.rooms[0].thread = "a".into();
+        h.rooms[0].turn = "first".into();
+        h.event(
+            r#"{"id":89,"method":"item/fileChange/requestApproval","params":{"threadId":"a"}}"#,
+        )
+        .unwrap();
+        h.command("queue", 1, "second").unwrap();
+        h.command("queue", 1, "third").unwrap();
+        assert!(rx.try_recv().is_err());
+        h.command("answer", 1, "deny 1").unwrap();
+        assert!(rx.try_recv().unwrap().contains("decline"));
+        assert!(rx.try_recv().is_err());
+        h.event(r#"{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"first","status":"completed"}}}"#).unwrap();
+        let msg = rx.try_recv().unwrap();
+        assert!(msg.contains("turn/start") && msg.contains("second"));
+        h.event(r#"{"id":2,"error":{"message":"busy"}}"#).unwrap();
+        assert_eq!(h.rooms[0].status(), "paused");
+        assert_eq!(h.rooms[0].queued(), 2);
+        assert!(h.command("stop", 0, "").is_err());
+        assert!(rx.try_recv().is_err());
+        h.command("dequeue", 1, "").unwrap();
+        assert!(rx.try_recv().unwrap().contains("second"));
+        h.event(r#"{"id":3,"result":{"turn":{"id":"second","status":"inProgress"}}}"#)
+            .unwrap();
+        h.event(r#"{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"second","status":"interrupted"}}}"#).unwrap();
+        assert_eq!(h.rooms[0].queued(), 1);
+        assert!(rx.try_recv().is_err());
+        h.command("unqueue", 1, "").unwrap();
+        assert!(h.command("stop", 0, "").is_ok());
+    }
+
+    #[test]
+    fn clearing_waiting_work_preserves_a_rejected_send() {
+        let (tx, rx) = sync_channel(1);
+        let mut h = host(crate::codex::new(tx));
+        h.command("queue", 1, "first").unwrap();
+        assert!(rx.try_recv().unwrap().contains("thread/start"));
+        h.command("queue", 1, "later").unwrap();
+        assert!(h.command("unqueue", 1, "oops").is_err());
+        assert_eq!(h.rooms[0].queued(), 1);
+        h.command("unqueue", 1, "").unwrap();
+        assert_eq!(h.rooms[0].queued(), 0);
+        h.event(r#"{"id":1,"error":{"message":"unavailable"}}"#)
+            .unwrap();
+        assert_eq!(h.rooms[0].status(), "paused");
+        assert_eq!(h.rooms[0].queued(), 1);
+        assert_eq!(h.rooms[0].queue[0], "first");
+    }
+
+    #[test]
+    fn bound_waiting_work_per_slot() {
+        let mut h = host(Demo);
+        h.rooms[0].turn = "demo".into();
+        for _ in 0..8 {
+            h.command("queue", 1, "msg").unwrap();
+        }
+        assert!(h.command("queue", 1, "ninth").is_err());
+        h.command("unqueue", 1, "").unwrap();
+        h.command("queue", 1, &"x".repeat(PROMPT)).unwrap();
+        assert!(h.command("queue", 1, "extra").is_err());
+        h.command("queue", 2, "independent").unwrap();
+        assert_eq!(h.rooms[1].entries[0].body, "independent");
+        assert_eq!(h.rooms[1].queued(), 0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "one shared host for a catalog request"
+    )]
+    fn bridge_catalog_is_per_slot_and_command_arguments_are_data() {
+        let (tx, rx) = sync_channel(2);
+        let bridge = crate::bridge::hello(tx, &b"{\"version\":1,\"provider\":\"example\",\"commands\":[{\"name\":\"review\"}],\"models\":[{\"id\":\"large\"}]}\n"[..]).unwrap();
+        let shared = Arc::new(Mutex::new(host(bridge)));
+        let listing = catalog(&shared, 0).unwrap();
+        assert!(listing.contains("skill\treview\t") && listing.contains("model\tlarge\t"));
+        let mut h = shared.lock().unwrap();
+        assert!(h.command("model", 2, "large").is_err());
+        assert!(h.command("skill", 2, "review").is_err());
+        h.command("model", 1, "large").unwrap();
+        h.command("skill", 1, "review a\"b").unwrap();
+        let msg = rx.try_recv().unwrap();
+        let v = Value::parse(msg.as_bytes()).unwrap();
+        assert_eq!(v.text("command"), "review");
+        assert_eq!(v.text("text"), "a\"b");
+        assert_eq!(v.text("model"), "large");
+        h.command("send", 2, "plain").unwrap();
+        let msg = rx.try_recv().unwrap();
+        let v = Value::parse(msg.as_bytes()).unwrap();
+        assert!(v.get("command").is_none() && v.get("model").is_none());
     }
 }

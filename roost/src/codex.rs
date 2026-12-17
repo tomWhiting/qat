@@ -7,10 +7,12 @@ use std::{
     fmt::Write as _,
     io::{self, BufRead, Read, Write},
     sync::mpsc::SyncSender,
+    time::Instant,
 };
 
 use crate::{
     data,
+    data::catalog::{Choice, Choices, Kind, Listing, TIMEOUT},
     json::{Json, quote},
 };
 #[expect(
@@ -18,21 +20,61 @@ use crate::{
     reason = "one provider thread ID per pending page"
 )]
 enum Pending {
+    Skills(String, Listing, Instant),
+    Models(Listing, Instant),
     Recent(Recent),
     Page(String, data::PageSender),
     Room(usize, Operation),
 }
-#[expect(
-    clippy::disallowed_types,
-    reason = "retain a bounded prompt until its thread opens"
-)]
 enum Operation {
     Fork,
     LoadFork,
-    Open(Option<String>),
+    Open(Option<Prompt>),
     Start,
     Steer,
     Interrupt,
+}
+#[expect(
+    clippy::disallowed_types,
+    reason = "one prompt and optional skill until the thread opens"
+)]
+struct Prompt {
+    text: String,
+    skill: Option<Choice>,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one selected model ID"
+)]
+fn model_field(r: &Room) -> String {
+    r.selected
+        .as_ref()
+        .map(|id| format!(r#","model":{}"#, quote(id)))
+        .unwrap_or_default()
+}
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "one UTF-8 project path"
+)]
+fn cwd(r: &Room) -> Result<String, String> {
+    if !r.cwd.is_empty() {
+        return Ok(r.cwd.clone());
+    }
+    let path = std::env::current_dir().map_err(|e| e.to_string())?;
+    Ok(path.to_str().ok_or("non-UTF8 working directory")?.into())
+}
+
+fn context(r: &mut Room, thread: Value<'_>) {
+    let path = thread.text("cwd");
+    if !path.is_empty() && path.len() <= 4096 && path != r.cwd {
+        r.cwd = path;
+        r.generation += 1;
+        r.skills = Choices::default();
+    }
 }
 #[expect(
     clippy::disallowed_types,
@@ -112,6 +154,13 @@ impl Codex {
             .map_err(|_| "Codex writer full or unavailable".into())
     }
     fn call(&mut self, pending: Pending, method: &str, params: String) -> Result<(), String> {
+        // A provider ignoring discovery requests must not exhaust the RPC
+        // budget after their waiting clients have already timed out.
+        let now = Instant::now();
+        self.pending.retain(|_, call| match call {
+            Pending::Skills(_, _, deadline) | Pending::Models(_, deadline) => *deadline > now,
+            _ => true,
+        });
         if self.pending.len() >= 256 {
             return Err("too many pending requests".into());
         }
@@ -123,15 +172,26 @@ impl Codex {
         self.pending.insert(id, pending);
         Ok(())
     }
-    fn submit(&mut self, r: &mut Room, slot: usize, text: &str) -> Result<(), String> {
+    fn submit(&mut self, r: &mut Room, slot: usize, prompt: Prompt) -> Result<(), String> {
         let tid = quote(&r.thread);
-        let body = quote(text);
-        let input = format!(r#"[{{"type":"text","text":{body},"text_elements":[]}}]"#);
+        let body = quote(&prompt.text);
+        let skill = prompt
+            .skill
+            .map(|s| {
+                format!(
+                    r#",{{"type":"skill","name":{},"path":{}}}"#,
+                    quote(&s.id),
+                    quote(&s.path)
+                )
+            })
+            .unwrap_or_default();
+        let input = format!(r#"[{{"type":"text","text":{body},"text_elements":[]}}{skill}]"#);
         if r.turn.is_empty() {
+            let model = model_field(r);
             self.call(
                 Pending::Room(slot, Operation::Start),
                 "turn/start",
-                format!(r#"{{"threadId":{tid},"input":{input}}}"#),
+                format!(r#"{{"threadId":{tid},"input":{input}{model}}}"#),
             )?;
         } else {
             let turn = quote(&r.turn);
@@ -144,11 +204,35 @@ impl Codex {
         r.pending = true;
         Ok(())
     }
+    fn send_prompt(&mut self, r: &mut Room, slot: usize, prompt: Prompt) -> Result<(), String> {
+        if r.thread.is_empty() {
+            let path = cwd(r)?;
+            self.call(
+                Pending::Room(slot, Operation::Open(Some(prompt))),
+                "thread/start",
+                format!(r#"{{"cwd":{}{}}}"#, quote(&path), model_field(r)),
+            )?;
+            r.cwd = path;
+            r.pending = true;
+        } else {
+            self.submit(r, slot, prompt)?;
+        }
+        r.failed = false;
+        Ok(())
+    }
     fn reply(&mut self, rooms: &mut [Room], id: u64, v: Value<'_>) -> Result<Change, String> {
         let Some(pending) = self.pending.remove(&id) else {
             return Ok(Change::None);
         };
         let (slot, pending) = match pending {
+            Pending::Skills(cwd, tx, _) => {
+                let _ = tx.send(list_choices(v, Some(&cwd)));
+                return Ok(Change::None);
+            }
+            Pending::Models(tx, _) => {
+                let _ = tx.send(list_choices(v, None));
+                return Ok(Change::None);
+            }
             Pending::Room(slot, op) => (slot, op),
             Pending::Page(thread, tx) => {
                 let _ = tx.send(page(&thread, v));
@@ -174,6 +258,7 @@ impl Codex {
         match pending {
             Operation::Fork => {
                 let thread = result.get("thread").ok_or("missing fork")?;
+                context(r, thread);
                 r.thread = thread.text("id");
                 if r.thread.is_empty() || r.thread.len() > 128 {
                     return Err("invalid fork id".into());
@@ -200,6 +285,7 @@ impl Codex {
             }
             Operation::Open(prompt) => {
                 let thread = result.get("thread").ok_or("missing Codex thread")?;
+                context(r, thread);
                 r.thread = thread.text("id");
                 if r.thread.is_empty() {
                     return Err("missing thread ID".into());
@@ -209,7 +295,7 @@ impl Codex {
                 }
                 r.model = crate::wire::label(&result.text("model"));
                 if let Some(text) = prompt {
-                    if let Err(e) = self.submit(r, slot, &text) {
+                    if let Err(e) = self.submit(r, slot, text) {
                         r.error(&e)
                     }
                 } else {
@@ -361,6 +447,7 @@ fn render_item(item: Value<'_>, complete: bool) -> Option<(&'static str, String)
             item.get("content")
                 .map(|a| {
                     a.children()
+                        .filter(|x| x.value.text("type") != "skill")
                         .map(|x| x.value.text("text"))
                         .collect::<Vec<_>>()
                         .join("\n")
@@ -374,7 +461,7 @@ fn render_item(item: Value<'_>, complete: bool) -> Option<(&'static str, String)
             if complete {
                 let _ = write!(
                     text,
-                    "\n{}  {}",
+                    "\n{}\n{}",
                     item.text("status"),
                     item.text("aggregatedOutput")
                 );
@@ -392,15 +479,37 @@ fn render_item(item: Value<'_>, complete: bool) -> Option<(&'static str, String)
                 })
                 .unwrap_or_default(),
         ),
-        "mcpToolCall" => (
-            "tool",
-            format!(
+        "mcpToolCall" => {
+            let mut text = format!(
                 "{} / {}   {}",
                 item.text("server"),
                 item.text("tool"),
                 item.text("status")
-            ),
-        ),
+            );
+            if let Some(error) = item.get("error") {
+                let reason = error.text("message");
+                if !reason.is_empty() {
+                    let _ = write!(text, "\n{reason}");
+                }
+            }
+            if let Some(result) = item.get("result") {
+                let before = text.len();
+                if let Some(parts) = result.get("content") {
+                    for block in parts.children() {
+                        if block.value.text("type") == "text" {
+                            let _ = write!(text, "\n{}", block.value.text("text"));
+                        }
+                    }
+                }
+                if text.len() == before
+                    && let Some(data) = result.get("structuredContent")
+                    && data.raw() != b"null"
+                {
+                    let _ = write!(text, "\n{}", data.raw_id());
+                }
+            }
+            ("tool", text)
+        }
         "webSearch" => ("web", item.text("query")),
         _ => return None,
     };
@@ -420,9 +529,18 @@ fn restore_turns(r: &mut Room, turns: Value<'_>, descending: bool) {
         if turn.text("status") == "inProgress" {
             r.turn = id.clone()
         }
+        // History has a turn timestamp. Never stamp an old turn with resume time.
+        let started = turn
+            .get("startedAt")
+            .and_then(|v| v.raw_id().parse().ok())
+            .unwrap_or(0);
         if let Some(list) = turn.get("items") {
             for item in list.children() {
+                let before = r.rev;
                 record(r, &id, item.value, true);
+                if let Some(entry) = r.entries.back_mut().filter(|m| m.id > before) {
+                    entry.observed = started;
+                }
             }
         }
     }
@@ -470,6 +588,56 @@ fn page(thread: &str, v: Value<'_>) -> Result<data::Page, String> {
 
 #[expect(
     clippy::disallowed_types,
+    reason = "one bounded discovery response, never retained as raw JSON"
+)]
+fn list_choices(v: Value<'_>, cwd: Option<&str>) -> Result<Choices, String> {
+    if let Some(e) = v.get("error") {
+        return Err(crate::wire::label(&e.text("message")));
+    }
+    let data = v
+        .get("result")
+        .and_then(|r| r.get("data"))
+        .ok_or("missing provider catalog")?;
+    let mut out = Choices::default();
+    if let Some(path) = cwd {
+        let skills = data
+            .children()
+            .map(|x| x.value)
+            .find(|c| c.text("cwd") == path)
+            .and_then(|c| c.get("skills"))
+            .ok_or("missing skills for working directory")?;
+        for skill in skills.children().map(|x| x.value) {
+            let path = skill.text("path");
+            if path.is_empty() || !skill.get("enabled").is_some_and(|v| v.raw() == b"true") {
+                continue;
+            }
+            let short = skill
+                .get("interface")
+                .map(|i| i.text("shortDescription"))
+                .unwrap_or_default();
+            let desc = if short.is_empty() {
+                skill.text("description")
+            } else {
+                short
+            };
+            out.push(Kind::Skill, skill.text("name"), path, &desc);
+        }
+    } else {
+        for model in data.children().take(128).map(|x| x.value) {
+            if model.get("hidden").is_some_and(|v| v.raw() == b"true") {
+                continue;
+            }
+            let id = model.text("model");
+            let id = if id.is_empty() { model.text("id") } else { id };
+            let desc = model.text("displayName");
+            out.push(Kind::Model, id, String::new(), &desc);
+        }
+    }
+    Ok(out)
+}
+
+#[expect(
+    clippy::disallowed_types,
     reason = "at most 30 thread IDs and short labels"
 )]
 fn list_threads(v: Value<'_>) -> Result<String, String> {
@@ -506,13 +674,32 @@ fn list_threads(v: Value<'_>) -> Result<String, String> {
 )]
 impl Provider for Codex {
     fn capabilities(&self) -> &str {
-        "send steer interrupt resume recent fork history approvals questions usage"
+        "send steer interrupt resume recent fork history approvals questions usage skills models"
     }
     fn key(&self) -> &str {
         "codex"
     }
     fn shutdown(&mut self) {
         let _ = self.tx.try_send(String::new());
+    }
+
+    fn discover(&mut self, room: &Room, kind: Kind, reply: Listing) -> Result<(), String> {
+        match kind {
+            Kind::Skill => {
+                let path = cwd(room)?;
+                let params = format!(r#"{{"cwds":[{}],"forceReload":true}}"#, quote(&path));
+                self.call(
+                    Pending::Skills(path, reply, Instant::now() + TIMEOUT),
+                    "skills/list",
+                    params,
+                )
+            }
+            Kind::Model => self.call(
+                Pending::Models(reply, Instant::now() + TIMEOUT),
+                "model/list",
+                r#"{"limit":128,"includeHidden":false}"#.into(),
+            ),
+        }
     }
 
     fn page(&mut self, room: &Room, cursor: &str, reply: data::PageSender) -> Result<(), String> {
@@ -576,19 +763,6 @@ impl Provider for Codex {
         let r = &mut rooms[slot];
         match a {
             Action::Fork { .. } => unreachable!(),
-            Action::Send(text) if r.thread.is_empty() => {
-                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                self.call(
-                    Pending::Room(slot, Operation::Open(Some(text.into()))),
-                    "thread/start",
-                    format!(
-                        r#"{{"cwd":{}}}"#,
-                        quote(cwd.to_str().ok_or("non-UTF8 working directory")?)
-                    ),
-                )?;
-                r.pending = true;
-                r.failed = false;
-            }
             Action::Resume(tid) => {
                 if tid.len() > 128
                     || tid.is_empty()
@@ -601,9 +775,29 @@ impl Provider for Codex {
                 r.thread = tid.into();
                 r.pending = true;
             }
-            Action::Send(text) => {
-                self.submit(r, slot, text)?;
-                r.failed = false
+            Action::Send(text) => self.send_prompt(
+                r,
+                slot,
+                Prompt {
+                    text: text.into(),
+                    skill: None,
+                },
+            )?,
+            Action::Skill { name, text } => {
+                let skill = r.skills.find(name).ok_or("skill unavailable")?.clone();
+                let text = if text.is_empty() {
+                    format!("${name}")
+                } else {
+                    format!("${name} {text}")
+                };
+                self.send_prompt(
+                    r,
+                    slot,
+                    Prompt {
+                        text,
+                        skill: Some(skill),
+                    },
+                )?;
             }
             Action::Interrupt => {
                 if r.turn.is_empty() {
@@ -626,6 +820,13 @@ impl Provider for Codex {
     fn event(&mut self, rooms: &mut [Room], line: &str) -> Result<Change, String> {
         let v = Value::parse(line.as_bytes()).map_err(|_| "invalid JSON from Codex")?;
         let method = v.text("method");
+        if method == "skills/changed" {
+            for room in rooms {
+                room.generation += 1;
+                room.skills = Choices::default();
+            }
+            return Ok(Change::None);
+        }
         if method.is_empty() {
             let id = v
                 .get("id")
@@ -688,7 +889,10 @@ impl Provider for Codex {
                                 .map(|e| e.text("message"))
                                 .unwrap_or_else(|| "Turn failed".into()),
                         ),
-                        "interrupted" => r.note("system", "Interrupted"),
+                        "interrupted" => {
+                            r.pause();
+                            r.note("system", "Interrupted");
+                        }
                         _ => {}
                     }
                 }
@@ -738,6 +942,60 @@ impl Provider for Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovered_skill_and_model_reach_the_first_turn() {
+        let skills = br#"{"result":{"data":[
+            {"cwd":"/other","skills":[{"name":"test","enabled":true,"path":"/wrong"}]},
+            {"cwd":"/project","skills":[{"name":"test","enabled":true,"path":"/good"},
+                {"name":"off","enabled":false,"path":"/disabled"}]}]}}"#;
+        let models = br#"{"result":{"data":[{"model":"fast"},{"model":"secret","hidden":true}]}}"#;
+        let mut rooms = [Room {
+            cwd: "/project".into(),
+            skills: list_choices(Value::parse(skills).unwrap(), Some("/project")).unwrap(),
+            models: list_choices(Value::parse(models).unwrap(), None).unwrap(),
+            ..Room::default()
+        }];
+        assert!(rooms[0].skills.find("off").is_none());
+        assert!(rooms[0].models.find("secret").is_none());
+        rooms[0].selected = Some(rooms[0].models.find("fast").unwrap().id.clone());
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let mut provider = new(tx);
+        provider
+            .act(
+                &mut rooms,
+                0,
+                Action::Skill {
+                    name: "test",
+                    text: "a\"b",
+                },
+            )
+            .unwrap();
+        let msg = rx.try_recv().unwrap();
+        let v = Value::parse(msg.as_bytes()).unwrap();
+        assert_eq!(v.text("method"), "thread/start");
+        assert_eq!(v.get("params").unwrap().text("model"), "fast");
+        provider
+            .event(
+                &mut rooms,
+                r#"{"id":1,"result":{"thread":{"id":"t"},"model":"fast"}}"#,
+            )
+            .unwrap();
+        let msg = rx.try_recv().unwrap();
+        let v = Value::parse(msg.as_bytes()).unwrap();
+        assert_eq!(v.text("method"), "turn/start");
+        let params = v.get("params").unwrap();
+        assert_eq!(params.text("model"), "fast");
+        let mut items = params.get("input").unwrap().children();
+        assert_eq!(items.next().unwrap().value.text("text"), "$test a\"b");
+        let item = items.next().unwrap().value;
+        assert_eq!(item.text("type"), "skill");
+        assert_eq!(item.text("name"), "test");
+        assert_eq!(item.text("path"), "/good");
+        provider
+            .event(&mut rooms, r#"{"method":"skills/changed"}"#)
+            .unwrap();
+        assert!(rooms[0].skills.find("test").is_none());
+    }
     #[test]
     fn text_roundtrip() {
         let text = "🤝 é\n\r\t\u{0}\u{1b}\\\"";

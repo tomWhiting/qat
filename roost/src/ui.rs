@@ -1,8 +1,20 @@
 //! A disposable view. Drafts, scroll anchors and paint policy belong here.
 mod actions;
+mod bindings;
+mod blocks;
+mod chrome;
+mod commands;
+mod identity;
+mod mermaid;
 mod message;
 mod panes;
 mod picker;
+mod pointer;
+mod reply;
+mod selection;
+mod table;
+mod trace;
+mod window;
 use crate::{
     job::{Job, Task},
     model::PROMPT,
@@ -11,12 +23,11 @@ use crate::{
 use picker::Picker;
 use qat_terminal::{
     Control, Event, Profile, Size, Watch,
-    input::{Button, Decoder, Input, Key},
+    input::{Button, Decoder, Input, Key, Mods, Mouse, MouseKind},
 };
 use qat_view::{
     rows::{Label, Line, RowSink, cell},
     screen::CachedScreen,
-    viewport::Viewport,
 };
 use std::{
     collections::BTreeMap,
@@ -27,230 +38,52 @@ use std::{
 
 struct Terminal;
 impl Profile for Terminal {
-    const ENTER: &'static [u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h";
-    const LEAVE: &'static [u8] = b"\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
+    const ENTER: &'static [u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u";
+    const LEAVE: &'static [u8] =
+        b"\x1b[<u\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l";
     const END: &'static [u8] = &[28];
     const SUSPEND: Option<u8> = Some(26);
     const MIN: Size = Size { rows: 6, cols: 20 };
     const DEADLINE_MS: u32 = 2000;
 }
-const TEAL: &str = "\x1b[1;38;5;79m";
-const GOLD: &str = "\x1b[1;38;5;215m";
-const BLUE: &str = "\x1b[1;38;5;111m";
-const DIM: &str = "\x1b[38;5;245m";
+const TEAL: &str = "\x1b[0;1;38;5;79m";
+const GOLD: &str = "\x1b[0;1;38;5;215m";
+const BLUE: &str = "\x1b[0;1;38;5;111m";
+const DIM: &str = "\x1b[0;38;5;245m";
 const RESET: &str = "\x1b[0m";
 const HELP: &[&str] = &[
     "Roost    /    keys",
-    "Enter     send or steer          Ctrl-O    newline",
+    "Enter  send or steer      Shift/Option-Enter or Ctrl-O  newline",
+    "Ctrl-S stash/recover draft    Ctrl-Q queue    / for commands",
+    "Ctrl-K record timings     Ctrl-W h help     Drag then Ctrl-Y copy",
     "Ctrl-N    new draft              Ctrl-P    conversations",
     "Tab       next                   Shift-Tab   previous",
     "PgUp/Dn   scroll                 End       follow again",
     "Ctrl-A/E  draft start/end        Ctrl-U    clear draft",
     "Ctrl-C    interrupt turn         Ctrl-D    detach",
     "Ctrl-R/T  older/newer prompt     Esc       close panel",
-    "/go N     jump to slot N         Ctrl-G    next waiting",
+    "/go N     jump to slot N         Ctrl-]    switch back",
+    "Ctrl-G    reply to waiting request   Esc cancel reply",
     "/resume THREAD_ID     open a saved Codex conversation",
     "/allow N    /deny N   answer request N once",
     "/answer N TEXT        separate answers with |",
     "//text                send a literal leading slash",
-    "Shift-drag to select in terminals with mouse override.",
+    "Click slot to pick, name to rename, model for choices",
+    "Right-click message for details. F8 for native selection.",
     "F2 read/stop     F3 dictate/finish    F4 auto-read",
     "Ctrl-Y copy      Ctrl-F search history",
-    "/find TEXT      /name TITLE     /fork [TURN_ID]",
+    "/find TEXT      /fork [TURN_ID]",
     "/save           /restore        Esc cancel helper",
     "F5 tool folds    F6 split layout    F7 focus pane",
     "F8 native mouse  F9 plain/rich      Ctrl-B fork selection",
-    "F10 saved threads   Ctrl-P filter live conversations",
+    "F10 saved threads   Ctrl-P then Tab for attention",
     "Ctrl-X edit earlier prompt on a new branch",
+    "/me NAME   /name AGENT   Ctrl-L message details",
     "F1    close help",
 ];
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "move the draft out of the editor while browsing submitted prompts"
-)]
-struct Scratch {
-    text: Vec<u8>,
-    caret: usize,
-    overflow: bool,
-    pasted: bool,
-    resume_id: bool,
-}
-#[derive(Default)]
-#[expect(
-    clippy::disallowed_types,
-    reason = "draft, scratch and up to 32 history entries per visited slot, each group capped at 128 KiB"
-)]
-struct Draft {
-    text: Vec<u8>,
-    caret: usize,
-    anchor: Option<(u64, usize)>,
-    history: Vec<Vec<u8>>,
-    recall: usize,
-    scratch: Option<Scratch>,
-    pasted: bool,
-    resume_id: bool,
-    overflow: bool,
-    auto: bool,
-}
-impl Draft {
-    fn restore_scratch(&mut self) {
-        self.recall = 0;
-        if let Some(s) = self.scratch.take() {
-            self.text = s.text;
-            self.caret = s.caret;
-            self.overflow = s.overflow;
-            self.pasted = s.pasted;
-            self.resume_id = s.resume_id;
-        } else {
-            self.caret = 0;
-            self.pasted = false;
-            self.resume_id = false;
-            self.overflow = false;
-        }
-    }
-    fn remember(&mut self) {
-        let sent = std::mem::take(&mut self.text);
-        self.restore_scratch();
-        if self.history.last() == Some(&sent) {
-            return;
-        }
-        while self.history.len() >= 32
-            || self.history.iter().map(|s| s.len()).sum::<usize>() + sent.len() > PROMPT
-        {
-            self.history.remove(0);
-        }
-        self.history.push(sent);
-    }
-    fn recall(&mut self, older: bool) {
-        if older && self.recall < self.history.len() {
-            if self.recall == 0 {
-                self.scratch = Some(Scratch {
-                    text: std::mem::take(&mut self.text),
-                    caret: self.caret,
-                    overflow: self.overflow,
-                    pasted: self.pasted,
-                    resume_id: self.resume_id,
-                });
-            }
-            self.recall += 1;
-        } else if !older && self.recall > 0 {
-            self.recall -= 1;
-        } else {
-            return;
-        }
-        if self.recall == 0 {
-            self.restore_scratch();
-            return;
-        } else {
-            self.text
-                .clone_from(&self.history[self.history.len() - self.recall]);
-        }
-        self.caret = self.text.len();
-        self.overflow = false;
-        self.pasted = true;
-        self.resume_id = false;
-    }
-    fn vertical(&mut self, down: bool) {
-        let line_start = |pos| {
-            self.text[..pos]
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map_or(0, |n| n + 1)
-        };
-        let line_end = |pos| {
-            self.text[pos..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(self.text.len(), |n| n + pos)
-        };
-        let start = line_start(self.caret);
-        let column = self.text[start..self.caret]
-            .iter()
-            .filter(|b| **b & 0xc0 != 0x80)
-            .count();
-        let to = if down {
-            let end = line_end(self.caret);
-            if end == self.text.len() {
-                return;
-            }
-            end + 1
-        } else {
-            if start == 0 {
-                return;
-            }
-            line_start(start - 1)
-        };
-        let end = line_end(to);
-        self.caret = (to..end)
-            .filter(|i| self.text[*i] & 0xc0 != 0x80)
-            .nth(column)
-            .unwrap_or(end);
-    }
-
-    fn previous(&self) -> usize {
-        let mut i = self.caret.saturating_sub(1);
-        while i > 0 && self.text[i] & 0xc0 == 0x80 {
-            i -= 1
-        }
-        i
-    }
-    fn next(&self) -> usize {
-        let mut i = (self.caret + 1).min(self.text.len());
-        while i < self.text.len() && self.text[i] & 0xc0 == 0x80 {
-            i += 1
-        }
-        i
-    }
-    fn edit(&mut self, input: Input) {
-        match input {
-            Input::Key(Key::Left, _) => self.caret = self.previous(),
-            Input::Key(Key::Right, _) => self.caret = self.next(),
-            Input::Key(Key::Home, _) | Input::Byte(1) => self.caret = 0,
-            Input::Byte(5) => self.caret = self.text.len(),
-            Input::Byte(18) => self.recall(true),
-            Input::Byte(20) => self.recall(false),
-            Input::Byte(21) => {
-                self.recall = 0;
-                self.scratch = None;
-                self.text.clear();
-                self.caret = 0;
-                self.overflow = false;
-                self.pasted = false
-            }
-            Input::Byte(8 | 127) if self.caret > 0 => {
-                let prev = self.previous();
-                self.text.drain(prev..self.caret);
-                self.caret = prev;
-            }
-            Input::Key(Key::Delete, _) => {
-                let next = self.next();
-                self.text.drain(self.caret..next);
-            }
-            Input::PasteStart => {
-                // Pasting an ID after an explicitly typed /resume is useful.
-                // Never execute approvals supplied through a paste.
-                self.pasted = true;
-                self.resume_id = self.text == b"/resume " && self.caret == self.text.len();
-            }
-            Input::Pasted(13) => self.insert(b'\n'),
-            Input::Byte(15) => self.insert(b'\n'),
-            Input::Byte(b @ 32..=255) | Input::Pasted(b @ (32..=255 | 9 | 10)) => self.insert(b),
-            _ => {}
-        }
-        if self.text.is_empty() && input != Input::PasteStart {
-            self.pasted = false
-        }
-    }
-    fn insert(&mut self, b: u8) {
-        if self.text.len() == PROMPT {
-            self.overflow = true;
-            return;
-        }
-        self.text.insert(self.caret, b);
-        self.caret += 1;
-    }
-}
+mod editor;
+use editor::Draft;
 
 #[expect(
     clippy::disallowed_types,
@@ -262,12 +95,25 @@ struct Meta {
     model: String,
     title: String,
     usage: String,
+    agent: String,
+    revision: u64,
+    queued: usize,
+    read: u64,
+}
+impl Meta {
+    fn unread(&self) -> bool {
+        self.state == "ready" && self.revision > self.read
+    }
+    fn attention(&self) -> bool {
+        matches!(self.state.as_str(), "input" | "error") || self.unread()
+    }
 }
 #[expect(
     clippy::disallowed_types,
     reason = "visible slot only, host bounds its history and item size"
 )]
 struct Message {
+    observed: u64,
     kind: String,
     key: String,
     turn: String,
@@ -285,6 +131,8 @@ struct View {
     conn: UnixStream,
     demo: bool,
     slot: usize,
+    previous: Option<usize>,
+    reply: Option<reply::Reply>,
     rev: u64,
     meta: Vec<Meta>,
     messages: BTreeMap<u64, Message>,
@@ -307,9 +155,22 @@ struct View {
     hit: usize,
     selected: Option<u64>,
     query: String,
-    targets: Vec<(usize, usize, u64)>,
+    targets: Vec<(usize, usize, u64, usize)>,
+    selection: selection::Selection,
+    menu: commands::Menu,
+    cursor: Option<(usize, usize)>,
+    trace: trace::Recorder,
+    pointer: pointer::Frame,
     rich: bool,
     fold: bool,
+    activity: bool,
+    timed: bool,
+    who: String,
+    default_agent: String,
+    offset: i64,
+    details: Option<(u64, usize)>,
+    status: identity::Status,
+    styled_draft: Vec<u8>,
 }
 #[expect(
     clippy::disallowed_types,
@@ -319,10 +180,17 @@ struct View {
 )]
 impl View {
     fn fetch(&mut self) -> io::Result<()> {
-        let reply = wire::request(&mut self.conn, "view", self.slot, &self.rev.to_string())?;
+        // A legacy host reads the first 0/2 as zero. Use its original format thereafter.
+        let started = self.trace.start();
+        let mut since = self.rev.to_string();
+        if self.timed {
+            since.push_str("/2");
+        }
+        let reply = wire::request(&mut self.conn, "view", self.slot, &since)?;
         let mut parts = reply.split('\0');
         let hdr: Vec<_> = parts.next().unwrap_or("").split('\t').collect();
-        if hdr.len() != 5 {
+        self.timed = hdr.get(5) == Some(&"2");
+        if hdr.len() != 5 && !self.timed {
             return Err(io::Error::other("invalid view"));
         }
         self.rev = hdr[0].parse().map_err(io::Error::other)?;
@@ -330,27 +198,65 @@ impl View {
         self.clipped = hdr[2] == "true";
         self.question = hdr[3].to_string();
         self.offline = hdr[4].to_string();
-        self.meta.clear();
+        let initial = self.meta.is_empty();
+        let mut count = 0;
         for row in parts.by_ref() {
             if row.is_empty() {
                 break;
             }
-            let mut fields = row.split('\t').map(str::to_owned);
-            let mut field = || fields.next().unwrap_or_default();
-            self.meta.push(Meta {
+            let mut fields = row.split('\t');
+            let mut field = || fields.next().unwrap_or_default().to_owned();
+            let mut meta = Meta {
                 state: field(),
                 thread: field(),
                 model: field(),
                 title: field(),
                 usage: field(),
-            });
+                agent: field(),
+                revision: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
+                queued: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
+                read: 0,
+            };
+            if let Some(old) = self.meta.get_mut(count) {
+                meta.read = old.read;
+                *old = meta;
+            } else {
+                if initial {
+                    meta.read = meta.revision;
+                }
+                self.meta.push(meta);
+            }
+            count += 1;
         }
+        self.meta.truncate(count);
         if self.slot > self.meta.len() {
             return Err(io::Error::other("missing slot"));
         }
-        self.messages.retain(|id, _| *id >= first);
+        if !self.timed {
+            let alias = &self.drafts[&self.slot].legacy_name;
+            self.meta[self.slot - 1].agent.clone_from(alias);
+        }
+        while self
+            .messages
+            .first_key_value()
+            .is_some_and(|(&id, _)| id < first)
+        {
+            self.messages.pop_first();
+        }
+        self.selection.retain_from(first);
+        if let Some(reply) = &mut self.reply
+            && reply.token.is_empty()
+        {
+            reply.token.clone_from(&self.question);
+        }
+        let parked = &mut self.drafts.get_mut(&self.slot).unwrap().fold_exceptions;
         for row in parts.filter(|x| !x.is_empty()) {
-            let mut fields = row.splitn(5, '\t');
+            let mut fields = row.splitn(if self.timed { 6 } else { 5 }, '\t');
+            let observed = if self.timed {
+                fields.next().and_then(|s| s.parse().ok()).unwrap_or(0)
+            } else {
+                0
+            };
             let id = fields
                 .next()
                 .unwrap_or("")
@@ -360,13 +266,19 @@ impl View {
             let turn = fields.next().unwrap_or("").to_owned();
             let key = fields.next().unwrap_or("").to_owned();
             let body = fields.next().unwrap_or("").to_owned();
-            let folded = self.messages.get(&id).map_or(
-                self.fold && matches!(kind.as_str(), "tool" | "command" | "files" | "web"),
+            let folded = self.messages.get(&id).map_or_else(
+                || {
+                    matches!(kind.as_str(), "tool" | "command" | "files" | "web")
+                        && (self.fold ^ parked.binary_search(&id).is_ok())
+                },
                 |m| m.folded,
             );
+            self.selection.invalidate(id);
+            self.trace.source(self.slot, id, &kind, &body);
             self.messages.insert(
                 id,
                 Message {
+                    observed,
                     kind,
                     key,
                     turn,
@@ -378,6 +290,7 @@ impl View {
                 },
             );
         }
+        parked.clear();
         if self.meta[self.slot - 1].state == "ready" {
             if !self.refresh_on_switch
                 && self.drafts[&self.slot].auto
@@ -394,24 +307,47 @@ impl View {
             }
             self.seen = self.rev;
         }
+        let m = &self.meta[self.slot - 1];
+        self.status
+            .update(self.slot, m, &self.default_agent, &self.who);
+        self.trace.fetch(started, reply.len());
         self.refresh = false;
         self.refresh_on_switch = false;
         Ok(())
     }
     fn select(&mut self, n: usize) {
+        if let Some(old) = self.drafts.get_mut(&self.slot) {
+            if self.slot != n {
+                self.previous = Some(self.slot);
+            }
+            old.selection = self.selected;
+            old.fold_exceptions.clear();
+            old.fold_exceptions.extend(
+                self.messages
+                    .iter()
+                    .filter(|(_, m)| m.tool() && m.folded != self.fold)
+                    .map(|(&id, _)| id),
+            );
+        }
+        self.scroll = 0;
+        self.menu = Default::default();
+        self.selection = Default::default();
+        self.targets.clear();
+        self.pointer = Default::default();
         self.picker = None;
         self.help = false;
-        self.selected = None;
+        self.selected = self.drafts.entry(n).or_default().selection;
+        self.details = None;
         self.find = None;
         self.hits.clear();
-        self.jobs.retain(|j| j.task != Task::Search);
+        self.jobs
+            .retain(|j| !matches!(j.task, Task::Search | Task::Catalog));
         self.messages.clear();
         self.slot = n;
         self.rev = 0;
         self.seen = 0;
         self.refresh_on_switch = true;
         self.refresh = true;
-        self.drafts.entry(n).or_default();
     }
     fn command(&mut self, op: &str, arg: &str) -> bool {
         self.refresh = true;
@@ -421,6 +357,9 @@ impl View {
                     && let Ok(n) = reply.parse()
                 {
                     self.select(n)
+                } else if op == "name" && !self.timed {
+                    self.drafts.get_mut(&self.slot).unwrap().legacy_name = wire::label(arg.trim());
+                    self.notice = "Named in this view · older host".into();
                 } else if matches!(op, "name" | "restore" | "save") {
                     self.notice = reply;
                 }
@@ -429,84 +368,6 @@ impl View {
             Err(e) => {
                 self.notice = e.to_string();
                 false
-            }
-        }
-    }
-    fn send(&mut self) {
-        let slot = self.slot;
-        let d = &self.drafts[&slot];
-        if d.overflow {
-            self.notice = "Paste too large · Ctrl-U to clear".into();
-            return;
-        }
-        let Ok(s) = std::str::from_utf8(&d.text) else {
-            self.notice = "Invalid UTF-8 in draft".into();
-            return;
-        };
-        if s.trim().is_empty() {
-            return;
-        }
-        let mut op = "send";
-        let mut value = s;
-        if !d.pasted
-            && let Some(n) = s.strip_prefix("/go ")
-        {
-            let Ok(target) = n.trim().parse::<usize>() else {
-                self.notice = "Expected /go SLOT".into();
-                return;
-            };
-            if !(1..=self.meta.len()).contains(&target) {
-                self.notice = "No such slot".into();
-                return;
-            }
-            let d = self.drafts.get_mut(&slot).unwrap();
-            d.text.clear();
-            d.caret = 0;
-            self.select(target);
-            return;
-        }
-        if !d.pasted && matches!(s, "/save" | "/restore" | "/fork") {
-            op = &s[1..];
-            value = "";
-        } else if !d.pasted
-            && let Some((cmd, arg)) = s.split_once(' ')
-            && matches!(cmd, "/find" | "/name" | "/fork")
-        {
-            op = &cmd[1..];
-            value = arg.trim();
-            if value.is_empty() {
-                self.notice = "Missing argument".into();
-                return;
-            }
-        } else if !d.pasted && s.starts_with("//") {
-            value = &s[1..]
-        } else if (!d.pasted || d.resume_id)
-            && let Some(id) = s.strip_prefix("/resume ")
-        {
-            op = "resume";
-            value = id.trim()
-        } else if !d.pasted
-            && ["/allow ", "/deny ", "/answer "]
-                .iter()
-                .any(|p| s.starts_with(p))
-        {
-            op = "answer";
-            value = &s[1..]
-        }
-        let value = value.to_owned();
-        let op = op.to_owned();
-        let accepted = if op == "find" {
-            self.start_job(Task::Search, &value)
-        } else {
-            self.command(&op, &value)
-        };
-        if accepted {
-            let d = self.drafts.get_mut(&slot).unwrap();
-            if op == "send" {
-                d.remember()
-            } else {
-                d.text.clear();
-                d.restore_scratch();
             }
         }
     }
@@ -520,6 +381,15 @@ impl View {
         }
     }
     fn input(&mut self, input: Input) {
+        if matches!(input, Input::Key(Key::F(5 | 9), _)) {
+            self.selection.expire();
+        }
+        if input != Input::Byte(25) {
+            self.selection.clear_draft();
+        }
+        if matches!(input, Input::Key(Key::Escape, _)) {
+            self.selection = Default::default();
+        }
         let count = self.meta.len();
         self.notice.clear();
         if matches!(input, Input::Key(Key::F(1), _)) {
@@ -533,15 +403,43 @@ impl View {
             }
             return;
         }
+        if self.reply.is_some() && self.reply_key(input) {
+            return;
+        }
+        // Losing a selection must never redirect copy, speech, edit, details
+        // or fork to an unrelated item at the end of the conversation.
+        if self
+            .selected
+            .is_some_and(|id| !self.messages.contains_key(&id))
+            && self.details.is_none()
+            && self.hits.is_empty()
+            && self.find.is_none()
+            && self.picker.is_none()
+            && matches!(
+                input,
+                Input::Byte(2 | 12 | 24 | 25) | Input::Key(Key::F(2), _)
+            )
+            && !(matches!(input, Input::Key(Key::F(2), _))
+                && self.jobs.iter().any(|j| j.task == Task::Read))
+        {
+            self.notice = "Selection expired · Esc clears it".into();
+            return;
+        }
+        if self.detail_key(input) {
+            return;
+        }
         if self.picker_key(input) {
             return;
         }
-        if self.tool_key(input) {
+        if self.tool_key(input) || self.command_key(input) {
             return;
         }
         match input {
             Input::Key(Key::F(5), _) => {
                 self.fold = !self.fold;
+                for d in self.drafts.values_mut() {
+                    d.fold_exceptions.clear();
+                }
                 for m in self.messages.values_mut() {
                     if m.tool() && m.folded != self.fold {
                         m.toggle();
@@ -600,15 +498,29 @@ impl View {
                     .find(|&i| self.meta[i].state == "input");
                 if let Some(i) = waiting {
                     self.select(i + 1);
-                    self.drafts.get_mut(&self.slot).unwrap().anchor = None;
+                    self.reply = Some(reply::Reply::default());
                 } else {
                     self.notice = "No requests waiting".into();
+                }
+            }
+            Input::Byte(29) => {
+                if let Some(n) = self.previous {
+                    self.select(n)
+                } else {
+                    self.notice = "No previous conversation".into()
                 }
             }
             Input::Byte(16) => self.picker = Some(Picker::live(self.slot)),
             Input::Byte(9) => self.select(self.slot % count + 1),
             Input::Key(Key::BackTab, _) => self.select((self.slot + count - 2) % count + 1),
-            Input::Byte(10 | 13) => self.send(),
+            Input::Byte(10 | 13) => self.send(false),
+            Input::Byte(17) => self.send(true),
+            Input::Byte(11) => {
+                self.toggle_record();
+            }
+            Input::Byte(19) => {
+                self.notice = self.drafts.get_mut(&self.slot).unwrap().stash().into();
+            }
             Input::Byte(3) => {
                 self.command("interrupt", "");
             }
@@ -630,25 +542,6 @@ impl View {
                 d.caret = d.text.len();
                 self.scroll = 0
             }
-            Input::Mouse(m) => match m.button {
-                Button::Left if m.kind == qat_terminal::input::MouseKind::Press => {
-                    let row = usize::from(m.row);
-                    if let Some(&(_, _, id)) = self
-                        .targets
-                        .iter()
-                        .find(|(a, b, _)| (*a..=*b).contains(&row))
-                    {
-                        self.selected = Some(id);
-                        if let Some(msg) = self.messages.get_mut(&id) {
-                            msg.toggle();
-                            self.notice = format!("{}  ·  ^Y copy  F2 read  ^B fork", msg.key);
-                        }
-                    }
-                }
-                Button::WheelUp => self.scroll -= 3,
-                Button::WheelDown => self.scroll += 3,
-                _ => {}
-            },
             _ => self.drafts.get_mut(&self.slot).unwrap().edit(input),
         }
     }
@@ -660,6 +553,16 @@ impl View {
         self.targets.clear();
         let h = size.rows.max(1);
         let w = size.cols.clamp(1, 1024);
+        let old_skip = self.pointer.skip;
+        if self.pointer.w != w {
+            self.selection.expire();
+        }
+        self.cursor = None;
+        self.pointer = pointer::Frame {
+            w,
+            h,
+            ..Default::default()
+        };
 
         if h < 6 || w < 20 {
             field(&mut rows, 0, w, GOLD, "Resize terminal")?
@@ -667,105 +570,104 @@ impl View {
             for (i, line) in HELP.iter().take(h).enumerate() {
                 field(&mut rows, i, w, if i == 0 { TEAL } else { RESET }, line)?;
             }
+        } else if let Some((id, offset)) = self.details {
+            self.draw_details(&mut rows, id, offset, w, h)?;
         } else if !self.hits.is_empty() {
             self.render_hit(&mut rows, w, h)?;
-        } else if let Some(p) = &self.picker {
-            p.draw(&self.meta, &mut rows, w, h)?;
+        } else if let Some(p) = &mut self.picker {
+            p.draw(&self.meta, &self.drafts, &mut rows, w, h, self.activity)?;
         } else {
-            let m = &self.meta[self.slot - 1];
             let d = self.drafts.get_mut(&self.slot).unwrap();
-            let name = if self.demo { "demo" } else { "roost" };
-            let voice = if d.auto { " ♪" } else { "" };
-            let working = self
-                .meta
-                .iter()
-                .filter(|r| matches!(r.state.as_str(), "working" | "sending"))
-                .count();
-            let waiting = self.meta.iter().filter(|r| r.state == "input").count();
-            let label = if self.offline.is_empty() {
-                &m.state
-            } else {
-                "offline"
-            };
-            let head = format!(
-                " {name}{voice}  {}/{}  ·  {label}  ·  {working} active  {waiting} waiting    {}  {}",
-                self.slot,
-                self.meta.len(),
-                m.model,
-                m.title
-            );
-            field(
-                &mut rows,
-                0,
-                w,
-                if !focus {
-                    DIM
-                } else if waiting > 0 {
-                    GOLD
-                } else {
-                    TEAL
-                },
-                &head,
-            )?;
-            let finding = self.find.is_some();
-            let mut anchor = d.anchor;
-            let editor = self.find.as_mut().unwrap_or(d);
-            editor.text.push(b' ');
-            let mut draft = Line::plain(&editor.text, w - 3, Label::Off).with_breaks();
-            if focus {
-                draft.select(editor.caret..editor.caret + 1);
+            if focus
+                && d.anchor.is_none()
+                && self.scroll >= 0
+                && self.find.is_none()
+                && self.reply.is_none()
+            {
+                let current = &mut self.meta[self.slot - 1];
+                current.read = current.revision;
             }
+            let m = &self.meta[self.slot - 1];
+            let agent = m.recipient(&self.default_agent);
+            let accent = identity::accent(self.slot);
+            let bars = chrome::Bars {
+                meta: &self.meta,
+                slot: self.slot,
+                agent,
+                who: &self.who,
+                status: &self.status.line,
+                demo: self.demo,
+                auto: d.auto,
+                activity: self.activity,
+                online: self.offline.is_empty(),
+                focus,
+                interactive: self.find.is_none() && self.reply.is_none(),
+            };
+            bars.paint(&mut rows, 0, w, &mut self.pointer.chrome)?;
+            let finding = self.find.is_some();
+            let replying = self.reply.is_some();
+            let stale = self
+                .reply
+                .as_ref()
+                .is_some_and(|r| r.token != self.question || self.question == "0");
+            let stashed = d.stash_len();
+            let menu = self.menu.visible(d, focus && !finding && !replying);
+            let active = self.reply.as_mut().map_or(d, |r| &mut r.editor);
+            let mut anchor = active.anchor;
+            let editor = self.find.as_mut().unwrap_or(active);
+            let selected_draft = self.selection.draft(&editor.text);
+            editor.text.push(b' ');
+            let (mut draft, range) = message::editable(
+                &editor.text,
+                w - 3,
+                selected_draft
+                    .clone()
+                    .unwrap_or(editor.caret..editor.caret + 1),
+                self.rich,
+                &mut self.styled_draft,
+            );
+            let (caret_row, caret_col) = Draft::cursor(&draft, range.start, w - 3);
             let dh = draft.count().min((h / 3).clamp(1, 6));
-            let skip = (draft.row(editor.caret) + 1).saturating_sub(dh);
+            let skip = if self.selection.dragging() || selected_draft.is_some() {
+                old_skip.min(draft.count() - dh)
+            } else {
+                (caret_row + 1).saturating_sub(dh)
+            };
+            if selected_draft.is_some() {
+                draft.select(range);
+            } else if focus && (skip..skip + dh).contains(&caret_row) {
+                self.cursor = Some((h - dh + caret_row - skip, 4 + caret_col));
+            }
+            self.pointer.first = h - dh;
+            self.pointer.skip = skip;
             let visible = h - 3 - dh;
+            let menu_height = menu.height(visible);
+            let visible = visible - menu_height;
             self.page_rows = visible;
-            if self.messages.is_empty() {
+            if visible == 0 {
+                // Only the menu fits above the composer.
+            } else if self.messages.is_empty() {
                 field(
                     &mut rows,
-                    2,
+                    2.min(visible),
                     w,
                     DIM,
                     "   Write a message to begin.  F1 for keys.",
                 )?;
             } else {
-                let mut total = 0;
-                let mut starts = Vec::with_capacity(self.messages.len());
-                let mut anchored = 0;
-                for (&id, msg) in &mut self.messages {
-                    starts.push(total);
-                    msg.prepare(w - 2, self.rich);
-                    if let Some((at, row)) = anchor
-                        && at == id
-                    {
-                        anchored = total + row.min(msg.height + 1)
-                    }
-                    total += msg.height + 2;
-                }
-                let viewport = Viewport {
-                    starts: &starts,
-                    total,
-                    height: visible,
-                };
-                let at = if anchor.is_some() {
-                    anchored
-                } else {
-                    viewport.bottom()
-                };
-                let top = viewport.scroll(at, self.scroll).min(viewport.bottom());
-                if let Some((first, offset)) = viewport.locate(top) {
-                    anchor = if top < viewport.bottom() {
-                        Some((*self.messages.keys().nth(first).unwrap(), offset))
-                    } else {
-                        None
-                    };
+                let mut page =
+                    window::Page::new(&mut self.messages, w - 2, self.rich, &mut self.trace);
+                let (first, offset, following) = page.locate(anchor, self.scroll, visible);
+                anchor = (!following).then_some((first, offset));
+                {
                     let mut row = 1;
-                    for (index, (&id, msg)) in self.messages.iter().enumerate().skip(first) {
+                    for (&id, msg) in self.messages.range(first..) {
                         let start = row;
-                        let skip = top.saturating_sub(starts[index]);
+                        let skip = if id == first { offset } else { 0 };
                         if skip == 0 {
                             let style = match msg.kind.as_str() {
                                 "you" => BLUE,
-                                "agent" => TEAL,
+                                "agent" => accent,
                                 "error" | "request" => GOLD,
                                 _ => DIM,
                             };
@@ -774,35 +676,41 @@ impl View {
                             } else {
                                 " "
                             };
-                            let fold = if msg.folded {
-                                "  ▸ folded"
-                            } else if msg.tool() {
-                                "  ▾"
-                            } else {
-                                ""
+                            let speaker = match msg.kind.as_str() {
+                                "you" => &self.who,
+                                "agent" => agent,
+                                _ => &msg.kind,
                             };
-                            field(
-                                &mut rows,
-                                row,
-                                w,
-                                style,
-                                &format!("{marker} {}{fold}", msg.kind),
-                            )?;
+                            let clock = identity::clock(msg.observed, self.offset);
+                            let heading = if msg.folded {
+                                format!(
+                                    "{marker} ▸ {speaker}  {clock}  folded  {}",
+                                    msg.body.lines().next().unwrap_or("")
+                                )
+                            } else {
+                                let icon = if msg.tool() { " ▾" } else { "" };
+                                format!("{marker} {speaker}{icon}  {clock}")
+                            };
+                            field(&mut rows, row, w, style, &heading)?;
                             row += 1;
                         }
-                        if row > visible {
-                            break;
+                        if msg.folded || row > visible {
+                            self.targets.push((start + 1, row, id, skip));
+                            if row > visible {
+                                break;
+                            }
+                            continue;
                         }
                         let off = skip.saturating_sub(1);
                         if off < msg.height {
-                            row += msg.line().paint_rows(
+                            row += self.selection.line(id, msg).paint_rows(
                                 &mut Indent(&mut rows, b"  "),
                                 off,
                                 row,
                                 (visible + 1 - row).min(msg.height - off),
                             )?;
                         }
-                        self.targets.push((start + 1, row, id));
+                        self.targets.push((start + 1, row, id, skip));
                         row += 1;
                         if row > visible {
                             break;
@@ -810,13 +718,18 @@ impl View {
                     }
                 }
             }
+            menu.draw(&mut rows, w, visible + 1, menu_height)?;
             self.scroll = 0;
             let status = if !self.offline.is_empty() {
                 self.offline.clone()
             } else if !self.notice.is_empty() {
                 self.notice.clone()
+            } else if stale {
+                "Request closed · Esc back".into()
             } else if finding {
                 "Find in history · Enter search · Esc back".into()
+            } else if replying {
+                format!("Request {} waiting", self.question)
             } else if let Some(j) = self.jobs.last() {
                 j.task.name().into()
             } else if editor.overflow {
@@ -830,11 +743,17 @@ impl View {
             } else if m.thread.is_empty() {
                 "New conversation".into()
             } else {
-                if m.usage.is_empty() {
-                    m.thread.clone()
-                } else {
-                    format!("{}   {}", m.usage, m.thread)
-                }
+                m.usage.clone()
+            };
+            let status = if stashed > 0 {
+                format!("{stashed} stashed  {status}")
+            } else {
+                status
+            };
+            let status = if self.trace.active() {
+                format!("● REC  {status}")
+            } else {
+                status
             };
             field(
                 &mut rows,
@@ -842,32 +761,69 @@ impl View {
                 w,
                 if !self.notice.is_empty() || self.question != "0" {
                     GOLD
+                } else if focus {
+                    accent
                 } else {
                     DIM
                 },
-                &format!("  ─  {status}"),
+                &if finding {
+                    format!("  Find  ─  {status}")
+                } else {
+                    let target = if replying {
+                        format!("  Reply #{0} {agent}", self.slot)
+                    } else if w < 45 {
+                        format!(" #{} {agent}", self.slot)
+                    } else {
+                        format!("  Message {agent}  · #{}", self.slot)
+                    };
+                    let target = if !status.is_empty() && target.len() > w / 2 {
+                        let mut label = Vec::new();
+                        cell(
+                            &mut label,
+                            format!(" #{} {agent}", self.slot).as_bytes(),
+                            w / 2,
+                            false,
+                        )?;
+                        String::from_utf8(label).map_err(io::Error::other)?
+                    } else {
+                        target
+                    };
+                    if status.is_empty() {
+                        target
+                    } else {
+                        format!("{target}  ─  {status}")
+                    }
+                },
             )?;
             draft.paint_rows(
-                &mut Indent(&mut rows, " › ".as_bytes()),
+                &mut Indent(
+                    &mut rows,
+                    if focus {
+                        " ▌ ".as_bytes()
+                    } else {
+                        " │ ".as_bytes()
+                    },
+                ),
                 skip,
                 h - 1 - dh,
                 dh,
             )?;
             editor.text.pop();
-            self.drafts.get_mut(&self.slot).unwrap().anchor = anchor;
-            field(
-                &mut rows,
-                h - 1,
-                w,
-                DIM,
-                if !focus {
-                    "  F7 focus · F6 layout"
-                } else if w < 83 {
-                    "  ^P pick   ^D detach   F7 focus   F1 help"
-                } else {
-                    "  ^P pick   ^N new   ^D detach   ^G waiting   ^F find   F2 read   F3 dictate   F6 split   F1 help"
-                },
-            )?;
+            active.anchor = anchor;
+            self.pointer.bar = if !focus {
+                "  F7 focus   F6 layout"
+            } else if finding {
+                "  Esc cancel search"
+            } else if replying {
+                "  Esc cancel reply   ·   Your message draft is separate"
+            } else {
+                ""
+            };
+            if self.pointer.bar.is_empty() {
+                bars.paint(&mut rows, h - 1, w, &mut self.pointer.chrome)?;
+            } else {
+                field(&mut rows, h - 1, w, DIM, self.pointer.bar)?;
+            }
         }
         Ok(())
     }
@@ -901,13 +857,15 @@ fn field(
     clippy::disallowed_macros,
     reason = "initially empty stores for one terminal view"
 )]
-fn new_view(conn: UnixStream, slot: usize, demo: bool) -> io::Result<View> {
+fn new_view(conn: UnixStream, slot: usize, demo: bool, who: String) -> io::Result<View> {
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut view = View {
         conn,
         demo,
         slot,
+        previous: None,
+        reply: None,
         rev: 0,
         meta: vec![],
         messages: BTreeMap::new(),
@@ -931,14 +889,28 @@ fn new_view(conn: UnixStream, slot: usize, demo: bool) -> io::Result<View> {
         selected: None,
         query: String::new(),
         targets: Vec::new(),
+        selection: Default::default(),
+        menu: Default::default(),
+        cursor: None,
+        trace: Default::default(),
+        pointer: Default::default(),
         rich: true,
-        fold: false,
+        fold: std::env::var("ROOST_TOOLS").as_deref() != Ok("open"),
+        activity: std::env::var("ROOST_ACTIVITY").as_deref() != Ok("off"),
+        timed: true,
+        who,
+        default_agent: identity::configured("ROOST_AGENT", "agent"),
+        offset: identity::offset(),
+        details: None,
+        status: identity::Status::default(),
+        styled_draft: Vec::new(),
     };
     view.select(slot);
     view.fetch()?;
     Ok(view)
 }
 pub fn attach(mut conn: UnixStream, slot: Option<usize>, demo: bool) -> io::Result<()> {
+    let keys = bindings::Keys::load()?;
     let terminal = qat_terminal::probe_with::<Terminal>()?
         .ok_or_else(|| io::Error::other("attach needs a foreground terminal at least 20 × 6"))?;
     let slot = if let Some(i) = slot {
@@ -948,10 +920,10 @@ pub fn attach(mut conn: UnixStream, slot: Option<usize>, demo: bool) -> io::Resu
             .parse()
             .map_err(io::Error::other)?
     };
-    let view = new_view(conn, slot, demo)?;
+    let view = new_view(conn, slot, demo, identity::configured("ROOST_USER", "you"))?;
     // SAFETY: only the terminal worker creates helper threads, after fork.
     // The calling CLI is single-threaded with no outstanding stdout lock.
-    let failed = unsafe { terminal.run(move |ctl| panes::run(ctl, view)) }?
+    let failed = unsafe { terminal.run(move |ctl| panes::run(ctl, view, keys)) }?
         .ok_or_else(|| io::Error::other("terminal unavailable"))?;
     if failed {
         return Err(io::Error::other("view disconnected"));

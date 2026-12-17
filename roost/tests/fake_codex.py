@@ -15,6 +15,7 @@ def end(thread, status="completed"):
     notice("turn/completed",thread,turn=dict(id="turn-"+thread,status=status))
 
 pending = {}
+skill_revision=0
 count = 0
 for raw in sys.stdin:
     msg=json.loads(raw)
@@ -29,13 +30,34 @@ for raw in sys.stdin:
         pass
     elif method=="thread/list":
         emit(id=ident,result={"data":[{"id":"saved-7","name":"Saved work"}]})
+    elif method=="skills/list":
+        cwd,=params["cwds"]
+        assert params["forceReload"]
+        # Invalidate a catalog between request and reply, as the app server
+        # can do when a workspace skill is first installed.
+        if not skill_revision:
+            skill_revision+=1
+            emit(method="skills/changed",params={})
+            emit(id=ident,result={"data":[dict(cwd=cwd,skills=[dict(name="obsolete",enabled=True,path="/old")])]})
+            continue
+        emit(id=ident,result={"data":[{"cwd":cwd,"skills":[
+            dict(name="review-work",description="Inspect current work",enabled=True,path="/fake/review-work/SKILL.md"),
+            dict(name="disabled-skill",description="Disabled",enabled=False,path="/fake/disabled/SKILL.md")
+        ],"errors":[]}]})
+    elif method=="model/list":
+        assert params["includeHidden"] is False
+        emit(id=ident,result={"data":[
+            dict(id="fixture",model="fixture",displayName="Fixture"),
+            dict(id="fixture-fast",model="fixture-fast",displayName="Fast fixture"),
+            dict(id="hidden",model="hidden",displayName="Hidden",hidden=True)
+        ],"nextCursor":None})
     elif method=="thread/start":
         thread=f"room-{ident}"
-        emit(id=ident,result=dict(thread=dict(id=thread),model="fixture"))
+        emit(id=ident,result=dict(thread=dict(id=thread,cwd=params["cwd"]),model=params.get("model","fixture")))
     elif method=="thread/resume":
         assert params["excludeTurns"] and params["initialTurnsPage"]["limit"]==8
         emit(id=ident,result=dict(thread=dict(id=thread,preview="Prior work"),model="fixture",
-            initialTurnsPage={"data":[{"items":[{"type":"agentMessage","id":"old","text":"Recovered work"}]}]}))
+            initialTurnsPage={"data":[{"startedAt":1735689600,"items":[{"type":"agentMessage","id":"old","text":"Recovered work"}]}]}))
     elif method in ("turn/start","turn/steer"):
         count+=1
         turn="turn-"+thread
@@ -50,6 +72,9 @@ for raw in sys.stdin:
         item=dict(type="userMessage",id=f"u{count}",content=params["input"])
         for stage in ("item/started","item/completed"):
             notice(stage,thread,turnId=turn,item=item)
+        if a=="fail":
+            notice("turn/completed",thread,turn=dict(id=turn,status="failed",error={"message":"Fixture failure"}))
+            continue
         if a=="hold":
             continue
         if a in ("review","question"):
@@ -64,6 +89,32 @@ for raw in sys.stdin:
                     dict(id="one",question="Which colour?",header="Colour",isSecret=False)]))
             continue
         text="Completed "+a+" 🪶"
+        if len(params["input"])>1:
+            assert a.startswith("$review-work")
+            assert params["input"][1]==dict(type="skill",name="review-work",path="/fake/review-work/SKILL.md")
+            text+=" · skill received"
+        if params.get("model"):
+            text+=" · model "+params["model"]
+        if a=="flood":
+            for i in range(16):
+                notice("item/completed",thread,turnId=turn,item=dict(type="commandExecution",id=f"bulk-{i}",
+                    command=f"batch {i}",status="completed",aggregatedOutput="z"*30000))
+            text=f"After flood [{count}]"
+        if a=="deep":
+            notice("item/completed",thread,turnId=turn,item=dict(type="commandExecution",id="trace",
+                command="show trace",status="completed",
+                aggregatedOutput="\n".join(f"trace row {i:03d}" for i in range(240))))
+            text="End of trace"
+        if a=="tables":
+            notice("item/completed",thread,turnId=turn,item=dict(type="mcpToolCall",id="lookup",
+                 server="catalogue",tool="list",status="completed",
+                 result={"content":[{"type":"text","text":"| Fruit | Count |\n| --- | ---: |\n| Plum | 21 |"}]}))
+            text="Done with catalogue"
+        if a=="blocks":
+            text=("| Stage | Count |\n| --- | ---: |\n| **Build** | 21 |\n\n"
+                  "\x60\x60\x60rust\nfn check() { let valid = true; }\n\x60\x60\x60\n"
+                  "\x60\x60\x60mermaid\nflowchart TD\nA{Pass?} -->|yes| B[Ship]\n"
+                  "A -->|no| C[Revise]\n\x60\x60\x60\nFinished")
         if a=="format":
             notice("item/completed",thread,turnId=turn,item=dict(type="fileChange",id="diff",
                 changes=[dict(path="note",diff="@@ -1 +1 @@\n-removed\n+added")]))

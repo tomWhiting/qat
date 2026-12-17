@@ -35,6 +35,7 @@ struct Panes {
     layout: Layout,
     columns: [Column; 2],
     discard: bool,
+    detach_at: Option<(u16, u16)>,
     mouse: bool,
 }
 #[expect(
@@ -43,6 +44,22 @@ struct Panes {
     reason = "visible rows reused for two columns on terminals up to 512 rows tall"
 )]
 impl Panes {
+    fn clear_chord(&mut self, keys: &bindings::Keys) {
+        let notice = &mut self.views[self.focus].notice;
+        if keys.chord() == Some(notice.as_str()) {
+            notice.clear();
+        }
+    }
+    fn composing(&self) -> bool {
+        let v = &self.views[self.focus];
+        !self.discard
+            && !v.help
+            && v.reply.is_none()
+            && v.details.is_none()
+            && v.find.is_none()
+            && v.hits.is_empty()
+            && v.picker.is_none()
+    }
     fn layout(&self, size: Size) -> Layout {
         match self.layout {
             Layout::Columns if size.cols >= 41 && size.rows <= 512 => Layout::Columns,
@@ -56,12 +73,17 @@ impl Panes {
         size: Size,
         out: &mut impl Write,
     ) -> io::Result<()> {
+        let started = Instant::now();
         let layout = self.layout(size);
         for (i, v) in self.views.iter_mut().enumerate() {
-            if (i == self.focus || layout != Layout::One) && v.refresh {
-                v.fetch()?;
+            if i == self.focus || layout != Layout::One {
+                if v.refresh {
+                    v.fetch()?;
+                }
+                v.status.launch();
             }
         }
+        let draw = Instant::now();
         let h = size.rows;
         let mut rows = screen.begin_region(&mut *out, h, 0..0)?.into_rows()?;
         match layout {
@@ -108,15 +130,57 @@ impl Panes {
             }
         }
         rows.finish()?;
-        out.flush()
+        if let Some((mut row, mut col)) = self.views[self.focus].cursor {
+            if self.focus == 1 {
+                match layout {
+                    Layout::Columns => col += size.cols / 2 + 1,
+                    Layout::Rows => row += size.rows / 2,
+                    Layout::One => {}
+                }
+            }
+            write!(out, "\x1b[{row};{col}H\x1b[?25h")?;
+        } else {
+            out.write_all(b"\x1b[?25l")?;
+        }
+        out.flush()?;
+        let end = Instant::now();
+        for (i, v) in self.views.iter_mut().enumerate() {
+            if (i == self.focus || layout != Layout::One) && v.trace.active() {
+                v.frame(started, draw, end, i == self.focus);
+            }
+        }
+        Ok(())
     }
     fn input(&mut self, mut input: Input, size: Size, out: &mut impl Write) -> io::Result<bool> {
+        // Do not exit on mouse-down. The terminal would send the trailing
+        // SGR release into the shell that takes back the foreground.
+        let armed = self.detach_at.take();
+        if let Input::Mouse(m) = input
+            && m.kind == MouseKind::Release
+            && m.button == Button::Left
+            && m.mods.is_empty()
+            && armed == Some((m.col, m.row))
+        {
+            input = Input::Byte(4);
+        }
+        if let Input::Mouse(m) = input
+            && (!self.mouse
+                || (m.kind != MouseKind::Press
+                    && (m.button != Button::Left || !self.views[self.focus].selection.dragging()))
+                || !m.mods.is_empty()
+                || m.col == 0
+                || m.row == 0
+                || usize::from(m.col) > size.cols
+                || usize::from(m.row) > size.rows)
+        {
+            return Ok(false);
+        }
         if input == Input::Byte(4) {
             if !self.discard
                 && self.views.iter().any(|v| {
-                    v.drafts.values().any(|d| {
-                        !d.text.is_empty() || d.scratch.as_ref().is_some_and(|s| !s.text.is_empty())
-                    }) || v.jobs.iter().any(|j| j.task == Task::Dictate)
+                    v.drafts.values().any(Draft::unsent)
+                        || v.reply.as_ref().is_some_and(|r| r.editor.unsent())
+                        || v.jobs.iter().any(|j| j.task == Task::Dictate)
                 })
             {
                 let v = &mut self.views[self.focus];
@@ -124,6 +188,7 @@ impl Panes {
                 v.picker = None;
                 v.find = None;
                 v.hits.clear();
+                v.details = None;
                 v.notice =
                     "Unsaved drafts · Ctrl-D again discards both views' drafts and detaches".into();
                 self.discard = true;
@@ -143,8 +208,8 @@ impl Panes {
                     } else {
                         ".roost/host.sock"
                     };
-                    let second =
-                        UnixStream::connect(socket).and_then(|s| new_view(s, slot, v.demo));
+                    let second = UnixStream::connect(socket)
+                        .and_then(|s| new_view(s, slot, v.demo, v.who.clone()));
                     match second {
                         Ok(view) => self.views.push(view),
                         Err(e) => {
@@ -152,6 +217,9 @@ impl Panes {
                             return Ok(false);
                         }
                     }
+                }
+                for view in &mut self.views {
+                    view.pointer = Default::default();
                 }
                 self.layout = match self.layout {
                     Layout::One => Layout::Columns,
@@ -167,9 +235,9 @@ impl Panes {
             Input::Key(Key::F(8), _) => {
                 self.mouse = !self.mouse;
                 out.write_all(if self.mouse {
-                    b"\x1b[?1000h"
+                    b"\x1b[?1002h"
                 } else {
-                    b"\x1b[?1000l"
+                    b"\x1b[?1002l"
                 })?;
                 out.flush()?;
                 self.views[self.focus].notice = if self.mouse {
@@ -181,6 +249,29 @@ impl Panes {
                 return Ok(false);
             }
             Input::Mouse(m) => {
+                let point = (m.col, m.row);
+                // A drag belongs to the pane where it began, even across a divider.
+                if m.kind != MouseKind::Press {
+                    match self.layout(size) {
+                        Layout::Columns => {
+                            let mid = (size.cols / 2) as u16;
+                            m.col = if self.focus == 0 {
+                                m.col.min(mid)
+                            } else {
+                                m.col.max(mid + 2)
+                            };
+                        }
+                        Layout::Rows => {
+                            let mid = (size.rows / 2) as u16;
+                            m.row = if self.focus == 0 {
+                                m.row.min(mid)
+                            } else {
+                                m.row.max(mid + 1)
+                            };
+                        }
+                        Layout::One => {}
+                    }
+                }
                 match self.layout(size) {
                     Layout::Columns => {
                         let mid = size.cols / 2;
@@ -200,9 +291,22 @@ impl Panes {
                     }
                     Layout::One => {}
                 }
-                if m.button == Button::Left {
+                if matches!(m.button, Button::Left | Button::Right) {
                     self.focus = target;
                 }
+                let Some(action) = self.views[target].mouse(*m) else {
+                    return Ok(false);
+                };
+                // Toolbar keys use the same paths as physical keys, including
+                // the unsaved-draft check. Wheel events stay with their pane.
+                if action == Input::Byte(4) {
+                    self.detach_at = Some(point);
+                    return Ok(false);
+                }
+                if matches!(action, Input::Key(Key::F(6 | 7), _)) {
+                    return self.input(action, size, out);
+                }
+                input = action;
             }
             _ => {}
         }
@@ -211,6 +315,13 @@ impl Panes {
         v.input(input);
         if old != v.slot {
             v.fetch()?;
+        }
+        if let [a, b] = &mut self.views[..]
+            && a.who != b.who
+        {
+            let (source, other) = if target == 0 { (a, b) } else { (b, a) };
+            other.who.clone_from(&source.who);
+            other.refresh = true;
         }
         Ok(false)
     }
@@ -221,18 +332,23 @@ impl Panes {
     clippy::disallowed_types,
     reason = "one initial foreground view, never more than two"
 )]
-pub(super) fn run(control: &mut Control<Terminal>, view: View) -> io::Result<bool> {
+pub(super) fn run(
+    control: &mut Control<Terminal>,
+    view: View,
+    mut keys: bindings::Keys,
+) -> io::Result<bool> {
     let mut app = Panes {
         views: vec![view],
         focus: 0,
         layout: Layout::One,
         columns: Default::default(),
         discard: false,
+        detach_at: None,
         mouse: true,
     };
     let mut out = io::BufWriter::with_capacity(8192, io::stdout().lock());
     let mut screen = CachedScreen::default();
-    let mut keys = Decoder::new();
+
     let mut dirty = true;
     let mut next = Instant::now();
     let mut escape = None;
@@ -242,12 +358,14 @@ pub(super) fn run(control: &mut Control<Terminal>, view: View) -> io::Result<boo
             dirty |= v.check_jobs();
         }
         if escape.is_some_and(|t| now >= t) {
-            for input in keys.expire() {
+            app.clear_chord(&keys);
+            for input in keys.expire(app.composing()) {
                 if app.input(input, control.size(), &mut out)? {
                     return Ok(false);
                 }
             }
             escape = None;
+            next = now;
             dirty = true;
         }
         if dirty && now >= next {
@@ -258,7 +376,7 @@ pub(super) fn run(control: &mut Control<Terminal>, view: View) -> io::Result<boo
         let job = app
             .views
             .iter()
-            .any(|v| !v.jobs.is_empty())
+            .any(|v| !v.jobs.is_empty() || v.status.running.is_some())
             .then(|| now + Duration::from_millis(32));
         let deadline = [dirty.then_some(next), escape, job]
             .into_iter()
@@ -285,10 +403,24 @@ pub(super) fn run(control: &mut Control<Terminal>, view: View) -> io::Result<boo
         }
         match event {
             Event::Key(b) => {
-                for input in keys.feed(b) {
+                // The owner acknowledges one byte at a time. Drain bursts before
+                // painting, but never make a lone key wait for the stream timer.
+                let mut immediate = false;
+                let focus = app.focus;
+                app.views[focus].trace.input();
+                app.clear_chord(&keys);
+                for input in keys.feed(b, app.composing()) {
+                    immediate |= !matches!(input, Input::Pasted(_) | Input::PasteStart);
                     if app.input(input, control.size(), &mut out)? {
                         return Ok(false);
                     }
+                }
+                if let Some(chord) = keys.chord() {
+                    app.views[app.focus].notice = chord.into();
+                    immediate = true;
+                }
+                if immediate && !control.input_pending()? {
+                    next = Instant::now();
                 }
                 escape = keys
                     .pending()
@@ -296,6 +428,11 @@ pub(super) fn run(control: &mut Control<Terminal>, view: View) -> io::Result<boo
                 dirty = true
             }
             Event::Resize(_) => {
+                app.detach_at = None;
+                for view in &mut app.views {
+                    view.pointer = Default::default();
+                }
+                next = Instant::now();
                 screen.invalidate();
                 dirty = true
             }
