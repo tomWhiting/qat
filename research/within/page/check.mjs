@@ -125,4 +125,29 @@ try {
   assert(await read("messages.length===2 && text==='first\\nlast'"))
   assert.deepEqual(errors,[])
   console.log('Find, scroll, narrow reflow, local edit, new file, UTF-8 export and import bounds')
+  // Compare each local edit to independent segmentation and a fresh plane.
+  await read(`load("a\\nb\\n👩👧\\ne\\nlast","boundaries")`)
+  for(const [a,b,insert] of [
+    [0,0,'\n'],[1,3,''],[2,2,'\n\n'],[7,7,'\u200d'],[12,12,'\u0301'],
+    [0,13,'🚲\nz\n\n'],[2,2,'x'],[0,2,''],[2,4,' '],
+  ]){
+    await read(`doc.setSelectionRange(${a},${b});true`)
+    const expected=await read(`text.slice(0,${a})+${JSON.stringify(insert)}+text.slice(${b})`)
+    if(insert)await input(insert)
+    else await key('Backspace',8)
+    assert.equal(await read('text'),expected)
+    await settled()
+    assert(await read(`(()=>{
+      const snapshot=()=>pen.getImageData(0,0,canvas.width,canvas.height).data
+      const positions=()=>Array.from({length:text.length+1},(_,i)=>[wasm.row(i),wasm.column(i)])
+      const before=snapshot(),rows=positions()
+      index()
+      wasm.invalidate_surface()
+      paint()
+      const after=snapshot()
+      return before.every((v,i)=>v===after[i]) && JSON.stringify(rows)===JSON.stringify(positions())
+    })()`),'incremental edit diverged from full reindex')
+  }
+  assert.deepEqual(errors,[])
+  console.log('Paragraph splits, merges and Unicode agree with a clean reindex and redraw')
 } finally {stop()}

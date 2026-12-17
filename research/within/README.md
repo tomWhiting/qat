@@ -2,6 +2,12 @@
 
 What has to stay the same for you to come back to something?
 
+## Drawing one change
+
+[The kernel](kernel/README.md) takes the editable page and a field of
+10,000 shapes as its first two workloads. Move one mark, then move them
+all. Compare each result to drawing the whole picture again.
+
 ## VI · Page
 
 [Edit a 500-word passage in place](page/README.md). The page opens at

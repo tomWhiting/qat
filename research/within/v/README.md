@@ -47,7 +47,7 @@ Changing one value or moving one reference is enough to reverse an edit.
   Paragraphs separate into lines. Empty space opens between words and then
   between letters. Following a source moves its surrounding text apart.
   The two joins start on occupied columns of its outer letters.
-- [ink.rs](src/ink.rs) divides each occupied column into its runs of ink.
+- [ink.rs](../kernel/ink.rs) divides each occupied column into its runs of ink.
   Each run owns part of the closed mark. When three uses converge, each
   carries a different horizontal band of the final glyph. The bands meet
   edge to edge. Simply drawing three words over one another produced a

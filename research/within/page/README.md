@@ -23,7 +23,7 @@ Enter inserts a line break.
 ## What changed
 
 The connected-word experiment stays in [V](../v/README.md). This study
-uses the same [ink](../v/src/ink.rs) for the point, the lines and the
+uses the same [ink](../kernel/ink.rs) for the point, the lines and the
 editable page. At reading distance the visible lines scroll through the
 window at a fixed type size. Further out their gaps close, the letters
 flatten, and lines meet in paragraphs and then a single point. There is
@@ -33,7 +33,11 @@ no extra step to extract a word.
 picks caret positions and paints the visible rows in WebAssembly.
 The [browser](host.js) captures each distinct glyph, keeps the native
 text area for input and clipboard operations, records edits and displays
-the resulting pixels. Every edit rebuilds the small passage index.
+the resulting pixels. Edits resegment the changed paragraphs and adjust
+later addresses. Wrapping, word count and search still visit the text.
+The [kernel](../kernel/README.md) repaints only the area covering changed
+marks. Open `target/within.html?gpu` to try the optional WebGPU presenter.
+It uses the same Wasm raster and falls back to Canvas on device loss.
 This study assumes left-to-right text. Shaping across graphemes and
 composition previews need further work.
 

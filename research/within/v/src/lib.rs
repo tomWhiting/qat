@@ -1,17 +1,13 @@
 // One piece per instance. Layout, inverse picking and painting use the
 // same projected places, and take no time, previous frame or animation state.
 mod field;
-mod ink;
+#[path = "../../kernel/lib.rs"]
+pub mod kernel;
 use field::{Field, View};
 use ink::{Canvas, Glyph};
+use kernel::{ink, mix, smooth};
 use std::cell::RefCell;
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a * (1. - t) + b * t
-}
-fn smooth(t: f32) -> f32 {
-    t * t * (3. - 2. * t)
-}
 fn step(value: f32, lo: f32, hi: f32) -> f32 {
     smooth(((value - lo) / (hi - lo)).clamp(0., 1.))
 }

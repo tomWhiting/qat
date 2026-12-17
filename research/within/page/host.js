@@ -47,10 +47,15 @@ function layout(){
   font=w<540?17:19
   pitch=Math.round(font*1.61)
   density=Math.min(2.5,Math.max(1.5,devicePixelRatio),3000/Math.max(1,w),2000/Math.max(1,h))
-  canvas.width=Math.max(1,Math.round(w*density))
-  canvas.height=Math.max(1,Math.round(h*density))
+  const width=Math.max(1,Math.round(w*density)),height=Math.max(1,Math.round(h*density))
+  if(canvas.width!==width)canvas.width=width
+  if(canvas.height!==height)canvas.height=height
   canvas.style.width=w+'px'
   canvas.style.height=h+'px'
+  if(gpu){
+    gpu.layer.style.width=canvas.style.width
+    gpu.layer.style.height=canvas.style.height
+  }
   reflow()
 }
 function reflow(){
@@ -58,11 +63,23 @@ function reflow(){
   $('paper').style.height=Math.max(0,extent-h)+'px'
   invalidate()
 }
-function index(){
+function index(at,after,shift){
   const clear=atlas.size>640
   if(clear)atlas.clear()
-  wasm.reset(clear)
-  for(const {segment,index} of clusters.segment(text))wasm.unit(index,glyph(segment))
+  // A textarea normalises newlines to LF. Segment to both hard breaks,
+  // including neighbours that can join the insertion into one grapheme.
+  const partial=at!==undefined && !clear
+  const start=partial && at ? text.lastIndexOf('\n',at-1)+1 : 0
+  const boundary=partial ? text.indexOf('\n',after) : -1
+  const end=boundary<0 ? text.length : boundary
+  const replace=start!==0 || end!==text.length
+  if(!replace)wasm.reset(clear)
+  let count=0
+  for(const {segment,index} of clusters.segment(text.slice(start,end))){
+    wasm.unit(start+index,glyph(segment))
+    count++
+  }
+  if(replace)wasm.splice(start,end-shift,shift,count)
   wordCount=text.match(/\S+/gu)?.length||0
   reflow()
   scan()
@@ -93,17 +110,35 @@ function status(){
   slider.value=Math.round(z*1000)
   canvas.style.cursor=z<2?'zoom-in':'text'
 }
+let gpu=null
+function present(rgba,x,y,width,height){
+  if(gpu){
+    try {gpu.send(rgba,x,y,width,height);return}
+    catch(error){gpu.stop(error);return}
+  }
+  pen.putImageData(new ImageData(rgba,canvas.width,canvas.height),0,0,x,y,width,height)
+}
+canvas.oncontextrestored=()=>{wasm.invalidate_surface();invalidate()}
 function paint(){
   const ptr=wasm.draw(canvas.width,canvas.height,density,viewport.scrollTop,z,
     doc.selectionStart,doc.selectionEnd,caret(),editing())
-  const rgba=new Uint8ClampedArray(wasm.memory.buffer,ptr,canvas.width*canvas.height*4)
-  pen.putImageData(new ImageData(rgba,canvas.width,canvas.height),0,0)
+  const x=wasm.damage(0),y=wasm.damage(1),width=wasm.damage(2)-x,height=wasm.damage(3)-y
+  if(width && height){
+    const rgba=new Uint8ClampedArray(wasm.memory.buffer,ptr,canvas.width*canvas.height*4)
+    present(rgba,x,y,width,height)
+  }
   doc.style.left=Math.max(0,Math.min(w-3,(w-Math.min(w-2*font,font*39))/2+wasm.column(caret())))+'px'
   doc.style.top=Math.max(0,Math.min(h-font,(wasm.row(caret())+1)*pitch-viewport.scrollTop))+'px'
   status()
 }
+let followInput=false,paintedStart=-1,paintedEnd=-1,paintedCaret=-1
 function frame(t){
   pending=0
+  if(followInput && editing())reveal()
+  followInput=false
+  paintedStart=doc.selectionStart
+  paintedEnd=doc.selectionEnd
+  paintedCaret=caret()
   if(motion){
     const v=Math.max(0,Math.min(1,(t-motion.start)/motion.duration))
     const part=v*v*(3-2*v)
@@ -174,7 +209,7 @@ function record(){
   redo.length=0
   text=next
   preferred=null
-  index()
+  index(a,c,c-b)
   reveal()
 }
 function history(back){
@@ -187,7 +222,7 @@ function history(back){
   doc.setSelectionRange(...(back?change.before:change.after))
   ;(back?redo:undo).push(change)
   preferred=null
-  index()
+  index(a,a+insert.length,insert.length-remove.length)
   distance(2,true)
   reveal()
   focusPage()
@@ -205,7 +240,12 @@ doc.oninput=()=>{
   if(!composing){record();before=range()}
 }
 doc.onfocus=doc.onblur=doc.onselect=()=>invalidate()
-doc.onkeyup=()=>{if(editing()){reveal();invalidate()}}
+doc.onkeyup=()=>{
+  if(editing() && (paintedStart!==doc.selectionStart || paintedEnd!==doc.selectionEnd || paintedCaret!==caret())){
+    followInput=true
+    invalidate()
+  }
+}
 doc.onkeydown=e=>{
   if(e.isComposing)return
   const cmd=e.ctrlKey||e.metaKey
@@ -228,7 +268,8 @@ doc.onkeydown=e=>{
     move(at,e.shiftKey)
   }else{
     preferred=null
-    requestAnimationFrame(()=>{if(editing()){reveal();invalidate()}})
+    followInput=true
+    invalidate()
   }
 }
 

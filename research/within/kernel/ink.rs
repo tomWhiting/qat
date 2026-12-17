@@ -1,6 +1,6 @@
 // All geometry is in device pixels. The host supplies a typeface once per
 // grapheme and a destination for RGBA. It never supplies a finished frame.
-use crate::{mix, smooth};
+use super::{mix, smooth};
 
 pub const PAPER: u32 = 0xff16120e; // #0e1216 in little-endian RGBA
 pub type Tone = [f32; 3];
@@ -21,10 +21,12 @@ pub struct Canvas {
         reason = "One reusable RGBA plane for the bounded viewport"
     )]
     pub pixels: Vec<u32>,
+    pub(super) clip: [usize; 4],
 }
 
 impl Canvas {
     pub fn clear(&mut self, w: usize, h: usize) {
+        self.clip = [0, 0, w, h];
         self.width = w;
         self.height = h;
         self.pixels.resize(w * h, PAPER);
@@ -36,9 +38,10 @@ impl Canvas {
         if r <= l || b <= t {
             return;
         }
-        let x1 = (r.ceil() as usize).min(self.width);
-        let y1 = (b.ceil() as usize).min(self.height);
-        for x in l as usize..x1 {
+        let [x0, y0, right, bottom] = self.clip;
+        let x1 = (r.ceil() as usize).min(right);
+        let y1 = (b.ceil() as usize).min(bottom);
+        for x in (l as usize).max(x0)..x1 {
             let dx = (x as f32 + 1.).min(r) - (x as f32).max(l);
             if dx <= 0. {
                 continue;
@@ -51,7 +54,7 @@ impl Canvas {
             } else {
                 ink
             };
-            for y in t as usize..y1 {
+            for y in (t as usize).max(y0)..y1 {
                 let area = dx * ((y as f32 + 1.).min(b) - (y as f32).max(t));
                 let p = &mut self.pixels[y * self.width + x];
                 let mut color = 0xff000000;
@@ -122,6 +125,7 @@ struct Slice {
 pub struct Glyph {
     pub width: f32,
     step: f32,
+    pub(super) extent: [f32; 4],
     #[expect(
         clippy::disallowed_types,
         reason = "Cache only occupied runs of one small mask per distinct grapheme"
@@ -131,8 +135,17 @@ pub struct Glyph {
 
 impl Glyph {
     pub fn cut(mask: &[u8], stride: usize, em: f32, origin: f32, middle: f32, width: f32) -> Self {
+        if stride == 0 || !mask.len().is_multiple_of(stride) || !em.is_finite() || em <= 0. {
+            return Self::default();
+        }
         let mut glyph = Self {
             width: width / em,
+            extent: [
+                -origin / em,
+                -middle / em,
+                (stride as f32 - origin) / em,
+                ((mask.len() / stride) as f32 + 0.15 - middle) / em,
+            ],
             step: 1. / em,
             ..Self::default()
         };
@@ -224,7 +237,7 @@ impl Glyph {
 // At the source the occurrences tile one glyph from top to bottom.
 // The neighbours of every seam converge to precisely the same coordinate.
 // Until then, compress only the part outside each occurrence's share.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub struct Share {
     pub index: f32,
     pub count: f32,
@@ -244,10 +257,15 @@ impl Share {
                 0.84 * (i / self.count - 0.5)
             }
         };
-        mix(y, y.clamp(cut(self.index), cut(self.index + 1.)), self.fold)
+        let (lo, hi) = (cut(self.index), cut(self.index + 1.));
+        if lo > hi {
+            return y;
+        }
+        mix(y, y.max(lo).min(hi), self.fold)
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct Cell {
     pub left: f32,
     pub right: f32,

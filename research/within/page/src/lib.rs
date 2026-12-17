@@ -1,16 +1,11 @@
 // Within VI uses the same column folds as V. Each address is a native
 // UTF-16 offset. Only the soft line breaks depend on the window.
-#[path = "../../v/src/ink.rs"]
-pub mod ink;
-use ink::{BLUE, Canvas, Cell, Glyph, SLATE, TEXT, tint};
+#[path = "../../kernel/lib.rs"]
+pub mod kernel;
+use ink::{BLUE, Cell, Glyph, SLATE, TEXT, tint};
+use kernel::{Kernel, Scene, ink, mix, smooth};
 use std::cell::RefCell;
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a * (1. - t) + b * t
-}
-fn smooth(t: f32) -> f32 {
-    t * t * (3. - 2. * t)
-}
 fn step(z: f32, a: f32, b: f32) -> f32 {
     smooth(((z - a) / (b - a)).clamp(0., 1.))
 }
@@ -161,7 +156,7 @@ impl Page {
         }
     }
 
-    fn paint(&self, canvas: &mut Canvas, frame: Frame) {
+    fn paint(&self, canvas: &mut Scene, frame: Frame) {
         let Frame {
             scale,
             z,
@@ -274,8 +269,8 @@ impl Page {
                     }
                 } else {
                     let inset = w.min(size * 0.65) * 0.135 * seams;
-                    self.glyphs[u.glyph as usize].project(
-                        canvas,
+                    canvas.glyph(
+                        u.glyph,
                         Cell {
                             left: x + inset,
                             right: x + w - inset,
@@ -320,12 +315,12 @@ struct Frame {
 
 struct Work {
     page: Page,
-    canvas: Canvas,
+    kernel: Kernel,
     mask: [u8; 256 * 128],
 }
 thread_local! {
     static WORK:RefCell<Work>=RefCell::new(Work{
-        page:Page::default(),canvas:Canvas::default(),mask:[0;256*128]
+        page:Page::default(),kernel:Kernel::default(),mask:[0;256*128]
     });
 }
 // The host fills a fixed buffer before calling glyph, and blits each returned
@@ -349,6 +344,7 @@ pub extern "C" fn reset(clear: bool) {
     WORK.with_borrow_mut(|w| {
         w.page.units.clear();
         if clear {
+            w.kernel.invalidate();
             w.page.glyphs.clear();
         }
     })
@@ -361,6 +357,22 @@ pub extern "C" fn unit(at: usize, glyph: u32) {
             glyph,
             ..Unit::default()
         })
+    })
+}
+// The host appends the newly segmented paragraphs after the old index.
+// Reuse the tail in place. Its offsets move, its grapheme boundaries hold.
+#[unsafe(no_mangle)]
+pub extern "C" fn splice(start: usize, end: usize, shift: isize, appended: usize) {
+    WORK.with_borrow_mut(|w| {
+        let units = &mut w.page.units;
+        let old = units.len() - appended;
+        let from = units[..old].partition_point(|u| u.at < start);
+        let to = units[..old].partition_point(|u| u.at < end);
+        units.drain(from..to);
+        units[from..].rotate_right(appended);
+        for u in &mut units[from + appended..] {
+            u.at = u.at.saturating_add_signed(shift);
+        }
     })
 }
 #[unsafe(no_mangle)]
@@ -418,11 +430,10 @@ pub extern "C" fn draw(
     focus: bool,
 ) -> *const u32 {
     WORK.with_borrow_mut(|w| {
-        w.canvas.clear(width, height);
         w.page
             .project(width as f32 / scale, height as f32 / scale, scroll, z);
         w.page.paint(
-            &mut w.canvas,
+            w.kernel.begin(width, height),
             Frame {
                 scale,
                 z,
@@ -431,8 +442,18 @@ pub extern "C" fn draw(
                 focus,
             },
         );
-        w.canvas.pixels.as_ptr()
+        w.kernel.finish(&w.page.glyphs);
+        w.kernel.pixels().as_ptr()
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn damage(edge: usize) -> usize {
+    WORK.with_borrow(|w| w.kernel.damage().get(edge).copied().unwrap_or_default())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn invalidate_surface() {
+    WORK.with_borrow_mut(|w| w.kernel.invalidate())
 }
 
 #[unsafe(no_mangle)]
@@ -526,10 +547,9 @@ mod tests {
         let mut p = page("one two", 80.);
         assert_eq!(p.row(4), 1);
         p.project(80., 150., 0., 2.);
-        let mut c = Canvas::default();
-        c.clear(80, 150);
+        let mut c = Kernel::default();
         p.paint(
-            &mut c,
+            c.begin(80, 150),
             Frame {
                 scale: 1.,
                 z: 2.,
@@ -538,10 +558,11 @@ mod tests {
                 focus: true,
             },
         );
+        c.finish(&p.glyphs);
         let first = p.lines[0].mid as usize;
         let second = p.lines[1].mid as usize;
-        assert_eq!(c.pixels[first * 80 + 57], ink::PAPER);
-        assert_ne!(c.pixels[second * 80 + 21], ink::PAPER);
+        assert_eq!(c.pixels()[first * 80 + 57], ink::PAPER);
+        assert_ne!(c.pixels()[second * 80 + 21], ink::PAPER);
     }
     #[test]
     fn reflow_keeps_the_same_text_address() {
