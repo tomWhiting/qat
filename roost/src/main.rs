@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 const HELP: &str = "roost    ·    a terminal for headless Codex threads
 
   roost                         start if needed and attach
+  roost gui [N] [--web|--url]  open the optional graphical client
   roost --voicecore [attach N]  VoiceCore speech and local dictation
   roost --voicecore-shared      VoiceCore speech and shared dictation
   roost --voicecore-private     require private VoiceCore dictation
@@ -164,6 +165,23 @@ fn main() -> io::Result<()> {
             return Err(io::Error::other("expected timings [FILE]"));
         }
         return timings::run(args.next());
+    }
+    if op == "gui" {
+        // GUI assets live beside the executable. No browser or audio
+        // dependencies enter the headless host or the terminal.
+        let exe = env::current_exe()?.canonicalize()?;
+        let bridge = exe.with_file_name("roost-gui").join("bridge.mjs");
+        if !bridge.is_file() {
+            return Err(io::Error::other(
+                "Build the optional renderer with gui/build",
+            ));
+        }
+        let mut cmd = Command::new("node");
+        cmd.arg(bridge).arg(exe);
+        if demo {
+            cmd.arg("--demo");
+        }
+        return Err(cmd.args(args).exec());
     }
     let path = socket(demo)?;
     let count = if demo && matches!(op.as_str(), "start" | "serve" | "demo") {

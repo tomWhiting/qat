@@ -6,17 +6,24 @@
 pub mod syntax {
     pub mod highlight;
     pub mod lang;
+    // The pager window uses Unix page limits. Wasm only requests the lexer.
+    #[cfg(unix)]
     pub mod markdown;
     pub mod out;
     pub mod style;
 }
-pub use syntax::{highlight, lang, markdown, out, style};
+#[cfg(unix)]
+pub use syntax::markdown;
+pub use syntax::{highlight, lang, out, style};
+#[cfg(unix)]
 mod reader {
     // Match the native reader’s physical window and tick index.
     pub const CHUNK: usize = 16 * 1024;
 }
+#[cfg(unix)]
 use qat_source::stream::{Windows, read};
 use std::io::{self, Write};
+#[cfg(unix)]
 pub fn paint(text: &str, columns: usize, dest: impl Write) -> io::Result<()> {
     let mut input = text.as_bytes();
     let mut chunk = [0; reader::CHUNK];
@@ -28,6 +35,7 @@ pub fn paint(text: &str, columns: usize, dest: impl Write) -> io::Result<()> {
     out.reset()?;
     out.flush()
 }
+#[cfg(unix)]
 impl Default for markdown::Markdown {
     fn default() -> Self {
         Self::new()

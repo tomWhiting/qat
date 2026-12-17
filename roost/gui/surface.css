@@ -1,0 +1,78 @@
+:host {
+  display:block; min-width:0; container-type:inline-size;
+  color:var(--roost-ink,#232b2b);
+  font:var(--roost-font,15.5px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+  --weak:var(--roost-muted,#697674);
+  --accent:var(--roost-accent,#176653);
+  --line:var(--roost-line,#e1e6e3);
+  --panel:var(--roost-panel,#f4f6f4);
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+* {box-sizing:border-box}
+button {display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:none;background:none;padding:0;color:inherit;font:inherit}
+button:focus-visible,summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+svg {width:16px;height:16px;flex-shrink:0}
+article {
+  display:flex;align-items:flex-start;gap:14px;padding:23px 0;
+  border-bottom:1px solid var(--line);position:relative;
+  content-visibility:auto; contain-intrinsic-block-size:auto 112px;
+  scroll-margin-block:20px;
+}
+article:last-child {border:0}
+article:focus {outline:none}
+article:focus-visible,article.over,article[data-highlight] {background:color-mix(in srgb,var(--accent) 6%,transparent);box-shadow:inset 3px 0 var(--accent)}
+.entry {flex:1;min-width:0}
+.avatar {display:grid;place-items:center;width:31px;height:31px;flex:none;border-radius:50%;font-size:14px;font-weight:620;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);user-select:none}
+article[data-tone="self"] .avatar {color:var(--roost-self,#915438);background:color-mix(in srgb,var(--roost-self,#a55b36) 13%,transparent)}
+article[data-tone="tool"] .avatar,article[data-tone="system"] .avatar {background:var(--panel);color:var(--weak)}
+header {display:flex;align-items:center;gap:10px;min-height:30px;margin-bottom:4px;user-select:none}
+.name {font-weight:630;letter-spacing:-.012em;font-size:.94em;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.name:hover {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+time {font-size:12px;flex:none;font-variant-numeric:tabular-nums;color:var(--weak)}
+.actions {margin-left:auto;display:flex;gap:3px}
+.icon {width:29px;height:28px;border-radius:7px;color:var(--weak)}
+.icon:hover,.icon[aria-pressed=true] {background:var(--panel);color:var(--accent)}
+.icon.link {cursor:grab}
+.icon.link:active {cursor:grabbing}
+.body {overflow-wrap:anywhere;min-width:0;tab-size:4}
+.body.plain,p {white-space:pre-wrap}
+p {margin:0 0 .88em}
+.body>:first-child {margin-top:0}
+.body>:last-child {margin-bottom:0}
+strong {font-weight:630}
+h3,h4,h5,h6 {margin:1.1em 0 .4em;line-height:1.3;letter-spacing:-.018em;font-weight:635}
+h3 {font-size:1.25em}
+h4 {font-size:1.1em}
+h5,h6 {font-size:1em}
+code {background:var(--panel);font:.88em var(--mono);border:1px solid var(--line);padding:.08em .32em;border-radius:5px}
+.block,.table {border-radius:10px;border:1px solid var(--line);overflow:auto;margin:14px 0}
+.block {background:var(--panel)}
+.language {display:flex;align-items:center;justify-content:space-between;padding:4px 9px 4px 16px;border-bottom:1px solid var(--line);color:var(--weak);font:12px var(--mono);user-select:none}
+pre {margin:0;padding:15px 17px;overflow:auto;white-space:pre;font:.87em/1.65 var(--mono)}
+.s1{color:var(--roost-keyword,#914f28);font-weight:600}
+.s2{color:var(--roost-function,#215f94)}
+.s3{color:var(--accent)}
+.s4{color:var(--roost-number,#8b467f)}
+.s5{font-style:italic;color:var(--weak)}
+.s6{color:var(--roost-type,#755198)}
+.s7{color:var(--roost-keyword,#a55b36)}
+table {border-spacing:0;width:100%;font-size:.92em;line-height:1.5;text-align:left}
+th,td {padding:9px 15px;min-width:6em;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+tr:last-child td{border:0}
+th{background:var(--panel);font-weight:610}
+.center{text-align:center}
+.right{text-align:right}
+summary {display:flex;align-items:center;cursor:pointer;gap:7px;color:var(--weak);font:13px/1.4 var(--mono);padding:6px 0}
+summary span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+summary::-webkit-details-marker {display:none}
+details[open] summary svg {transform:rotate(90deg)}
+details .body {padding:10px 0 0}
+details p {font:.86em/1.65 var(--mono)}
+summary:hover {color:var(--accent)}
+::selection {background:color-mix(in srgb,var(--accent) 20%,transparent)}
+@container (max-width:465px) {
+  .avatar {display:none}
+  article {padding:17px 0}
+  .actions {gap:0}
+  header {gap:7px}
+}

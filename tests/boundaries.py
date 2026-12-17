@@ -11,6 +11,7 @@ PATHS = {
     **{name: ROOT / "crates" / name for name in QAT},
     **{name: ROOT / "lodestone/crates" / name for name in LOD},
     "qat": ROOT, "ops-bench": ROOT / "ops-bench", "kks-reader": ROOT / "kks-reader",
+    "roost-gui": ROOT / "roost/gui",
     "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
 }
 EDGES = {
@@ -19,6 +20,7 @@ EDGES = {
     "kks-reader": {"qat-terminal", "qat-view"},
     "roost": {"qat-terminal", "qat-view", "lodestone-json", "lodestone-search", "roost-markup"},
     "roost-markup": {"qat-source"},
+    "roost-gui": {"roost-markup"},
 }
 
 
@@ -66,6 +68,7 @@ def main():
         ("qat-view", "qat-source"), ("qat-terminal", "roost"), ("qat", "roost-markup"),
         ("lodestone-json", "qat-source"), ("qat-source", "ops-bench"), ("ops-bench", "qat-source"),
         ("roost", "qat"), ("roost-markup", "roost"), ("kks-reader", "roost"),
+        ("roost-markup", "roost-gui"), ("qat-view", "roost-gui"), ("roost-gui", "roost"),
         ("roost", "codex-core"), ("roost", "qat-view"), ("qat-terminal", "outside")
     ]:
         dep = dict(name=target, optional=True, rename="alias", target="cfg(windows)")

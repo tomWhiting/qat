@@ -158,6 +158,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "roost-gui"
+version = "0.1.0"
+dependencies = [
+ "roost-markup",
+]
+
+[[package]]
 name = "roost-markup"
 version = "0.1.0"
 dependencies = [

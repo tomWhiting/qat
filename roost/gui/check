@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+./build
+export TMPDIR="$PWD/../target"
+for path in ./*.mjs tests/*.mjs; do node --check "$path"; done
+set --
+if [ "$(uname -s)" = Darwin ]; then
+    swiftc -parse-as-library -O -warnings-as-errors \
+        -module-cache-path "$PWD/../target/swift-cache" \
+        macos/RoostSurface.swift tests/WebKit.swift \
+        -o ../target/release/roost-webkit-test
+    set -- --webkit
+fi
+node tests/integration.mjs "$@"

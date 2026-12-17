@@ -5,7 +5,12 @@ and attach from one or more terminals. Each view keeps its own draft and scroll
 position. The provider, speech tools and history reader are independently
 [replaceable](plugins/README.md).
 
-Type **/** to browse [commands and provider skills](COMMANDS.md). Use
+Run `gui/build` once to add the optional [graphical client and embeddable
+view](gui/README.md). Use `roost gui` for a Mac window or `roost gui --web`
+for the browser. Both attach to the same project host. The terminal and
+headless host run independently of these assets.
+
+In the terminal, type **/** to browse [commands and provider skills](COMMANDS.md). Use
 [custom keys and chords](KEYS.md) or [move and hide bar fields](APPEARANCE.md).
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.

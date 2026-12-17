@@ -32,6 +32,41 @@ python3 -IB research/loopback.py 60 --tool
 From the parent workspace, run `cargo test --locked --offline -p lodestone-json`
 for the shared parser and `python3 -IB tests/boundaries.py` for dependency edges.
 
+## Graphical view · 2026-12-18
+
+Can a host retain its own references, layout and navigation while reusing the
+same view on web and desktop? Repeat with [`gui/check`](../gui/check) from
+Roost. On a working tree based on `d981289`, macOS 26.6.2 arm64, Rust
+1.100.1 release, Node 26.13.1, Swift 6.3.2 and Chrome 159.0.8154.108,
+the [two-mount checks](../gui/tests/embed.mjs) exercised different views
+using identical keys, reordering, stale text, source punctuation, malformed
+drops and a table exhausting its presentation budget. A selection in a
+streaming paragraph initially disappeared when the next text arrived.
+The test checks that it survives plain appends and formatted replacements,
+then ceases to match after the selected text changes.
+
+The [standalone check](../gui/tests/integration.mjs) drove the actual release
+through a fresh private host and scripted provider. It covered Unicode
+submission, active turn queueing and interruption, a 60-slot roster, a
+pointer drag from a selected substring, links across conversations,
+eviction, request handling, draft retention and refusal to attach to a
+replacement host. The [AppKit check](../gui/tests/WebKit.swift) exercised
+offline updates, syntax, a Unicode range, native event delivery, source
+geometry and live WebKit attachment. A host-level collapsed selection
+initially lost a real WebKit range. The regression now checks both ends
+in the composed range. The Mac save panel and physical Mac dragging still
+need an interactive check.
+
+One Chrome run at 900 × 720 loaded 512 rows of 504 ASCII characters into
+the offline embed and replaced only the final row 120 times. The initial
+synchronous insert and scroll took 7.4 ms. Updating and reading the tail's
+layout took 0.1 ms at the median and 0.2 ms at p95. All 511 other body nodes
+survived. After forced collections Chrome reported 601, 1436 and 755 KiB
+of used JS heap before, during and after the view, with 19, 9747 and 19
+DOM nodes. These timings exclude presentation to the display. Heap figures
+exclude native browser, adapter and provider costs. The structural assertions
+are the guard. Timing and heap samples are descriptive.
+
 ## Voice while working · 2026-12-18
 
 Can a terminal keep a microphone helper open without waking to poll it?

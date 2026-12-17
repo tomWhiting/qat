@@ -1,0 +1,173 @@
+// Optional local adapter. Only the launcher starts a host. A page attaches
+// to one existing socket generation and cannot choose a path or executable.
+import {createServer} from 'node:http'
+import {connect} from 'node:net'
+import {randomBytes} from 'node:crypto'
+import {readFileSync, lstatSync} from 'node:fs'
+import {execFileSync, spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {fileURLToPath} from 'node:url'
+
+const [exe, ...args] = process.argv.slice(2)
+const demo = args[0] === '--demo'
+if (demo) args.shift()
+const web = args.includes('--web'), print = args.includes('--url')
+const slots = args.filter(a => /^[1-9]\d{0,2}$/.test(a))
+if (!exe || slots.length > 1 || +slots[0] > 128 || args.length !== slots.length + +web + +print || (web && print))
+  throw Error('Usage: roost gui [1..128] [--web|--url]')
+const slot = Number(slots[0] || 1)
+const files = new Map()
+for (const name of ['index.html','app.mjs','surface.mjs','text.mjs','client.mjs','surface.css','app.css','lexer.wasm','icons.mjs']) {
+  const mime = {html:'text/html', css:'text/css', mjs:'text/javascript', wasm:'application/wasm'}[name.split('.')[1]]
+  files.set(name==='index.html'?'/':'/'+name, [mime,readFileSync(new URL(name,import.meta.url))])
+}
+execFileSync(exe, demo?['--demo','start']:['start'],{stdio:['ignore','ignore','inherit'],timeout:15000})
+const path = demo?'.roost/demo.sock':'.roost/host.sock'
+function stamp() {
+  const stat = lstatSync(path,{bigint:true})
+  if(!stat.isSocket()) throw Error('Host unavailable')
+  return [stat.dev,stat.ino,stat.birthtimeNs].join('-')
+}
+// Public provenance for local item numbers. Never copy the launch credential into a reference.
+const context = randomBytes(16).toString('hex')
+const generation = stamp()
+const open = () => {
+  if(stamp()!==generation) throw Error('Host changed. Reopen Roost.')
+  const s=connect(path)
+  s.setTimeout(10000,()=>s.destroy(Error('No reply from host')))
+  return s
+}
+function write(s, text) {
+  const packet=Buffer.allocUnsafe(4+Buffer.byteLength(text))
+  packet.writeUInt32BE(packet.length-4)
+  packet.write(text,4)
+  s.write(packet)
+}
+
+// Decode consecutive frames even when a wakeup shares a read with a reply.
+async function* frames(s) {
+  let head=Buffer.alloc(4), frame=head, offset=0
+  for await (let part of s) {
+    while(part.length) {
+      const n=part.copy(frame,offset)
+      part=part.subarray(n)
+      offset+=n
+      if(offset!==frame.length) break
+      offset=0
+      if(frame===head) {
+        const length=head.readUInt32BE()
+        if(length>2*1024*1024) throw Error('View exceeds host limit')
+        if(length===0) yield null
+        else frame=Buffer.allocUnsafe(length)
+      } else {
+        const text=frame.toString()
+        frame=head
+        if(text.startsWith('!')) throw Error(text.slice(1,513))
+        yield text
+      }
+    }
+  }
+  throw Error('Host disconnected')
+}
+
+async function request(op,n=0,body='') {
+  const s=open()
+  try {
+    write(s,op+'\t'+n+'\t'+body)
+    for await(const text of frames(s)) if(text!==null) return text
+  } finally { s.destroy() }
+}
+function decode(text,slot) {
+  const parts=text.split('\0')
+  const [rev,first,dropped,pending,offline,version]=parts.shift().split('\t')
+  if(version!=='2'||!/^\d+$/.test(rev)) throw Error('This host needs a newer view protocol')
+  const separator=parts.indexOf('')
+  if(separator<slot) throw Error('Unknown conversation')
+  const roster=parts.slice(0,separator).map((row,i)=>{
+    const [state,thread,model,title,usage,agent,revision,queued]=row.split('\t')
+    return {slot:i+1,state,thread,model,title,usage,agent,revision,queued:+queued}
+  })
+  const items=parts.slice(separator+1).filter(Boolean).map(row=>{
+    const [observed,key,kind,turn,id,...rest]=row.split('\t')
+    return {observed:+observed,key,kind,turn,id,text:rest.join('\t')}
+  })
+  return {context,roster,slot,rev,first,dropped:dropped==='true',pending:+pending,offline,items}
+}
+async function watch(n,res) {
+  const s=open()
+  res.once('close',()=>s.destroy())
+  let rev='0'
+  const ask=()=>{s.setTimeout(10000);write(s,'view\t'+n+'\t'+rev+'/2')}
+  try {
+    ask()
+    for await(const text of frames(s)) {
+      if(text===null) { ask(); continue }
+      s.setTimeout(0)
+      const batch=decode(text,n)
+      rev=batch.rev
+      if(!res.write(JSON.stringify(batch)+'\n')) {
+        const signal=AbortSignal.timeout(10000)
+        await once(res,'drain',{signal})
+      }
+    }
+  } finally { s.destroy() }
+}
+const session=randomBytes(32).toString('hex')
+const commands=new Set(['watch','send','queue','new','interrupt'])
+let origin, clients=0
+const server=createServer(async(req,res)=>{
+  res.setHeader('Cache-Control','no-store')
+  res.setHeader('Referrer-Policy','no-referrer')
+  res.setHeader('X-Content-Type-Options','nosniff')
+  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+  const fail=code=>{res.writeHead(code);res.end()}
+  if(req.headers.host!==origin.slice(7)) return fail(403)
+  if(req.method==='GET') {
+    const file=files.get(req.url)
+    if(!file) return fail(404)
+    res.writeHead(200,{'Content-Type':file[0]})
+    return res.end(file[1])
+  }
+  if(req.method!=='POST'||req.url!=='/room'||req.headers.origin!==origin||
+     req.headers.authorization!=='Bearer '+session) return fail(403)
+  if(clients>=32) return fail(503)
+  clients++
+  res.once('close',()=>clients--)
+  try {
+    let length=0, data=[]
+    for await(const bytes of req) {
+      if((length+=bytes.length)>800000) return fail(413)
+      data.push(bytes)
+    }
+    const {op,n,body=''}=JSON.parse(Buffer.concat(data).toString())
+    if(!commands.has(op)||!Number.isInteger(n)||n<1||n>128||typeof body!=='string'||
+      Buffer.byteLength(body)>131072||body.includes('\0')||(!['send','queue'].includes(op)&&body)) return fail(400)
+    res.setHeader('Content-Type','application/x-ndjson')
+    if(op==='watch') return await watch(n,res)
+    const reply=await request(op,n,body)
+    res.end(JSON.stringify({slot:Number(reply)}))
+  } catch(e) {
+    if(!res.destroyed) res.end(JSON.stringify({error:e.message})+'\n')
+  }
+})
+server.maxConnections=48
+server.requestTimeout=15000
+server.headersTimeout=10000
+await request('ensure')
+if(slot>JSON.parse(await request('list',0,'--json')).slots.length) throw Error('No such slot')
+server.listen(0,'127.0.0.1')
+await once(server,'listening')
+origin='http://127.0.0.1:'+server.address().port
+const url=origin+'/#'+slot+'.'+session
+if(print) console.log(url)
+else if(web||process.platform!=='darwin') {
+  execFileSync(process.platform==='darwin'?'/usr/bin/open':'xdg-open',[url])
+  console.log('Roost is open in the browser. Ctrl-C closes this adapter.')
+} else {
+  const child=spawn(fileURLToPath(new URL('RoostWindow',import.meta.url)),[],{stdio:['pipe','inherit','inherit']})
+  child.stdin.end(url+'\n')
+  const [code]=await once(child,'exit')
+  server.closeAllConnections()
+  server.close()
+  process.exitCode=code??1
+}
