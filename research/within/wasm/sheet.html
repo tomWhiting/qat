@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<title>Within</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;height:100dvh;display:grid;grid-template-rows:auto 1fr auto;color:#202224;font:13px system-ui;background:#f4f4f2}
+header,footer,label {display:flex;align-items:center;gap:8px}
+header,footer {padding:7px 12px;flex-wrap:wrap}
+header {border-bottom:1px solid #c8cac7}
+footer {border-top:1px solid #c8cac7;font-size:12px}
+button,input {font:inherit;color:inherit;accent-color:#37474c}
+button {min-height:26px;cursor:pointer}
+button:disabled {color:#777;cursor:default}
+#name,#status {margin-right:auto}
+#name {white-space:nowrap;max-width:30vw;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+#find {width:clamp(106px,17vw,260px);min-height:26px}
+#status {white-space:pre}
+#count {font-variant-numeric:tabular-nums}
+main {position:relative;min-height:0;background:white}
+textarea,canvas {position:absolute;inset:0;width:100%;height:100%}
+textarea {border:0;padding:12px;resize:none;outline:none;white-space:pre;overflow:auto;tab-size:4;
+  background:#fff;color:#212425;font:14px/23px Menlo,Consolas,monospace;font-variant-ligatures:none}
+textarea::selection {background:#b9d8f2;color:#141516}
+canvas {cursor:crosshair;background:white;touch-action:none}
+#distance {width:min(24vw,240px);margin:0;cursor:ew-resize}
+#hint {color:#555}
+@media (max-width:760px) {#hint {display:none} #name {max-width:42vw} #find {width:150px}}
+</style>
+<header>
+  <input type="file" hidden id="file">
+  <button id="open">Open…</button>
+  <button id="save">Save copy</button>
+  <span id="name"></span>
+  <button id="back" disabled title="Return to previous selection · Escape">Back</button>
+  <input id="find" type="search" aria-label="Find exact text" placeholder="Find" autocomplete="off">
+  <span id="count" role="status"></span>
+  <button id="prev" title="Previous match · Shift Enter" aria-label="Previous match">↑</button>
+  <button id="next" title="Next match · Enter" aria-label="Next match">↓</button>
+</header>
+<main>
+  <textarea aria-label="Document" id="text" wrap="off" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+  <canvas id="map" hidden aria-label="Document overview. Choose a line to edit."></canvas>
+</main>
+<footer>
+  <span id="status"></span>
+  <span id="hint"></span>
+  <label>Text <input id="distance" type="range" aria-label="Amount of context" min="0" max="1000" value="0"> Context</label>
+</footer>
+<script>
+'use strict'
+const el = id => document.getElementById(id)
+const doc = el('text'), canvas = el('map'), ctx = canvas.getContext('2d')
+const slider = el('distance'), find = el('find')
+const moduleBytes = Uint8Array.from(atob('WASM_BYTES'), c => c.charCodeAt(0))
+const wasm = new WebAssembly.Instance(new WebAssembly.Module(moduleBytes)).exports
+const first = new TextDecoder().decode(Uint8Array.from(atob('DOCUMENT_BYTES'), c => c.charCodeAt(0)))
+let source, name, lines, base, hits, pinned, ticket, origin, dirty, stale, ending, bom
+let distance = 0, match = -1, probe = -1, edit, findFrom
+const colors = ['#212425','#555b5d','#ffd56a','#bfdcf4','#edf3f7']
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const caret = () => doc.selectionDirection === 'backward' ? doc.selectionStart : doc.selectionEnd
+const snap = () => ({start:doc.selectionStart,end:doc.selectionEnd,dir:doc.selectionDirection,
+  top:doc.scrollTop,left:doc.scrollLeft})
+function transfer(query, str) {
+  const ptr = wasm.buffer(query,str.length)
+  const units = new Uint16Array(wasm.memory.buffer,ptr,str.length)
+  for (let i=0; i<units.length; i++) units[i] = str.charCodeAt(i)
+}
+function sync() {
+  if (!stale) return
+  source = doc.value
+  transfer(false,source)
+  lines = wasm.index()
+  if (origin) {
+    const line = wasm.line(origin.start)
+    origin.top += (line-origin.line)*23
+    origin.line = line
+  }
+  hits = wasm.search()
+  stale = false
+}
+function status(i) {
+  el('name').textContent = name+(dirty?' *':'')
+  el('back').disabled = !origin && !distance
+  el('prev').disabled = el('next').disabled = !hits
+  el('count').textContent = find.value ? (match < 0 ? hits+' found' : (match+1)+' / '+hits) : ''
+  el('hint').textContent = distance ? 'Drag to read · Release to open · Esc to return' : 'Alt + scroll for context'
+  if (stale) return
+  const row = i ?? (distance ? (probe<0 ? pinned : probe) : wasm.line(caret()))
+  const column = !distance && i == null ? '    Col '+(caret()-wasm.beginning(row)+1) : ''
+  el('status').textContent = 'Ln '+(row+1)+' / '+lines+column
+}
+
+function metrics() {
+  const style = getComputedStyle(doc)
+  ctx.font = style.fontSize+' '+style.fontFamily
+  ctx.fontKerning = 'none'
+  return ctx.measureText('0')
+}
+function reveal(at) {
+  const x = wasm.column(at)*metrics().width
+  return x < doc.clientWidth-60 ? 0 : Math.max(0,x-doc.clientWidth*.3)
+}
+// A native selection disappears in some browsers while Find has focus.
+// Keep its rectangle on the same scrollable surface until editing resumes.
+function showHit() {
+  doc.style.backgroundImage = 'none'
+  if (stale || match<0 || document.activeElement===doc) return
+  const start=wasm.occurrence(match)
+  const unit=metrics().width
+  const x=wasm.column(start)
+  const w=wasm.column(start+find.value.length)-x
+  doc.style.backgroundImage='linear-gradient(#ffd56a,#ffd56a)'
+  doc.style.backgroundAttachment='local'
+  doc.style.backgroundRepeat='no-repeat'
+  doc.style.backgroundSize=(w*unit)+'px 23px'
+  doc.style.backgroundPosition=(12+x*unit)+'px '+(12+wasm.line(start)*23)+'px'
+}
+function display(trip=-1) {
+  slider.value = distance*1000
+  canvas.hidden = !distance
+  doc.inert = !!distance
+  if (!distance) { status(); return }
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  const scale = Math.min(2,devicePixelRatio)
+  if (canvas.width!==Math.round(w*scale) || canvas.height!==Math.round(h*scale)) {
+    canvas.width = Math.round(w*scale)
+    canvas.height = Math.round(h*scale)
+  }
+  ctx.setTransform(scale,0,0,scale,0,0)
+  ctx.clearRect(0,0,w,h)
+  const m = metrics()
+  const baseline = Math.round((m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2)
+  const n = wasm.frame(pinned,base.top,base.left,w,h,m.width,base.start,base.end,distance,trip,probe)
+  const batch = new Float32Array(wasm.memory.buffer,wasm.marks(),n*7)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0,0,w,h)
+  ctx.clip()
+  for (let p=0;p<batch.length;p+=7) {
+    const kind = batch[p], x=batch[p+3], y=batch[p+4], height=batch[p+6]
+    ctx.fillStyle = colors[kind]
+    if (kind) ctx.fillRect(x,y,batch[p+5],height)
+    else {
+      ctx.setTransform(scale,0,0,scale*height,x*scale,y*scale)
+      ctx.fillText(source.slice(batch[p+1],batch[p+2]),0,baseline)
+      ctx.setTransform(scale,0,0,scale,0,0)
+    }
+  }
+  ctx.restore()
+  status()
+}
+function stop() {
+  cancelAnimationFrame(ticket)
+  ticket = 0
+}
+function context(value) {
+  stop()
+  probe=-1
+  if (!distance && value) {
+    sync()
+    base = snap()
+    pinned = wasm.hold(caret(),base.top,doc.clientHeight)
+  }
+  const previous = distance
+  distance = Math.min(1,Math.max(0,value))
+  display()
+  if (previous && !distance) {
+    restore(base)
+    if (document.activeElement===document.body) doc.focus({preventScroll:true})
+  }
+}
+function restore(s) {
+  doc.setSelectionRange(s.start,s.end,s.dir)
+  doc.scrollTop = s.top
+  doc.scrollLeft = s.left
+}
+function land(s) {
+  stop()
+  const from = distance
+  const start = performance.now()
+  if (from) {
+    base = s
+    wasm.depart()
+  }
+  function step(now) {
+    const t = !from || reduced.matches ? 1 : Math.min(1,(now-start)/180)
+    const u = t*t*(3-2*t)
+    distance = from*(1-u)
+    if (t<1) {display(u); ticket=requestAnimationFrame(step); return}
+    ticket=0
+    probe=-1
+    display()
+    restore(s)
+    doc.focus({preventScroll:true})
+    status()
+  }
+  step(start)
+}
+function back() {
+  if (distance) {match=-1; land(base)}
+  else if (origin) {
+    sync()
+    const s=origin
+    origin=null
+    match=-1
+    land(s)
+  } else doc.focus()
+}
+function remember(s) {
+  origin = {...s,line:wasm.line(s.start)}
+}
+function jump(row) {
+  remember(base)
+  let at = wasm.beginning(row)
+  const top = wasm.landing(row,doc.clientHeight)
+  const i = match>=0 && wasm.line(wasm.occurrence(match))===row ? match : wasm.rank(at)
+  const onMatch = i<hits && wasm.line(wasm.occurrence(i))===row
+  match=onMatch ? i : -1
+  if (onMatch) at=wasm.occurrence(i)
+  land({start:at,end:at+(onMatch ? find.value.length : 0),dir:'forward',top,left:reveal(at)})
+}
+function seek(step) {
+  sync()
+  if (!hits) return
+  const wasFinding = document.activeElement===find
+  if (!origin && !distance) remember(snap())
+  if (match<0) match = wasm.rank(findFrom ?? caret())+(step<0?-1:0)
+  else match += step
+  match = (match+hits)%hits
+  const at = wasm.occurrence(match)
+  const row = wasm.line(at)
+  const s = {start:at,end:at+find.value.length,dir:'forward',left:reveal(at),
+    top:Math.max(0,12+row*23-doc.clientHeight*.35)}
+  if (distance) {
+    probe = row
+    display()
+  } else {
+    restore(s)
+    doc.focus({preventScroll:true})
+    if (wasFinding) { const from=findFrom; find.focus({preventScroll:true}); findFrom=from }
+    showHit()
+    status()
+  }
+}
+doc.onfocus = () => { doc.style.backgroundImage='none' }
+find.onfocus = () => { findFrom = caret(); showHit() }
+find.oninput = () => {
+  sync()
+  transfer(true,find.value)
+  hits = wasm.search()
+  match=-1
+  if (distance) { probe=-1; display() }
+  if (hits) seek(1)
+  else showHit()
+  status()
+}
+el('next').onclick=()=>seek(1)
+el('prev').onclick=()=>seek(-1)
+el('back').onclick=back
+slider.oninput = () => context(Number(slider.value)/1000)
+canvas.onpointerdown = e => {
+  if (ticket || e.button!==0) return
+  canvas.setPointerCapture(e.pointerId)
+  probe = wasm.hit(e.offsetY)
+  display()
+}
+canvas.onpointermove = e => {
+  if (ticket) return
+  const row=wasm.hit(e.offsetY)
+  if (canvas.hasPointerCapture(e.pointerId) && probe!==row) {probe=row; display()}
+  else status(row)
+}
+canvas.onpointerup = e => {
+  if (!ticket && probe>=0 && canvas.hasPointerCapture(e.pointerId)) jump(probe)
+}
+canvas.onpointercancel = () => {probe=-1;display()}
+document.addEventListener('wheel', e => {
+  if (e.ctrlKey || e.metaKey || (!e.altKey && !distance)) return
+  e.preventDefault()
+  context(distance+e.deltaY*(e.deltaMode ? .05 : .002))
+},{passive:false})
+document.onkeydown = e => {
+  if (e.isComposing) return
+  const cmd = e.metaKey || e.ctrlKey
+  if (cmd && e.key==='f') {e.preventDefault(); find.focus(); find.select()}
+  else if (cmd && e.key==='s') {e.preventDefault(); el('save').click()}
+  else if (cmd && e.key==='o') {e.preventDefault(); el('open').click()}
+  else if (e.key==='Escape') {e.preventDefault(); back()}
+  else if (e.key==='Enter' && e.target===find) {
+    e.preventDefault()
+    if (distance && !e.shiftKey && probe>=0) jump(probe)
+    else seek(e.shiftKey?-1:1)
+  }
+  else if (distance && ['ArrowUp','ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    probe=Math.max(0,Math.min(lines-1,(probe<0?pinned:probe)+(e.key==='ArrowUp'?-1:1)))
+    display()
+  } else if (e.key==='Enter' && distance) {e.preventDefault(); if(probe>=0) jump(probe); else land(base)}
+}
+doc.onbeforeinput = e => {
+  edit = origin && !e.isComposing && /^(insert|delete)/.test(e.inputType)
+    ? [doc.selectionStart,doc.selectionEnd,doc.textLength] : null
+}
+doc.oninput = () => {
+  stale = dirty = true
+  match = -1
+  if (origin && edit) {
+    const delta = doc.textLength-edit[2]
+    const from = Math.min(edit[0],doc.selectionStart)
+    const to = Math.max(edit[1],doc.selectionEnd-delta)
+    const start = wasm.rebase(origin.start,origin.end,from,to,delta)
+    if (start<0) origin=null
+    else { origin.end += start-origin.start; origin.start=start }
+  } else origin=null
+  // One beforeinput can yield multiple input events for a multiline paste.
+  // Each additional delta is relative to the selection just left behind.
+  edit = origin && [doc.selectionStart,doc.selectionEnd,doc.textLength]
+  status()
+  clearTimeout(doc.refresh)
+  doc.refresh = setTimeout(()=>{sync();status()},160)
+}
+doc.onselect = () => status()
+doc.onkeyup = doc.onclick = () => status()
+new ResizeObserver(()=>{if (distance) display()}).observe(doc)
+
+function load(filename,value,hasBom=false) {
+  if (dirty && !confirm('Replace the current text? Unsaved changes will be lost.')) return
+  stop()
+  distance=0
+  dirty=false
+  probe=-1
+  origin=null
+  match=-1
+  ending = value.includes('\r\n') && !/([^\r]|^)\n|\r(?!\n)/.test(value) ? '\r\n' : '\n'
+  bom=hasBom
+  name=filename
+  find.value=''
+  showHit()
+  transfer(true,'')
+  doc.value=value
+  stale=true
+  sync()
+  display()
+  restore({start:0,end:0,dir:'none',top:0,left:0})
+  doc.focus()
+  document.title=name+' — Within'
+  status()
+}
+async function openFile(file) {
+  if (!file) return
+  try {
+    if (file.size>2*1024*1024) throw Error('Choose a text file up to 2 MiB.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const text = new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+    if (text.includes('\0')) throw Error('Choose a UTF-8 text file.')
+    load(file.name,text,bytes[0]===239 && bytes[1]===187 && bytes[2]===191)
+  } catch (err) {alert(err.message)}
+}
+el('open').onclick = () => el('file').click()
+el('file').onchange = e => {openFile(e.target.files[0]);e.target.value=''}
+document.ondragover = e => {if (e.dataTransfer.types.includes('Files')) e.preventDefault()}
+document.ondrop = e => {
+  if (!e.dataTransfer.files.length) return
+  e.preventDefault()
+  openFile(e.dataTransfer.files[0])
+}
+el('save').onclick = () => {
+  const a = document.createElement('a')
+  const bytes = (bom?'\uFEFF':'') + doc.value.replaceAll('\n',ending)
+  a.href=URL.createObjectURL(new Blob([bytes],{type:'text/plain;charset=utf-8'}))
+  a.download=name
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+window.onbeforeunload = e => {
+  if (dirty) {e.preventDefault();e.returnValue=true}
+}
+load('README.md',first)
+</script>
+</html>

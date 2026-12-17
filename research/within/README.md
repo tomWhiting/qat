@@ -16,6 +16,12 @@ with **Link here**. Neither action changes the visible words. The next edit
 tells you what changed. A place can join a group from either direction.
 Two existing groups stay separate until you release a place yourself.
 
+## Sheet · WebAssembly
+
+[Open a real file](wasm/README.md), select a passage, pull back and edit
+a different line. Can you get back to the same words in the changed file?
+This separate study keeps the browser's native text input.
+
 ## IV · Still
 
 Keep reading the sentence in the ring as you move closer. Can you find
