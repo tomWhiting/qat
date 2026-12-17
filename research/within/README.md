@@ -16,6 +16,24 @@ with **Link here**. Neither action changes the visible words. The next edit
 tells you what changed. A place can join a group from either direction.
 Two existing groups stay separate until you release a place yourself.
 
+## Follow the ink
+
+Drag the distance control slowly, then let go partway through a word.
+Move it back and forth. Watch the dot over the *i* in *light*.
+
+The point divides. A curved stroke straightens, then parts of it lift off
+the line. [ink.js](ink.js) asks the browser to shape the words and cuts
+the resulting ink into narrow vertical columns. Reading down a column
+through the letter *i* gives two runs. Fold them together and they touch.
+Open the space between them and the dot lifts clear. The same operation
+opens the hole in an *o*. This is a geometric rule, with no alphabet of
+special cases. The amount of screen area covered by ink can change.
+
+The drawing uses Canvas 2D. At full distance the browser takes over with
+native text inputs for editing. Their antialiasing can differ slightly,
+and colour glyphs take their native colours only then. The unfolding
+applies to the piece. The surrounding controls stay ordinary HTML.
+
 ## Bring something else
 
 Paste plain text at the point. Every line starts independent. Choose a mark
@@ -38,7 +56,7 @@ would change all three windows. Keeping only the source would lose which of
 the two shared windows you stood at. A screen coordinate fails when they move.
 
 [tide.js](tide.js) supplies one example and its rules for changing connections.
-[within.js](within.js) draws one interpretation using SVG and native inputs.
+[within.js](within.js) draws one interpretation with the browser.
 Nine is this view's budget. A different reader can choose another budget or
 another order and ask the same question. No production crate depends on this.
 
@@ -63,7 +81,8 @@ identities. This counts visits, without allocating a billion values.
 
 The browser test drives the local page through a change of order, selection
 restoration, separation and linking, a narrow viewport and reduced motion.
-It rejects an oversized line, pastes 100,000 numbered lines, and follows
+It compares canvas pixel hashes at eleven distances in both directions and
+five more across a nested division. It rejects an oversized line, pastes 100,000 numbered lines, and follows
 the last mark to 99999 and back with at most nine visible inputs. Pass
 `--pictures` for example captures under the checkout's `target/`.
 

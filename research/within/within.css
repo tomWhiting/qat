@@ -23,16 +23,11 @@ button:disabled {opacity: .28; cursor: default}
 header svg {fill: none; stroke: currentColor}
 #field {position: relative; isolation: isolate; overflow: hidden}
 #ink, #marks, #words {position: absolute; inset: 0; pointer-events: none}
-#near, #dot, #glimpse, #marks button, #words input {position: absolute; transform: translate(-50%,-50%)}
-#near, #dot, #glimpse {top: 50%; left: 50%}
+#near, #marks button, #words input {position: absolute; transform: translate(-50%,-50%)}
+#near {top: 50%; left: 50%}
 #near {width: 90px; height: 90px; border-radius: 50%}
-#dot {
-  width: 13px; height: 13px; border-radius: 100%;
-  background: radial-gradient(circle at 34% 28%, #e9faff, #a0dfff 55%, #629ace);
-  box-shadow: 0 0 10px #81c4ff9c, 0 0 40px 12px #57a7f334, 0 0 140px 65px #4475b318
-}
-#near:hover #dot {scale: 1.18; transform-origin: 0 0}
-#glimpse {color: var(--ice); font: clamp(16px,2.1vw,25px)/1.35 Georgia,serif; overflow-wrap: anywhere}
+#ink {width: min(100%,720px); height: min(100%,680px); margin: auto}
+#field {background: radial-gradient(ellipse closest-side, #101923, var(--paper))}
 #marks button {width: 44px; height: 44px; pointer-events: auto; border-radius: 50%}
 #words input {
   pointer-events: auto; background: transparent; padding: 0 4px;
@@ -51,7 +46,7 @@ nav {gap: 8px}
 nav button {width: 42px; font: 22px system-ui}
 #distance {
   appearance: none; background: linear-gradient(#465665,#465665) no-repeat center / 100% 1px;
-  height: 32px; width: min(200px,53vw); cursor: ew-resize; margin: 0
+  height: 32px; width: min(280px,58vw); cursor: ew-resize; margin: 0
 }
 #distance::-webkit-slider-thumb {appearance: none; width: 11px; height: 11px; border-radius: 50%; background: var(--ice)}
 #distance::-moz-range-thumb {width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--ice)}
@@ -66,4 +61,3 @@ nav button {width: 42px; font: 22px system-ui}
   footer {gap: 0}
   #hint {font-size: 12px}
 }
-#ink path[stroke=transparent] {cursor: pointer}

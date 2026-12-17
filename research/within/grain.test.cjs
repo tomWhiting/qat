@@ -79,3 +79,28 @@ test('joining from either end preserves every existing connection', () => {
   p.write(0,'three')
   assert.deepEqual([0,1,2,3,4].map(p.read),['three','three','three','same','same'])
 })
+
+test('a dot and stem share a seam, then open without detaching from their column', () => {
+  const {pack, unfold} = require('./ink.js')
+  const pixels = new Uint8ClampedArray(4*6*4)
+  for (const y of [0,3,4,5]) pixels[(y*4+1)*4+3] = 255
+  const columns = pack(pixels,4,6)
+  assert.equal(columns.length,1)
+  const print = {columns,scale:1,size:6,length:4,middle:3}
+  function sample(progress) {
+    const parts = []
+    unfold({beginPath(){},fill(){},rect(x,y,w,h){parts.push([x,y,w,h])}}, print, 0,3,progress)
+    return parts
+  }
+  let gap = 0
+  for (let step = 0; step <= 100; step++) {
+    const [dot, stem] = sample(step/100 || Number.EPSILON)
+    assert(dot[3] > 0 && stem[3] > 0)
+    assert.equal(dot[0],stem[0])
+    const next = stem[1] - dot[1] - dot[3]
+    if (step === 0) assert(Math.abs(next) < 1e-9)
+    assert(next >= gap-1e-9)
+    gap = next
+  }
+  assert.deepEqual(sample(1),[[1,0,1,1],[1,3,1,3]])
+})

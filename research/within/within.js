@@ -9,11 +9,9 @@ let piece = tide(), example = true, edited = false
 let held = 2, transposed = false, zoom = 0, target = 0
 let width = field.clientWidth, height = field.clientHeight, pending, tween, turning, order = 0, caret
 const budget = 9
-const clamp = n => Math.max(0, Math.min(1, n))
-const mix = (a, b, t) => a + (b - a) * t
 const place = i => transposed ? across(i) : i
 
-let pin = null, resume = false
+let pin = null, resume = false, scrollOffset = 0
 let path = route(piece.count, held, budget)
 const depth = () => path.length + 1
 const atWords = () => zoom === depth()
@@ -24,6 +22,7 @@ function select(i) {
   if (held === i) return
   if (!example) path = route(piece.count, i, budget)
   caret = null
+  scrollOffset = 0
   held = i
   invalidate()
 }
@@ -40,36 +39,28 @@ function go(value, immediate = false) {
   resume = value >= depth() && value !== zoom && !immediate
   target = Math.max(0, Math.min(depth(), value))
   if (target !== depth() && words.contains(document.activeElement)) document.activeElement.blur()
-  tween = immediate || reduced.matches ? null : { from: zoom, start: performance.now() }
+  const duration = Math.abs(target-zoom) * (Math.max(zoom,target) > path.length ? 1320 : 880)
+  tween = immediate || reduced.matches || !duration ? null : {from:zoom,start:performance.now(),duration}
   if (!tween) zoom = target
   invalidate()
 }
 
 function invalidate() { pending ??= requestAnimationFrame(draw) }
 function progress(now, t) {
-  const x = clamp((now - t.start) / 390)
+  const x = clamp((now - t.start) / (t.duration || 480))
   if (x < 1) invalidate()
-  return x * x * (3 - 2 * x)
+  return ease(x)
 }
 
-const marks = Array.from({length: budget}, (_, i) => {
-  const curve = document.createElementNS(ink.namespaceURI, 'path')
-  curve.setAttribute('fill', 'none')
-  curve.setAttribute('stroke-linecap', 'round')
-  const touch = curve.cloneNode()
-  touch.setAttribute('stroke','transparent')
-  touch.setAttribute('stroke-width','28')
-  ink.append(curve, touch)
+const ctx = ink.getContext('2d')
+const marks = Array.from({length:budget}, (_,i) => {
   const hit = document.createElement('button')
-  touch.onclick = () => hit.click()
-  for (const node of [hit, touch]) {
-    node.onpointermove = e => {
-      if (!turning && !tween && e.pointerType === 'mouse') choose(i)
-    }
+  hit.onpointermove = e => {
+    if (!turning && !tween && e.pointerType === 'mouse') choose(i)
   }
-  hit.addEventListener('click', () => { choose(i); advance() })
+  hit.onclick = () => { choose(i); advance() }
   el('marks').append(hit)
-  return {curve, hit, touch}
+  return {hit}
 })
 
 // At reading distance use the platform's own caret, selection and IME.
@@ -84,7 +75,10 @@ function inputFor(i) {
   input.maxLength = 8192
   input.addEventListener('focus', () => select(i))
   input.addEventListener('blur', () => {
-    if (i === held) caret = [input.selectionStart, input.selectionEnd, input.selectionDirection]
+    if (i === held) {
+      caret = [input.selectionStart, input.selectionEnd, input.selectionDirection]
+      scrollOffset = input.scrollLeft
+    }
   })
   input.addEventListener('input', () => {
     piece.write(i, input.value)
@@ -112,6 +106,67 @@ function move(step) {
 }
 
 function text(node, value) { if (node.textContent !== value) node.textContent = value }
+const bright = '#ceecff', normal = '#7495aa', blue = '#a7dcff'
+function colour(a,b,t) {
+  const channels = [1,3,5].map(i => mix(parseInt(a.slice(i,i+2),16),parseInt(b.slice(i,i+2),16),t))
+  return 'rgb(' + channels.join(',') + ')'
+}
+const empty = {left:0, length:0, y:0}
+const slot = i => i%2 ? -(i+1)/2 : i/2
+function cached(print,value,size,width,scale,offset=0) {
+  if (print?.value === value && print.size === size && print.width === width && print.scale === scale && print.offset === offset)
+    return print
+  return imprint(value,size,width,scale,offset)
+}
+function bead(x,y,r) {
+  ctx.beginPath()
+  ctx.arc(x,y,r,0,2*Math.PI)
+  ctx.fill()
+}
+
+let sample, swap
+function showPreview(value,cx,cy,radius,scale,anchor,now) {
+  const read = zoom - path.length
+  if (read >= .46) return
+  let t = zoom < 1 ? clamp((zoom-.29)/.71) : read >= 0
+    ? 1-clamp(read/.34) : 1 - Math.abs(Math.round(zoom)-zoom)*2
+  // Repack the last preview before opening the next on the same strand.
+  if (zoom === Math.round(zoom) && t && !reduced.matches && !tween) {
+    if (sample && sample.value !== value && !swap) swap = {start:now, duration:420}
+    if (swap) {
+      const part = progress(now,swap)
+      if (part < .5) value = sample.value
+      t = Math.abs(2*part-1)
+      if (part === 1) swap = null
+    }
+  } else swap = null
+  const merge = ease((read-.34)/.12)
+  const x = merge ? mix(cx,anchor.x,merge) : cx
+  const y = merge ? mix(cy,anchor.y,merge) : cy
+  const size = Math.min(24, radius*.124)
+  ctx.fillStyle = blue
+  const stretch = ease(t/.44)
+  ctx.shadowColor = '#75c3ff'
+  ctx.shadowBlur = 10*scale*(1-stretch)*(1-merge)
+  if (!t) {
+    bead(x,y,mix(6.5,2,merge))
+    ctx.shadowBlur = 0
+    return
+  }
+  ctx.font = size + 'px Georgia,serif'
+  const fit = Math.min(1,radius*1.52 / ctx.measureText(value).width)
+  sample = cached(sample,value,size*fit,radius*1.52,scale)
+  const lift = clamp((t-.44)/.56)
+  const w = mix(6.5,.67,stretch)
+  const length = sample.length*stretch
+  const base = cy + stretch*sample.size*.78
+  ctx.beginPath()
+  ctx.roundRect(cx-length/2-w,base-w,length+2*w,w*2,w)
+  ctx.fill()
+  ctx.shadowBlur = 0
+  unfold(ctx,sample,cx-sample.length/2,cy,lift)
+}
+
 function draw(now) {
   pending = null
   if (tween) {
@@ -129,87 +184,144 @@ function draw(now) {
   const cx = width/2, cy = height/2, radius = Math.min(width, height, 620) * .369
   const pitch = Math.min(48, height / (n + 1))
   const size = Math.min(26, pitch * .65, width / 18)
-  const lineWidth = Math.min(width - 50, size * 19)
-  const left = cx - lineWidth/2
+  const lineWidth = Math.max(12,Math.min(width - 50, size * 19))
+  const left = cx - lineWidth/2 + 4
+  const scale = Math.min(3, Math.max(2, Math.ceil(devicePixelRatio)))
+  // A large desktop need not allocate a full-screen retina buffer for a dot.
+  const w = Math.min(width,720), h = Math.min(height,680)
+  if (ink.width !== w*scale || ink.height !== h*scale) {
+    ink.width = w*scale
+    ink.height = h*scale
+  }
+  ctx.setTransform(scale,0,0,scale,(w-width)*scale/2,(h-height)*scale/2)
+  ctx.clearRect(0,0,width,height)
   slider.max = depth()
   slider.value = zoom
-  slider.setAttribute('aria-valuetext', zoom === 0 ? 'One point' : atWords() ? 'Words' : 'Marks')
+  slider.setAttribute('aria-valuetext', !zoom ? 'One point' : atWords() ? 'Words' : 'Marks')
   el('in').disabled = zoom === depth()
   el('out').disabled = zoom === 0
   el('order').hidden = !example || zoom < .95
   el('save').hidden = !edited
   el('links').hidden = !atWords()
   near.hidden = read > .1
-  el('dot').style.opacity = clamp(1 - open * 3)
-  const glimpse = el('glimpse')
-  glimpse.style.opacity = clamp(open * 3 - 2) * (1 - read)
-  glimpse.style.width = radius * 1.42 + 'px'
-  words.hidden = read === 0
-  words.style.opacity = clamp((read - .61) / .39)
+  near.style.width = near.style.height = Math.max(90,radius*1.48*open) + 'px'
+  words.hidden = !atWords()
   words.style.setProperty('--size', size + 'px')
-  words.inert = !atWords()
   if (!read && inputs.size) {
     inputs.clear()
     words.replaceChildren()
   }
-  if (!zoom) {
-    ink.style.visibility = 'hidden'
-    el('marks').hidden = true
-    text(glimpse, '')
-    text(el('hint'), edited ? 'Come closer again' : 'Open the point · or paste your own lines')
-    return
-  }
-  ink.style.visibility = ''
-  el('marks').hidden = open < .9 || read > .1
+  el('marks').hidden = !Number.isInteger(zoom) || !zoom || atWords()
   const resolved = individual ? frame(piece.at, list.map(s => s.first), held) : null
-  let caption
-  for (let i = 0; i < marks.length; i++) {
-    const {curve, hit, touch} = marks[i]
+  const ring = (i, count) => {
+    const rank = example ? mix(slot(i),slot(across(i)),order) : slot(i)
+    const angle = rank * Math.PI*2/count
+    return {cx,cy, angle, radius, half: Math.min(1.45, Math.PI/count * .88)}
+  }
+  const current = list.findIndex(s => held >= s.first && held < s.end)
+  const cut = Math.floor(zoom)
+  const split = cut >= 1 && cut < path.length && zoom !== cut
+  if (split) {
+    // Approach one parent. Its neighbours travel past the edge of the view.
+    const parents = path[cut-1]
+    const index = parents.findIndex(s => held >= s.first && held < s.end)
+    const source = ring(index,parents.length)
+    const children = path[cut]
+    const drift = ease((zoom-cut)*1.5)*Math.hypot(w,h)
+    for (let i = 0; i < parents.length; i++) {
+      if (i === index) continue
+      ctx.fillStyle = normal
+      const arc = ring(i,parents.length)
+      arc.radius += drift
+      strand(ctx,arc,empty,0,1.65)
+    }
+    const t = ease(zoom-cut)
+    const slice = source.half/children.length
+    children.forEach((s,i) => {
+      const chosen = held >= s.first && held < s.end
+      const arc = ring(i,children.length)
+      // Keep cyclic order, including across the cut at the back of the ring.
+      const count = children.length
+      const first = Math.round(source.angle*count/(Math.PI*2) - (count-1)/2)
+      const index = (slot(i)-first+count*2)%count
+      const start = source.angle-source.half + (index*2+1)*slice
+      arc.angle = mix(start,(first+index)*Math.PI*2/count,t)
+      arc.half = mix(slice,arc.half,t)
+      arc.slice = {index,count,t}
+      ctx.fillStyle = chosen ? bright : colour(bright,normal,t)
+      strand(ctx,arc,empty,0,mix(3,chosen ? 3 : 1.65,t))
+    })
+  }
+  let caption, anchor
+  for (let i = 0; i < budget; i++) {
+    const mark = marks[i], hit = mark.hit
     hit.hidden = i >= n
-    touch.style.pointerEvents = i < n && !el('marks').hidden ? 'stroke' : 'none'
-    curve.style.display = i < n ? '' : 'none'
     if (i >= n) continue
     const {first,end} = list[i]
     const row = resolved?.[i]
-    const chosen = row ? row.held : held >= first && held < end
+    const chosen = i === current
     const content = row ? piece.read(first) : 'Lines ' + (first + 1) + '–' + end
     const preview = content.length > 44 ? content.slice(0,43) + '…' : content || 'Empty line'
     if (chosen) caption = preview
+    const arc = ring(i,n)
+    hit.style.left = cx + radius*Math.sin(arc.angle) + 'px'
+    hit.style.top = cy - radius*Math.cos(arc.angle) + 'px'
+    hit.style.width = Math.max(44, 1.91*radius*arc.half) + 'px'
+    hit.style.transform = 'translate(-50%,-50%) rotate(' + arc.angle + 'rad)'
+    hit.setAttribute('aria-label','Open ' + (first+1) + ' · ' + preview)
+    hit.setAttribute('aria-pressed',chosen)
+    if (split) continue
     const rank = example ? mix(i, across(i), order) : i
     const gap = example ? mix(Math.floor(i/3), i%3, order) - 1 : 0
     const y = cy + (rank - (n-1)/2 + gap*.22) * pitch
-    if (read) {
+    const bow = example ? Math.sign(i-across(i))*order*(1-order)*Math.min(104,width*.17) : 0
+    arc.radius += bow
+    const line = {left:left+bow, y:y+size*.78, length:0}
+    if (read && !atWords()) {
+      mark.print = cached(mark.print,content,size,lineWidth-8,scale,chosen ? scrollOffset : 0)
+      line.length = mark.print.length
+    }
+    if (atWords()) {
       const input = inputFor(first)
       if (input.value !== content) input.value = content
       input.classList.toggle('linked', row.linked)
-      input.classList.toggle('current', row.held)
-      input.style.cssText = 'left:50%;top:' + y + 'px;width:' + lineWidth + 'px;height:' + pitch + 'px'
-      input.tabIndex = row.held ? 0 : -1
+      input.classList.toggle('current', chosen)
+      input.style.cssText = 'left:' + (cx+bow) + 'px;top:' + y + 'px;width:' + lineWidth + 'px;height:' + pitch + 'px'
+      input.tabIndex = chosen ? 0 : -1
+      ctx.font = size + 'px Georgia,serif'
+      line.length = Math.max(12,Math.min(lineWidth-8,ctx.measureText(content).width))
     }
-    // One stroke travels from the point via an arc to a line under the words.
-    const angle = rank * 2 * Math.PI/n - Math.PI/2
-    const half = Math.min(1.3, Math.PI / n * (example && i%3 === 2 ? .70 : .82))
-    const r = radius * open
-    const arc = (a, d) => [cx + r*(Math.cos(a)-d*Math.sin(a)),cy + r*(Math.sin(a)+d*Math.cos(a))]
-    const k = 4/3 * Math.tan(half/2)
-    const points = [arc(angle-half,0),arc(angle-half,k),arc(angle+half,-k),arc(angle+half,0)]
-    const line = Math.min(lineWidth, Math.max(12, content.length * size * .46))
-    const [a,b,c,d] = points.map(([x,v],j) =>
-      [mix(x, left+line*j/3,read),mix(v, y+pitch*.42, read)].join(','))
-    const shape = 'M'+a+' C'+b+' '+c+' '+d
-    curve.setAttribute('d', shape)
-    touch.setAttribute('d', shape)
-    curve.setAttribute('stroke', chosen ? '#cceaff' : row?.linked ? '#72bff4' : '#668092')
-    curve.setAttribute('stroke-width', mix(chosen ? 5 : 2.5,chosen ? 1.5 : 1,read))
-    curve.style.opacity = open * (row?.linked || chosen ? 1 : mix(.8,.23,read))
-    hit.style.left = cx + radius*Math.cos(angle) + 'px'
-    hit.style.top = cy + radius*Math.sin(angle) + 'px'
-    hit.setAttribute('aria-label','Open ' + (first+1) + ' · ' + preview)
-    hit.setAttribute('aria-pressed',chosen)
+    const delay = rank/n * .115
+    const straighten = ease((read - delay)/.46)
+    const lift = clamp((read - .46 - delay)/(.54 - delay))
+    const r = ease((open - delay)/.86)
+    arc.radius *= r
+    arc.angle -= (1-r)*.54
+    arc.half *= .12 + .88*r
+    const weight = chosen ? 3 : 1.65
+    if (r < 1) {
+      ctx.fillStyle = colour(bright,chosen ? bright : row?.linked ? blue : normal,r)
+      bead(cx + arc.radius*Math.sin(arc.angle),cy - arc.radius*Math.cos(arc.angle),mix(6.5,weight,r))
+    }
+    if (r) {
+      const tone = chosen ? bright : row?.linked ? blue : normal
+      ctx.fillStyle = r === 1 ? tone : colour(bright,tone,r)
+      const tail = chosen ? .82 : .45
+      strand(ctx,arc,line,straighten,mix(mix(6.5,weight,r),tail,ease(lift)))
+    }
+    if (lift && !atWords()) {
+      ctx.fillStyle = chosen ? '#f2fbff' : row.linked ? blue : '#cdd6df'
+      unfold(ctx,mark.print,line.left,y,lift)
+    }
+    if (chosen) anchor = {x:mix(cx+arc.radius*Math.sin(arc.angle),left+line.length/2,straighten),
+      y:mix(cy-arc.radius*Math.cos(arc.angle),line.y,straighten)}
   }
-  text(glimpse,caption)
+  near.setAttribute('aria-label','Come closer · ' + caption)
+  showPreview(caption, cx, cy, radius, scale, anchor, now)
   if (!atWords()) {
-    text(el('hint'), individual ? 'Choose a mark · open the words' : 'Choose a span · come closer')
+    text(el('hint'), !zoom ? edited ? 'Come closer again' : 'Open the point · or paste your own lines'
+      : !Number.isInteger(zoom) ? 'Drag to follow the ink · + to move closer'
+      : individual ? 'Choose a mark · open the words' : 'Choose a span · come closer')
     return
   }
   if (resume) {
@@ -231,6 +343,8 @@ function focusHeld() {
   const input = inputs.get(held)
   input.focus({preventScroll:true})
   if (caret) input.setSelectionRange(...caret)
+  else input.setSelectionRange(0,0)
+  input.scrollLeft = scrollOffset
 }
 el('link').onclick = () => {
   if (pin === null) pin = held
@@ -243,7 +357,10 @@ el('separate').onclick = () => { piece.separate(held); invalidate() }
 near.onclick = el('in').onclick = advance
 el('out').onclick = retreat
 slider.oninput = () => go(Number(slider.value), true)
-slider.onchange = () => go(Math.round(Number(slider.value)))
+// Releasing the slider leaves the strand exactly where the reader put it.
+slider.onkeydown = e => {
+  if (e.key === 'Enter') { e.preventDefault(); advance() }
+}
 el('order').onclick = () => {
   transposed = !transposed
   el('order').setAttribute('aria-pressed',transposed)
@@ -271,7 +388,7 @@ field.addEventListener('wheel', e => {
   e.preventDefault()
   if (e.timeStamp - lastWheel > 160 || wheel * e.deltaY < 0) wheel = 0
   lastWheel = e.timeStamp
-  if (tween) return
+  if (tween && e.deltaY*(target-zoom) <= 0) return
   wheel += e.deltaY * (e.deltaMode ? 32 : 1)
   if (Math.abs(wheel) >= 75) {
     if (wheel < 0) advance()
@@ -300,7 +417,9 @@ document.addEventListener('paste', e => {
   piece = linesOf(lines)
   held = 0
   example = edited = transposed = false
-  pin = caret = turning = null
+  sample = swap = pin = caret = turning = null
+  for (const mark of marks) mark.print = null
+  scrollOffset = 0
   order = 0
   path = route(piece.count, held, budget)
   advance()

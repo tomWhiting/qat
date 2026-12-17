@@ -28,6 +28,32 @@ async function key(key) {
 }
 const settle = position => until(`zoom === ${position} && !pending && !turning && !tween`)
 const line = i => '#words [aria-label="Line ' + i + '"]'
+// Drive the same distance control in both directions. Compare drawn pixels,
+// including partial words. No request for another frame after a pause.
+async function scrub(z) {
+  await read(`slider.value=${z}; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change'))`)
+  await settle(z)
+  return read(`(() => {
+    const pixels = ctx.getImageData(0,0,ink.width,ink.height).data
+    let hash = 0, count = 0
+    for (const p of new Uint32Array(pixels.buffer)) {
+      hash = Math.imul(31,hash) + p | 0
+      if (p) count++
+    }
+    return {hash,count,ink: getComputedStyle(ink).opacity,words:!words.hidden}
+  })()`)
+}
+async function reverse(stops) {
+  const samples = []
+  for (const z of stops) {
+    const frame = await scrub(z)
+    assert(frame.count > 0 && frame.ink === '1' && !frame.words)
+    samples.push(frame)
+    if (z === 1.74) await shot('letters')
+  }
+  assert.equal(new Set(samples.map(s => s.hash)).size, stops.length)
+  for (const z of stops.slice().reverse()) assert.deepEqual(await scrub(z),samples.pop())
+}
 const load = () => navigate('Page.navigate',{url:new URL('index.html',import.meta.url).href})
 try {
   await open()
@@ -35,9 +61,15 @@ try {
   await load()
   await until('el("hint").textContent.length > 0')
   await shot('point')
+  await reverse([0,.24,.48,.83,1,1.2,1.45,1.62,1.74,1.92,1.999])
   await click('#near')
   await settle(1)
   await shot('marks')
+  await key('ArrowDown')
+  await settle(1)
+  assert.equal(await read('sample.value'), 'The boats come home.')
+  await key('ArrowUp')
+  await settle(1)
   await click('#marks button:nth-child(3)')
   await settle(2)
   await shot('words')
@@ -92,6 +124,7 @@ try {
   await paste("Array.from({length:100000},(_,i)=>String(i)).join('\\n')")
   await settle(1)
   assert.equal(await read('words.childElementCount'),0)
+  await reverse([1,1.1,1.5,1.9,2])
   // Follow the last mark through every group. Check the actual rendered controls.
   for (let level = 1; level <= 6; level++) {
     const n = await read('document.querySelectorAll("#marks button:not([hidden])").length')
