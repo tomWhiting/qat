@@ -55,7 +55,7 @@ pub trait Provider: Send {
         }));
         Ok(())
     }
-    fn recent(&mut self, _: &str, _: Recent) -> Result<(), String> {
+    fn recent(&mut self, _: &str, _: bool, _: Recent) -> Result<(), String> {
         Err("no saved conversations on this provider".into())
     }
     fn capabilities(&self) -> &str {

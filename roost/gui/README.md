@@ -21,6 +21,14 @@ Closing the Mac window ends its adapter. The headless host keeps working.
 
 ## Using the standalone client
 
+**Resume session** browses saved Codex sessions here or across projects.
+Type to filter the visible page, choose **Search titles** to search beyond
+it, or paste a thread UUID and choose **Open ID**. A live badge identifies
+a slot already open in this directory's Roost host. A terminal using
+`roost open THREAD_ID` shares that slot. Each view keeps its own draft.
+An independent Codex process can still write to the same saved history.
+Finish its turn before switching.
+
 Start or switch conversations, type, and press Enter to send or steer.
 Shift-Enter inserts a line. While a turn is running, Ctrl-Enter queues
 a message. Stop interrupts the running turn. Each conversation has its

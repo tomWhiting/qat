@@ -3,6 +3,63 @@ use super::*;
 
 const MAX_STASH: usize = 32;
 
+/// Only the recogniser-owned suffix may be replaced. Once the user edits
+/// it the visible words belong to them, including intentional deletions.
+#[derive(Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "current and last edited recognition snapshots, each at most 128 KiB"
+)]
+struct Take {
+    end: usize,
+    tail: usize,
+    previous: String,
+    frozen: String,
+    touched: bool,
+    pasted: bool,
+}
+
+impl Take {
+    fn edit(&mut self, from: usize, to: usize, inserted: usize) {
+        self.touched = true;
+        if from > self.end {
+            return;
+        }
+        let start = self.end - self.tail;
+        if self.tail > 0 && (to > start || from == self.end) {
+            self.frozen.clone_from(&self.previous);
+            self.tail = 0;
+        }
+        self.end = self.end.max(to) - (to - from) + inserted;
+    }
+    // Some engines revise punctuation and casing before an edit. In that
+    // case keep the words already edited and advance by spoken word count.
+    fn suffix<'a>(&self, text: &'a str) -> &'a str {
+        if let Some(rest) = text.strip_prefix(&self.frozen) {
+            return rest;
+        }
+        let mut words = self.frozen.split_whitespace().count();
+        if words == 0 {
+            return text;
+        }
+        let mut inside = false;
+        for (at, c) in text.char_indices() {
+            if c.is_whitespace() {
+                if inside {
+                    words -= 1;
+                    if words == 0 {
+                        return &text[at..];
+                    }
+                }
+                inside = false
+            } else {
+                inside = true
+            }
+        }
+        ""
+    }
+}
+
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
@@ -59,8 +116,70 @@ pub(super) struct Draft {
     // Local IDs only. Never keep inactive transcript bodies or styles.
     pub(super) fold_exceptions: Vec<u64>,
     pub(super) selection: Option<u64>,
+    take: Option<Take>,
 }
 impl Draft {
+    pub(super) fn listening(&self) -> bool {
+        self.take.is_some()
+    }
+    pub(super) fn listen(&mut self) {
+        self.take = Some(Take {
+            end: self.caret,
+            pasted: self.pasted,
+            ..Default::default()
+        });
+    }
+    fn changed(&mut self, from: usize, to: usize, inserted: usize) {
+        if let Some(t) = &mut self.take {
+            t.edit(from, to, inserted)
+        }
+    }
+    #[expect(
+        clippy::disallowed_types,
+        reason = "move the latest bounded helper snapshot into the editor"
+    )]
+    pub(super) fn recognise(&mut self, text: String) -> Result<usize, &'static str> {
+        let take = self.take.as_mut().ok_or("Dictation no longer active")?;
+        let start = take.end - take.tail;
+        let rest = take.suffix(&text);
+        if self.text.len() - take.tail + rest.len() > PROMPT {
+            return Err("Dictation exceeds remaining draft space");
+        }
+        let same = self.text[start..take.end]
+            .iter()
+            .zip(rest.bytes())
+            .take_while(|(a, b)| **a == *b)
+            .count();
+        let unchanged = rest.floor_char_boundary(same);
+        self.text
+            .splice(start + unchanged..take.end, rest.bytes().skip(unchanged));
+        if self.caret >= take.end {
+            self.caret = self.caret - take.tail + rest.len()
+        } else if self.caret > start + unchanged {
+            self.caret = start + unchanged
+        }
+        take.tail = rest.len();
+        take.end = start + take.tail;
+        take.previous = text;
+        self.pasted = true;
+        self.resume_id = false;
+        Ok(start + unchanged)
+    }
+    pub(super) fn stop_listening(&mut self, cancel: bool) -> bool {
+        let Some(t) = self.take.take() else {
+            return false;
+        };
+        if cancel && !t.touched {
+            let start = t.end - t.tail;
+            self.text.drain(start..t.end);
+            if self.caret > start {
+                self.caret = self.caret.saturating_sub(t.tail).max(start)
+            }
+            self.pasted = t.pasted;
+        }
+        t.touched
+    }
+
     fn take_prompt(&mut self) -> Scratch {
         Scratch {
             text: std::mem::take(&mut self.text),
@@ -88,7 +207,7 @@ impl Draft {
 
     /// Replace a typed command or prefill an empty editor after a stash.
     pub(super) fn replace_command(&mut self, prefix: &str) -> bool {
-        if self.overflow || self.pasted || prefix.len() > PROMPT {
+        if self.listening() || self.overflow || self.pasted || prefix.len() > PROMPT {
             return false;
         }
         self.text.clear();
@@ -103,6 +222,9 @@ impl Draft {
     }
 
     pub(super) fn stash(&mut self) -> &'static str {
+        if self.listening() {
+            return "Finish dictation before stashing";
+        }
         if self.text.is_empty() && !self.overflow {
             if !self.unsent() {
                 return "No stashed prompts";
@@ -268,25 +390,89 @@ impl Draft {
         }
         i
     }
+    pub(super) fn select_key(
+        &mut self,
+        selection: &mut selection::Selection,
+        input: Input,
+    ) -> bool {
+        if input == Input::Byte(0) {
+            self.caret = self.text.len();
+            selection.span(0, self.caret);
+            return true;
+        }
+        let range = selection.draft(&self.text);
+        if let Input::Key(
+            k @ (Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down),
+            Mods::SHIFT,
+        ) = input
+        {
+            let anchor = range.map_or(self.caret, |r| {
+                if r.start == self.caret {
+                    r.end
+                } else {
+                    r.start
+                }
+            });
+            match k {
+                Key::Up | Key::Down => self.vertical(k == Key::Down),
+                Key::End => self.caret = self.text.len(),
+                _ => self.edit(Input::Key(k, Mods::NONE)),
+            }
+            selection.span(anchor, self.caret);
+            return true;
+        }
+        if let Some(range) = range {
+            match input {
+                Input::Key(k @ (Key::Left | Key::Right), Mods::NONE) => {
+                    self.caret = if k == Key::Left {
+                        range.start
+                    } else {
+                        range.end
+                    };
+                    selection.clear_draft();
+                    return true;
+                }
+                Input::Byte(8 | 15 | 32..=255) | Input::Key(Key::Delete, _) | Input::PasteStart => {
+                    self.caret = range.start;
+                    self.changed(range.start, range.end, 0);
+                    self.text.drain(range);
+                    selection.clear_draft();
+                    if matches!(input, Input::Byte(8 | 127) | Input::Key(Key::Delete, _)) {
+                        if self.text.is_empty() {
+                            self.pasted = false;
+                            self.resume_id = false;
+                        }
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
     pub(super) fn edit(&mut self, input: Input) {
         match input {
             Input::Key(Key::Left, _) => self.caret = self.previous(),
             Input::Key(Key::Right, _) => self.caret = self.next(),
             Input::Key(Key::Home, _) | Input::Byte(1) => self.caret = 0,
             Input::Byte(5) => self.caret = self.text.len(),
+            Input::Byte(18 | 20) if self.listening() => {}
             Input::Byte(18) => self.recall(true),
             Input::Byte(20) => self.recall(false),
             Input::Byte(21) => {
                 self.recall = None;
+                self.changed(0, self.text.len(), 0);
                 self.restore(Scratch::default());
             }
             Input::Byte(8 | 127) if self.caret > 0 => {
                 let prev = self.previous();
+                self.changed(prev, self.caret, 0);
                 self.text.drain(prev..self.caret);
                 self.caret = prev;
             }
             Input::Key(Key::Delete, _) => {
                 let next = self.next();
+                self.changed(self.caret, next, 0);
                 self.text.drain(self.caret..next);
             }
             Input::PasteStart => {
@@ -311,6 +497,7 @@ impl Draft {
             self.overflow = true;
             return;
         }
+        self.changed(self.caret, self.caret, 1);
         self.text.insert(self.caret, b);
         self.caret += 1;
     }
@@ -320,6 +507,43 @@ impl Draft {
 mod tests {
     use super::*;
 
+    #[test]
+    fn streamed_revisions_follow_the_insertion_and_keep_the_caret() {
+        let mut d = Draft::default();
+        type_text(&mut d, "<>");
+        d.caret = 1;
+        d.listen();
+        d.recognise("A 🐦".into()).unwrap();
+        d.recognise("A 🪶".into()).unwrap();
+        assert_eq!(d.text, "<A 🪶>".as_bytes());
+        d.caret = 0;
+        type_text(&mut d, "!");
+        d.recognise("A 🪶 lands".into()).unwrap();
+        assert_eq!(d.text, "!<A 🪶 lands>".as_bytes());
+        assert_eq!(d.caret, 1);
+        d.caret = 3;
+        d.edit(Input::Byte(127));
+        type_text(&mut d, "One");
+        d.recognise("A 🪶 lands gently".into()).unwrap();
+        assert_eq!(d.text, "!<One 🪶 lands gently>".as_bytes());
+        assert_eq!(d.caret, 5);
+        assert!(d.stop_listening(true));
+        assert_eq!(d.text, "!<One 🪶 lands gently>".as_bytes());
+    }
+
+    #[test]
+    fn cancelled_partial_and_capacity_preserve_original() {
+        let mut d = Draft::default();
+        type_text(&mut d, "ok");
+        d.listen();
+        d.recognise(" preview".into()).unwrap();
+        assert!(d.recognise("x".repeat(PROMPT)).is_err());
+        assert_eq!(d.text, b"ok preview");
+        assert!(!d.stop_listening(true));
+        assert_eq!(d.text, b"ok");
+        assert_eq!(d.caret, 2);
+        assert!(!d.pasted);
+    }
     fn type_text(d: &mut Draft, text: &str) {
         for b in text.bytes() {
             d.edit(Input::Byte(b));

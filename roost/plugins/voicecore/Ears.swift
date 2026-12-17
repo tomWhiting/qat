@@ -70,6 +70,14 @@ extension Service {
             AVCaptureDevice.requestAccess(for: .audio) { allowed in pipe.offer(.access(allowed)) }
         }
 
+        let stream: Bool
+        if case .microphone = source { stream = ProcessInfo.processInfo.environment["ROOST_STT_STREAM"] == "1" }
+        else { stream = false }
+        func preview(_ draft: String) {
+            if stream && draft.utf8.count <= 128 * 1024 {
+                FileHandle.standardOutput.write(Data((draft.replacingOccurrences(of: "\0", with: " ") + "\0").utf8))
+            }
+        }
         var text = ""
         for try await event in events {
             switch event {
@@ -92,13 +100,18 @@ extension Service {
                 try await link.send(["type": "finish"])
             case .control(let message):
                 switch message.type {
-                case "partial", "vad": break
+                case "vad": break
+                case "partial":
+                    if let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
+                        preview(text.isEmpty ? words : text + " " + words)
+                    }
                 case "final":
                     guard let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
                     else { throw VoiceFailure("Missing final dictation text") }
                     if !words.isEmpty {
                         if !text.isEmpty { text += " " }
                         text += words
+                        preview(text)
                         guard text.utf8.count <= 128 * 1024 else { throw VoiceFailure("Dictation exceeds 128 KiB") }
                     }
                 case "done" where finishing: return (model, text)

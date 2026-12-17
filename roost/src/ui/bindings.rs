@@ -15,6 +15,7 @@ Ctrl-W f = focus
 Ctrl-W m = mouse
 Ctrl-W p = rich
 Ctrl-W l = recent
+Ctrl-W e = select-all
 Shift-Enter = newline
 Option-Enter = newline
 Ctrl-Enter = queue
@@ -48,6 +49,7 @@ fn action(name: &str) -> Option<Input> {
         "start" => Byte(1),
         "end" => Byte(5),
         "clear" => Byte(21),
+        "select-all" => Byte(0),
         "older" => Byte(18),
         "newer" => Byte(20),
         "backspace" => Byte(127),

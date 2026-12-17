@@ -10,6 +10,12 @@ export function connect(key, endpoint='/room') {
     return response
   }
   return {
+    async sessions(n,all,query,cursor,signal) {
+      const body=[all?'all':'here',cursor,query].join('\t')
+      const page=await (await post('sessions',n,body,signal)).json()
+      if(page.error)throw Error(page.error)
+      return page
+    },
     async command(op,n,body) {
       const result=await (await post(op,n,body,AbortSignal.timeout(15000))).json()
       if(result.error) throw Error(result.error)

@@ -78,6 +78,12 @@ impl View {
             self.voice,
         ) {
             Ok(job) => {
+                if task == Task::Dictate {
+                    self.drafts.get_mut(&self.slot).unwrap().listen()
+                }
+                if task == Task::Recent {
+                    self.picker = Some(Picker::loading())
+                }
                 self.jobs.push(job);
                 if task == Task::Search {
                     self.query = query.into();
@@ -92,10 +98,26 @@ impl View {
             }
         }
     }
+    fn apply_words(&mut self, slot: usize, words: &str) -> Result<(), &'static str> {
+        let draft = self.drafts.get_mut(&slot).unwrap();
+        let caret = draft.caret;
+        let from = draft.recognise(wire::safe(words.trim_end_matches(['\n', '\r'])))?;
+        if slot == self.slot && self.selection.revised(from) && caret <= from {
+            draft.caret = caret;
+        }
+        Ok(())
+    }
     pub(super) fn check_jobs(&mut self, now: Instant) -> bool {
         let mut changed = self.status.check();
         for i in (0..self.jobs.len()).rev() {
             changed |= self.jobs[i].finish_due(now);
+            if let Some(revision) = self.jobs[i].revision() {
+                let slot = self.jobs[i].slot;
+                if let Err(reason) = self.apply_words(slot, &revision) {
+                    self.notice = reason.into()
+                }
+                changed = true;
+            }
             let Some(output) = self.jobs[i].check() else {
                 continue;
             };
@@ -104,6 +126,19 @@ impl View {
             let data = match output {
                 Ok(s) => s,
                 Err(e) => {
+                    if job.task == Task::Dictate {
+                        self.drafts
+                            .get_mut(&job.slot)
+                            .unwrap()
+                            .stop_listening(false);
+                    }
+                    if job.task == Task::Recent {
+                        self.picker = None;
+                        self.notice =
+                            "Saved sessions unavailable · check provider or running host version"
+                                .into();
+                        continue;
+                    }
                     if job.task == Task::Catalog {
                         self.menu.failed();
                     }
@@ -119,25 +154,21 @@ impl View {
                     self.menu.catalog(&data);
                 }
                 Task::Dictate => {
-                    if job.slot == self.slot {
-                        self.selection.clear_draft();
+                    let applied = if data.trim().is_empty() {
+                        Err("No final speech returned · check draft")
+                    } else {
+                        self.apply_words(job.slot, &data)
+                    };
+                    self.drafts
+                        .get_mut(&job.slot)
+                        .unwrap()
+                        .stop_listening(false);
+                    self.notice = match applied {
+                        Ok(()) => {
+                            format!("Dictated into slot {} · review before sending", job.slot)
+                        }
+                        Err(reason) => reason.into(),
                     }
-                    let d = self.drafts.entry(job.slot).or_default();
-                    let text = wire::safe(data.trim_end_matches(['\n', '\r']));
-                    if text.is_empty() {
-                        self.notice = "No speech returned".into();
-                        continue;
-                    }
-                    if d.text.len() + text.len() > PROMPT {
-                        self.notice = "Dictation exceeds remaining draft space".into();
-                        continue;
-                    }
-                    d.text.splice(d.caret..d.caret, text.bytes());
-                    d.caret += text.len();
-                    d.pasted = true;
-                    d.resume_id = false;
-                    self.notice =
-                        format!("Dictated into slot {} · review before sending", job.slot);
                 }
                 Task::Get => {
                     if job.slot == self.slot
@@ -154,7 +185,10 @@ impl View {
                     }
                 }
                 Task::Recent => {
-                    self.picker = Some(Picker::saved(&data));
+                    self.picker = self.picker.take().and_then(|p| p.saved(&data));
+                    if self.picker.is_none() {
+                        self.notice = "Invalid session page".into()
+                    }
                 }
                 Task::Search => {
                     if self.slot != job.slot {

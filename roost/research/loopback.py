@@ -237,6 +237,11 @@ try:
     recent=[row.split()[0] for row in cli("recent").splitlines()[1:]]
     assert recent and set(recent)<=ids.keys() and len(recent)<=30
     tid=next((t for t in recent if t!=tested),recent[0])
+    for scope in ([],["--all"]):
+        page=json.loads(cli("sessions",*scope))
+        assert page["all"]==bool(scope) and tid in {r["id"] for r in page["rows"]},page
+        assert all(r["cwd"]==str(work) and r["updated"] for r in page["rows"])
+    print("App-server sessions listed with project and time in both scopes",flush=True)
     assert cli("resume",tid)=="1"
     wait_text(1,f"Done roost-test-{ids[tid]}")
     print("New host resumed saved thread",flush=True)

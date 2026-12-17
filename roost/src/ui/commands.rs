@@ -359,7 +359,10 @@ impl Menu {
                 self.dismissed = false;
                 return false;
             }
-            Input::Key(Key::Up | Key::Down | Key::BackTab | Key::Escape, _)
+            Input::Key(
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::BackTab | Key::Escape,
+                _,
+            )
             | Input::Byte(9 | 10 | 13) => {}
             _ => return false,
         }
@@ -377,6 +380,10 @@ impl Menu {
             }
             Input::Key(Key::Up | Key::BackTab, _) => {
                 self.index = (list.index + len.saturating_sub(1)) % len.max(1);
+            }
+            Input::Key(Key::PageUp, _) => self.index = list.index.saturating_sub(5),
+            Input::Key(Key::PageDown, _) => {
+                self.index = (list.index + 5).min(len.saturating_sub(1))
             }
             Input::Key(Key::Down, _) => self.index = (list.index + 1) % len.max(1),
             Input::Byte(10 | 13)
@@ -454,6 +461,10 @@ impl View {
     )]
     pub(super) fn send(&mut self, queue: bool) {
         let slot = self.slot;
+        if self.drafts[&slot].listening() {
+            self.notice = "Finish dictation before sending".into();
+            return;
+        }
         let (op, value) = match parse(&self.drafts[&slot], queue) {
             Ok((op, value)) => (op, value.to_owned()),
             Err(why) => {

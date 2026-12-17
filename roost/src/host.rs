@@ -144,6 +144,16 @@ impl Host {
             return Err("host shutting down".into());
         }
         let op = match op {
+            // Resolve against the live roster under the same lock as slot
+            // allocation. Two clients opening one saved ID share the slot.
+            "open" => {
+                if !arg.is_empty()
+                    && let Some(index) = self.rooms.iter().position(|r| r.thread == arg)
+                {
+                    return Ok((index + 1).to_string());
+                }
+                "resume"
+            }
             "ensure" if self.rooms.is_empty() => "new",
             "ensure" => return Ok("1".into()),
             op => op,
@@ -600,14 +610,14 @@ fn client(mut stream: UnixStream, shared: Shared, path: &Path) -> io::Result<()>
             let result = catalog(&shared, n.wrapping_sub(1));
             return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
         }
-        if op == "recent" {
+        if matches!(op, "recent" | "sessions") {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let request = {
                 let mut h = shared.lock().unwrap();
                 if let Some(error) = &h.offline {
                     Err(error.clone())
                 } else {
-                    h.provider.recent(arg, tx)
+                    h.provider.recent(arg, op == "sessions", tx)
                 }
             };
             // No host lock while Codex looks up saved threads.

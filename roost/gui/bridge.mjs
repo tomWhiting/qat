@@ -113,7 +113,7 @@ async function watch(n,res) {
   } finally { s.destroy() }
 }
 const session=randomBytes(32).toString('hex')
-const commands=new Set(['watch','send','queue','new','interrupt'])
+const commands=new Set(['watch','send','queue','new','interrupt','sessions','resume'])
 let origin, clients=0
 const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store')
@@ -141,10 +141,12 @@ const server=createServer(async(req,res)=>{
     }
     const {op,n,body=''}=JSON.parse(Buffer.concat(data).toString())
     if(!commands.has(op)||!Number.isInteger(n)||n<1||n>128||typeof body!=='string'||
-      Buffer.byteLength(body)>131072||body.includes('\0')||(!['send','queue'].includes(op)&&body)) return fail(400)
+      Buffer.byteLength(body)>131072||body.includes('\0')||(!['send','queue','sessions','resume'].includes(op)&&body)) return fail(400)
     res.setHeader('Content-Type','application/x-ndjson')
     if(op==='watch') return await watch(n,res)
-    const reply=await request(op,n,body)
+    if(op==='sessions')return res.end(await request(op,0,body))
+    if(op==='resume'&&!/^[a-zA-Z0-9-]{1,128}$/.test(body))return fail(400)
+    const reply=await request(op==='resume'?'open':op,n,body)
     res.end(JSON.stringify({slot:Number(reply)}))
   } catch(e) {
     if(!res.destroyed) res.end(JSON.stringify({error:e.message})+'\n')

@@ -47,6 +47,7 @@ pub struct Job {
     pub slot: usize,
     child: Child,
     result: Receiver<io::Result<String>>,
+    revisions: Receiver<String>,
     diagnostic: Option<Receiver<String>>,
     deadline: Instant,
     wake: Option<UnixStream>,
@@ -79,7 +80,7 @@ impl Job {
                 if task == Task::Catalog {
                     c.arg("catalog").arg(slot.to_string());
                 } else if task == Task::Recent {
-                    c.arg("recent");
+                    c.arg("sessions").arg(text);
                 } else if task == Task::Get {
                     c.arg("get").arg(slot.to_string()).arg(item).arg(turn);
                 } else {
@@ -108,8 +109,8 @@ impl Job {
                 Command::new(path)
             }
         };
-        // Keep the readers off the UI thread. At most one stage change
-        // and one result are pending. The pipes hold no terminal state.
+        // Keep the readers off the UI thread. One stage change, one
+        // pending hypothesis and one final result per voice job. The pipes hold no terminal state.
         let (wake, notify, ready) = if matches!(task, Task::Read | Task::Dictate) {
             let (rx, tx) = UnixStream::pair()?;
             rx.set_nonblocking(true)?;
@@ -118,6 +119,9 @@ impl Job {
         } else {
             (None, None, None)
         };
+        if task == Task::Dictate {
+            cmd.env("ROOST_STT_STREAM", "1");
+        }
         let mut child = cmd
             .env("ROOST_THREAD", thread)
             .env("ROOST_TURN", turn)
@@ -177,27 +181,36 @@ impl Job {
                 });
             }
         }
+        let (revised, revisions) = mpsc::sync_channel(1);
         let (tx, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let max = if task == Task::Status {
                 4096
-            } else if matches!(task, Task::Catalog | Task::Search) {
+            } else if matches!(task, Task::Catalog | Task::Search | Task::Recent) {
                 2 * 1024 * 1024
             } else {
                 PROMPT
             };
             let mut s = String::new();
-            let reply = output
-                .by_ref()
-                .take(max as u64 + 1)
-                .read_to_string(&mut s)
-                .and_then(|n| {
-                    if n > max {
-                        Err(io::Error::other("Helper output too large"))
-                    } else {
-                        Ok(s)
-                    }
-                });
+            let mut ready = ready;
+            let reply = if task == Task::Dictate {
+                read_draft(output, |draft| {
+                    revised.send(draft).map_err(|_| io::ErrorKind::BrokenPipe)?;
+                    ready.as_mut().unwrap().write_all(b"u")
+                })
+            } else {
+                output
+                    .by_ref()
+                    .take(max as u64 + 1)
+                    .read_to_string(&mut s)
+                    .and_then(|n| {
+                        if n > max {
+                            Err(io::Error::other("Helper output too large"))
+                        } else {
+                            Ok(s)
+                        }
+                    })
+            };
             let _ = tx.send(reply);
             if let Some(mut tx) = ready {
                 let _ = tx.write_all(b"f");
@@ -208,6 +221,7 @@ impl Job {
             slot,
             child,
             result,
+            revisions,
             diagnostic,
             wake,
             recheck: None,
@@ -229,6 +243,9 @@ impl Job {
                     _ => 300,
                 }),
         })
+    }
+    pub fn revision(&self) -> Option<String> {
+        self.revisions.try_recv().ok()
     }
     pub fn label(&self) -> &'static str {
         self.label
@@ -266,6 +283,7 @@ impl Job {
             let _ = rx.read_exact(&mut byte);
         }
         match byte[0] {
+            b'u' => {}
             b'r' => self.label = "Speaking · ^W r stop",
             // A late permission or connection event must not undo Finish.
             b'p' | b's' if self.child.stdin.is_none() => {}
@@ -319,9 +337,58 @@ impl Job {
         }
     }
 }
+// Zero-delimited cumulative hypotheses, then a plain final transcript at
+// EOF. A helper that only writes its final text needs no changes.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one bounded recognition update per pipe"
+)]
+fn read_draft(
+    source: impl Read,
+    mut update: impl FnMut(String) -> io::Result<()>,
+) -> io::Result<String> {
+    let mut reader = BufReader::new(source);
+    loop {
+        let mut frame = Vec::new();
+        reader
+            .by_ref()
+            .take(PROMPT as u64 + 1)
+            .read_until(0, &mut frame)?;
+        let partial = frame.last() == Some(&0);
+        if partial {
+            frame.pop();
+        }
+        if frame.len() > PROMPT {
+            return Err(io::Error::other("Dictation exceeds 128 KiB"));
+        }
+        let text =
+            String::from_utf8(frame).map_err(|_| io::Error::other("Invalid UTF-8 in dictation"))?;
+        if !partial {
+            return Ok(text);
+        }
+        update(text)?;
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn streaming_helper_protocol() {
+    let mut seen = false;
+    let text = read_draft(&b"hello\0hello\nthere"[..], |draft| {
+        assert_eq!(draft, "hello");
+        seen = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(seen);
+    assert_eq!(text, "hello\nthere");
+    assert_eq!(read_draft(&b"plain"[..], |_| panic!()).unwrap(), "plain");
+    assert!(read_draft(&b"\xff\0"[..], |_| panic!()).is_err());
+    assert!(read_draft(io::repeat(b'x'), |_| panic!()).is_err());
 }

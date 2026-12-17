@@ -29,7 +29,14 @@ for raw in sys.stdin:
     elif method=="initialized":
         pass
     elif method=="thread/list":
-        emit(id=ident,result={"data":[{"id":"saved-7","name":"Saved work"}]})
+        rows=[dict(id="saved-7",name="Saved work",preview="Recovered planning",updatedAt=1735689600,cwd=params.get("cwd","/first"),source="cli")]
+        more="older-1"
+        if "cwd" not in params:
+            rows.append(dict(id="other-8",name="Other work",cwd="/other/project",source="vscode"))
+        if params.get("cursor")=="older-1" or params.get("searchTerm")=="Rare":
+            rows=[dict(id="rare-9",name="Rare title",cwd="/earlier")]
+            more=None
+        emit(id=ident,result={"data":rows,"nextCursor":more})
     elif method=="skills/list":
         cwd,=params["cwds"]
         assert params["forceReload"]

@@ -54,6 +54,27 @@ A running host keeps its provider. The provider's login, model, sandbox and
 approval configuration apply. Live prompts consume normal provider usage.
 Threads here share working files. Use separate worktrees for conflicting edits.
 
+## Continue a conversation
+
+Run `roost open THREAD_ID` in the project directory. The terminal and
+`roost gui` share that directory's host. Opening the same ID in either
+client reuses its live slot. Each view keeps its own draft and cursor.
+
+To move from Codex, finish the current turn and use the same Codex home.
+Roost resumes the saved thread. It cannot take over a running turn in a
+separate Codex process. Keep one writer while switching.
+
+**Ctrl-P** lists this host's live conversations. For saved conversations,
+press **Ctrl-W l**, type `/resume` or choose **Resume session** in the GUI.
+Browse this exact working directory or switch to all projects. The list
+covers non-archived CLI, VS Code, app-server and exec sessions in this
+Codex home. Live badges refer to this host alone.
+
+Type to filter a page by title, preview, path, source or ID. Use **Ctrl-F**
+in the saved list or **Search titles** in the GUI to ask Codex for a
+case-sensitive title search across pages. For a known ID, type `/resume `
+and paste the ID, or paste it in the GUI and choose **Open ID**.
+
 ## Keep track of who you’re talking to
 
 Type `/name Han Solo` in a conversation and `/me Tom` in the terminal.
@@ -122,9 +143,12 @@ shortcut hints. **F1** still opens help.
 ## Speak and listen
 
 Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
-is ready. Repeat **Ctrl-W d** to finish or press **Esc** to cancel. The text
-lands in the original draft even if you switch conversations or hide that
-pane. Review it before pressing **Enter**. Dictation cannot approve a request.
+is ready. Both bundled helpers can update the draft as you speak. Edit
+the words as they arrive. Once you edit recognised text, Roost keeps your
+version and appends new speech. Check the join if recognition changes the
+word count. Repeat **Ctrl-W d** to finish. **Esc** cancels and removes
+untouched provisional speech. Your edits stay in the original draft even
+if you switch slots. Review before sending. Dictation cannot approve a request.
 At 4½ minutes the client asks for final words, with a hard stop at five minutes.
 
 **Ctrl-W r** reads a drag selection (including an unsent draft), a selected
@@ -225,12 +249,13 @@ capture. Some terminals reserve right-click for their own menu.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl-N, Ctrl-P, F10 | New draft, filter live slots, filter up to 30 recent Codex threads here |
+| Ctrl-N, Ctrl-P, F10 | New draft, filter live slots, browse saved sessions |
 | Tab, Shift-Tab, Ctrl-], `/go 42` | Next, previous in order, switch back, jump to slot |
 | F6, F7 | Cycle columns, rows, single view. Change focus. Small windows fall back to one view |
 | Page Up/Down, End | Scroll, return to live output |
 | F5, F8, F9 | Fold tools, switch mouse capture for native selection, toggle rich text |
-| Ctrl-Y | Copy selected message, search result or latest reply |
+| Shift-arrows, Ctrl-W e | Extend selection, select the whole draft. Type or paste to replace it |
+| Ctrl-Y | Copy selection, selected message, search result or latest reply |
 | Enter, Ctrl-Q or Ctrl-Enter | Send or steer now, or queue a new turn |
 | Shift-Enter, Option-Enter or Ctrl-O | Insert a line break. Ctrl-O works when the terminal reports modified Enter as ordinary Enter |
 | Ctrl-S | Stash a draft. Send a different message or run a command to get the last draft back. Press on empty to restore it directly |
@@ -285,7 +310,8 @@ provider mismatch. Save after threads have received IDs. Keep the private
 | `events 3 [--once]` | Follow coalesced JSONL state and item updates or take one snapshot |
 | `reply 3 deny 12`, `interrupt 3` | Answer a numbered request or interrupt the turn |
 | `name 3 TITLE`, `save`, `restore` | Label a slot, save the workspace, reopen saved threads |
-| `recent [TITLE]`, `resume THREAD_ID` | Query saved Codex conversations, resume by ID |
+| `open THREAD_ID`, `resume THREAD_ID` | Open and attach, or resume into a new slot without attaching |
+| `recent [TITLE]`, `sessions [--all] [TITLE]` | Saved conversations here, or a page of JSON metadata |
 | `export 3`, `search 3 TEXT`, `get 3 ITEM_ID [TURN_ID]` | Stream JSONL, search the slot's history, fetch one message |
 | `search - TEXT < archive.jsonl` | Search normalized JSONL directly without a host |
 | `fork 3 [TURN_ID]`, `before 3 TURN_ID` | Branch through or before a turn into a new slot |

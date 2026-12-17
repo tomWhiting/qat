@@ -93,6 +93,18 @@ impl Selection {
             ..Self::default()
         };
     }
+    pub(super) fn span(&mut self, anchor: usize, caret: usize) {
+        let boundary = |at| Point {
+            id: None,
+            start: at,
+            end: at,
+        };
+        *self = Self {
+            anchor: boundary(anchor),
+            tip: (anchor != caret).then(|| boundary(caret)),
+            ..Self::default()
+        };
+    }
     pub(super) fn dragging(&self) -> bool {
         self.origin.is_some()
     }
@@ -135,6 +147,14 @@ impl Selection {
     }
     pub(super) fn draft(&self, text: &[u8]) -> Option<Range<usize>> {
         self.range(None, text.len())
+    }
+    // A new hypothesis can arrive between mouse-down and mouse-up.
+    // Keep both endpoints so long as the bytes beneath them survived.
+    pub(super) fn revised(&mut self, from: usize) -> bool {
+        if self.anchor.end > from || self.tip.is_some_and(|p| p.end > from) {
+            self.clear_draft();
+        }
+        self.anchor.id.is_none() && (self.tip.is_some() || self.dragging())
     }
     pub(super) fn clear_draft(&mut self) {
         if self.anchor.id.is_none() && !self.expired {
@@ -305,6 +325,35 @@ mod tests {
         assert!(s.copy(&messages, b"").is_ok());
         s.retain_from(2);
         assert!(s.copy(&messages, b"").is_err());
+    }
+
+    #[test]
+    fn partial_words_preserve_a_drag_until_its_text_changes() {
+        let mut s = Selection::default();
+        s.begin(
+            1,
+            1,
+            Point {
+                id: None,
+                start: 1,
+                end: 2,
+            },
+        );
+        assert!(s.revised(3));
+        assert!(s.dragging());
+        s.tip = Some(Point {
+            id: None,
+            start: 3,
+            end: 4,
+        });
+        assert!(s.revised(4));
+        assert_eq!(s.draft(b"word more"), Some(1..4));
+        assert!(!s.revised(3));
+        assert!(!s.dragging());
+        assert!(s.draft(b"worn").is_none());
+        s.span(4, 1);
+        assert!(s.revised(4));
+        assert!(!s.revised(1));
     }
 
     #[test]

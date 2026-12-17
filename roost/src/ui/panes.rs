@@ -86,8 +86,18 @@ impl Panes {
                     self.views[target].notice.clear();
                 }
                 Input::Key(Key::Escape, _) => {
-                    self.views[owner].jobs.remove(index);
-                    self.views[target].notice = "Dictation cancelled".into();
+                    let slot = self.views[owner].jobs.remove(index).slot;
+                    let v = &mut self.views[owner];
+                    if slot == v.slot {
+                        v.selection.clear_draft()
+                    }
+                    let edited = v.drafts.get_mut(&slot).unwrap().stop_listening(true);
+                    self.views[target].notice = if edited {
+                        "Dictation cancelled · edits kept"
+                    } else {
+                        "Dictation cancelled"
+                    }
+                    .into();
                 }
                 Input::Key(Key::F(2), _) => {
                     self.views[target].notice = "Finish dictation before reading".into();

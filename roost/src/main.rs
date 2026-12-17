@@ -49,6 +49,8 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost name N TITLE            label a slot in this workspace
   roost save | restore          save or reopen workspace IDs and labels
   roost before N TURN_ID        branch before a turn, leaving it out
+  roost open THREAD_ID          attach to a live slot or resume and attach
+  roost sessions [--all] [TITLE]  saved sessions and metadata as JSON
   roost recent [TITLE]          list or filter saved Codex threads here
   roost resume THREAD_ID        resume a saved Codex thread in a new slot
   roost list [--json] | show N  inspect activity or recent conversation
@@ -209,6 +211,8 @@ fn main() -> io::Result<()> {
             | "start"
             | "attach"
             | "ask"
+            | "sessions"
+            | "open"
             | "recent"
             | "resume"
             | "list"
@@ -239,7 +243,7 @@ fn main() -> io::Result<()> {
     }
     let mut conn = if matches!(
         op.as_str(),
-        "" | "demo" | "start" | "ask" | "recent" | "resume" | "restore"
+        "" | "demo" | "start" | "ask" | "open" | "sessions" | "recent" | "resume" | "restore"
     ) {
         start(&path, demo, &count)?
     } else {
@@ -248,6 +252,19 @@ fn main() -> io::Result<()> {
     };
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
+    if op == "open" {
+        let id = args
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| io::Error::other("Expected open THREAD_ID"))?;
+        if args.next().is_some() {
+            return Err(io::Error::other("Expected one thread ID"));
+        }
+        let n = wire::request(&mut conn, "open", 0, &id)?
+            .parse()
+            .map_err(|_| io::Error::other("Invalid slot"))?;
+        return ui::attach(conn, Some(n), demo, voice);
+    }
     if matches!(op.as_str(), "" | "demo" | "attach") {
         let slot = args
             .next()
@@ -291,7 +308,21 @@ fn main() -> io::Result<()> {
     } else {
         0
     };
-    let mut body = if op == "get" {
+    let mut body = if op == "sessions" {
+        // The picker supplies scope, continuation and query in one argument.
+        if rest.len() == 1 && (rest[0].starts_with("all\t") || rest[0].starts_with("here\t")) {
+            rest.remove(0)
+        } else {
+            let mut s = if rest.first().is_some_and(|s| s == "--all") {
+                rest.remove(0);
+                String::from("all\t\t")
+            } else {
+                String::from("here\t\t")
+            };
+            s.push_str(&rest.join(" "));
+            s
+        }
+    } else if op == "get" {
         if !(1..=2).contains(&rest.len()) || rest[0].is_empty() {
             return Err(io::Error::other("expected get SLOT ITEM_ID [TURN_ID]"));
         }

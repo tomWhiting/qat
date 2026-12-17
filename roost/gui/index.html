@@ -17,6 +17,7 @@
       <button id="collapse" class="icon" title="Hide conversations" aria-label="Hide conversations" data-icon="side"></button>
     </div>
     <button id="new" data-icon="plus">New conversation</button>
+    <button id="resume" data-icon="history">Resume session</button>
     <label class="filter" data-icon="search"><input type="search" id="filter" placeholder="Filter conversations" aria-label="Filter conversations"></label>
     <div class="section">Conversations <span id="count"></span></div>
     <nav id="rooms"></nav>
@@ -62,5 +63,15 @@
   </aside>
   <button id="shade" aria-label="Close conversations"></button>
 </div>
+<dialog id="saved" aria-labelledby="saved-title">
+  <header><h2 id="saved-title">Resume session</h2><button id="dismiss" class="icon" aria-label="Close" data-icon="close"></button></header>
+  <form id="lookup">
+    <input type="search" id="term" maxlength="1024" autofocus placeholder="Filter, search titles or paste a thread ID" aria-label="Filter saved sessions">
+    <button type="submit">Search titles</button>
+  </form>
+  <div class="scopes"><label><input type="checkbox" id="allProjects"> All projects</label>
+    <button id="recent">Latest</button><button id="older">Older</button></div>
+  <div id="result" role="status"></div><div id="choices"></div>
+</dialog>
 </body>
 </html>

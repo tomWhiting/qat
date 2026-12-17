@@ -128,3 +128,17 @@ textarea{display:block;resize:none;width:100%;line-height:24px;font-size:16px;mi
   #status{font-size:11px}
   #connections{padding-inline:6px}
 }
+#resume{justify-content:flex-start;margin:6px 4px 0;padding:9px 11px}
+#saved{width:min(630px,94vw);height:min(650px,88vh);padding:18px;border:1px solid var(--stroke);border-radius:14px;background:var(--paper);color:var(--ink)}
+#saved[open]{display:flex;flex-direction:column;gap:10px}
+#saved::backdrop{background:#0005}
+#saved header,.scopes,#lookup{display:flex;align-items:center;gap:8px}
+.scopes label{margin-right:auto}
+#dismiss{margin:0 0 0 auto}
+#term{flex:1;min-width:0;padding:10px;border:1px solid var(--stroke);border-radius:8px}
+#term:focus{border-color:var(--accent)}
+#saved button{padding:8px;color:var(--accent)}
+#result{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#choices{overflow:auto}
+#choices .session{width:100%;display:grid;grid-template-columns:minmax(0,1fr);text-align:left;gap:5px;border-top:1px solid var(--line);padding:13px 9px;font-weight:400;color:var(--ink);overflow-wrap:anywhere}
+.session small{font-size:12px;color:var(--muted)}

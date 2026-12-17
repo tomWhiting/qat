@@ -77,7 +77,8 @@ const HELP: &[&str] = &[
     "/save           /restore        Esc cancel helper",
     "F5 tool folds    F6 split layout    F7 focus pane",
     "F8 native mouse  F9 plain/rich      Ctrl-B fork selection",
-    "F10 saved threads   Ctrl-P then Tab for attention",
+    "Ctrl-W l saved threads  Ctrl-P live  Tab attention",
+    "Shift-arrows select · Ctrl-W e select entire draft",
     "Ctrl-X edit earlier prompt on a new branch",
     "/me NAME   /name AGENT   Ctrl-L message details",
     "F1    close help",
@@ -349,7 +350,7 @@ impl View {
         self.find = None;
         self.hits.clear();
         self.jobs
-            .retain(|j| !matches!(j.task, Task::Search | Task::Catalog));
+            .retain(|j| !matches!(j.task, Task::Search | Task::Catalog | Task::Recent));
         self.messages.clear();
         self.slot = n;
         self.rev = 0;
@@ -359,7 +360,12 @@ impl View {
     }
     fn command(&mut self, op: &str, arg: &str) -> bool {
         self.refresh = true;
-        match wire::request(&mut self.conn, op, self.slot, arg) {
+        match wire::request(
+            &mut self.conn,
+            if op == "resume" { "open" } else { op },
+            self.slot,
+            arg,
+        ) {
             Ok(reply) => {
                 if matches!(op, "new" | "resume" | "fork" | "before")
                     && let Ok(n) = reply.parse()
@@ -389,6 +395,21 @@ impl View {
         }
     }
     fn input(&mut self, input: Input) {
+        if !self.help
+            && self.details.is_none()
+            && self.reply.is_none()
+            && self.find.is_none()
+            && self.picker.is_none()
+            && self.hits.is_empty()
+            && self
+                .drafts
+                .get_mut(&self.slot)
+                .unwrap()
+                .select_key(&mut self.selection, input)
+        {
+            self.notice.clear();
+            return;
+        }
         if matches!(input, Input::Key(Key::F(5 | 9), _)) {
             self.selection.expire();
         }

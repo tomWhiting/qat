@@ -6,6 +6,17 @@ question, require independent replies and a surviving host across detach.
 For the second, require the exact late ID, the cross-buffer Unicode match
 and no published hit from a malformed record. Timing is descriptive.
 
+## Saved sessions and editing · 2026-12-18
+
+On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB
+research/loopback.py 2` found the isolated app-server threads in both
+directory scopes and resumed history on a fresh host. `gui/check` and
+`python3 -IB tests/smoke.py` checked saved session browsing and slot reuse
+with a scripted provider. The terminal test edited a partial transcript
+before its final revision and checked the copied result. `python3 -IB
+tests/voicecore.py` exercised the voice protocol. No physical microphone
+or personal conversation was used.
+
 ## Repeat
 
 From the Roost directory with Rust, Python 3.11+, local sockets and PTYs.

@@ -22,7 +22,7 @@ use crate::{
 enum Pending {
     Skills(String, Listing, Instant),
     Models(Listing, Instant),
-    Recent(Recent),
+    Recent(Recent, Option<String>),
     Page(String, data::PageSender),
     Room(usize, Operation),
 }
@@ -238,8 +238,11 @@ impl Codex {
                 let _ = tx.send(page(&thread, v));
                 return Ok(Change::None);
             }
-            Pending::Recent(tx) => {
-                let _ = tx.send(list_threads(v));
+            Pending::Recent(tx, request) => {
+                let _ = tx.send(match request {
+                    Some(s) => sessions(v, &s),
+                    None => list_threads(v),
+                });
                 return Ok(Change::None);
             }
         };
@@ -638,8 +641,57 @@ fn list_choices(v: Value<'_>, cwd: Option<&str>) -> Result<Choices, String> {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "at most 30 thread IDs and short labels"
+    reason = "one bounded page of 30 thread metadata records"
 )]
+fn sessions(v: Value<'_>, request: &str) -> Result<String, String> {
+    if let Some(e) = v.get("error") {
+        return Err(crate::wire::label(&e.text("message")));
+    }
+    let result = v.get("result").ok_or("missing result")?;
+    let data = result.get("data").ok_or("missing thread list")?;
+    let next = result.text("nextCursor");
+    if next.len() > 4096 || next.chars().any(char::is_control) {
+        return Err("invalid saved thread cursor".into());
+    }
+    let mut out = String::new();
+    let _ = write!(out, r#"{{{request},"next":{},"rows":["#, quote(&next));
+    let mut separator = "";
+    for t in data.children().take(30).map(|c| c.value) {
+        let id = t.text("id");
+        if id.is_empty()
+            || id.len() > 128
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            continue;
+        }
+        let clean = |field: &str, limit: usize| {
+            quote(
+                &t.text(field)
+                    .chars()
+                    .take(limit)
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>(),
+            )
+        };
+        let at = t
+            .get("updatedAt")
+            .and_then(|a| a.raw_id().parse::<u64>().ok())
+            .unwrap_or(0);
+        let _ = write!(
+            out,
+            r#"{separator}{{"id":{},"name":{},"preview":{},"cwd":{},"source":{},"updated":{at}}}"#,
+            quote(&id),
+            clean("name", 128),
+            clean("preview", 192),
+            clean("cwd", 4096),
+            clean("source", 32)
+        );
+        separator = ",";
+    }
+    out.push_str("]}");
+    Ok(out)
+}
+#[expect(clippy::disallowed_types, reason = "at most 30 short thread labels")]
 fn list_threads(v: Value<'_>) -> Result<String, String> {
     if let Some(e) = v.get("error") {
         return Err(e.text("message"));
@@ -714,7 +766,20 @@ impl Provider for Codex {
         self.call(Pending::Page(room.thread.clone(),reply),"thread/turns/list",
             format!(r#"{{"threadId":{},"cursor":{after},"limit":8,"sortDirection":"desc","itemsView":"full"}}"#,quote(&room.thread)))
     }
-    fn recent(&mut self, query: &str, reply: Recent) -> Result<(), String> {
+    fn recent(&mut self, arg: &str, detailed: bool, reply: Recent) -> Result<(), String> {
+        let (scope, cursor, query) = if detailed {
+            let mut it = arg.splitn(3, '\t');
+            let scope = it.next().unwrap_or("");
+            if !matches!(scope, "here" | "all") {
+                return Err("expected here or all".into());
+            }
+            (scope, it.next().unwrap_or(""), it.next().unwrap_or(""))
+        } else {
+            ("here", "", arg)
+        };
+        if cursor.len() > 4096 || cursor.chars().any(char::is_control) {
+            return Err("invalid saved thread cursor".into());
+        }
         if query.len() > 4096 {
             return Err("title query too long".into());
         }
@@ -724,14 +789,23 @@ impl Provider for Codex {
             format!(r#","searchTerm":{}"#, quote(query))
         };
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        self.call(
-            Pending::Recent(reply),
-            "thread/list",
+        let project = if scope == "all" {
+            String::new()
+        } else {
             format!(
-                r#"{{"cwd":{},"limit":30,"sortKey":"updated_at","modelProviders":[]{search}}}"#,
+                r#","cwd":{}"#,
                 quote(cwd.to_str().ok_or("non-UTF8 working directory")?)
-            ),
-        )
+            )
+        };
+        let page = if cursor.is_empty() {
+            String::new()
+        } else {
+            format!(r#","cursor":{}"#, quote(cursor))
+        };
+        let info =
+            detailed.then(|| format!(r#""all":{},"query":{}"#, scope == "all", quote(query)));
+        self.call(Pending::Recent(reply,info),"thread/list",
+            format!(r#"{{"limit":30,"sortKey":"updated_at","modelProviders":[],"sourceKinds":["cli","vscode","appServer","exec"]{project}{search}{page}}}"#))
     }
 
     fn act(&mut self, rooms: &mut [Room], slot: usize, a: Action<'_>) -> Result<(), String> {

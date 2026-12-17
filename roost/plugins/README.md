@@ -39,6 +39,14 @@ and reattaching while the host keeps working.
 | `ROOST_COPY` | Read UTF-8 text from stdin through EOF and place it on the clipboard. |
 | `ROOST_STT` | Start listening on launch. Return one UTF-8 draft on stdout and exit when ready. A newline then EOF on stdin requests completion. |
 
+For live dictation Roost sets `ROOST_STT_STREAM=1`. Optionally write each
+revision as the entire UTF-8 transcript so far followed by one NUL. Flush
+after each. Always finish with the complete UTF-8 result followed by EOF,
+without a trailing NUL. A helper that only writes the final result works
+unchanged. There is room for one pending update. Keep each snapshot and
+the final result within 128 KiB. Roost inserts speech into the original
+draft and leaves sending to the user.
+
 All three receive `ROOST_SLOT`, `ROOST_THREAD`, `ROOST_TURN` and `ROOST_ITEM`.
 Missing IDs are empty. Speech and copy prefer the selected text. Otherwise they use
 the displayed message body, including any clipping. Opening an older result by ID can retrieve more text. Dictation
@@ -101,8 +109,8 @@ default. Add `--shared` only to use the ordinary listener. Run
 
 Speech uses one `say` request on the mouth's `/v1/stream` and queues at most
 twenty 100 ms buffers. Recognition sends mono f32le in 20 ms packets and
-drains the last partial packet before `finish`. It joins finals only after
-`done`. The private ears route `/v1/private/stream` must acknowledge
+drains the last partial packet before `finish`. While listening it publishes the completed
+phrases plus the current partial. After `done` it returns completed phrases. The private ears route `/v1/private/stream` must acknowledge
 `"private":true` as a Boolean. The ordinary `/v1/stream` can expose speech to
 observers and server logs. Cancellation stops further input. It cannot
 recall data already sent. No recording is written by the bundled helper.

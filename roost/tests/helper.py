@@ -16,6 +16,12 @@ if op=="status":
     with Path("status.jsonl").open("a") as log: print(json.dumps(meta),file=log)
     print(f'Custom {meta["slot"]} {meta["agent"]} {meta["user"]}\033[2J')
     print("hidden second line")
+elif op == "stream":
+    assert os.environ["ROOST_STT_STREAM"]=="1"
+    sys.stdout.buffer.write("green café\0".encode())
+    sys.stdout.buffer.flush()
+    assert sys.stdin.readline()=="\n"
+    print("Green café on Tuesday")
 elif op == "stt":
     if os.environ["ROOST_SLOT"]=="2":
         print("No microphone available",file=sys.stderr)

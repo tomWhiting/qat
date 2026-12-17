@@ -18,7 +18,20 @@ function-key actions in the composer.
 | f | `focus` | F7 | Switch pane |
 | m | `mouse` | F8 | Switch between Roost and native mouse selection |
 | p | `rich` | F9 | Switch between plain and rich text |
-| l | `recent` | F10 | List recent threads |
+| l | `recent` | F10 | Browse saved threads |
+| e | `select-all` | Ctrl-Space | Select the entire draft |
+
+Drag in the draft or hold **Shift** with arrows, Home or End. Type or
+paste to replace the selection, or copy it with **Ctrl-Y**. Ctrl-Space
+depends on the terminal delivering NUL. Use Page Up/Down in the slash
+menu to move five choices at a time.
+
+From **Ctrl-P** press **Ctrl-F** for saved sessions, or use **Ctrl-W l**
+directly. Type to filter the current page. **Tab** switches between this
+directory and all projects. **Ctrl-N** loads older results. Both keep the
+filter. **Ctrl-F** searches saved titles for the typed text. **Ctrl-R**
+clears the search and returns to the latest page. Use arrows and **Enter**
+to open a result, or click it. **Esc** closes the picker.
 
 ## Change the keys for one terminal
 

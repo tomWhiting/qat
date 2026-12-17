@@ -7,6 +7,42 @@ import shutil
 from smoke import cli, check, directory, env, root, Terminal
 
 
+def live_edits():
+    old=env.copy()
+    (directory/"stream").symlink_to(root/"tests/helper.py")
+    env.update(ROOST_STT=str(directory/"stream"),ROOST_COPY=str(directory/"copy"))
+    try:
+        cli("ask","seed")
+        check(1,"Completed seed")
+        t=Terminal("attach","1")
+        t.expect(b"1/1")
+        t.send(b"\x17d")
+        t.expect("green café".encode(),plain=True)
+        t.send(b"\r")
+        t.expect(b"Finish dictation before sending")
+        t.send(b"\x01"+b"\x1b[1;2C"*5+b"blue")
+        t.expect("blue café".encode(),plain=True)
+        t.send(b"\x17d")
+        t.expect(b"Dictated into slot 1")
+        t.send(b"\x17e\x19")
+        t.expect(b"Copied")
+        assert json.loads((directory/"copy.json").read_text())["text"]=="blue café on Tuesday"
+        assert "Tuesday" not in cli("show","1")
+        t.send(b"replace me")
+        t.expect(b"replace me",plain=True)
+        t.send(b"\x1b[<0;12;21M\x1b[<32;13;21M\x1b[<0;13;21mthis")
+        t.expect(b"replace this",plain=True)
+        t.send(b"\x15\x17d")
+        t.expect("green café".encode(),plain=True)
+        t.send(b"\x1b")
+        t.expect(b"Dictation cancelled")
+        t.detach()
+        print("Editable partial speech, final reconciliation, Shift-arrow and drag replacement OK",flush=True)
+    finally:
+        cli("stop","--force")
+        env.clear()
+        env.update(old)
+
 def interactions():
     old=env.copy()
     helper=directory/"copy"
@@ -182,5 +218,6 @@ def cross_pane_voice():
 if __name__=="__main__":
     directory.mkdir(mode=0o700)
     interactions()
+    live_edits()
     cross_pane_voice()
     shutil.rmtree(directory)

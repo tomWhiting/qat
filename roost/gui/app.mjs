@@ -48,6 +48,7 @@ function controls() {
   $('stop').hidden=!busy
   $('stop').disabled=!online||locked
   $('new').disabled=!online
+  $('resume').disabled=!online
 }
 function resize() {
   draft.rows=1
@@ -73,7 +74,7 @@ function filter() {
   const query=$('filter').value.trim().toLowerCase()
   let count=0
   for(const [n,row] of rooms) {
-    row.hidden=!row.title.toLowerCase().includes(query)
+    row.hidden=!row.title.toLowerCase().includes(query)&&!roster[n-1]?.thread.toLowerCase().includes(query)
     if(!row.hidden) count++
   }
   $('count').textContent=count
@@ -94,7 +95,7 @@ function updateRooms(next) {
       rooms.set(r.slot,row)
       $('rooms').append(row)
     }
-    if(before&&before.title===r.title&&before.agent===r.agent&&before.state===r.state&&before.queued===r.queued) continue
+    if(before&&before.thread===r.thread&&before.title===r.title&&before.agent===r.agent&&before.state===r.state&&before.queued===r.queued) continue
     row.title=[slotText(r.slot),agent(r),title(r),label(r),r.queued?r.queued+' queued':''].join(' ')
     row.dataset.state=r.state
     row.children[1].textContent=title(r)
@@ -386,3 +387,76 @@ else {setOnline(false);draft.disabled=true;notice('Open Roost from the project d
 
 
 window.roostHasEdits=()=>links.length>0||[...drafts.values()].some(Boolean)
+
+// Local filtering never sends keystrokes. Only submit, scope and paging
+// request another bounded page from the provider.
+const saved=$('saved'), term=$('term')
+let page, lookup, opening=false
+async function openThread(id) {
+  if(opening)return
+  const here=roster.find(room=>room.thread===id)
+  const request=lookup
+  opening=true
+  try{
+    const target=here?.slot??await api.command('resume',active,id)
+    // Closing the picker while a resume is pending should never jump
+    // away from the draft the user has returned to.
+    if(request===lookup&&saved.open){saved.close();show(target)}
+  }catch(e){if(request===lookup)$('result').textContent=e.message}
+  finally{opening=false}
+
+}
+function directID() {
+  return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(term.value.trim())
+}
+function choices() {
+  const words=term.value.toLowerCase().trim().split(/\s+/)
+  const items=page.rows.filter(r=>{
+    const text=[r.id,r.name,r.preview,r.cwd,r.source].join(' ').toLowerCase()
+    return words.every(w=>text.includes(w))
+  })
+  $('result').textContent=(items.length?items.length+' on this page':'No matches on this page')+
+    (page.query?'  ·  Title contains “'+page.query+'”':'')
+  $('choices').replaceChildren()
+  for(const r of items) {
+    const row=el('button','session')
+    const live=roster.find(room=>room.thread===r.id)
+    const stamp=r.updated?new Date(r.updated*1000).toLocaleString():''
+    row.append(el('strong','',r.name||r.preview||r.id))
+    if(r.name&&r.preview)row.append(el('span','',r.preview))
+    row.append(el('small','',[live?'Live #'+live.slot:'Saved',stamp,r.source,r.cwd].filter(Boolean).join('  ·  ')),
+      el('small','',r.id))
+    row.onclick=()=>openThread(r.id)
+    $('choices').append(row)
+  }
+}
+async function loadSaved(query='',cursor='') {
+  lookup?.abort()
+  const request=lookup=new AbortController()
+  page=null
+  $('choices').replaceChildren()
+  $('older').disabled=true
+  $('result').textContent='Looking up saved sessions…'
+  try{
+    const data=await api.sessions(active,$('allProjects').checked,query,cursor,request.signal)
+    if(request.signal.aborted)return
+    page=data
+    $('older').disabled=!page.next
+    choices()
+    $('choices').scrollTop=0
+  }catch(e){if(!request.signal.aborted)$('result').textContent=e.message}
+}
+$('resume').onclick=()=>{
+  term.value=''
+  term.oninput()
+  $('allProjects').checked=false
+  saved.showModal()
+  loadSaved()
+}
+$('dismiss').onclick=()=>saved.close()
+saved.onclose=()=>{lookup?.abort();lookup=null;page=null;$('choices').replaceChildren()}
+$('allProjects').onchange=()=>loadSaved(page?.query)
+$('recent').onclick=()=>{term.value='';term.oninput();loadSaved()}
+$('older').onclick=()=>loadSaved(page.query,page.next)
+term.oninput=()=>{$('lookup').querySelector('button').textContent=directID()?'Open ID':'Search titles';if(page)choices()}
+$('lookup').onsubmit=e=>{e.preventDefault();const q=term.value.trim();if(directID())return openThread(q);term.value='';loadSaved(q)}

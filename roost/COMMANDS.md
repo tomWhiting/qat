@@ -1,7 +1,8 @@
 # Roost commands
 
 Type `/` at the start of a message to see commands above the draft. Keep
-typing to narrow the list. Move with **↑** and **↓**. **Tab** or a click
+typing to narrow the list. Move with **↑** and **↓**, or jump five
+choices with **Page Up/Down**. **Tab** or a click
 fills the highlighted choice. **Enter** completes a partial name or runs
 a complete command. **Esc** hides the list and leaves the text editable.
 **Ctrl-U** clears the draft.
@@ -14,7 +15,7 @@ The agent in this conversation now appears as **Rowan**.
 | `/help` | Show keyboard shortcuts. Close with **F1** or **Esc**. |
 | `/new` | Open a new conversation. |
 | `/go N` | Switch to slot N. |
-| `/resume`, `/resume ID` | Browse recent threads or open one by ID. |
+| `/resume`, `/resume ID` | Browse [saved conversations](README.md#continue-a-conversation) or open one by ID. |
 | `/name AGENT`, `/me NAME` | Name the agent in this slot or set your display name in this terminal. |
 | `/find TEXT` | Search this conversation's history. |
 | `/fork`, `/fork TURN` | Branch from the end or through the specified turn. |
