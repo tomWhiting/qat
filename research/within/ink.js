@@ -96,10 +96,27 @@ function strand(ctx, arc, line, amount, weight) {
   for (let j = 0; j <= 40; j++) {
     const u = j/40
     const a = angle + (2*u-1)*half*direction
-    const x = mix(cx + radius*Math.sin(a),line.left + u*line.length,amount)
-    const y = mix(cy - radius*Math.cos(a),line.y,amount)
-    const dx = mix(direction*Math.cos(a)*radius*2*half,line.length,amount)
-    const dy = direction*Math.sin(a)*radius*2*half*(1-amount)
+    let x = mix(cx + radius*Math.sin(a),line.left + u*line.length,amount)
+    let y = mix(cy - radius*Math.cos(a),line.y,amount)
+    let dx = mix(direction*Math.cos(a)*radius*2*half,line.length,amount)
+    let dy = direction*Math.sin(a)*radius*2*half*(1-amount)
+    const f = line.focus
+    if (f && amount > 0 && amount < 1) {
+      const side = Math.sign(line.y-f.endY)
+      if (-side*Math.cos(angle) < Math.sin(half)+.13) {
+        // Turn the entire stroke around one shoulder of the sentence.
+        // Keep the two ends apart through the bend.
+        const travel = angle < 0 ? -1 : 1
+        const bend = ease(amount*2), end = ease(amount*2-1)
+        const span = Math.min(52,line.length*.65,radius*.32)
+        const shoulder = travel*(f.w+8+span/2) + (u-.5)*span
+        const clearance = side*(f.h+6+span*.18)
+        x = f.x + mix(mix(radius*Math.sin(a),shoulder,bend),line.left+u*line.length-f.endX,end)
+        y = f.y + mix(mix(-radius*Math.cos(a),clearance,bend),line.y-f.endY,end)
+        dx = mix(mix(direction*Math.cos(a)*radius*2*half,span,bend),line.length,end)
+        dy = direction*Math.sin(a)*radius*2*half*(1-bend)
+      }
+    }
     const v = arc.slice ? mix((arc.slice.index+u)/arc.slice.count, u, arc.slice.t) : u
     const pressure = .23 + .77*Math.sin(Math.PI*v)**.65
     const w = weight * mix(pressure,1,line.even || 0) / (Math.hypot(dx,dy) || 1)

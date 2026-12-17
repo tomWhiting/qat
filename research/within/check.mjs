@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '../../ops-bench/tests/browser.mjs'
 
-const v3 = !process.argv.includes('--ink')
+const mode = process.argv.includes('--ink') ? 2 : process.argv.includes('--thread') ? 1 : 0
 const output = new URL('../../target/', import.meta.url)
 mkdirSync(output, {recursive:true})
 process.env.TMPDIR = fileURLToPath(output)
@@ -51,10 +51,10 @@ async function reverse(stops) {
     assert(frame.count > 0 && frame.ink === '1' && !frame.words)
     samples.push(frame)
     if (z === 1.74) await shot('letters')
-    if (v3 && [.48,.595,.698].includes(z)) {
+    if (mode !== 2 && [.48,.595,.698].includes(z)) {
       // Count isolated pieces in the actual centre scanline, clear of the ring.
       const parts = await read(`(() => {
-        const w = Math.ceil(sample.length*sample.scale)
+        const w = Math.ceil(ink.width*.52)
         const {data} = ctx.getImageData((ink.width-w)/2,ink.height/2,w,1)
         let count = 0, inside = false
         for (let i=3;i<data.length;i+=4) {
@@ -76,15 +76,22 @@ try {
   await size(900,680)
   await load()
   await until('el("hint").textContent.length > 0')
-  if (!v3) await click('#title')
+  for (let i=0;i<mode;i++) await click('#title')
   await settle(0)
-  assert.equal(await read('thread'),v3)
+  assert.equal(await read('version'),mode)
   await shot('point')
+  if (mode === 0) {
+    // One trackpad delta must settle immediately at its own distance.
+    for (const deltaY of [-210,210]) {
+      await read(`field.dispatchEvent(new WheelEvent('wheel',{deltaY:${deltaY}}))`)
+      assert.deepEqual(await read('[zoom, tween]'),[deltaY < 0 ? .5 : 0,null])
+    }
+  }
   await reverse([0,.24,.48,.595,.698,.83,1,1.2,1.45,1.62,1.74,1.92,1.999])
   await click('#near')
   await settle(1)
   await shot('marks')
-  if (v3) await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  if (mode === 1) await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await key('ArrowDown')
   await settle(1)
   assert.equal(await read('sample.value'), 'The boats come home.')
@@ -101,7 +108,8 @@ try {
     ['A gull cries.', 'The light stays on.', 'A gull cries.'])
   await click('#title')
   await settle(2)
-  assert.equal(await read('thread'),!v3)
+  assert.equal(await read('version'),(mode+1)%3)
+  await click('#title')
   await click('#title')
   await settle(2)
   assert.equal(await read('inputs.get(2).value'),'A gull cries.')
@@ -141,12 +149,40 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await load()
   await until('el("hint").textContent && reduced.matches')
-  if (!v3) await click('#title')
+  for (let i=0;i<mode;i++) await click('#title')
   const paste = source => read(`(() => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/plain',${source})
     document.dispatchEvent(new ClipboardEvent('paste',{clipboardData}))
   })()`)
+  if (mode === 0) {
+    // Compare the first and last identical letters, and the other rows,
+    // while opening. A travelling reveal leaves a flat end here.
+    await paste("'HHHH HHHH\\nHHHH HHHH\\nHHHH HHHH'")
+    await settle(1)
+    await scrub(1.82)
+    const heights = await read(`(() => {
+      const scale = ink.width / Math.min(width,720)
+      const x = (ink.width-(width-58)*scale)/2
+      return [1,2].flatMap(i => {
+        const letters = marks[i].print.letters
+        return [letters[0],letters.at(-1)].map(g => {
+          const w = Math.floor((g.right-g.left)*scale)
+          const y = ink.height/2+(i-1)*48*scale-18*scale
+          const {data} = ctx.getImageData(x+g.left*scale,y,w,36*scale)
+          let n = 0
+          for (let r=0;r<36*scale;r++) {
+            for (let c=0;c<w;c++) {
+              if (data[4*(r*w+c)+3] > 96) { n++; break }
+            }
+          }
+          return n
+        })
+      })
+    })()`)
+    assert(Math.min(...heights)>5 && Math.max(...heights)-Math.min(...heights)<=2,heights.join(','))
+    await scrub(0)
+  }
   await paste("'x'.repeat(8193)")
   assert.match(await read('el("hint").textContent'),/8,192/)
   await paste("Array.from({length:100000},(_,i)=>String(i)).join('\\n')")

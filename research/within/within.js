@@ -3,12 +3,17 @@
 'use strict'
 const el = id => document.getElementById(id)
 const field = el('field'), words = el('words'), ink = el('ink')
-let thread = true
+const versions = ['IV','III','II']
+const names = ['Still','Thread','Ink']
+let version = 0, still = true, thread = true
 el('title').onclick = () => {
-  thread = !thread
-  document.title = thread ? 'Within · Thread' : 'Within · Ink'
-  el('title').textContent = thread ? 'Within · III' : 'Within · II'
-  el('title').title = thread ? 'Compare with Ink (II)' : 'Compare with Thread (III)'
+  version = (version+1)%versions.length
+  still = version === 0
+  thread = version !== 2
+  document.title = 'Within · ' + names[version]
+  el('title').textContent = 'Within · ' + versions[version]
+  const next = (version+1)%versions.length
+  el('title').title = 'Compare with ' + names[next] + ' (' + versions[next] + ')'
   clearPrints()
   invalidate()
 }
@@ -49,7 +54,9 @@ function go(value, immediate = false) {
   target = Math.max(0, Math.min(depth(), value))
   if (target !== depth() && words.contains(document.activeElement)) document.activeElement.blur()
   const reading = Math.max(zoom,target) > path.length
-  const duration = Math.abs(target-zoom) * (thread ? (reading ? 2950 : 3250) : (reading ? 1320 : 880))
+  const distance = Math.abs(target-zoom)
+  const duration = still ? Math.min(1,distance)*360
+    : distance * (thread ? (reading ? 2950 : 3250) : (reading ? 1320 : 880))
   tween = immediate || reduced.matches || !duration ? null : {from:zoom,start:performance.now(),duration}
   if (!tween) zoom = target
   invalidate()
@@ -66,7 +73,7 @@ const ctx = ink.getContext('2d')
 const marks = Array.from({length:budget}, (_,i) => {
   const hit = document.createElement('button')
   hit.onpointermove = e => {
-    if (!turning && !tween && e.pointerType === 'mouse') choose(i)
+    if (!still && !turning && !tween && e.pointerType === 'mouse') choose(i)
   }
   hit.onclick = () => { choose(i); advance() }
   el('marks').append(hit)
@@ -126,7 +133,7 @@ const slot = i => i%2 ? -(i+1)/2 : i/2
 function cached(print,value,size,width,scale,offset=0) {
   if (print?.value === value && print.size === size && print.width === width && print.scale === scale && print.offset === offset)
     return print
-  return imprint(value,size,width,scale,offset,thread ? trace : null)
+  return imprint(value,size,width,scale,offset,still ? fold : thread ? trace : null)
 }
 function bead(x,y,r) {
   ctx.beginPath()
@@ -141,6 +148,19 @@ function clearPrints() {
 }
 function showPreview(value,cx,cy,radius,scale,anchor,now) {
   const read = zoom - path.length
+  // A resolved sentence can change position and scale without being read twice.
+  if (anchor?.carry) {
+    if (atWords()) return
+    const {print,x,y,ratio,u} = anchor.carry
+    ctx.save()
+    ctx.translate(x,y)
+    ctx.scale(ratio,ratio)
+    ctx.fillStyle = colour(blue,'#f2fbff',u)
+    spread(ctx,print,-print.length/2,0,1,1)
+    ctx.restore()
+    sample = print
+    return
+  }
   const join = thread ? .32 : .46
   if (read >= join) return
   const retreat = join-.12
@@ -148,7 +168,7 @@ function showPreview(value,cx,cy,radius,scale,anchor,now) {
   let t = zoom < 1 ? clamp((zoom-begin)/(1-begin)) : read >= 0
     ? 1-clamp(read/retreat) : 1 - Math.abs(Math.round(zoom)-zoom)*2
   // Repack the last preview before opening the next on the same strand.
-  if (zoom === Math.round(zoom) && t && !reduced.matches && !tween) {
+  if (!still && zoom === Math.round(zoom) && t && !reduced.matches && !tween) {
     if (sample && sample.value !== value && !swap) swap = {start:now, duration:420}
     if (swap) {
       const part = progress(now,swap)
@@ -174,13 +194,20 @@ function showPreview(value,cx,cy,radius,scale,anchor,now) {
   ctx.font = size + 'px Georgia,serif'
   const span = radius*(thread ? 1.62 : 1.52)
   const fit = Math.min(1,span / ctx.measureText(value).width)
-  sample = cached(sample,value,size*fit,span,scale)
+  const source = anchor?.focus
+  sample = source?.print.value === value ? source.print : cached(sample,value,size*fit,span,scale)
+  const ratio = source?.print === sample ? source.ratio : 1
   const cut = thread ? .34 : splitAt
   const lift = clamp((t-cut)/(1-cut))
-  const w = mix(6.5,thread ? Math.max(1.1,sample.size*.047) : .67,stretch)
-  const length = sample.length*stretch
+  const w = mix(6.5,thread ? Math.max(1.1,sample.size*ratio*.047) : .67,stretch)
+  const length = sample.length*stretch*ratio
   if (thread && stretch === 1) {
-    writeThread(ctx,sample,cx-sample.length/2,cy,lift,w)
+    const paint = still ? spread : writeThread
+    ctx.save()
+    ctx.translate(cx,cy)
+    ctx.scale(ratio,ratio)
+    paint(ctx,sample,-sample.length/2,0,lift,w/ratio)
+    ctx.restore()
     return
   }
   const base = cy + (thread ? 0 : stretch*sample.size*.78)
@@ -277,6 +304,33 @@ function draw(now) {
       strand(ctx,arc,empty,0,mix(3,chosen ? 3 : 1.65,t))
     })
   }
+  const flat = still ? .4 : thread ? .32 : .46
+  const align = ease(read/flat)
+  function position(i) {
+    const rank = example ? mix(i, across(i), order) : i
+    const gap = example ? mix(Math.floor(i/3), i%3, order) - 1 : 0
+    const y = cy + (rank - (n-1)/2 + gap*.22) * pitch
+    const bow = example ? Math.sign(i-across(i))*order*(1-order)*Math.min(104,width*.17) : 0
+    return {rank,y,bow}
+  }
+  let focus
+  if (still && individual && !split && zoom > 0 && !scrollOffset) {
+    const value = piece.read(held)
+    if (value.trim() && value.length <= 44) {
+      const mark = marks[current]
+      ctx.font = size + 'px Georgia,serif'
+      const print = atWords() ? {length:Math.max(12,ctx.measureText(value).width)}
+        : (mark.print = cached(mark.print,value,size,lineWidth-8,scale))
+      if (print.length < lineWidth-8) {
+        const {y,bow} = position(current)
+        const k = Math.min(56/size,radius*.235/size,radius*1.62/print.length)
+        const ratio = mix(k,1,align)
+        const endX = left+bow+print.length/2
+        focus = {print,ratio,u:align,endX,endY:y,x:mix(cx,endX,align),
+          y:mix(cy,y,align), w:print.length*ratio/2, h:size*ratio*.62}
+      }
+    }
+  }
   let caption, anchor
   for (let i = 0; i < budget; i++) {
     const mark = marks[i], hit = mark.hit
@@ -296,12 +350,9 @@ function draw(now) {
     hit.setAttribute('aria-label','Open ' + (first+1) + ' · ' + preview)
     hit.setAttribute('aria-pressed',chosen)
     if (split) continue
-    const rank = example ? mix(i, across(i), order) : i
-    const gap = example ? mix(Math.floor(i/3), i%3, order) - 1 : 0
-    const y = cy + (rank - (n-1)/2 + gap*.22) * pitch
-    const bow = example ? Math.sign(i-across(i))*order*(1-order)*Math.min(104,width*.17) : 0
+    const {rank,y,bow} = position(i)
     arc.radius += bow
-    const line = {left:left+bow, y:thread ? y : y+size*.78, length:0}
+    const line = {left:left+bow, y:thread ? y : y+size*.78, length:0, focus}
     if (read && !atWords()) {
       mark.print = cached(mark.print,content,size,lineWidth-8,scale,chosen ? scrollOffset : 0)
       line.length = mark.print.length
@@ -316,14 +367,13 @@ function draw(now) {
       ctx.font = size + 'px Georgia,serif'
       line.length = Math.max(12,Math.min(lineWidth-8,ctx.measureText(content).width))
     }
-    const delay = rank/n * (thread ? .042 : .115)
-    const flat = thread ? .32 : .46
+    const delay = still ? 0 : rank/n * (thread ? .042 : .115)
     const straighten = ease((read - delay)/flat)
     const lift = thread ? clamp((read-.403)/.597) : clamp((read - flat - delay)/(1-flat-delay))
     if (thread) line.even = straighten
     const r = ease((open - delay)/(thread ? .435 : .86))
     arc.radius *= r
-    arc.angle -= (1-r)*.54
+    if (!still) arc.angle -= (1-r)*.54
     arc.half *= .12 + .88*r
     const weight = chosen ? 3 : 1.65
     if (r < 1) {
@@ -333,13 +383,22 @@ function draw(now) {
     const tone = chosen ? bright : row?.linked ? blue : normal
     const pen = chosen ? '#f2fbff' : row?.linked ? blue : '#cdd6df'
     const nib = chosen ? 1.5 : 1.08
-    if (thread && straighten === 1 && content.trim()) {
+    const carry = chosen && zoom >= path.length && focus
+    if (carry) {
+      // Keep the guide on the side where its mark began.
+      line.length = focus.print.length
+      line.y += size*.78 * (Math.cos(arc.angle) > 0 ? -1 : 1)
+      ctx.fillStyle = blue
+      strand(ctx,arc,line,align,mix(weight,.55,align))
+    } else if (thread && straighten === 1 && content.trim()) {
       if (!atWords()) {
         ctx.fillStyle = colour(tone,pen,ease((lift-.39)/.45))
-        // Let the held line lead by a breath once every cut is visible.
-        const lag = .105*Math.abs(rank-place(held))/n
-        const phase = lift <= .42 ? lift : .42 + .58*clamp((lift-.42-lag)/(.58-lag))
-        writeThread(ctx,mark.print,line.left,y,phase,nib)
+        if (still) spread(ctx,mark.print,line.left,y,lift,nib)
+        else {
+          const lag = .105*Math.abs(rank-place(held))/n
+          const phase = lift <= .42 ? lift : .42 + .58*clamp((lift-.42-lag)/(.58-lag))
+          writeThread(ctx,mark.print,line.left,y,phase,nib)
+        }
       }
     } else if (r) {
       ctx.fillStyle = r === 1 ? tone : colour(bright,tone,r)
@@ -351,7 +410,8 @@ function draw(now) {
         unfold(ctx,mark.print,line.left,y,lift)
       }
     }
-    if (chosen) anchor = {x:mix(cx+arc.radius*Math.sin(arc.angle),left+line.length/2,straighten),
+    if (chosen) anchor = {carry,
+      x:mix(cx+arc.radius*Math.sin(arc.angle),left+line.length/2,straighten),
       y:mix(cy-arc.radius*Math.cos(arc.angle),line.y,straighten)}
   }
   near.setAttribute('aria-label','Come closer · ' + caption)
@@ -424,6 +484,13 @@ let wheel = 0, lastWheel = -Infinity
 field.addEventListener('wheel', e => {
   if (e.ctrlKey || Math.abs(e.deltaY) < 1) return
   e.preventDefault()
+  if (still && !e.deltaMode) {
+    // Pixel scrolling follows the hand. Stop at a whole distance on crossing.
+    const next = zoom - e.deltaY/420
+    const stop = e.deltaY < 0 ? Math.floor(zoom)+1 : Math.ceil(zoom)-1
+    go(e.deltaY < 0 ? Math.min(stop,next) : Math.max(stop,next),true)
+    return
+  }
   if (e.timeStamp - lastWheel > 160 || wheel * e.deltaY < 0) wheel = 0
   lastWheel = e.timeStamp
   if (tween && e.deltaY*(target-zoom) <= 0) return

@@ -16,6 +16,28 @@ with **Link here**. Neither action changes the visible words. The next edit
 tells you what changed. A place can join a group from either direction.
 Two existing groups stay separate until you release a place yourself.
 
+## IV · Still
+
+Keep reading the sentence in the ring as you move closer. Can you find
+your place on the page without having to read the sentence a second time?
+
+Every letter takes its shape from the same distance. Within its share
+of the line, each column of ink opens around the middle. Moving the
+slider a little changes all the columns a little. There is no lead
+letter or lead row. Word and character gaps still open at different scales.
+
+A sentence that fits both views stays legible as it moves into place.
+Its curved mark settles beside it. An empty line, a shortened preview
+or a horizontally scrolled line still folds back before the full view
+opens. These cases need a correspondence between individual ranges of
+text before the same treatment would be reliable.
+
+The slider and pixel scrolling control distance directly. Buttons and
+keys move to the next whole distance in at most 360 ms. Pointer movement
+alone leaves the selection in place. Use the arrow keys or choose a mark.
+The title cycles through **IV**, **III** and **II** at the current distance.
+All three share the edits, connections and selected place.
+
 ## III · Thread
 
 Move the slider slowly through its first half. Before you can read a word,
@@ -34,10 +56,6 @@ This is one interpretation of how to draw type. The scan follows the
 printed shape, so its stroke order can differ from handwriting. The cuts
 assume left-to-right text separated by spaces. Ligatures, bidirectional
 scripts and long clipped lines can cross the estimated boundaries.
-
-Choose **Within · III** at the top left to compare the same piece at the
-same distance with Ink. Choose **Within · II** to switch back. Both
-readings share the edits, connections and selected place.
 
 ## II · Ink
 
@@ -95,6 +113,7 @@ Run from this directory with Node 26 and a Chromium executable.
 ```sh
 node --test grain.test.cjs
 node check.mjs "$CHROMIUM"
+node check.mjs "$CHROMIUM" --thread
 node check.mjs "$CHROMIUM" --ink
 ```
 
@@ -106,10 +125,13 @@ identities. This counts visits, without allocating a billion values.
 The browser test drives the local page through a change of order, selection
 restoration, separation and linking, a narrow viewport and reduced motion.
 It compares canvas pixel hashes at thirteen distances in both directions and
-five more across a nested division. In Thread it counts the pieces in the
+five more across a nested division. In Still and Thread it counts the pieces in the
 centre scanline at three distances. The refrain goes from one line to four
-words to sixteen marks, including the full stop. The test rejects an
-oversized line, pastes 100,000 numbered lines, and follows
+words to sixteen marks, including the full stop. In Still, it also checks the
+heights of matching letters at opposite ends of two rows partway through
+opening. That tests for a sweep. Judging the demand on attention still
+takes a reader. The test rejects an oversized line, pastes 100,000
+numbered lines, and follows
 the last mark to 99999 and back with at most nine visible inputs. Pass
 `--pictures` for example captures under the checkout's `target/`.
 

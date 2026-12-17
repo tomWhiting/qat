@@ -158,3 +158,48 @@ function writeThread(ctx,print,left,middle,t,weight) {
 }
 
 if (typeof module !== 'undefined') module.exports = {cuts,trace}
+
+// IV. Each column keeps its place inside the letter. A single distance
+// sets the gaps and the shape of every stroke, regardless of reading order.
+function fold(print,pixels,measure) {
+  const letters = cuts(print.value,measure,print.length,print.offset)
+  const columns = pack(pixels.data,pixels.width,pixels.height)
+  let i = 0
+  for (const g of letters) {
+    const first = i
+    while (i < columns.length && columns[i].x < g.right*print.scale) i++
+    g.columns = columns.slice(first,i)
+  }
+  return letters
+}
+
+function spread(ctx,print,left,middle,t,weight) {
+  const {size,scale,letters} = print
+  const open = ease((t-.4)/.6)
+  ctx.save()
+  ctx.translate(left,middle)
+  ctx.beginPath()
+  for (const g of letters) {
+    const [a,b] = interval(g,size,t)
+    const n = g.columns.length
+    if (!n || !open) {
+      ctx.rect(a,-weight,b-a,weight*2)
+      continue
+    }
+    for (let i=0; i<n; i++) {
+      const {x,runs,sum} = g.columns[i]
+      const lo = mix(mix(a,b,i/n),x/scale,open)
+      const hi = mix(mix(a,b,(i+1)/n),(x+1)/scale,open)
+      let edge = -weight
+      for (const run of runs) {
+        const next = edge + 2*weight*(run.bottom-run.top)/sum
+        const y = mix(edge,(run.top-print.middle)/scale,open)
+        const z = mix(next,(run.bottom-print.middle)/scale,open)
+        ctx.rect(lo,y,hi-lo,z-y)
+        edge = next
+      }
+    }
+  }
+  ctx.fill()
+  ctx.restore()
+}
