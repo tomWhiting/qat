@@ -1,0 +1,69 @@
+:root {
+  color-scheme: dark;
+  --paper: #090d13;
+  --ice: #a7dcff;
+  --dim: #96a6b5;
+  font: 14px system-ui, sans-serif;
+  background: var(--paper);
+  color: #ecf3f9;
+}
+* {box-sizing: border-box}
+body {margin: 0}
+main {height: 100dvh; min-height: 380px; display: grid; grid-template-rows: 66px 1fr 110px}
+header, footer, nav, button {display: flex; align-items: center}
+header {padding: 0 clamp(16px,4vw,54px); gap: 12px; color: var(--dim)}
+#title {margin-right: auto; font: 13px ui-monospace,monospace; letter-spacing: .05em}
+button {
+  font: inherit; color: var(--dim); background: none; padding: 0;
+  border: none; cursor: pointer; gap: 8px; justify-content: center; min-height: 42px
+}
+button:enabled:hover {color: white}
+button:disabled {opacity: .28; cursor: default}
+:focus-visible {outline: 1px solid var(--ice); outline-offset: 3px}
+header svg {fill: none; stroke: currentColor}
+#field {position: relative; isolation: isolate; overflow: hidden}
+#ink, #marks, #words {position: absolute; inset: 0; pointer-events: none}
+#near, #dot, #glimpse, #marks button, #words input {position: absolute; transform: translate(-50%,-50%)}
+#near, #dot, #glimpse {top: 50%; left: 50%}
+#near {width: 90px; height: 90px; border-radius: 50%}
+#dot {
+  width: 13px; height: 13px; border-radius: 100%;
+  background: radial-gradient(circle at 34% 28%, #e9faff, #a0dfff 55%, #629ace);
+  box-shadow: 0 0 10px #81c4ff9c, 0 0 40px 12px #57a7f334, 0 0 140px 65px #4475b318
+}
+#near:hover #dot {scale: 1.18; transform-origin: 0 0}
+#glimpse {color: var(--ice); font: clamp(16px,2.1vw,25px)/1.35 Georgia,serif; overflow-wrap: anywhere}
+#marks button {width: 44px; height: 44px; pointer-events: auto; border-radius: 50%}
+#words input {
+  pointer-events: auto; background: transparent; padding: 0 4px;
+  outline: 0; border: 0; border-radius: 0; color: #cdd6df;
+  font: var(--size) Georgia,serif; caret-color: var(--ice)
+}
+#words input.linked {color: var(--ice)}
+#words input.current {color: #f2fbff}
+#words input::selection {background: #214f69}
+#links {display: flex; gap: 20px; position: absolute; right: 4vw; bottom: 12px}
+#links button {font-size: 13px; color: var(--ice)}
+#links button:disabled {display: none}
+footer {position: relative; flex-direction: column; color: var(--dim); text-align: center; justify-content: center; gap: 6px; padding: 0 12px 10px}
+#hint {min-height: 36px; display: grid; place-items: center; font-size: 13px}
+nav {gap: 8px}
+nav button {width: 42px; font: 22px system-ui}
+#distance {
+  appearance: none; background: linear-gradient(#465665,#465665) no-repeat center / 100% 1px;
+  height: 32px; width: min(200px,53vw); cursor: ew-resize; margin: 0
+}
+#distance::-webkit-slider-thumb {appearance: none; width: 11px; height: 11px; border-radius: 50%; background: var(--ice)}
+#distance::-moz-range-thumb {width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--ice)}
+[hidden] {display: none !important}
+@media (max-width: 720px) {
+  main {grid-template-rows: 46px 1fr 132px}
+  #links {position: static; height: 32px}
+}
+@media (max-width: 480px), (max-height: 570px) {
+  main {grid-template-rows: 46px 1fr 122px}
+  header {font-size: 12px}
+  footer {gap: 0}
+  #hint {font-size: 12px}
+}
+#ink path[stroke=transparent] {cursor: pointer}

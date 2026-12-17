@@ -1,0 +1,71 @@
+# Within
+
+What has to stay the same for you to come back to something?
+
+Open [index.html](index.html) from the checkout in a browser. It works offline
+without a build. Open the point, then open the words in the middle of the ring.
+
+Three windows say *The light stays on.* Change the first one. Watch the last
+one change while the middle one stays still. Select a word, switch **By verse**
+to **By line**, press Escape twice, then open the point twice. Which of those
+three places did you come back to? Which word is selected?
+
+Try changing the relationship. **Separate** gives just this place its own
+copy. **Link…** lets you pick another place with the same words and confirm
+with **Link here**. Neither action changes the visible words. The next edit
+tells you what changed. A place can join a group from either direction.
+Two existing groups stay separate until you release a place yourself.
+
+## Bring something else
+
+Paste plain text at the point. Every line starts independent. Choose a mark
+to descend into its range. Use the centre to follow your current place,
+Escape to come back out, or drag the distance control. Up and down move among
+siblings. The two arrangements belong to the nine-line example.
+
+Changes live in the tab. **Keep text** downloads the current words in original
+order with LF line endings. Links and selections disappear on reload. There is
+no history. Import splits the whole paste, up to 1,048,576 UTF-16 units,
+100,000 lines and 8,192 units per line. Export also visits the whole piece.
+Use a copy.
+
+## Where to push
+
+[grain.js](grain.js) knows how to divide a range, keep a route to a place and
+ask which visible places refer to the same source. A place is an occurrence.
+The caller supplies the source identity. Inferring that identity from the words
+would change all three windows. Keeping only the source would lose which of
+the two shared windows you stood at. A screen coordinate fails when they move.
+
+[tide.js](tide.js) supplies one example and its rules for changing connections.
+[within.js](within.js) draws one interpretation using SVG and native inputs.
+Nine is this view's budget. A different reader can choose another budget or
+another order and ask the same question. No production crate depends on this.
+
+The next interesting failure is insertion. Hold the last window while another
+view inserts something before it. Today's place is an index, so it would slip.
+Try supplying stable occurrences from outside the view. Can both views follow
+the same change, keep different neighbours and never ask about the rest?
+
+## Evidence
+
+Run from this directory with Node 26 and a Chromium executable.
+
+```sh
+node --test grain.test.cjs
+node check.mjs "$CHROMIUM"
+```
+
+The first test compares every held place in sizes 1–100 with explicit
+enumeration at budgets 2, 3 and 9. For the final place in a virtual billion,
+the route holds 83 spans across ten levels. The final frame asks for two
+identities. This counts visits, without allocating a billion values.
+
+The browser test drives the local page through a change of order, selection
+restoration, separation and linking, a narrow viewport and reduced motion.
+It rejects an oversized line, pastes 100,000 numbered lines, and follows
+the last mark to 99999 and back with at most nine visible inputs. Pass
+`--pictures` for example captures under the checkout's `target/`.
+
+These checks cover identity and bounded view work. Import cost, frame latency,
+memory use and other renderers remain open.
