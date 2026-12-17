@@ -2,6 +2,16 @@
 
 What has to stay the same for you to come back to something?
 
+## V · Through a word
+
+[Within V](v/README.md) follows a word through the page to its source.
+Four places say *light*. Three meet as one editable word. The fourth
+can stay beside them for comparison. Save the point to reopen the same
+connections and selection offline. Run `./build.sh` in [v](v/) and open
+`v/target/within.html` from here.
+
+## Earlier studies
+
 Open [index.html](index.html) from the checkout in a browser. It works offline
 without a build. Open the point, then open the words in the middle of the ring.
 
