@@ -33,7 +33,10 @@ impl View {
                 return true;
             }
         }
-        let selection = if task == Task::Copy && self.hits.is_empty() && self.details.is_none() {
+        let selection = if matches!(task, Task::Copy | Task::Read)
+            && self.hits.is_empty()
+            && self.details.is_none()
+        {
             match self
                 .selection
                 .copy(&self.messages, &self.drafts[&self.slot].text)
@@ -69,10 +72,10 @@ impl View {
             task,
             self.slot,
             &self.meta[self.slot - 1].thread,
-            turn,
-            id,
+            (turn, id),
             text,
             self.demo,
+            self.voice,
         ) {
             Ok(job) => {
                 self.jobs.push(job);
@@ -89,9 +92,10 @@ impl View {
             }
         }
     }
-    pub(super) fn check_jobs(&mut self) -> bool {
+    pub(super) fn check_jobs(&mut self, now: Instant) -> bool {
         let mut changed = self.status.check();
         for i in (0..self.jobs.len()).rev() {
+            changed |= self.jobs[i].finish_due(now);
             let Some(output) = self.jobs[i].check() else {
                 continue;
             };

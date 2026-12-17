@@ -1,6 +1,7 @@
 """Run a real, isolated Codex app server against a loopback-only Responses fixture.
 No account or live model. Hold streams open to prove concurrency. Optional
 --tool requests a single read-only printf in an existing conversation.
+--dictate holds a local speech double across typing and a slot change.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -160,8 +161,15 @@ try:
     sys.path.insert(0,str(app/"tests"))
     import smoke
     smoke.directory,smoke.env,smoke.binary=work,{**env,"TERM":"xterm-256color"},exe
+    dictate="--dictate" in sys.argv
+    if dictate:
+        (home/"stt").symlink_to(app/"tests/helper.py")
+        smoke.env["ROOST_STT"]=str(home/"stt")
     tty=smoke.Terminal("attach","1")
     tty.expect(b"Live roost-test-1")
+    if dictate:
+        tty.send(b"\x17d")
+        tty.expect(b"Dictating")
     burst.set()
     tty.expect(b"Tick 003")
     samples=[]
@@ -178,6 +186,12 @@ try:
     sizes=visible_rss(p.pid,tty.p.pid)
     sizes["app_server"]=sizes.pop("provider")
     print("Streaming RSS KiB",sizes,flush=True)
+    if dictate:
+        tty.send(b"\x17d")
+        tty.expect(b"second line")
+        assert "second line" not in cli("show","1")
+        tty.send(b"\x15")
+        print("Dictation returned to the original draft while streaming OK",flush=True)
     tty.expect(b"Tick 025")
     tty.send(b"\x1b[5~")
     tty.expect(b"Reading history")

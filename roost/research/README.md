@@ -32,6 +32,79 @@ python3 -IB research/loopback.py 60 --tool
 From the parent workspace, run `cargo test --locked --offline -p lodestone-json`
 for the shared parser and `python3 -IB tests/boundaries.py` for dependency edges.
 
+## Voice while working · 2026-12-18
+
+Can a terminal keep a microphone helper open without waking to poll it?
+Finishing should insert text into the original draft even after a switch.
+Reject a missing selection, an automatic read of the draft, a lost terminal,
+a premature or partial transcript, audio sent without the selected handshake,
+an automatic send or leaked text in the timing trace.
+
+From Roost on macOS with Swift, run the standard checks above and
+
+```sh
+plugins/voicecore/check
+python3 -IB research/voice_latency.py 10
+python3 -IB research/loopback.py 60 --tool --dictate
+```
+
+The [offline check](../plugins/voicecore/check) uses the installed helper,
+a local WebSocket fixture, the real PCM converter, private terminals and a
+manual AVAudioEngine. Test the 1 kHz tone at 8, 16, 24, 44.1, 48 and 96 kHz.
+Check the packet sizes, final duration, zero crossings and RMS at 16 kHz.
+Exercise a mismatched ID, non-finite and incomplete audio, missing and
+numeric private acknowledgements, multiple finals, wrong words, interrupted
+recognition and cancellation. The mixer must return 115,200 samples in order
+and close with pending buffers. Offline mode reports rendered buffers. Only
+a real device can report played-back buffers. A borrowed semaphore permit
+previously trapped when an interrupted engine discarded its callback.
+
+On Apple M5 Pro, macOS 26.6.2, rustc 1.100.1, release builds based on
+`129b6e2`, use the same 96 × 22 PTY and Python speech double. Wait for the
+helper to signal ready. Time Ctrl-W d through visible insertion, including
+process exit. Discard the warmup and measure 40 takes. The ten-second idle
+interval samples just the foreground renderer with proc_pid_rusage.
+
+| Variant | Idle CPU ms | Finish median ms | p95 ms | RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Voice integration still polling every 32 ms | 5.55 | 34.23 | 34.32 | 2,112 |
+| Wake on output and paint on insertion | 0.00 | 3.13 | 3.36 | 2,096 |
+
+The two binaries had SHA-256 prefixes `a9169b0eeacc` and `baa20877f54f`.
+Polling after a pipe closes is still bounded by the helper deadline.
+Recognition time, microphone startup and physical display lag are outside
+this measurement. The near-zero CPU reading applies only to a quiet helper
+and a settled host.
+
+The longer checks below deliberately run in real time, outside the quick
+suite. The previous five-minute kill lost the entire take. Ask for the
+words after 270 seconds, keeping the original 300-second hard limit for
+an unresponsive process. Require no submitted message in either case.
+
+```sh
+python3 -IB research/voice_latency.py 240
+python3 -IB research/voice_latency.py --limit
+python3 -IB research/voice_latency.py --stall
+```
+
+On the final release the four-minute run recorded 0.00 ms additional
+renderer CPU, 2,112 KiB RSS and 2.72 / 2.88 ms median / p95 Finish time.
+The automatic finish returned text at 269.98 seconds. With the helper
+deliberately ignoring Finish the client reaped it at 299.99 seconds and
+the earlier typed draft still survived a stash and restore.
+
+During 60 concurrent loopback Codex streams with a local dictation double,
+one RSS sample in KiB was 2,688 host, 2,144 terminal owner, 2,224 renderer
+and 210,944 app server. These are separate resident sets with possible
+shared pages. The speech double is excluded. Twelve key-to-PTY observations
+ranged from 0.06 to 0.20 ms. With 490 settled display items and no recording,
+the typing driver measured 0.073 ms p95 for 160 keys. Timing is descriptive.
+
+The live `roost voice verify --shared` run returned the expected words with
+the numeral 7 from 2.325 seconds of synthetic speech. The deployed private
+recognition route was unavailable. Repeat the private check after a service
+change and test hardware only from an interactive session.
+
 ## Input during long conversations · 2026-12-17
 
 Does a settled prompt pay the stream timer or the cost of laying

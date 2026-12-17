@@ -13,13 +13,14 @@ same working directory.
 ## Try it locally
 
 From this directory, build the standalone release with the default Cargo
-target. The release uses only local Rust crates. The optional Mac dictation
-helper needs the Swift toolchain.
+target. The release uses only local Rust crates. The optional Mac voice
+helpers need the Swift toolchain.
 
 ```sh
 mkdir -p target
 TMPDIR="$PWD/target" cargo build --release --locked --offline
 plugins/dictate/build
+plugins/voicecore/build
 roost="$PWD/target/release/roost"
 "$roost" demo 60
 ```
@@ -115,18 +116,40 @@ shortcut hints. **F1** still opens help.
 
 ## Speak and listen
 
-- **F2** reads the selected message, search excerpt or latest reply. Press
-  again to stop. **F4** toggles automatic reading for this view and slot.
-  Auto-read skips a reply when another helper or a history result is active.
-- **F3** starts dictation. Press again to finish or **Esc** to cancel. The
-  text goes into the original slot's draft even if you switch conversations.
-  Review and press Enter to send. Dictation never approves a request.
-- macOS defaults to `say`, `pbcopy` and the optional sibling
-  `roost-dictate`. The first dictation can prompt for microphone and speech
-  recognition access. The helper requires on-device language support.
-  Set `ROOST_LOCALE=en_AU` to request a specific locale. No audio file is saved.
-- Set `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` per terminal to use other
-  executables. See the [pipe contracts](plugins/README.md#voice-and-clipboard).
+Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
+is ready. Repeat **Ctrl-W d** to finish or press **Esc** to cancel. The text
+lands in the original draft even if you switch conversations or hide that
+pane. Review it before pressing **Enter**. Dictation cannot approve a request.
+At 4½ minutes the client asks for final words, with a hard stop at five minutes.
+
+**Ctrl-W r** reads a drag selection (including an unsent draft), a selected
+message, a search result or the latest reply. Repeat to stop. **Ctrl-W a**
+toggles automatic reading for new replies in this view and slot. It skips
+busy audio and active history results. F2, F3 and F4 also work for reading,
+dictation and automatic reading respectively.
+
+Type `/voice` to see this pane's setting. Use a launch flag before `attach`
+to choose it on entry. A new split inherits the setting.
+
+| Inside Roost | Launch flag | Read aloud | Dictation |
+| --- | --- | --- | --- |
+| `/voice local` | Default | macOS say | On-device |
+| `/voice voicecore` | `--voicecore` | VoiceCore | On-device |
+| `/voice shared` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
+| `/voice private` | `--voicecore-private` | VoiceCore | Requires explicit private acknowledgement |
+
+VoiceCore sends text to the speech service when reading, including automatic
+reading. Moving from local speech to VoiceCore turns off automatic reading
+for all slots in this pane. Shared dictation may be journalled or observed,
+even on a private network. Private applies only to recognition. A failed
+private handshake stops before microphone access and never retries as shared.
+
+On-device recognition requires `roost-dictate` beside the executable and
+an available local language. Set `ROOST_LOCALE=en_AU` to request a locale.
+macOS can ask for microphone or speech recognition permission on first use.
+Explicit `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` settings take precedence.
+See [VoiceCore setup](plugins/README.md#voicecore-on-macos) and the
+[helper contracts](plugins/README.md#voice-and-clipboard).
 
 ## Find an earlier idea
 

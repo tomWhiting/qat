@@ -10,8 +10,8 @@ function-key actions in the composer.
 | Letter | Action name | Other key | Result |
 | --- | --- | --- | --- |
 | h | `help` | F1 | Show keys |
-| r | `read` | F2 | Read aloud or stop |
-| d | `dictate` | F3 | Start or finish dictation |
+| r | `read` | F2 | Read a selection or reply, or stop reading |
+| d | `dictate` | F3 | Start or finish dictation across panes. Esc cancels |
 | a | `auto-read` | F4 | Toggle speech for new replies |
 | t | `fold` | F5 | Fold or expand tool output |
 | s | `split` | F6 | Cycle pane layouts |

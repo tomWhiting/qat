@@ -155,7 +155,15 @@ impl Status {
         }
         if let Some((slot, thread, mut json)) = self.next.take() {
             json.push('\n');
-            match Job::launch(Task::Status, slot, &thread, "", "", &json, false) {
+            match Job::launch(
+                Task::Status,
+                slot,
+                &thread,
+                ("", ""),
+                &json,
+                false,
+                Default::default(),
+            ) {
                 Ok(j) => self.running = Some(j),
                 Err(_) => self.line = "Status unavailable · check ROOST_STATUS".into(),
             }

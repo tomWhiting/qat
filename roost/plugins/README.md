@@ -40,13 +40,15 @@ and reattaching while the host keeps working.
 | `ROOST_STT` | Start listening on launch. Return one UTF-8 draft on stdout and exit when ready. A newline then EOF on stdin requests completion. |
 
 All three receive `ROOST_SLOT`, `ROOST_THREAD`, `ROOST_TURN` and `ROOST_ITEM`.
-Missing IDs are empty. Speech and copy use the displayed message body, including
-any clipping. Opening an older result by ID can retrieve more text. Dictation
+Missing IDs are empty. Speech and copy prefer the selected text. Otherwise they use
+the displayed message body, including any clipping. Opening an older result by ID can retrieve more text. Dictation
 strips trailing CR/LF, replaces unsafe controls and inserts up to the remaining
 128 KiB draft capacity. If the text would overflow, insertion fails. A nonzero
-exit fails the job. A short first diagnostic on stderr helps explain a dictation
+exit fails the job. A short first diagnostic on stderr helps explain a voice
 failure. Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
-the work. Reading has a 30 minute deadline. Other helpers have five minutes.
+the work. Reading has a 30 minute deadline. Dictation receives a
+finish request at 270 seconds and has another 30 seconds to exit. The status
+helper has two seconds.
 
 For example, a Mac speech wrapper can contain the following two lines.
 
@@ -58,6 +60,52 @@ exec /usr/bin/say -r 215
 [On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
 from the package directory. `target/release/roost-dictate --check` checks launch
 only. F3 starts microphone access. An empty helper setting disables that action.
+
+## VoiceCore on macOS
+
+Build `plugins/voicecore/build` in the Roost package. The optional executable
+uses Foundation and AVFoundation. Only the terminal launches it. Attaching
+another client or running a headless host starts no audio work.
+
+Set WebSocket origins in the attaching shell. The defaults are shown here.
+
+```sh
+export ROOST_MOUTH=ws://127.0.0.1:8088
+export ROOST_EARS=ws://127.0.0.1:8090
+roost voice voices
+roost voice check --shared
+roost voice verify --shared
+roost --voicecore-shared attach 1
+```
+
+Use a trusted origin without a path, credentials or query. Prefer `wss`
+outside a trusted tunnel. For Mac local networking, use the machine's
+resolvable host name if App Transport Security rejects a numeric address.
+`ROOST_VOICE_STYLE` chooses a listed voice. `ROOST_VOICE_SPEED` sets a positive
+speed. Unset variables use strings from `roost-voicecore.json` beside the
+helper, then built-in defaults. For example, a machine-local file can contain
+
+```json
+{"mouth":"ws://speech-host:8088","ears":"ws://speech-host:8090","speed":"1.1"}
+```
+
+The file is local to this build. A clean removes it. The optional `style`
+key takes a voice ID. Leave it out to use the server default.
+
+`check` gets the voice list and completes an empty recognition stream.
+`verify` synthesises “The blue boat arrives at seven.” in memory, converts
+it to 16 kHz mono and verifies the returned words, allowing the numeral 7.
+Neither opens the microphone or speakers. Both use private recognition by
+default. Add `--shared` only to use the ordinary listener. Run
+`plugins/voicecore/check` for offline tests against a localhost fixture.
+
+Speech uses one `say` request on the mouth's `/v1/stream` and queues at most
+twenty 100 ms buffers. Recognition sends mono f32le in 20 ms packets and
+drains the last partial packet before `finish`. It joins finals only after
+`done`. The private ears route `/v1/private/stream` must acknowledge
+`"private":true` as a Boolean. The ordinary `/v1/stream` can expose speech to
+observers and server logs. Cancellation stops further input. It cannot
+recall data already sent. No recording is written by the bundled helper.
 
 ## History
 

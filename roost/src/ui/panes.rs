@@ -67,6 +67,48 @@ impl Panes {
             _ => Layout::One,
         }
     }
+    fn audio(&self, task: Task) -> Option<(usize, usize)> {
+        self.views.iter().enumerate().find_map(|(v, view)| {
+            view.jobs
+                .iter()
+                .position(|j| j.task == task)
+                .map(|i| (v, i))
+        })
+    }
+
+    // The physical microphone belongs to this terminal. Its result still
+    // belongs to the pane and slot which started it, even when hidden.
+    fn voice_key(&mut self, input: Input, target: usize) -> bool {
+        if let Some((owner, index)) = self.audio(Task::Dictate) {
+            match input {
+                Input::Key(Key::F(3), _) => {
+                    self.views[owner].jobs[index].finish();
+                    self.views[target].notice.clear();
+                }
+                Input::Key(Key::Escape, _) => {
+                    self.views[owner].jobs.remove(index);
+                    self.views[target].notice = "Dictation cancelled".into();
+                }
+                Input::Key(Key::F(2), _) => {
+                    self.views[target].notice = "Finish dictation before reading".into();
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if let Some((owner, index)) = self.audio(Task::Read) {
+            if matches!(input, Input::Key(Key::F(2), _)) {
+                self.views[owner].jobs.remove(index);
+                self.views[target].notice = "Stopped reading".into();
+                return true;
+            }
+            if matches!(input, Input::Key(Key::F(3), _)) && self.composing() {
+                self.views[owner].jobs.remove(index);
+            }
+        }
+        false
+    }
+
     fn paint(
         &mut self,
         screen: &mut CachedScreen<49152>,
@@ -75,10 +117,17 @@ impl Panes {
     ) -> io::Result<()> {
         let started = Instant::now();
         let layout = self.layout(size);
+        let mic = self.audio(Task::Dictate).map(|(v, i)| {
+            let j = &self.views[v].jobs[i];
+            (j.slot, j.label())
+        });
+        let mut allow_read = mic.is_none() && self.audio(Task::Read).is_none();
         for (i, v) in self.views.iter_mut().enumerate() {
+            v.mic = mic;
             if i == self.focus || layout != Layout::One {
                 if v.refresh {
-                    v.fetch()?;
+                    v.fetch(allow_read)?;
+                    allow_read &= !v.jobs.iter().any(|j| j.task == Task::Read);
                 }
                 v.status.launch();
             }
@@ -209,7 +258,7 @@ impl Panes {
                         ".roost/host.sock"
                     };
                     let second = UnixStream::connect(socket)
-                        .and_then(|s| new_view(s, slot, v.demo, v.who.clone()));
+                        .and_then(|s| new_view(s, slot, v.demo, v.who.clone(), v.voice));
                     match second {
                         Ok(view) => self.views.push(view),
                         Err(e) => {
@@ -310,11 +359,16 @@ impl Panes {
             }
             _ => {}
         }
+        if matches!(input, Input::Key(Key::F(2 | 3) | Key::Escape, _))
+            && self.voice_key(input, target)
+        {
+            return Ok(false);
+        }
         let v = &mut self.views[target];
         let old = v.slot;
         v.input(input);
         if old != v.slot {
-            v.fetch()?;
+            v.fetch(false)?;
         }
         if let [a, b] = &mut self.views[..]
             && a.who != b.who
@@ -354,8 +408,19 @@ pub(super) fn run(
     let mut escape = None;
     loop {
         let now = Instant::now();
+        let take = app.audio(Task::Dictate);
         for v in &mut app.views {
-            dirty |= v.check_jobs();
+            dirty |= v.check_jobs(now);
+        }
+        // The result still goes to its owner. Also show completion or
+        // failure in the pane the operator can currently see.
+        if let Some((owner, _)) = take
+            && app.audio(Task::Dictate).is_none()
+        {
+            next = now;
+            if owner != app.focus {
+                app.views[app.focus].notice = app.views[owner].notice.clone();
+            }
         }
         if escape.is_some_and(|t| now >= t) {
             app.clear_chord(&keys);
@@ -376,8 +441,9 @@ pub(super) fn run(
         let job = app
             .views
             .iter()
-            .any(|v| !v.jobs.is_empty() || v.status.running.is_some())
-            .then(|| now + Duration::from_millis(32));
+            .flat_map(|v| v.jobs.iter().chain(v.status.running.iter()))
+            .map(|job| job.poll_at(now))
+            .min();
         let deadline = [dirty.then_some(next), escape, job]
             .into_iter()
             .flatten()
@@ -387,13 +453,29 @@ pub(super) fn run(
                 .as_nanos()
                 .div_ceil(1_000_000) as i32
         });
-        let mut watch = [Watch::CONTROL, Watch::read(-1), Watch::read(-1)];
-        for (v, w) in app.views.iter().zip(&mut watch[1..]) {
-            *w = Watch::read(v.conn.as_raw_fd());
+        // Two host sockets and at most one foreground voice job per pane.
+        let mut watch = [
+            Watch::CONTROL,
+            Watch::read(-1),
+            Watch::read(-1),
+            Watch::read(-1),
+            Watch::read(-1),
+        ];
+        for (i, v) in app.views.iter().enumerate() {
+            watch[1 + i] = Watch::read(v.conn.as_raw_fd());
+            if let Some(fd) = v.jobs.iter().find_map(|j| j.wake_fd()) {
+                watch[3 + i] = Watch::read(fd);
+            }
         }
         let event = control.poll_many(&mut watch, timeout)?;
-        for (v, w) in app.views.iter_mut().zip(&watch[1..]) {
-            if w.ready() {
+        for (i, v) in app.views.iter_mut().enumerate() {
+            if watch[3 + i].ready()
+                && let Some(job) = v.jobs.iter_mut().find(|j| j.wake_fd().is_some())
+            {
+                job.progress();
+                dirty = true;
+            }
+            if watch[1 + i].ready() {
                 if !wire::read(&mut v.conn)?.is_empty() {
                     return Err(io::Error::other("unexpected host reply"));
                 }

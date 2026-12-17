@@ -70,7 +70,8 @@ const HELP: &[&str] = &[
     "//text                send a literal leading slash",
     "Click slot to pick, name to rename, model for choices",
     "Right-click message for details. F8 for native selection.",
-    "F2 read/stop     F3 dictate/finish    F4 auto-read",
+    "Ctrl-W r read/stop · d dictate/finish · a auto-read",
+    "F2 / F3 / F4 also work · /voice selects helpers",
     "Ctrl-Y copy      Ctrl-F search history",
     "/find TEXT      /fork [TURN_ID]",
     "/save           /restore        Esc cancel helper",
@@ -128,6 +129,8 @@ struct Message {
     reason = "one active transcript plus at most 128 drafts and labels"
 )]
 struct View {
+    voice: crate::voice::Voice,
+    mic: Option<(usize, &'static str)>,
     conn: UnixStream,
     demo: bool,
     slot: usize,
@@ -179,7 +182,7 @@ struct View {
     reason = "decode one bounded frame and index at most 512 display items"
 )]
 impl View {
-    fn fetch(&mut self) -> io::Result<()> {
+    fn fetch(&mut self, allow_read: bool) -> io::Result<()> {
         // A legacy host reads the first 0/2 as zero. Use its original format thereafter.
         let started = self.trace.start();
         let mut since = self.rev.to_string();
@@ -292,7 +295,8 @@ impl View {
         }
         parked.clear();
         if self.meta[self.slot - 1].state == "ready" {
-            if !self.refresh_on_switch
+            if allow_read
+                && !self.refresh_on_switch
                 && self.drafts[&self.slot].auto
                 && self.hits.is_empty()
                 && self.jobs.is_empty()
@@ -302,7 +306,11 @@ impl View {
                     .is_some_and(|(&id, m)| m.kind == "agent" && id > self.seen)
             {
                 let selected = self.selected.take();
+                // Auto-read can only send the new reply, never a drag selection
+                // or an unsent fragment of the composer.
+                let drag = std::mem::take(&mut self.selection);
                 self.start_job(Task::Read, "");
+                self.selection = drag;
                 self.selected = selected;
             }
             self.seen = self.rev;
@@ -384,7 +392,7 @@ impl View {
         if matches!(input, Input::Key(Key::F(5 | 9), _)) {
             self.selection.expire();
         }
-        if input != Input::Byte(25) {
+        if !matches!(input, Input::Byte(25) | Input::Key(Key::F(2), _)) {
             self.selection.clear_draft();
         }
         if matches!(input, Input::Key(Key::Escape, _)) {
@@ -598,6 +606,7 @@ impl View {
                 status: &self.status.line,
                 demo: self.demo,
                 auto: d.auto,
+                voice: self.voice,
                 activity: self.activity,
                 online: self.offline.is_empty(),
                 focus,
@@ -731,7 +740,7 @@ impl View {
             } else if replying {
                 format!("Request {} waiting", self.question)
             } else if let Some(j) = self.jobs.last() {
-                j.task.name().into()
+                j.label().into()
             } else if editor.overflow {
                 "Draft too large · Ctrl-U to clear".into()
             } else if self.question != "0" {
@@ -744,6 +753,15 @@ impl View {
                 "New conversation".into()
             } else {
                 m.usage.clone()
+            };
+            let status = if let Some((slot, label)) = self.mic {
+                if self.notice.is_empty() {
+                    format!("Mic #{slot} · {label}")
+                } else {
+                    format!("Mic #{slot} · {status}")
+                }
+            } else {
+                status
             };
             let status = if stashed > 0 {
                 format!("{stashed} stashed  {status}")
@@ -857,10 +875,18 @@ fn field(
     clippy::disallowed_macros,
     reason = "initially empty stores for one terminal view"
 )]
-fn new_view(conn: UnixStream, slot: usize, demo: bool, who: String) -> io::Result<View> {
+fn new_view(
+    conn: UnixStream,
+    slot: usize,
+    demo: bool,
+    who: String,
+    voice: crate::voice::Voice,
+) -> io::Result<View> {
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut view = View {
+        voice,
+        mic: None,
         conn,
         demo,
         slot,
@@ -906,10 +932,15 @@ fn new_view(conn: UnixStream, slot: usize, demo: bool, who: String) -> io::Resul
         styled_draft: Vec::new(),
     };
     view.select(slot);
-    view.fetch()?;
+    view.fetch(false)?;
     Ok(view)
 }
-pub fn attach(mut conn: UnixStream, slot: Option<usize>, demo: bool) -> io::Result<()> {
+pub fn attach(
+    mut conn: UnixStream,
+    slot: Option<usize>,
+    demo: bool,
+    voice: crate::voice::Voice,
+) -> io::Result<()> {
     let keys = bindings::Keys::load()?;
     let terminal = qat_terminal::probe_with::<Terminal>()?
         .ok_or_else(|| io::Error::other("attach needs a foreground terminal at least 20 × 6"))?;
@@ -920,7 +951,13 @@ pub fn attach(mut conn: UnixStream, slot: Option<usize>, demo: bool) -> io::Resu
             .parse()
             .map_err(io::Error::other)?
     };
-    let view = new_view(conn, slot, demo, identity::configured("ROOST_USER", "you"))?;
+    let view = new_view(
+        conn,
+        slot,
+        demo,
+        identity::configured("ROOST_USER", "you"),
+        voice,
+    )?;
     // SAFETY: only the terminal worker creates helper threads, after fork.
     // The calling CLI is single-threaded with no outstanding stdout lock.
     let failed = unsafe { terminal.run(move |ctl| panes::run(ctl, view, keys)) }?

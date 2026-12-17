@@ -12,6 +12,8 @@ def interactions():
     helper=directory/"copy"
     if not helper.exists():
         helper.symlink_to(root/"tests/helper.py")
+    (directory/"tts").symlink_to(root/"tests/helper.py")
+    env["ROOST_TTS"]=str(directory/"tts")
     keyfile=directory/"keys"
     keyfile.write_text("Ctrl-W z z = stash\nCtrl-Enter = send\nEnter = newline\n")
     env.update(ROOST_COPY=str(helper),ROOST_TOP="name model slot state activity",
@@ -30,6 +32,11 @@ def interactions():
         t.send(b"\x19")
         t.expect(b"Copied")
         assert json.loads((directory/"copy.json").read_text())["text"]=="priv"
+        t.send(b"\x17r")
+        t.expect(b"Speech finished")
+        speech=json.loads((directory/"tts.json").read_text())
+        assert speech["text"]=="priv", speech
+        t.send(b"\x1b")
         t.send(b"/record\r")
         t.expect(b"Timing capture")
         t.send("ab界".encode()+b"\x1b[D\x13")
@@ -44,11 +51,24 @@ def interactions():
         t.expect("world界".encode())
         t.send(b"\x15private-draft")
         t.expect(b"private-draft")
+        t.send(b"\x17a")
+        t.expect(b"Speak new replies")
         t.send(b"\x1b[<0;4;21M\x1b[<32;10;21M\x1b[<0;10;21m")
         t.expect(b"Ctrl-Y copy selection")
         t.send(b"\x19")
         t.expect(b"Copied")
         assert json.loads((directory/"copy.json").read_text())["text"]=="private"
+        # Another client sends a turn while this view has selected a
+        # fragment of its unsent draft. Only manual Read may speak it.
+        cli("send","1","public")
+        t.expect(b"Speech finished")
+        speech=json.loads((directory/"tts.json").read_text())
+        assert speech["text"]=="Completed public 🪶",speech
+        t.send(b"\x17r")
+        t.expect(b"Speech finished")
+        speech=json.loads((directory/"tts.json").read_text())
+        assert speech["text"]=="private" and not speech["id"],speech
+        t.send(b"\x17a")
         t.mouse(3,1)
         t.expect(b"/name ")
         t.send(b"Kite\r")
@@ -118,7 +138,49 @@ def interactions():
         env.update(old)
 
 
+def cross_pane_voice():
+    old=env.copy()
+    (directory/"stt").symlink_to(root/"tests/helper.py")
+    env.update(ROOST_STT=str(directory/"stt"),ROOST_TTS=str(directory/"tts"))
+    cli("start")
+    try:
+        first=cli("ask","one")
+        second=cli("ask","two")
+        check(first,"Completed one")
+        check(second,"Completed two")
+        t=Terminal("attach", first)
+        t.expect(b"1/2")
+        t.send(b"\x17d")
+        t.expect(b"Dictating")
+        # Split, focus the second pane, then collapse onto the second
+        # pane. The original take must stay visible and stoppable.
+        t.send(b"\x17s\x17f\x17s\x17s")
+        screen=t.expect(b"2/2")
+        if b"Mic #1" not in screen:
+            t.expect(b"Mic #1")
+        t.send(b"visible")
+        t.expect(b"visible")
+        t.send(b"\x17d")
+        t.expect(b"Dictated into slot 1")
+        t.send(b"\x17f")
+        t.expect(b"second line")
+        assert "second line" not in cli("show",first)
+        assert "second line" not in cli("show",second)
+        t.send(b"\x15\x17d")
+        t.expect(b"Dictating")
+        t.send(b"\x17f\x1b")
+        t.expect(b"Dictation cancelled")
+        t.send(b"\x15")
+        t.detach()
+        print("Dictation follows its original draft across hidden panes, finish and cancel OK",flush=True)
+    finally:
+        cli("stop","--force")
+        env.clear()
+        env.update(old)
+
+
 if __name__=="__main__":
     directory.mkdir(mode=0o700)
     interactions()
+    cross_pane_voice()
     shutil.rmtree(directory)

@@ -9,6 +9,7 @@ mod model;
 mod timings;
 mod transport;
 mod ui;
+mod voice;
 mod wire;
 
 use std::env;
@@ -26,6 +27,12 @@ use std::time::{Duration, Instant};
 const HELP: &str = "roost    ·    a terminal for headless Codex threads
 
   roost                         start if needed and attach
+  roost --voicecore [attach N]  VoiceCore speech and local dictation
+  roost --voicecore-shared      VoiceCore speech and shared dictation
+  roost --voicecore-private     require private VoiceCore dictation
+  roost voice voices            list VoiceCore voices
+  roost voice check [--shared]  check the service without microphone access
+  roost voice verify [--shared] round-trip a fixed sentence without playback
   roost start | serve           background host | run in foreground
   roost attach [N]              join an existing host, optionally at slot N
   roost ask 'prompt'            start work headlessly and print the slot
@@ -134,6 +141,10 @@ fn start(path: &Path, demo: bool, count: &str) -> io::Result<UnixStream> {
 )]
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1).peekable();
+    let voice = args
+        .next_if(|s| voice::Voice::from_flag(s).is_some())
+        .and_then(|s| voice::Voice::from_flag(&s))
+        .unwrap_or_default();
     let demo = args.next_if(|s| s == "--demo").is_some();
     let op = args.next().unwrap_or_default();
     if matches!(op.as_str(), "help" | "--help" | "-h") {
@@ -144,6 +155,9 @@ fn main() -> io::Result<()> {
     if op == "search" && args.peek().is_some_and(|x| x == "-") {
         args.next();
         return data::run(None, 0, &op, &args.collect::<Vec<_>>().join(" "));
+    }
+    if op == "voice" {
+        return voice::inspect(args);
     }
     if op == "timings" {
         if args.len() > 1 {
@@ -226,7 +240,7 @@ fn main() -> io::Result<()> {
                     .ok_or_else(|| io::Error::other("expected a slot number"))
             })
             .transpose()?;
-        return ui::attach(conn, slot, demo);
+        return ui::attach(conn, slot, demo, voice);
     }
     let mut rest = args.collect::<Vec<_>>();
     let slot = if matches!(

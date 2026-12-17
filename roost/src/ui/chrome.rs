@@ -2,7 +2,9 @@
 use super::*;
 use std::sync::OnceLock;
 
-const TOP: &[&str] = &["app", "slot", "name", "state", "activity", "model", "title"];
+const TOP: &[&str] = &[
+    "app", "slot", "voice", "name", "state", "activity", "model", "title",
+];
 const WIDE: &[&str] = &["pick", "find", "read", "dictate", "split", "detach", "help"];
 const COMPACT: &[&str] = &["pick", "detach", "focus", "help"];
 const COUNTS: &[&str] = &["active", "waiting", "queued", "failed", "new"];
@@ -120,6 +122,7 @@ pub(super) struct Bars<'a> {
     pub status: &'a str,
     pub demo: bool,
     pub auto: bool,
+    pub voice: crate::voice::Voice,
     pub activity: bool,
     pub online: bool,
     pub focus: bool,
@@ -225,6 +228,7 @@ impl Bars<'_> {
                     bar.put(&format!("{name}{voice}"), pick)?;
                 }
                 "slot" => bar.put(&format!("{}/{}", self.slot, self.meta.len()), pick)?,
+                "voice" => bar.put(self.voice.badge(), Some(Action::Command("/voice ")))?,
                 "name" => bar.put(self.agent, Some(Action::Command("/name ")))?,
                 "user" => bar.put(self.who, Some(Action::Command("/me ")))?,
                 "state" => bar.put(if self.online { &m.state } else { "offline" }, None)?,
@@ -326,6 +330,7 @@ mod tests {
             status: "^D detach",
             demo: false,
             auto: false,
+            voice: Default::default(),
             activity: true,
             online: true,
             focus: true,

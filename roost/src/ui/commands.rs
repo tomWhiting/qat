@@ -22,6 +22,11 @@ const COMMANDS: &[Command] = &[
     Command("name", Required("AGENT"), "Name this conversation's agent"),
     Command("model", Optional("ID"), "Choose a provider model"),
     Command("skills", Bare, "Browse provider skills"),
+    Command(
+        "voice",
+        Optional("MODE"),
+        "Voice · local, voicecore, private or shared",
+    ),
     Command("record", Bare, "Start or stop timing capture"),
     Command("help", Bare, "Show keyboard shortcuts"),
     Command("new", Bare, "Start a conversation"),
@@ -462,6 +467,43 @@ impl View {
                 true
             }
             "record" => self.toggle_record(),
+            "voice" => {
+                let mut reset = false;
+                if !value.is_empty() {
+                    let Some(mode) = crate::voice::Voice::parse(&value) else {
+                        self.notice = crate::voice::USAGE.into();
+                        return;
+                    };
+                    if self
+                        .jobs
+                        .iter()
+                        .any(|j| matches!(j.task, Task::Read | Task::Dictate))
+                    {
+                        self.notice =
+                            "Stop speech or finish dictation before changing voice".into();
+                        return;
+                    }
+                    // Never carry permission to auto-read local replies
+                    // into a remote speech service, even on a hidden slot.
+                    if self.voice == crate::voice::Voice::Local
+                        && mode != self.voice
+                        && std::env::var_os("ROOST_TTS").is_none()
+                    {
+                        for draft in self.drafts.values_mut() {
+                            reset |= std::mem::take(&mut draft.auto);
+                        }
+                    }
+                    self.voice = mode;
+                }
+                self.notice.clear();
+                self.notice.extend(self.voice.labels());
+                if reset {
+                    self.notice.push_str(" · auto-read off");
+                } else {
+                    self.notice.push_str(" · ^W r read · ^W d dictate");
+                }
+                true
+            }
             "me" => {
                 self.who = wire::label(&value);
                 self.refresh = true;

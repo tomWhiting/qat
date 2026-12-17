@@ -23,6 +23,7 @@ picker. A clipped field loses its underline and its action.
 | Field | What you see |
 | --- | --- |
 | `app` | Roost or demo, with ♪ when automatic reading is on |
+| `voice` | VoiceCore mode when enabled. Click to prepare `/voice ` in the composer. |
 | `slot` | Current conversation number and total |
 | `name`, `user` | The recipient and your display name |
 | `state`, `model` | Current state and model, with a `model` link before a model is known |
@@ -36,7 +37,7 @@ picker. A clipped field loses its underline and its action.
 all conversations. Zero counts for `queued`, `failed` and `new` disappear.
 `ROOST_ACTIVITY=off` hides `failed` and `new`.
 
-The default top row is `app slot name state activity model title`.
+The default top row is `app slot voice name state activity model title`.
 The default bottom row shows `keys` until a status helper returns text.
 If you move `status` to the top, the bottom keeps its shortcuts. To show
 both on one row, choose the order explicitly.

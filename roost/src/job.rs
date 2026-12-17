@@ -1,8 +1,12 @@
 //! Bounded foreground-client jobs. Pipe workers never hold the terminal
-//! or the host lock. The UI polls only while a helper is active.
+//! or the host lock. Voice workers wake the UI on progress and completion.
 use crate::model::PROMPT;
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::{
+        io::{AsRawFd, RawFd},
+        net::UnixStream,
+    },
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
@@ -45,6 +49,9 @@ pub struct Job {
     result: Receiver<io::Result<String>>,
     diagnostic: Option<Receiver<String>>,
     deadline: Instant,
+    wake: Option<UnixStream>,
+    recheck: Option<Instant>,
+    label: &'static str,
 }
 #[expect(
     clippy::disallowed_types,
@@ -56,11 +63,13 @@ impl Job {
         task: Task,
         slot: usize,
         thread: &str,
-        turn: &str,
-        item: &str,
+        source: (&str, &str),
         text: &str,
         demo: bool,
+        voice: crate::voice::Voice,
     ) -> io::Result<Self> {
+        let (turn, item) = source;
+        let mut native_voice = false;
         let mut cmd = match task {
             Task::Catalog | Task::Recent | Task::Get | Task::Search => {
                 let mut c = Command::new(std::env::current_exe()?);
@@ -78,33 +87,36 @@ impl Job {
                 }
                 c
             }
-            _ => {
-                let (var, default) = match task {
-                    Task::Status => ("ROOST_STATUS", ""),
-                    Task::Read => ("ROOST_TTS", "/usr/bin/say"),
-                    Task::Dictate => ("ROOST_STT", ""),
-                    _ => ("ROOST_COPY", "/usr/bin/pbcopy"),
+            Task::Read | Task::Dictate => {
+                let (command, native) = voice.command(task == Task::Dictate)?;
+                native_voice = native;
+                command
+            }
+            Task::Copy | Task::Status => {
+                let path = if task == Task::Copy {
+                    std::env::var_os("ROOST_COPY").unwrap_or_else(|| "/usr/bin/pbcopy".into())
+                } else {
+                    std::env::var_os("ROOST_STATUS").unwrap_or_default()
                 };
-                let program = std::env::var_os(var)
-                    .or_else(|| {
-                        if task != Task::Dictate {
-                            return None;
-                        }
-                        let helper = std::env::current_exe()
-                            .ok()?
-                            .with_file_name("roost-dictate");
-                        helper.is_file().then(|| helper.into_os_string())
-                    })
-                    .unwrap_or_else(|| default.into());
-                if program.is_empty() {
-                    return Err(io::Error::other(match task {
-                        Task::Dictate => "Set ROOST_STT or build plugins/dictate",
-                        Task::Copy => "Copy disabled by ROOST_COPY",
-                        _ => "Speech disabled by ROOST_TTS",
+                if path.is_empty() {
+                    return Err(io::Error::other(if task == Task::Copy {
+                        "Copy disabled by ROOST_COPY"
+                    } else {
+                        "Status disabled"
                     }));
                 }
-                Command::new(program)
+                Command::new(path)
             }
+        };
+        // Keep the readers off the UI thread. At most one stage change
+        // and one result are pending. The pipes hold no terminal state.
+        let (wake, notify, ready) = if matches!(task, Task::Read | Task::Dictate) {
+            let (rx, tx) = UnixStream::pair()?;
+            rx.set_nonblocking(true)?;
+            let stage = native_voice.then(|| tx.try_clone()).transpose()?;
+            (Some(rx), stage, Some(tx))
+        } else {
+            (None, None, None)
         };
         let mut child = cmd
             .env("ROOST_THREAD", thread)
@@ -113,7 +125,7 @@ impl Job {
             .env("ROOST_SLOT", slot.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(if task == Task::Dictate {
+            .stderr(if matches!(task, Task::Read | Task::Dictate) {
                 Stdio::piped()
             } else {
                 Stdio::null()
@@ -121,11 +133,33 @@ impl Job {
             .spawn()?;
         let diagnostic = child.stderr.take().map(|mut pipe| {
             let (tx, rx) = mpsc::sync_channel(1);
+            let mut notify = notify;
             std::thread::spawn(move || {
-                let mut buf = [0; 512];
-                let n = pipe.read(&mut buf).unwrap_or(0);
-                let first = String::from_utf8_lossy(&buf[..n]);
-                let _ = tx.send(crate::wire::label(first.lines().next().unwrap_or("")));
+                // A helper can write without a newline. Never grow the line
+                // reader beyond the first KiB or block it on the terminal.
+                let lines = BufReader::new(pipe.by_ref().take(1024)).split(b'\n');
+                let mut failure = String::new();
+                for line in lines.map_while(Result::ok) {
+                    let line = String::from_utf8_lossy(&line);
+                    if native_voice {
+                        let stage = match line.as_ref() {
+                            "@roost listening" => Some(b'p'),
+                            "@roost shared" => Some(b's'),
+                            "@roost speaking" => Some(b'r'),
+                            _ => None,
+                        };
+                        if let Some(stage) = stage {
+                            if let Some(mut socket) = notify.take() {
+                                let _ = socket.write_all(&[stage]);
+                            }
+                            continue;
+                        }
+                    }
+                    if failure.is_empty() {
+                        failure = crate::wire::label(&line);
+                    }
+                }
+                let _ = tx.send(failure);
                 let _ = io::copy(&mut pipe, &mut io::sink());
             });
             rx
@@ -165,6 +199,9 @@ impl Job {
                     }
                 });
             let _ = tx.send(reply);
+            if let Some(mut tx) = ready {
+                let _ = tx.write_all(b"f");
+            }
         });
         Ok(Self {
             task,
@@ -172,6 +209,19 @@ impl Job {
             child,
             result,
             diagnostic,
+            wake,
+            recheck: None,
+            label: if native_voice {
+                match task {
+                    Task::Read => "Preparing speech · ^W r stop",
+                    Task::Dictate if voice == crate::voice::Voice::Shared => {
+                        "SHARED · connecting · Esc cancel"
+                    }
+                    _ => "Connecting private microphone · Esc cancel",
+                }
+            } else {
+                task.name()
+            },
             deadline: Instant::now()
                 + Duration::from_secs(match task {
                     Task::Read => 1800,
@@ -180,14 +230,69 @@ impl Job {
                 }),
         })
     }
+    pub fn label(&self) -> &'static str {
+        self.label
+    }
+    pub fn wake_fd(&self) -> Option<RawFd> {
+        self.wake.as_ref().map(AsRawFd::as_raw_fd)
+    }
+    // Ask for final words while there is still time to drain the service.
+    // The ordinary five-minute kill deadline also bounds a stalled helper.
+    fn finish_at(&self) -> Option<Instant> {
+        (self.task == Task::Dictate && self.child.stdin.is_some())
+            .then(|| self.deadline - Duration::from_secs(30))
+    }
+    pub fn finish_due(&mut self, now: Instant) -> bool {
+        if self.finish_at().is_some_and(|at| now >= at) {
+            self.finish();
+            self.label = "Time limit · transcribing · Esc cancel";
+            return true;
+        }
+        false
+    }
+    pub fn poll_at(&self, now: Instant) -> Instant {
+        let limit = self.finish_at().unwrap_or(self.deadline);
+        if self.wake.is_some() {
+            return limit;
+        }
+        self.recheck
+            .unwrap_or(now + Duration::from_millis(32))
+            .min(limit)
+    }
+    // Called only when poll reports this job's descriptor readable.
+    pub fn progress(&mut self) {
+        let mut byte = [0];
+        if let Some(rx) = &mut self.wake {
+            let _ = rx.read_exact(&mut byte);
+        }
+        match byte[0] {
+            b'r' => self.label = "Speaking · ^W r stop",
+            // A late permission or connection event must not undo Finish.
+            b'p' | b's' if self.child.stdin.is_none() => {}
+            b'p' => self.label = "Listening · private · ^W d finish · Esc cancel",
+            b's' => self.label = "SHARED · listening · ^W d finish · Esc cancel",
+            _ => {
+                // stdout EOF can arrive just before the child exits.
+                self.wake = None;
+                self.recheck = Some(Instant::now() + Duration::from_millis(1));
+            }
+        }
+    }
     pub fn finish(&mut self) {
         if let Some(mut input) = self.child.stdin.take() {
+            self.label = "Transcribing · Esc cancel";
             let _ = input.write_all(b"\n");
         }
     }
     pub fn check(&mut self) -> Option<io::Result<String>> {
         if Instant::now() >= self.deadline {
             return Some(Err(io::Error::other("Helper timed out")));
+        }
+        if self.wake.is_some() {
+            return None;
+        }
+        if self.recheck.is_some_and(|t| Instant::now() >= t) {
+            self.recheck = None;
         }
         match self.child.try_wait() {
             Ok(None) => None,
