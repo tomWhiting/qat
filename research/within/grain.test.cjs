@@ -104,3 +104,39 @@ test('a dot and stem share a seam, then open without detaching from their column
   }
   assert.deepEqual(sample(1),[[1,0,1,1],[1,3,1,3]])
 })
+
+const {cuts,trace} = require('./thread.js')
+test('a line is partitioned without a gap before the words separate', () => {
+  const value = '  The  light stays on.  '
+  const slices = cuts(value, s => s.length, value.length, 0)
+  assert.equal(slices[0].from,0)
+  assert.equal(slices.at(-1).to,value.length)
+  assert.equal(slices.map(s => s.segment).join(''),'Thelightstayson.')
+  assert.equal(slices.at(-1).word,3)
+  for (let i=1;i<slices.length;i++) {
+    const a = slices[i-1], b = slices[i]
+    assert(Math.abs(a.to-b.from) < 1e-9)
+    if (a.word === b.word) assert.equal(a.end,b.start)
+    else assert(a.end < b.start)
+  }
+  const joined = cuts('e\u0301  👩‍🚀',s => s.length,20,0)
+  assert.deepEqual(joined.map(s => s.segment),['e\u0301','👩‍🚀'])
+  assert.deepEqual(cuts('    ',s => s.length,4,0),[])
+})
+
+test('the two arms of a loop divide and meet without losing or duplicating a run', () => {
+  const glyph = ['.###.', '##.##', '#...#', '##.##', '.###.']
+  const data = new Uint8ClampedArray(5*5*4)
+  Array.from(glyph.join('')).forEach((c,i) => { if (c === '#') data[i*4+3] = 255 })
+  const [o] = trace({value:'o',length:5,offset:0,scale:1,middle:2},
+    {data,width:5,height:5}, () => 5)
+  assert.deepEqual(o.strokes.map(s => s.length),[1,3,3,1])
+  const restored = glyph.map(() => Array(5).fill('.'))
+  for (const [a,b,y] of o.strokes.flat()) {
+    for (let x=a;x<b;x++) {
+      assert.equal(restored[y+2][x],'.')
+      restored[y+2][x] = '#'
+    }
+  }
+  assert.deepEqual(restored.map(row => row.join('')), glyph)
+})

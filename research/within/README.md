@@ -16,7 +16,30 @@ with **Link here**. Neither action changes the visible words. The next edit
 tells you what changed. A place can join a group from either direction.
 Two existing groups stay separate until you release a place yourself.
 
-## Follow the ink
+## III · Thread
+
+Move the slider slowly through its first half. Before you can read a word,
+can you see how many words the sentence holds? Watch the second piece.
+It breaks into five. Follow the second of those five into the *i* in *light*.
+Reverse at any point. The line is spent in the drawing.
+
+[thread.js](thread.js) starts with one interval. Whitespace opens seams
+between words. Each word divides again by grapheme, so an accent stays with
+its base and punctuation takes its own piece. The browser shapes the whole
+line. Follow each horizontal run of ink to the next row until it forks or
+meets another run. Each of these paths takes a share of its letter's interval.
+That share turns towards the start of the path and follows both edges down.
+
+This is one interpretation of how to draw type. The scan follows the
+printed shape, so its stroke order can differ from handwriting. The cuts
+assume left-to-right text separated by spaces. Ligatures, bidirectional
+scripts and long clipped lines can cross the estimated boundaries.
+
+Choose **Within · III** at the top left to compare the same piece at the
+same distance with Ink. Choose **Within · II** to switch back. Both
+readings share the edits, connections and selected place.
+
+## II · Ink
 
 Drag the distance control slowly, then let go partway through a word.
 Move it back and forth. Watch the dot over the *i* in *light*.
@@ -72,6 +95,7 @@ Run from this directory with Node 26 and a Chromium executable.
 ```sh
 node --test grain.test.cjs
 node check.mjs "$CHROMIUM"
+node check.mjs "$CHROMIUM" --ink
 ```
 
 The first test compares every held place in sizes 1–100 with explicit
@@ -81,8 +105,11 @@ identities. This counts visits, without allocating a billion values.
 
 The browser test drives the local page through a change of order, selection
 restoration, separation and linking, a narrow viewport and reduced motion.
-It compares canvas pixel hashes at eleven distances in both directions and
-five more across a nested division. It rejects an oversized line, pastes 100,000 numbered lines, and follows
+It compares canvas pixel hashes at thirteen distances in both directions and
+five more across a nested division. In Thread it counts the pieces in the
+centre scanline at three distances. The refrain goes from one line to four
+words to sixteen marks, including the full stop. The test rejects an
+oversized line, pastes 100,000 numbered lines, and follows
 the last mark to 99999 and back with at most nine visible inputs. Pass
 `--pictures` for example captures under the checkout's `target/`.
 

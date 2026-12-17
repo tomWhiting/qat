@@ -30,7 +30,7 @@ function ease(t) {
 
 // One small mask per visible row. The browser shapes the entire run first,
 // including ligatures and combining marks. No alphabet or path font here.
-function imprint(value, size, width, scale, offset) {
+function imprint(value, size, width, scale, offset, trace) {
   const mask = document.createElement('canvas')
   mask.width = Math.ceil(width * scale)
   mask.height = Math.ceil(size * 1.6 * scale)
@@ -41,9 +41,11 @@ function imprint(value, size, width, scale, offset) {
   const baseline = Math.round((mask.height/scale + m.fontBoundingBoxAscent - m.fontBoundingBoxDescent)/2)
   pen.fillText(value,-offset,baseline)
   const pixels = pen.getImageData(0,0,mask.width,mask.height)
-  const columns = pack(pixels.data,mask.width,mask.height)
   const length = Math.max(12, Math.min(width, m.width))
-  return {value, size, scale, width, offset, columns, length, middle:mask.height/2}
+  const print = {value, size, scale, width, offset, length, middle:mask.height/2}
+  if (trace) print.letters = trace(print,pixels,s => pen.measureText(s).width)
+  else print.columns = pack(pixels.data,mask.width,mask.height)
+  return print
 }
 
 // Lay the packed columns edge to edge. Release the spaces, shoulders,
@@ -100,7 +102,7 @@ function strand(ctx, arc, line, amount, weight) {
     const dy = direction*Math.sin(a)*radius*2*half*(1-amount)
     const v = arc.slice ? mix((arc.slice.index+u)/arc.slice.count, u, arc.slice.t) : u
     const pressure = .23 + .77*Math.sin(Math.PI*v)**.65
-    const w = weight * pressure / (Math.hypot(dx,dy) || 1)
+    const w = weight * mix(pressure,1,line.even || 0) / (Math.hypot(dx,dy) || 1)
     ctx.lineTo(x+dy*w,y-dx*w)
     back.push([x-dy*w,y+dx*w])
   }
@@ -108,4 +110,4 @@ function strand(ctx, arc, line, amount, weight) {
   ctx.fill()
 }
 
-if (typeof module !== 'undefined') module.exports = {pack, unfold}
+if (typeof module !== 'undefined') module.exports = {pack, unfold, mix, clamp, ease}

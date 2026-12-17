@@ -3,6 +3,15 @@
 'use strict'
 const el = id => document.getElementById(id)
 const field = el('field'), words = el('words'), ink = el('ink')
+let thread = true
+el('title').onclick = () => {
+  thread = !thread
+  document.title = thread ? 'Within · Thread' : 'Within · Ink'
+  el('title').textContent = thread ? 'Within · III' : 'Within · II'
+  el('title').title = thread ? 'Compare with Ink (II)' : 'Compare with Thread (III)'
+  clearPrints()
+  invalidate()
+}
 const near = el('near'), slider = el('distance')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 let piece = tide(), example = true, edited = false
@@ -39,7 +48,8 @@ function go(value, immediate = false) {
   resume = value >= depth() && value !== zoom && !immediate
   target = Math.max(0, Math.min(depth(), value))
   if (target !== depth() && words.contains(document.activeElement)) document.activeElement.blur()
-  const duration = Math.abs(target-zoom) * (Math.max(zoom,target) > path.length ? 1320 : 880)
+  const reading = Math.max(zoom,target) > path.length
+  const duration = Math.abs(target-zoom) * (thread ? (reading ? 2950 : 3250) : (reading ? 1320 : 880))
   tween = immediate || reduced.matches || !duration ? null : {from:zoom,start:performance.now(),duration}
   if (!tween) zoom = target
   invalidate()
@@ -116,7 +126,7 @@ const slot = i => i%2 ? -(i+1)/2 : i/2
 function cached(print,value,size,width,scale,offset=0) {
   if (print?.value === value && print.size === size && print.width === width && print.scale === scale && print.offset === offset)
     return print
-  return imprint(value,size,width,scale,offset)
+  return imprint(value,size,width,scale,offset,thread ? trace : null)
 }
 function bead(x,y,r) {
   ctx.beginPath()
@@ -125,11 +135,18 @@ function bead(x,y,r) {
 }
 
 let sample, swap
+function clearPrints() {
+  sample = swap = null
+  for (const mark of marks) mark.print = null
+}
 function showPreview(value,cx,cy,radius,scale,anchor,now) {
   const read = zoom - path.length
-  if (read >= .46) return
-  let t = zoom < 1 ? clamp((zoom-.29)/.71) : read >= 0
-    ? 1-clamp(read/.34) : 1 - Math.abs(Math.round(zoom)-zoom)*2
+  const join = thread ? .32 : .46
+  if (read >= join) return
+  const retreat = join-.12
+  const begin = thread ? .24 : .29
+  let t = zoom < 1 ? clamp((zoom-begin)/(1-begin)) : read >= 0
+    ? 1-clamp(read/retreat) : 1 - Math.abs(Math.round(zoom)-zoom)*2
   // Repack the last preview before opening the next on the same strand.
   if (zoom === Math.round(zoom) && t && !reduced.matches && !tween) {
     if (sample && sample.value !== value && !swap) swap = {start:now, duration:420}
@@ -140,12 +157,13 @@ function showPreview(value,cx,cy,radius,scale,anchor,now) {
       if (part === 1) swap = null
     }
   } else swap = null
-  const merge = ease((read-.34)/.12)
+  const merge = ease((read-retreat)/.12)
   const x = merge ? mix(cx,anchor.x,merge) : cx
   const y = merge ? mix(cy,anchor.y,merge) : cy
-  const size = Math.min(24, radius*.124)
+  const size = thread ? Math.min(56,radius*.235) : Math.min(24, radius*.124)
   ctx.fillStyle = blue
-  const stretch = ease(t/.44)
+  const splitAt = thread ? .27 : .44
+  const stretch = ease(t/splitAt)
   ctx.shadowColor = '#75c3ff'
   ctx.shadowBlur = 10*scale*(1-stretch)*(1-merge)
   if (!t) {
@@ -154,17 +172,24 @@ function showPreview(value,cx,cy,radius,scale,anchor,now) {
     return
   }
   ctx.font = size + 'px Georgia,serif'
-  const fit = Math.min(1,radius*1.52 / ctx.measureText(value).width)
-  sample = cached(sample,value,size*fit,radius*1.52,scale)
-  const lift = clamp((t-.44)/.56)
-  const w = mix(6.5,.67,stretch)
+  const span = radius*(thread ? 1.62 : 1.52)
+  const fit = Math.min(1,span / ctx.measureText(value).width)
+  sample = cached(sample,value,size*fit,span,scale)
+  const cut = thread ? .34 : splitAt
+  const lift = clamp((t-cut)/(1-cut))
+  const w = mix(6.5,thread ? Math.max(1.1,sample.size*.047) : .67,stretch)
   const length = sample.length*stretch
-  const base = cy + stretch*sample.size*.78
+  if (thread && stretch === 1) {
+    writeThread(ctx,sample,cx-sample.length/2,cy,lift,w)
+    return
+  }
+  const base = cy + (thread ? 0 : stretch*sample.size*.78)
   ctx.beginPath()
-  ctx.roundRect(cx-length/2-w,base-w,length+2*w,w*2,w)
+  const tip = thread ? w*(1-stretch) : w
+  ctx.roundRect(cx-length/2-tip,base-w,length+2*tip,w*2,w)
   ctx.fill()
   ctx.shadowBlur = 0
-  unfold(ctx,sample,cx-sample.length/2,cy,lift)
+  if (!thread) unfold(ctx,sample,cx-sample.length/2,cy,lift)
 }
 
 function draw(now) {
@@ -181,7 +206,7 @@ function draw(now) {
   }
   const open = clamp(zoom), read = clamp(zoom - path.length)
   const list = spans(), n = list.length, individual = level() === path.length
-  const cx = width/2, cy = height/2, radius = Math.min(width, height, 620) * .369
+  const cx = width/2, cy = height/2, radius = Math.min(width, height, 620) * (thread ? .43 : .369)
   const pitch = Math.min(48, height / (n + 1))
   const size = Math.min(26, pitch * .65, width / 18)
   const lineWidth = Math.max(12,Math.min(width - 50, size * 19))
@@ -204,7 +229,7 @@ function draw(now) {
   el('save').hidden = !edited
   el('links').hidden = !atWords()
   near.hidden = read > .1
-  near.style.width = near.style.height = Math.max(90,radius*1.48*open) + 'px'
+  near.style.width = near.style.height = Math.max(90,radius*(thread ? 1.63 : 1.48)*open) + 'px'
   words.hidden = !atWords()
   words.style.setProperty('--size', size + 'px')
   if (!read && inputs.size) {
@@ -276,7 +301,7 @@ function draw(now) {
     const y = cy + (rank - (n-1)/2 + gap*.22) * pitch
     const bow = example ? Math.sign(i-across(i))*order*(1-order)*Math.min(104,width*.17) : 0
     arc.radius += bow
-    const line = {left:left+bow, y:y+size*.78, length:0}
+    const line = {left:left+bow, y:thread ? y : y+size*.78, length:0}
     if (read && !atWords()) {
       mark.print = cached(mark.print,content,size,lineWidth-8,scale,chosen ? scrollOffset : 0)
       line.length = mark.print.length
@@ -291,10 +316,12 @@ function draw(now) {
       ctx.font = size + 'px Georgia,serif'
       line.length = Math.max(12,Math.min(lineWidth-8,ctx.measureText(content).width))
     }
-    const delay = rank/n * .115
-    const straighten = ease((read - delay)/.46)
-    const lift = clamp((read - .46 - delay)/(.54 - delay))
-    const r = ease((open - delay)/.86)
+    const delay = rank/n * (thread ? .042 : .115)
+    const flat = thread ? .32 : .46
+    const straighten = ease((read - delay)/flat)
+    const lift = thread ? clamp((read-.403)/.597) : clamp((read - flat - delay)/(1-flat-delay))
+    if (thread) line.even = straighten
+    const r = ease((open - delay)/(thread ? .435 : .86))
     arc.radius *= r
     arc.angle -= (1-r)*.54
     arc.half *= .12 + .88*r
@@ -303,15 +330,26 @@ function draw(now) {
       ctx.fillStyle = colour(bright,chosen ? bright : row?.linked ? blue : normal,r)
       bead(cx + arc.radius*Math.sin(arc.angle),cy - arc.radius*Math.cos(arc.angle),mix(6.5,weight,r))
     }
-    if (r) {
-      const tone = chosen ? bright : row?.linked ? blue : normal
+    const tone = chosen ? bright : row?.linked ? blue : normal
+    const pen = chosen ? '#f2fbff' : row?.linked ? blue : '#cdd6df'
+    const nib = chosen ? 1.5 : 1.08
+    if (thread && straighten === 1 && content.trim()) {
+      if (!atWords()) {
+        ctx.fillStyle = colour(tone,pen,ease((lift-.39)/.45))
+        // Let the held line lead by a breath once every cut is visible.
+        const lag = .105*Math.abs(rank-place(held))/n
+        const phase = lift <= .42 ? lift : .42 + .58*clamp((lift-.42-lag)/(.58-lag))
+        writeThread(ctx,mark.print,line.left,y,phase,nib)
+      }
+    } else if (r) {
       ctx.fillStyle = r === 1 ? tone : colour(bright,tone,r)
       const tail = chosen ? .82 : .45
-      strand(ctx,arc,line,straighten,mix(mix(6.5,weight,r),tail,ease(lift)))
-    }
-    if (lift && !atWords()) {
-      ctx.fillStyle = chosen ? '#f2fbff' : row.linked ? blue : '#cdd6df'
-      unfold(ctx,mark.print,line.left,y,lift)
+      const half = thread ? mix(weight,nib,straighten) : mix(weight,tail,ease(lift))
+      strand(ctx,arc,line,straighten,mix(6.5,half,r))
+      if (!thread && lift && !atWords()) {
+        ctx.fillStyle = pen
+        unfold(ctx,mark.print,line.left,y,lift)
+      }
     }
     if (chosen) anchor = {x:mix(cx+arc.radius*Math.sin(arc.angle),left+line.length/2,straighten),
       y:mix(cy-arc.radius*Math.cos(arc.angle),line.y,straighten)}
@@ -417,8 +455,8 @@ document.addEventListener('paste', e => {
   piece = linesOf(lines)
   held = 0
   example = edited = transposed = false
-  sample = swap = pin = caret = turning = null
-  for (const mark of marks) mark.print = null
+  pin = caret = turning = null
+  clearPrints()
   scrollOffset = 0
   order = 0
   path = route(piece.count, held, budget)

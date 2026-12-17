@@ -4,6 +4,7 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '../../ops-bench/tests/browser.mjs'
 
+const v3 = !process.argv.includes('--ink')
 const output = new URL('../../target/', import.meta.url)
 mkdirSync(output, {recursive:true})
 process.env.TMPDIR = fileURLToPath(output)
@@ -50,6 +51,21 @@ async function reverse(stops) {
     assert(frame.count > 0 && frame.ink === '1' && !frame.words)
     samples.push(frame)
     if (z === 1.74) await shot('letters')
+    if (v3 && [.48,.595,.698].includes(z)) {
+      // Count isolated pieces in the actual centre scanline, clear of the ring.
+      const parts = await read(`(() => {
+        const w = Math.ceil(sample.length*sample.scale)
+        const {data} = ctx.getImageData((ink.width-w)/2,ink.height/2,w,1)
+        let count = 0, inside = false
+        for (let i=3;i<data.length;i+=4) {
+          if (!inside && data[i] >= 128) count++
+          inside = data[i] >= 128
+        }
+        return count
+      })()`)
+      assert.equal(parts, z === .48 ? 1 : z === .595 ? 4 : 16)
+      await shot('cuts-' + parts)
+    }
   }
   assert.equal(new Set(samples.map(s => s.hash)).size, stops.length)
   for (const z of stops.slice().reverse()) assert.deepEqual(await scrub(z),samples.pop())
@@ -60,11 +76,15 @@ try {
   await size(900,680)
   await load()
   await until('el("hint").textContent.length > 0')
+  if (!v3) await click('#title')
+  await settle(0)
+  assert.equal(await read('thread'),v3)
   await shot('point')
-  await reverse([0,.24,.48,.83,1,1.2,1.45,1.62,1.74,1.92,1.999])
+  await reverse([0,.24,.48,.595,.698,.83,1,1.2,1.45,1.62,1.74,1.92,1.999])
   await click('#near')
   await settle(1)
   await shot('marks')
+  if (v3) await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await key('ArrowDown')
   await settle(1)
   assert.equal(await read('sample.value'), 'The boats come home.')
@@ -79,6 +99,13 @@ try {
   await settle(2)
   assert.deepEqual(await read('[2,5,8].map(i => inputs.get(i).value)'),
     ['A gull cries.', 'The light stays on.', 'A gull cries.'])
+  await click('#title')
+  await settle(2)
+  assert.equal(await read('thread'),!v3)
+  await click('#title')
+  await settle(2)
+  assert.equal(await read('inputs.get(2).value'),'A gull cries.')
+  await click(line(3))
   await read('document.activeElement.setSelectionRange(2,6)')
   await click('#order')
   await settle(2)
@@ -114,6 +141,7 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await load()
   await until('el("hint").textContent && reduced.matches')
+  if (!v3) await click('#title')
   const paste = source => read(`(() => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/plain',${source})
