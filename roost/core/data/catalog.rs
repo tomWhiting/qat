@@ -21,6 +21,8 @@ pub struct Choice {
     pub id: String,
     pub path: String,
     description: String,
+    efforts: String,
+    pub default_effort: String,
 }
 
 #[derive(Default, Clone)]
@@ -30,6 +32,7 @@ pub struct Choice {
 )]
 pub struct Choices {
     rows: Vec<Choice>,
+    policies: Vec<(String, String)>,
     bytes: usize,
 }
 
@@ -61,12 +64,93 @@ impl Choices {
                 }
                 about.push_str(&detail);
             }
-            out.push(Kind::Model, id, String::new(), &about);
+            let levels = item
+                .get("supportedEffortLevels")
+                .filter(|v| v.raw().starts_with(b"["));
+            out.model(
+                id,
+                &about,
+                levels
+                    .into_iter()
+                    .flat_map(|list| list.children())
+                    .take(16)
+                    .map(|x| crate::json::decode(x.value)),
+                item.text("defaultEffortLevel"),
+            );
+        }
+        if let Some(policies) = data
+            .get("permissions")
+            .filter(|v| v.raw().starts_with(b"["))
+        {
+            for item in policies.children().take(32).map(|v| v.value) {
+                if item.raw().starts_with(b"\"") {
+                    out.permission(&crate::json::decode(item), "");
+                } else {
+                    out.permission(&item.text("id"), &item.text("description"));
+                }
+            }
         }
         if out.rows.is_empty() {
             return Err("provider returned no selectable models".into());
         }
         Ok(out)
+    }
+    pub fn model(
+        &mut self,
+        id: String,
+        description: &str,
+        levels: impl Iterator<Item = String>,
+        default: String,
+    ) {
+        let index = self.rows.len();
+        self.push(Kind::Model, id, String::new(), description);
+        let Some(model) = self.rows.get_mut(index) else {
+            return;
+        };
+        for level in levels.take(16) {
+            if !identifier(&level) || level == "default" || model.supports(&level) {
+                continue;
+            }
+            let additional = level.len() + usize::from(!model.efforts.is_empty());
+            if model.efforts.len() + additional > 512 || self.bytes + additional > 128 * 1024 {
+                break;
+            }
+            self.bytes += additional;
+            if !model.efforts.is_empty() {
+                model.efforts.push(',');
+            }
+            model.efforts.push_str(&level);
+        }
+        if model.supports(&default) && self.bytes + default.len() <= 128 * 1024 {
+            self.bytes += default.len();
+            model.default_effort = default;
+        }
+    }
+
+    pub fn permission(&mut self, id: &str, description: &str) {
+        if self.policies.len() < 32 && identifier(id) && !self.permits(id) {
+            let label: String = description
+                .chars()
+                .take(128)
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            let added = id.len() + label.len();
+            if self.bytes + added <= 128 * 1024 {
+                self.bytes += added;
+                self.policies.push((id.into(), label));
+            }
+        }
+    }
+    pub fn permits(&self, id: &str) -> bool {
+        self.policies.iter().any(|(key, _)| key == id)
+    }
+    pub fn append_policies(&mut self, other: Self) {
+        for (id, description) in other.policies {
+            self.permission(&id, &description);
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
     pub fn find(&self, id: &str) -> Option<&Choice> {
         self.rows.iter().find(|c| c.id == id)
@@ -98,19 +182,59 @@ impl Choices {
                 id,
                 path,
                 description,
+                efforts: String::new(),
+                default_effort: String::new(),
             });
         }
     }
     pub fn emit(&self, tag: &str, out: &mut String) {
         for c in &self.rows {
             let _ = writeln!(out, "{tag}\t{}\t{}", c.id, c.description);
+            if !c.efforts.is_empty() {
+                let _ = writeln!(out, "effort\t{}\t{}\t{}", c.id, c.efforts, c.default_effort);
+            }
         }
+        for (id, description) in &self.policies {
+            let _ = writeln!(out, "permission\t{id}\t{description}");
+        }
+    }
+}
+
+fn identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+impl Choice {
+    pub fn supports(&self, effort: &str) -> bool {
+        !effort.is_empty() && self.efforts.split(',').any(|v| v == effort)
+    }
+    pub fn has_effort(&self) -> bool {
+        !self.efforts.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "one small wire projection")]
+    fn model_efforts_and_permissions_are_scoped_and_bounded() {
+        let catalogue = Choices::models(concat!(r#"{"models":["#,
+          r#"{"value":"alpha","supportedEffortLevels":["low","max","low","bad,level","default"],"defaultEffortLevel":"max"},"#,
+          r#"{"id":"beta","supportedEffortLevels":["low"],"defaultEffortLevel":"max"}],"#,
+          r#""permissions":["acceptEdits",{"id":"plan","description":"Read only"},"bad mode"]}"#)).unwrap();
+        let mut wire = String::new();
+        catalogue.emit("model", &mut wire);
+        assert!(wire.contains("effort\talpha\tlow,max\tmax\n"));
+        assert!(wire.contains("effort\tbeta\tlow\t\n"));
+        assert!(!catalogue.find("beta").unwrap().supports("max"));
+        assert!(catalogue.permits("acceptEdits") && !catalogue.permits("bad mode"));
+        assert!(wire.contains("permission\tplan\tRead only\n"));
+    }
 
     #[test]
     #[expect(

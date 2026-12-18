@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D73 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D74 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1191,4 +1191,21 @@ The GUI previously guessed the project socket independently. It now asks
 the CLI for the selected address and verifies its generation and PID.
 [GUI cases](../roost/gui/tests/integration.mjs) cover a retired primary
 with a live secondary. Revisit address selection when moving from D71
-to a user daemon. Keep old hosts usable during that migration.
+to a user daemon. Keep old hosts usable during that migration. See D74.
+
+## 2026-12-18 · D74 · Share admission and isolate provider runtimes
+
+Four simultaneous launches across two projects and two providers started
+four Roost processes. Keep the project listeners from D71 and admit new
+built-in runtimes through one private daemon. This avoids a forced migration
+and keeps old hosts reachable. A single shared provider would mix working
+directories and execution identities. Pass the caller's environment to
+each child separately. See the [lifecycle](../roost/ARCHITECTURE.md#session-ownership)
+and [cold launch and failure tests](../roost/tests/device.py).
+
+Keep capability discovery separate from permission to act. A provider
+reports choices and confirms changes. The client shows pending choices
+separately. An approval answers one request, even when two views are open.
+See [settings](../roost/tests/settings.py) and [review](../roost/tests/approval.py).
+Revisit the addressing scheme when a project needs concurrent identities
+for the same provider, or a handle must survive daemon replacement.

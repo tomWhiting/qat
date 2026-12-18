@@ -4,4 +4,6 @@ use roost_providers::transport;
 #[cfg(test)]
 use roost_providers::{bridge, codex};
 mod host;
-pub use host::serve;
+pub use host::{Launch, serve, serve_with};
+mod device;
+pub use device::supervise;

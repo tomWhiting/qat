@@ -45,9 +45,13 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost resume THREAD_ID        resume a saved session in a new slot
   roost list [--json] | show N  inspect activity or recent conversation
   roost send N 'message'        start a turn or steer the active turn
+  roost new                     create an empty slot and print its number
   roost catalog N               discover available skills and models
   roost skill N NAME [TEXT]     invoke a discovered skill
-  roost model N ID              choose a model for subsequent turns
+  roost model N ID [LEVEL]      choose a model for subsequent turns
+  roost settings N              confirmed and staged conversation settings
+  roost effort N LEVEL          set reasoning effort, or default
+  roost permission N ID         change the approval mode from catalog N
   roost queue N TEXT            send after the current turn
   roost dequeue N | unqueue N   resume or clear pending prompts
   roost interrupt N             interrupt only that turn
@@ -58,7 +62,7 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost --demo list | ...       same commands on the simulator
 
   ^P switch   ^G waiting   ^N new   ^D detach   ^C interrupt   ^O newline   F1 help
-  Independent project and provider hosts. ROOST_CODEX overrides codex-channels.";
+  One device daemon with independent project and provider runtimes. ROOST_CODEX overrides codex-channels.";
 
 #[expect(
     clippy::disallowed_types,
@@ -91,6 +95,16 @@ fn main() -> io::Result<()> {
         });
     }
     let op = args.next().unwrap_or_default();
+    if op == "__device-daemon"
+        && !demo
+        && args.len() == 0
+        && lane.is_none()
+        && selected.is_none()
+        && pin.is_none()
+    {
+        device::check_root()?;
+        return host::supervise(device::project, device::register_runtime);
+    }
     if op == "device" && !demo && args.len() == 0 {
         println!("{}", device::list()?);
         return Ok(());
@@ -160,6 +174,16 @@ fn main() -> io::Result<()> {
         }
         return Err(cmd.args(args).exec());
     }
+    if op == "explore"
+        && let Some(endpoint) = pin.as_ref()
+        && args.len() == 1
+    {
+        println!(
+            "{}",
+            roost_client::explorer::snapshot(endpoint, &args.next().unwrap())?
+        );
+        return Ok(());
+    }
     let start_json = op == "start" && args.next_if(|s| s == "--json").is_some();
     if start_json && args.len() != 0 {
         return Err(io::Error::other("expected start --json"));
@@ -194,6 +218,7 @@ fn main() -> io::Result<()> {
             | "start"
             | "attach"
             | "ask"
+            | "new"
             | "browse"
             | "route"
             | "sessions"
@@ -205,6 +230,9 @@ fn main() -> io::Result<()> {
             | "call"
             | "catalog"
             | "model"
+            | "settings"
+            | "effort"
+            | "permission"
             | "skill"
             | "queue"
             | "dequeue"
@@ -230,6 +258,9 @@ fn main() -> io::Result<()> {
     }
     if op == "observe" && (demo || env::var_os("ROOST_PROVIDER").is_none()) {
         return Err(io::Error::other("use a read-only provider launcher"));
+    }
+    if op == "new" && args.len() != 0 {
+        return Err(io::Error::other("new takes no arguments"));
     }
     let requested = if matches!(op.as_str(), "browse" | "route") {
         let provider = args.next();
@@ -302,6 +333,9 @@ fn main() -> io::Result<()> {
             | "call"
             | "catalog"
             | "model"
+            | "settings"
+            | "effort"
+            | "permission"
             | "skill"
             | "queue"
             | "dequeue"

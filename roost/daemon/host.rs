@@ -111,6 +111,11 @@ impl Host {
         );
         if timed {
             out.push_str("\t2");
+            // A resumed room can belong to a different project from its host.
+            if !room.cwd.is_empty() && !room.cwd.chars().any(char::is_control) {
+                out.push('\t');
+                out.push_str(&room.cwd);
+            }
         }
         out.push('\0');
         for r in &self.rooms {
@@ -119,17 +124,28 @@ impl Host {
                 "{}\t{}\t{}\t{}\t{}",
                 r.status(),
                 wire::token(&r.thread),
-                wire::label(r.model()),
+                if timed {
+                    wire::token(&r.model)
+                } else {
+                    wire::token(r.model())
+                },
                 wire::label(&r.title),
                 wire::label(&r.usage)
             );
             if timed {
                 let _ = write!(
                     out,
-                    "\t{}\t{}\t{}",
+                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     wire::label(&r.agent),
                     r.rev,
-                    r.queued()
+                    r.queued(),
+                    wire::token(&r.effort),
+                    wire::token(&r.permission),
+                    wire::token(&r.sandbox),
+                    wire::token(&r.profile),
+                    wire::token(r.selected.as_deref().unwrap_or("")),
+                    wire::token(r.next_effort.as_deref().unwrap_or("")),
+                    wire::token(r.next_permission.as_deref().unwrap_or(""))
                 );
             }
             out.push('\0');
@@ -193,6 +209,13 @@ impl Host {
                     self.rooms.len()
                 ));
             }
+            "settings" => {
+                if !arg.is_empty() {
+                    return Err("settings takes only a slot".into());
+                }
+                let room = self.rooms.get(slot).ok_or("no such slot")?;
+                return Ok(settings::snapshot(self.provider.key(), room));
+            }
             "list" if arg == "--json" => {
                 use crate::json::quote;
                 let mut out = format!(
@@ -206,17 +229,26 @@ impl Host {
                     }
                     let _ = write!(
                         out,
-                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"agent":{},"usage":{},"request":{},"queued":{}}}"#,
+                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"agent":{},"usage":{},"request":{},"queued":{},"updated":{},"cwd":{},"effort":{},"permission":{},"sandbox":{},"profile":{},"nextModel":{},"nextEffort":{},"nextPermission":{}}}"#,
                         i + 1,
                         quote(r.status()),
                         quote(wire::token(&r.thread)),
                         quote(wire::token(&r.turn)),
-                        quote(r.model()),
+                        quote(&r.model),
                         quote(&wire::label(&r.title)),
                         quote(&r.agent),
                         quote(&wire::label(&r.usage)),
                         r.question.unwrap_or(0),
-                        r.queued()
+                        r.queued(),
+                        r.entries.back().map_or(0, |m| m.observed),
+                        quote(&r.cwd),
+                        quote(&r.effort),
+                        quote(&r.permission),
+                        quote(&r.sandbox),
+                        quote(&r.profile),
+                        quote(r.selected.as_deref().unwrap_or("")),
+                        quote(r.next_effort.as_deref().unwrap_or("")),
+                        quote(r.next_permission.as_deref().unwrap_or("")),
                     );
                 }
                 out.push_str("]}");
@@ -335,11 +367,7 @@ impl Host {
         let action = match op {
             "new" => None,
             "model" => {
-                let choice = r
-                    .models
-                    .find(arg)
-                    .ok_or("unknown model here · open /model to refresh")?;
-                r.selected = Some(choice.id.clone());
+                settings::select(r, arg, self.provider.capabilities())?;
                 None
             }
             "queue" => {
@@ -365,7 +393,7 @@ impl Host {
                 turn: arg,
                 before: op == "before",
             }),
-            "send" | "ask" | "skill" if r.pending || r.question.is_some() => {
+            "send" | "ask" | "skill" if r.pending || r.question.is_some() || r.configuring => {
                 return Err("wait for the pending request or answer it first".into());
             }
             "send" | "ask" => Some(Action::Send(arg)),
@@ -406,15 +434,33 @@ type Shared = Arc<Mutex<Host>>;
 
 mod requests;
 mod server;
+mod settings;
 mod workspace;
 use server::client;
+/// The caller owns process configuration. The daemon owns the runtime.
+pub struct Launch {
+    pub cmd: std::process::Command,
+    pub external: bool,
+    pub identity: u64,
+}
+
+pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> io::Result<()> {
+    serve_with(path, count, None, register)
+}
+
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "one host, one connection worker per admitted view, at most 64"
 )]
-pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> io::Result<()> {
+pub fn serve_with<R>(
+    path: &Path,
+    count: usize,
+    launch: Option<Launch>,
+    register: impl FnOnce(&str) -> R,
+) -> io::Result<()> {
+    let identity = launch.as_ref().map(|l| l.identity);
     let lock = File::options()
         .write(true)
         .create(true)
@@ -446,7 +492,10 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
         }
         Box::new(Demo)
     } else {
-        let (codex, process, reader) = transport::launch()?;
+        let (codex, process, reader) = match launch {
+            Some(spec) => transport::launch_in(spec.cmd, spec.external)?,
+            None => transport::launch()?,
+        };
         engine = Some((process, reader));
         codex
     };
@@ -510,25 +559,44 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
     } else {
         None
     };
-    let clients = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    use std::sync::atomic::Ordering::Relaxed;
+    // The daemon may keep serving other projects after this listener exits.
+    // Close existing client sockets here instead of relying on process exit.
+    let mut clients: Vec<Weak<UnixStream>> = Vec::new();
     for connection in listener.incoming() {
-        let s = connection?;
+        let Ok(s) = connection else {
+            // A transient descriptor shortage must not stop running jobs.
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
         if shared.lock().unwrap().stopping.is_some() {
             break;
         }
-        if clients.load(Relaxed) >= 64 {
+        clients.retain(|c| c.strong_count() != 0);
+        if clients.len() >= 64 {
             continue;
         }
-        let (state, endpoint, clients) = (shared.clone(), path.to_owned(), clients.clone());
-        clients.fetch_add(1, Relaxed);
-        thread::spawn(move || {
-            let _ = client(s, state, &endpoint);
-            clients.fetch_sub(1, Relaxed);
+        let (state, endpoint) = (shared.clone(), path.to_owned());
+        let Ok(writer) = s.try_clone() else { continue };
+        let writer = Arc::new(writer);
+        clients.push(Arc::downgrade(&writer));
+        let _ = thread::Builder::new().spawn(move || {
+            let _ = client(s, writer, state, &endpoint, identity);
         });
     }
     drop(listener);
-    shared.lock().unwrap().provider.shutdown();
+    let stopping = {
+        let mut host = shared.lock().unwrap();
+        host.provider.shutdown();
+        host.stopping.clone()
+    };
+    for client in clients.into_iter().filter_map(|c| c.upgrade()) {
+        if stopping
+            .as_ref()
+            .is_none_or(|writer| !Arc::ptr_eq(writer, &client))
+        {
+            let _ = client.shutdown(std::net::Shutdown::Both);
+        }
+    }
     fs::remove_file(path)?;
     drop(app_server);
     drop(lock);

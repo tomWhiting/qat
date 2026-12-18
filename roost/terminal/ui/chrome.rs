@@ -3,14 +3,14 @@ use super::*;
 use std::sync::OnceLock;
 
 const TOP: &[&str] = &[
-    "app", "slot", "voice", "name", "state", "activity", "model", "title",
+    "app", "slot", "voice", "name", "state", "activity", "model", "effort", "title",
 ];
 const WIDE: &[&str] = &[
     "pick", "find", "read", "dictate", "split", "detach", "commands", "help",
 ];
 const COMPACT: &[&str] = &["pick", "detach", "commands", "focus", "help"];
 const COUNTS: &[&str] = &["active", "waiting", "queued", "failed", "new"];
-const EXTRA: &[&str] = &["user", "usage", "status", "keys"];
+const EXTRA: &[&str] = &["user", "usage", "status", "keys", "permissions"];
 
 #[expect(
     clippy::disallowed_types,
@@ -92,7 +92,10 @@ enum Action {
     clippy::disallowed_types,
     reason = "two bars, each with at most 16 fields and two bounded groups"
 )]
-pub(super) struct Hits(Vec<(usize, std::ops::Range<usize>, Action)>);
+pub(super) struct Hits(
+    Vec<(usize, std::ops::Range<usize>, Action)>,
+    pub(super) Option<(usize, usize)>,
+);
 impl Hits {
     fn at(&self, row: usize, col: usize) -> Option<Action> {
         self.0
@@ -171,7 +174,11 @@ impl<W: Write> Bar<'_, W> {
         let painted = width.min(room);
         self.out.write_all(self.style.as_bytes())?;
         if let Some(action) = action.filter(|_| self.interactive && width <= room) {
-            self.out.write_all(b"\x1b[4m")?;
+            let hover = self.hits.1.is_some_and(|(row, col)| {
+                row == self.row && (self.used + 1..self.used + 1 + painted).contains(&col)
+            });
+            self.out
+                .write_all(if hover { b"\x1b[4;7m" } else { b"\x1b[4m" })?;
             self.hits
                 .0
                 .push((self.row, self.used + 1..self.used + 1 + painted, action));
@@ -234,13 +241,14 @@ impl Bars<'_> {
                 "name" => bar.put(self.agent, Some(Action::Command("name")))?,
                 "user" => bar.put(self.who, Some(Action::Command("me")))?,
                 "state" => bar.put(if self.online { &m.state } else { "offline" }, None)?,
-                "model" => bar.put(
-                    if m.model.is_empty() {
-                        "model"
-                    } else {
-                        &m.model
-                    },
-                    Some(Action::Command("model")),
+                "effort" if m.settings.effort.is_empty() && m.settings.next_effort.is_empty() => {}
+                "model" | "effort" | "permissions" => bar.put(
+                    &m.setting_label(field),
+                    Some(Action::Command(match field {
+                        "permissions" => "permissions",
+                        "model" => "model",
+                        _ => "effort",
+                    })),
                 )?,
                 "title" if m.title != self.agent => bar.put(&m.title, None)?,
                 "usage" => bar.put(&m.usage, None)?,
@@ -332,6 +340,7 @@ mod tests {
             agent: String::new(),
             revision: 1,
             queued: 0,
+            settings: Default::default(),
             read: 0,
         };
         assert!(!slot.attention());
@@ -352,6 +361,7 @@ mod tests {
             agent: "青".into(),
             revision: 0,
             queued: 2,
+            settings: Default::default(),
             read: 0,
         }];
         let bars = Bars {

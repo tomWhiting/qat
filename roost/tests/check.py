@@ -26,6 +26,14 @@ def main():
     run("claude_stream.py", "--check", release / "roost-claude")
     run("protocol.py", binary)
     run("lyx.py")
+    run("adapter.py", binary)
+    run("settings.py", binary)
+    run("discovery.py")
+    run("bindings.py")
+    run("links.py")
+    run("approval.py")
+    run("live_search.py")
+    run("voice_routes.py")
     run("smoke.py")
 
 

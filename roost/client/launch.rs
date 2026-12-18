@@ -1,5 +1,7 @@
 //! Resolve and pin one destination for CLI, terminal and GUI callers.
+mod managed;
 use crate::{endpoint, wire};
+pub(crate) use managed::verify as verify_identity;
 use std::env;
 use std::fs::DirBuilder;
 use std::io;
@@ -70,6 +72,12 @@ fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Re
     if let Ok(s) = UnixStream::connect(path) {
         return Ok(s);
     }
+    if !demo
+        && let Some(key) = managed::builtin(provider)
+        && let Some(conn) = managed::start(path, key)?
+    {
+        return Ok(conn);
+    }
     let mut cmd = Command::new(env::current_exe()?);
     match provider {
         Some("claude") => {
@@ -139,6 +147,7 @@ pub fn connect(
             op,
             "" | "demo"
                 | "start"
+                | "new"
                 | "ask"
                 | "open"
                 | "observe"
@@ -150,13 +159,7 @@ pub fn connect(
                 | "restore"
         );
     let guard = if autostart {
-        let file = std::fs::File::options()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(path.with_extension("start"))?;
-        file.lock()?;
-        Some(file)
+        Some(managed::startup_lock(&path.with_extension("start"))?)
     } else {
         None
     };
@@ -190,6 +193,7 @@ pub fn connect(
             path = other;
         }
     }
+    let pinned = pin.is_some();
     let mut conn = if let Some(pin) = pin {
         path = pin.path();
         pin.connect()?
@@ -202,13 +206,16 @@ pub fn connect(
     drop(guard);
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
-    if let Some(expected) = requested {
+    if !pinned && !demo {
         let caps = wire::request(&mut conn, "capabilities", 0, "")?;
-        let actual = caps.split_whitespace().next().unwrap_or("unknown");
-        if actual != expected || caps.split_whitespace().skip(1).any(|s| s == "observe") {
-            return Err(io::Error::other(format!(
-                "Expected {expected}, found {actual}. No action sent. Refresh Device sessions."
-            )));
+        verify_identity(&mut conn, &caps)?;
+        if let Some(expected) = requested {
+            let actual = caps.split_whitespace().next().unwrap_or("unknown");
+            if actual != expected || caps.split_whitespace().skip(1).any(|s| s == "observe") {
+                return Err(io::Error::other(format!(
+                    "Expected {expected}, found {actual}. No action sent. Refresh Device sessions."
+                )));
+            }
         }
     }
     Ok((path, conn))

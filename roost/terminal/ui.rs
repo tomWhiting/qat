@@ -1,6 +1,6 @@
 //! A disposable view. Drafts, scroll anchors and paint policy belong here.
 mod actions;
-mod bindings;
+pub(crate) mod bindings;
 mod blocks;
 mod chrome;
 mod commands;
@@ -8,11 +8,14 @@ mod identity;
 mod mermaid;
 mod message;
 mod palette;
+pub(crate) use palette::open_command;
 mod panes;
 mod picker;
 mod pointer;
 mod reply;
+mod search;
 mod selection;
+mod settings;
 mod table;
 mod trace;
 mod window;
@@ -40,9 +43,10 @@ use std::{
 
 struct Terminal;
 impl Profile for Terminal {
-    const ENTER: &'static [u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u";
+    const ENTER: &'static [u8] =
+        b"\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[>1u";
     const LEAVE: &'static [u8] =
-        b"\x1b[<u\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l";
+        b"\x1b[<u\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?25h\x1b[?1049l";
     const END: &'static [u8] = &[28];
     const SUSPEND: Option<u8> = Some(26);
     const MIN: Size = Size { rows: 6, cols: 20 };
@@ -54,35 +58,36 @@ const BLUE: &str = "\x1b[0;1;38;5;111m";
 const DIM: &str = "\x1b[0;38;5;245m";
 const RESET: &str = "\x1b[0m";
 const HELP: &[&str] = &[
-    "Roost    /    keys",
-    "Enter  send or steer      Shift/Option-Enter or Ctrl-O  newline",
-    "Ctrl-S stash/recover draft    Ctrl-Q queue    Ctrl-W c Commands",
-    "Ctrl-K record timings     Ctrl-W h help     Drag then Ctrl-Y copy",
-    "Ctrl-N    new draft              Ctrl-P    conversations",
-    "Tab       next                   Shift-Tab   previous",
-    "PgUp/Dn   scroll                 End       follow again",
-    "Ctrl-A/E  draft start/end        Ctrl-U    clear draft",
-    "Ctrl-C    interrupt turn         Ctrl-D    detach",
-    "Ctrl-R/T  older/newer prompt     Esc       close panel",
-    "/go N     jump to slot N         Ctrl-]    switch back",
-    "Ctrl-G    reply to waiting request   Esc cancel reply",
+    "Roost    /    keys      Type to search",
+    "{send}  send or steer      {newline}  newline",
+    "{stash} stash/recover draft    {queue} queue    {palette} Commands",
+    "{record} record timings     {help} help     Drag then {copy} copy",
+    "{new}    new draft              {picker}    conversations",
+    "{next}       next                   {previous}   previous",
+    "{page-up}/{page-down}   scroll       {follow}   follow again",
+    "{start}/{end}  draft start/end   {clear}    clear draft",
+    "{word-left}/{word-right} move by word   {backspace-word} delete word",
+    "{select-left}/{select-right} select · {select-all} select entire draft",
+    "{interrupt}    interrupt turn         {detach}    detach",
+    "{older}/{newer}  older/newer prompt     Esc       close panel",
+    "/go N     jump to slot N         {back}    switch back",
+    "{reply}    reply to waiting request   Esc cancel reply",
+    "{recent} saved threads  {picker} live  then Ctrl-G device",
+    "{read} read/stop · {dictate} dictate/finish · {auto-read} auto-read",
+    "{copy} copy      {search} search history",
+    "{fold} tool folds    {split} split layout    {focus} focus pane",
+    "{mouse} native mouse  {rich} plain/rich      {fork} fork selection",
+    "{edit} edit earlier prompt on a new branch",
+    "/me NAME   /name AGENT   {details} message details",
+    "Commands → Edit keybindings or Reload keybindings",
     "/resume THREAD_ID     open a saved conversation",
     "/allow N    /deny N   answer request N once",
     "/answer N TEXT        separate answers with |",
     "//text                send a literal leading slash",
     "Click slot to pick, name to rename, model for choices",
-    "Right-click message for details. F8 for native selection.",
-    "Ctrl-W r read/stop · d dictate/finish · a auto-read",
-    "F2 / F3 / F4 also work · /voice selects helpers",
-    "Ctrl-Y copy      Ctrl-F search history",
+    "Right-click message for details. /voice selects helpers",
     "/find TEXT      /fork [TURN_ID]",
-    "/save           /restore        Esc cancel helper",
-    "F5 tool folds    F6 split layout    F7 focus pane",
-    "F8 native mouse  F9 plain/rich      Ctrl-B fork selection",
-    "Ctrl-W l saved threads  Ctrl-P live  then Ctrl-G device",
-    "Shift-arrows select · Ctrl-W e select entire draft",
-    "Ctrl-X edit earlier prompt on a new branch",
-    "/me NAME   /name AGENT   Ctrl-L message details",
+    "/save           /restore        {cancel} cancel helper",
     "F1    close help",
 ];
 
@@ -97,6 +102,7 @@ struct Meta {
     state: String,
     thread: String,
     model: String,
+    settings: settings::Settings,
     title: String,
     usage: String,
     agent: String,
@@ -135,6 +141,7 @@ struct Message {
     reason = "one active transcript plus at most 128 drafts and labels"
 )]
 struct View {
+    keymap: bindings::Keymap,
     voice: crate::voice::Voice,
     mic: Option<(usize, &'static str)>,
     conn: UnixStream,
@@ -149,7 +156,7 @@ struct View {
     messages: BTreeMap<u64, Message>,
     drafts: BTreeMap<usize, Draft>,
     picker: Option<Picker>,
-    find: Option<Draft>,
+    find: Option<search::Live>,
     help: bool,
     notice: String,
     offline: String,
@@ -169,16 +176,19 @@ struct View {
     query: String,
     targets: Vec<(usize, usize, u64, usize)>,
     selection: selection::Selection,
+    catalog: Option<(Instant, String)>,
     menu: commands::Menu,
     palette: Option<palette::Palette>,
     provider: String,
     cursor: Option<(usize, usize)>,
     trace: trace::Recorder,
+    hover: Option<(usize, usize)>,
     pointer: pointer::Frame,
     rich: bool,
     fold: bool,
     activity: bool,
     timed: bool,
+    project: String,
     who: String,
     default_agent: String,
     offset: i64,
@@ -229,6 +239,7 @@ impl View {
         let mut parts = reply.split('\0');
         let hdr: Vec<_> = parts.next().unwrap_or("").split('\t').collect();
         self.timed = hdr.get(5) == Some(&"2");
+        self.project = hdr.get(6).copied().unwrap_or_default().into();
         if hdr.len() != 5 && !self.timed {
             return Err(io::Error::other("invalid view"));
         }
@@ -254,6 +265,7 @@ impl View {
                 agent: field(),
                 revision: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
                 queued: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
+                settings: settings::Settings::read(fields),
                 read: 0,
             };
             if let Some(old) = self.meta.get_mut(count) {
@@ -374,6 +386,7 @@ impl View {
             );
         }
         self.scroll = 0;
+        self.catalog = None;
         self.menu = Default::default();
         self.selection = Default::default();
         self.targets.clear();
@@ -434,6 +447,10 @@ impl View {
         }
     }
     fn input(&mut self, input: Input) {
+        if self.find.is_some() {
+            self.search_key(input);
+            return;
+        }
         if !self.help
             && self.details.is_none()
             && self.reply.is_none()
@@ -466,6 +483,11 @@ impl View {
             return;
         }
         if self.help {
+            if let Input::Byte(c @ 32..=126) = input {
+                self.help = false;
+                self.palette = Some(palette::Palette::help(self, Some(c)));
+                return;
+            }
             if matches!(input, Input::Key(Key::Escape, _) | Input::Byte(10 | 13)) {
                 self.help = false
             }
@@ -497,6 +519,15 @@ impl View {
             return;
         }
         if self.picker_key(input) {
+            return;
+        }
+        if input == Input::Byte(b'?')
+            && self.drafts[&self.slot].text.is_empty()
+            && self.hits.is_empty()
+            && self.reply.is_none()
+            && !self.drafts[&self.slot].listening()
+        {
+            self.palette = Some(palette::Palette::help(self, None));
             return;
         }
         if self.tool_key(input) || self.command_key(input) {
@@ -553,7 +584,7 @@ impl View {
             Input::Key(Key::Escape, _) => {
                 self.selected = None;
             }
-            Input::Byte(6) => self.find = Some(Draft::default()),
+            Input::Byte(6) => self.begin_search(),
             Input::Key(Key::F(10), _) => {
                 self.start_job(Task::Recent, "");
             }
@@ -654,10 +685,12 @@ fn new_view(
     demo: bool,
     who: String,
     voice: crate::voice::Voice,
+    keymap: bindings::Keymap,
 ) -> io::Result<View> {
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut view = View {
+        keymap,
         voice,
         mic: None,
         provider: wire::request(&mut conn, "capabilities", 0, "").unwrap_or_default(),
@@ -693,15 +726,18 @@ fn new_view(
         query: String::new(),
         targets: Vec::new(),
         selection: Default::default(),
+        catalog: None,
         menu: Default::default(),
         palette: None,
         cursor: None,
         trace: Default::default(),
+        hover: None,
         pointer: Default::default(),
         rich: true,
         fold: std::env::var("ROOST_TOOLS").as_deref() != Ok("open"),
         activity: std::env::var("ROOST_ACTIVITY").as_deref() != Ok("off"),
         timed: true,
+        project: String::new(),
         who,
         default_agent: identity::configured("ROOST_AGENT", "agent"),
         offset: identity::offset(),
@@ -738,6 +774,7 @@ pub fn attach(
         demo,
         identity::configured("ROOST_USER", "you"),
         voice,
+        keys.keymap(),
     )?;
     // SAFETY: only the terminal worker creates helper threads, after fork.
     // The calling CLI is single-threaded with no outstanding stdout lock.

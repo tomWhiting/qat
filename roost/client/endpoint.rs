@@ -91,12 +91,16 @@ impl Endpoint {
         if Self::stamp(&path)? != self.stamp {
             return Err(io::Error::other("Host changed. Reopen the device list."));
         }
-        let s = dial(&path)?;
+        let mut s = dial(&path)?;
         if Self::stamp(&path)? != self.stamp {
             return Err(io::Error::other("Host changed. Reopen the device list."));
         }
         s.set_read_timeout(Some(Duration::from_secs(10)))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
+        if self.lane != "demo.sock" {
+            let caps = crate::wire::request(&mut s, "capabilities", 0, "")?;
+            crate::launch::verify_identity(&mut s, &caps)?;
+        }
         Ok(s)
     }
 }
@@ -104,9 +108,22 @@ impl Endpoint {
 // A deep project path may exceed sockaddr_un even for two neighbouring
 // projects. Only shorten the address passed to connect. Never change cwd.
 pub fn dial(path: &Path) -> io::Result<UnixStream> {
+    UnixStream::connect(short(path)?)
+}
+#[expect(
+    clippy::disallowed_types,
+    reason = "one short equivalent address for a long project socket"
+)]
+pub(crate) fn short(path: &Path) -> io::Result<PathBuf> {
+    short_from(path, &env::current_dir()?)
+}
+#[expect(
+    clippy::disallowed_types,
+    reason = "preflight the same socket from a different directory"
+)]
+pub(crate) fn short_from(path: &Path, cwd: &Path) -> io::Result<PathBuf> {
     if path.is_absolute() && path.as_os_str().len() > 103 {
-        let cwd = env::current_dir()?;
-        let mut base = cwd.as_path();
+        let mut base = cwd;
         let mut short = Path::new("").to_path_buf();
         while !path.starts_with(base) {
             base = base
@@ -115,7 +132,7 @@ pub fn dial(path: &Path) -> io::Result<UnixStream> {
             short.push("..");
         }
         short.push(path.strip_prefix(base).map_err(io::Error::other)?);
-        return UnixStream::connect(short);
+        return Ok(short);
     }
-    UnixStream::connect(path)
+    Ok(path.to_path_buf())
 }

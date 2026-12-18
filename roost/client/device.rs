@@ -21,7 +21,16 @@ pub fn parse(text: &str) -> Option<lodestone_json::Value<'_>> {
     harness_wire::object(text.trim()).ok()
 }
 
-fn uid() -> io::Result<u32> {
+pub(crate) fn nofollow(options: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+    // O_NOFOLLOW | O_NONBLOCK, as in the bounded Claude metadata reader.
+    #[cfg(target_os = "macos")]
+    options.custom_flags(0x100 | 0x4);
+    #[cfg(target_os = "linux")]
+    options.custom_flags(0o400000 | 0o4000);
+    options
+}
+
+pub(crate) fn uid() -> io::Result<u32> {
     let id = Command::new("/usr/bin/id").arg("-u").output()?;
     if id.status.success()
         && let Ok(uid) = std::str::from_utf8(&id.stdout).unwrap_or("").trim().parse()
@@ -31,7 +40,7 @@ fn uid() -> io::Result<u32> {
     Err(io::Error::other("cannot identify local user"))
 }
 
-fn private(dir: &Path, user: u32, create: bool) -> io::Result<()> {
+pub(crate) fn private(dir: &Path, user: u32, create: bool) -> io::Result<()> {
     if !dir.is_absolute() {
         return Err(io::Error::other("expected absolute directory"));
     }
@@ -59,7 +68,7 @@ fn private(dir: &Path, user: u32, create: bool) -> io::Result<()> {
     clippy::disallowed_types,
     reason = "one registry path from the process environment"
 )]
-fn directory(user: u32, create: bool) -> io::Result<Option<PathBuf>> {
+pub(crate) fn directory(user: u32, create: bool) -> io::Result<Option<PathBuf>> {
     let dir = match env::var_os("ROOST_DEVICE_DIR") {
         Some(s) if s.is_empty() => return Ok(None),
         Some(s) => PathBuf::from(s),
@@ -154,14 +163,19 @@ pub fn register(path: &Path, provider: &str) -> io::Result<Registration> {
     if !builtin {
         return Err(io::Error::other("unregistered provider"));
     }
-    let user = uid()?;
     let cwd = env::current_dir()?;
     let path = cwd.join(path);
     if path.parent() != Some(cwd.join(".roost").as_path()) {
         return Err(io::Error::other("foreign host path"));
     }
-    let meta = socket(&path, user)?;
-    let name = utf8(&path)?;
+    register_runtime(&path, provider)
+}
+
+/// The managed launcher has already fixed the executable and checked the project.
+pub fn register_runtime(path: &Path, provider: &str) -> io::Result<Registration> {
+    let user = uid()?;
+    let meta = socket(path, user)?;
+    let name = utf8(path)?;
     let root =
         directory(user, true)?.ok_or_else(|| io::Error::other("device registry disabled"))?;
     let path = root.join(filename(&meta));
@@ -274,12 +288,7 @@ fn lookup(path: PathBuf, user: u32) -> Option<String> {
     }
     let mut options = File::options();
     options.read(true);
-    // O_NOFOLLOW | O_NONBLOCK, as in the bounded Claude metadata reader.
-    #[cfg(target_os = "macos")]
-    options.custom_flags(0x100 | 0x4);
-    #[cfg(target_os = "linux")]
-    options.custom_flags(0o400000 | 0o4000);
-    let marker = options.open(&path).ok()?;
+    let marker = nofollow(&mut options).open(&path).ok()?;
     let opened = marker.metadata().ok()?;
     if (opened.dev(), opened.ino()) != (m.dev(), m.ino()) {
         return None;
@@ -311,6 +320,8 @@ fn lookup(path: PathBuf, user: u32) -> Option<String> {
     let timeout = Some(Duration::from_millis(150));
     conn.set_read_timeout(timeout).ok()?;
     conn.set_write_timeout(timeout).ok()?;
+    let caps = wire::request(&mut conn, "capabilities", 0, "").ok()?;
+    crate::launch::verify_identity(&mut conn, &caps).ok()?;
     roster(address, &mut conn, &meta, Some(provider)).ok()
 }
 
@@ -345,4 +356,35 @@ pub fn list() -> io::Result<String> {
     }
     out.push_str("]}");
     Ok(out)
+}
+
+/// A managed daemon starts with the private registry as its own cwd.
+/// Project runtimes always pass their cwd explicitly.
+pub fn check_root() -> io::Result<()> {
+    let cwd = env::current_dir()?;
+    if directory(uid()?, false)?.as_deref() != Some(cwd.as_path()) {
+        return Err(io::Error::other("device registry changed"));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "one private project endpoint per admitted runtime"
+)]
+pub fn project(path: &Path) -> io::Result<PathBuf> {
+    utf8(path)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project"))?;
+    if dir.file_name().is_none_or(|s| s != ".roost")
+        || !matches!(
+            path.file_name().and_then(|s| s.to_str()),
+            Some("host.sock" | "claude.sock" | "codex.sock")
+        )
+    {
+        return Err(io::Error::other("invalid host address"));
+    }
+    private(dir, uid()?, false)?;
+    crate::endpoint::short(path)
 }

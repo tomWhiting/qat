@@ -97,7 +97,11 @@ def palette():
         t.send(b"\x17cmodel\r")
         t.expect(b"fixture-fast")
         t.send(b"fast\r")
-        t.expect(b"fixture-fast")
+        frame=t.expect(b"Model default")
+        assert b"Reasoning effort" in frame
+        t.send(b"low\r")
+        t.expect(b"Setting accepted",plain=True)
+        assert '"nextEffort":"low"' in cli("settings","1")
         t.send(b"\x17cskills\r")
         t.expect(b"review-work")
         t.send(b"\r")

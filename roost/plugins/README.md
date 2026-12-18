@@ -209,8 +209,10 @@ Missing IDs are empty. Speech and copy prefer the selected text. Otherwise they 
 the displayed message body, including any clipping. Opening an older result by ID can retrieve more text. Dictation
 strips trailing CR/LF, replaces unsafe controls and inserts up to the remaining
 128 KiB draft capacity. If the text would overflow, insertion fails. A nonzero
-exit fails the job. A short first diagnostic on stderr helps explain a voice
-failure. Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
+exit fails the job. Put a short recovery instruction on the first line of
+stderr. Keep transcripts and secrets out of it. If a voice helper fails
+silently, Roost shows the route, exit code or signal and a recovery step.
+Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
 the work. Reading has a 30 minute deadline. Dictation receives a
 finish request at 270 seconds and has another 30 seconds to exit. The status
 helper has two seconds.
@@ -224,7 +226,10 @@ exec /usr/bin/say -r 215
 
 [On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
 from the package directory. `target/release/roost-dictate --check` checks launch
-only. F3 starts microphone access. An empty helper setting disables that action.
+only. F3 starts microphone access. Wait for **Listening** before speaking.
+If the local helper exits before then, check Microphone and Speech Recognition
+in macOS Privacy & Security, the selected Sound input and the on-device language
+in `ROOST_LOCALE`. An empty helper setting disables that action.
 
 ## VoiceCore on macOS
 
@@ -233,14 +238,19 @@ uses Foundation and AVFoundation. Only the terminal launches it. Attaching
 another client or running a headless host starts no audio work.
 
 Set WebSocket origins in the attaching shell. The defaults are shown here.
+Use `/voice read voicecore` for playback only and `/voice mic private` for
+recognition only. Playback ignores the recognition address. Recognition
+ignores playback settings. Shared recognition can expose speech to observers
+and server logs. Choose it explicitly with `/voice mic shared confirm` or
+select both services with `--voicecore-shared` after reviewing the destination.
 
 ```sh
 export ROOST_MOUTH=ws://127.0.0.1:8088
 export ROOST_EARS=ws://127.0.0.1:8090
 roost voice voices
-roost voice check --shared
-roost voice verify --shared
-roost --voicecore-shared attach 1
+roost voice check
+roost voice verify
+roost --voicecore-private attach 1
 ```
 
 Use a trusted origin without a path, credentials or query. Prefer `wss`
@@ -407,7 +417,7 @@ For a live list, advertise `"models"` in `capabilities` and omit the
 static array. Reply with the same run ID. A model can use `id` or `value`.
 
 ```json
-{"op":"models","run":"c1","thread":""}
+{"op":"models","slot":1,"run":"c1","thread":""}
 {"event":"control","run":"c1","result":{"models":[{"value":"large","displayName":"Large","description":"Long context"}]}}
 ```
 
@@ -469,3 +479,36 @@ requests and refuse unsupported interactions. A withdrawal uses
 {"event":"approval","run":"r402-1","id":"p7","text":"Read README.md once?"}
 {"op":"answer","slot":3,"run":"r402-1","id":"p7","allow":false}
 ```
+
+### Optional dynamic capabilities
+
+The [external adapter fixture](../tests/adapter.py) is a runnable protocol
+example. With `skills` in the greeting and no static `commands` array, answer
+`op: skills` for the supplied slot and thread. Only advertise commands that
+can run in this environment. Results use the control response envelope.
+
+```jsonl
+{"op":"skills","slot":1,"thread":"","run":"c2"}
+{"event":"control","run":"c2","result":{"commands":[{"name":"review","description":"Check the patch"}]}}
+```
+
+An active run can emit `skills_changed` to invalidate that slot's commands.
+The host rechecks the selected name before passing it as `command` on send.
+Local shortcut names take precedence. The explicit `/skill NAME` form always
+addresses a provider command.
+
+With `effort` and `permissions`, the dynamic model result can contain
+`supportedEffortLevels` and `defaultEffortLevel` on each model and a top-level
+`permissions` array of IDs or objects with `id` and `description`. Confirm a
+live change with its effective value, or return an error.
+
+```jsonl
+{"op":"configure","slot":1,"thread":"session-1","run":"c3","setting":"permission","value":"plan"}
+{"event":"control","run":"c3","result":{"permission":"plan"}}
+```
+
+During an active turn, `session` or `settings` events may include the confirmed
+`model`, `effort` and `permission`. Only advertise `stage-effort` or
+`stage-permission` if you can apply that field on `send` before delegating
+the prompt. Refuse a failed change without forwarding the prompt. Mode
+changes leave outstanding approvals pending.

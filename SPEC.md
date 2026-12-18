@@ -123,7 +123,11 @@ Where no candidate dominates, keep the trade-off visible in the
   Find live and saved sessions in either
   harness across directories. Start either provider inside the client.
   Address the intended project and host even when slots have the same
-  number. Browsing and switching preserve other
+  number. Share a daemon for compatible built-in launches while keeping
+  provider lifetimes independent. Review one approval in context and reject
+  stale replies. Show the active permission policy separately from the
+  sandbox, and distinguish reported settings from pending choices.
+  Browsing and switching preserve other
   drafts and running work. Keep read-only observers read-only
   and require an explicit decision for an interactive approval. The reader
   and its terminal libraries stay independent of provider code.

@@ -1,5 +1,6 @@
 //! Prompt editing and recall for one conversation.
 use super::*;
+use bindings::BACKSPACE_WORD;
 
 const MAX_STASH: usize = 32;
 
@@ -390,6 +391,29 @@ impl Draft {
         }
         i
     }
+    // A word is a run of non-whitespace. Keep punctuation, combining marks
+    // and emoji sequences with their neighbours, and cross hard breaks.
+    fn word_left(&self) -> usize {
+        let Ok(before) = std::str::from_utf8(&self.text[..self.caret]) else {
+            return self.caret;
+        };
+        before
+            .trim_end()
+            .trim_end_matches(|c: char| !c.is_whitespace())
+            .len()
+    }
+
+    fn word_right(&self) -> usize {
+        let Ok(after) = std::str::from_utf8(&self.text[self.caret..]) else {
+            return self.caret;
+        };
+        self.text.len()
+            - after
+                .trim_start()
+                .trim_start_matches(|c: char| !c.is_whitespace())
+                .len()
+    }
+
     pub(super) fn select_key(
         &mut self,
         selection: &mut selection::Selection,
@@ -403,8 +427,10 @@ impl Draft {
         let range = selection.draft(&self.text);
         if let Input::Key(
             k @ (Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down),
-            Mods::SHIFT,
+            mods,
         ) = input
+            && (mods == Mods::SHIFT
+                || (matches!(k, Key::Left | Key::Right) && mods == Mods::SHIFT.union(Mods::ALT)))
         {
             let anchor = range.map_or(self.caret, |r| {
                 if r.start == self.caret {
@@ -416,6 +442,7 @@ impl Draft {
             match k {
                 Key::Up | Key::Down => self.vertical(k == Key::Down),
                 Key::End => self.caret = self.text.len(),
+                _ if mods.contains(Mods::ALT) => self.edit(Input::Key(k, Mods::ALT)),
                 _ => self.edit(Input::Key(k, Mods::NONE)),
             }
             selection.span(anchor, self.caret);
@@ -432,12 +459,18 @@ impl Draft {
                     selection.clear_draft();
                     return true;
                 }
-                Input::Byte(8 | 15 | 32..=255) | Input::Key(Key::Delete, _) | Input::PasteStart => {
+                Input::Byte(8 | 15 | 32..=255)
+                | Input::Key(Key::Delete, _)
+                | BACKSPACE_WORD
+                | Input::PasteStart => {
                     self.caret = range.start;
                     self.changed(range.start, range.end, 0);
                     self.text.drain(range);
                     selection.clear_draft();
-                    if matches!(input, Input::Byte(8 | 127) | Input::Key(Key::Delete, _)) {
+                    if matches!(
+                        input,
+                        Input::Byte(8 | 127) | Input::Key(Key::Delete, _) | BACKSPACE_WORD
+                    ) {
                         if self.text.is_empty() {
                             self.pasted = false;
                             self.resume_id = false;
@@ -452,6 +485,8 @@ impl Draft {
     }
     pub(super) fn edit(&mut self, input: Input) {
         match input {
+            Input::Key(Key::Left, Mods::ALT) => self.caret = self.word_left(),
+            Input::Key(Key::Right, Mods::ALT) => self.caret = self.word_right(),
             Input::Key(Key::Left, _) => self.caret = self.previous(),
             Input::Key(Key::Right, _) => self.caret = self.next(),
             Input::Key(Key::Home, _) | Input::Byte(1) => self.caret = 0,
@@ -464,16 +499,20 @@ impl Draft {
                 self.changed(0, self.text.len(), 0);
                 self.restore(Scratch::default());
             }
-            Input::Byte(8 | 127) if self.caret > 0 => {
-                let prev = self.previous();
-                self.changed(prev, self.caret, 0);
-                self.text.drain(prev..self.caret);
-                self.caret = prev;
-            }
-            Input::Key(Key::Delete, _) => {
-                let next = self.next();
-                self.changed(self.caret, next, 0);
-                self.text.drain(self.caret..next);
+            Input::Byte(8 | 127) | BACKSPACE_WORD | Input::Key(Key::Delete, _) => {
+                let to = match input {
+                    BACKSPACE_WORD => self.word_left(),
+                    Input::Key(Key::Delete, Mods::ALT) => self.word_right(),
+                    Input::Key(Key::Delete, _) => self.next(),
+                    _ => self.previous(),
+                };
+                if to != self.caret {
+                    let start = self.caret.min(to);
+                    let end = self.caret.max(to);
+                    self.changed(start, end, 0);
+                    self.text.drain(start..end);
+                    self.caret = start;
+                }
             }
             Input::PasteStart => {
                 // Pasting an ID after an explicitly typed /resume is useful.
@@ -506,6 +545,36 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_edits_cross_lines_without_splitting_unicode_or_overdeleting_selection() {
+        let mut d = Draft::default();
+        type_text(&mut d, "cafe\u{301}  東京");
+        d.edit(Input::Byte(15));
+        type_text(&mut d, "  🐦\u{200d}🔥\u{3000}end");
+        let left = Input::Key(Key::Left, Mods::ALT);
+        let right = Input::Key(Key::Right, Mods::ALT);
+        d.edit(left);
+        d.edit(left);
+        assert_eq!(&d.text[d.caret..], "🐦\u{200d}🔥\u{3000}end".as_bytes());
+        d.edit(BACKSPACE_WORD);
+        assert_eq!(d.text, "cafe\u{301}  🐦\u{200d}🔥\u{3000}end".as_bytes());
+        d.edit(left);
+        assert_eq!(d.caret, 0);
+        d.edit(BACKSPACE_WORD);
+        d.edit(Input::Byte(127));
+        d.edit(right);
+        assert_eq!(d.caret, "cafe\u{301}".len());
+        let mut selection = selection::Selection::default();
+        assert!(d.select_key(
+            &mut selection,
+            Input::Key(Key::Right, Mods::ALT.union(Mods::SHIFT))
+        ));
+        assert!(d.select_key(&mut selection, BACKSPACE_WORD));
+        assert_eq!(d.text, "cafe\u{301}\u{3000}end".as_bytes());
+        d.edit(Input::Key(Key::Delete, Mods::ALT));
+        assert_eq!(d.text, "cafe\u{301}".as_bytes());
+    }
 
     #[test]
     fn streamed_revisions_follow_the_insertion_and_keep_the_caret() {

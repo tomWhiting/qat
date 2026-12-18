@@ -26,6 +26,7 @@ picker. A clipped field loses its underline and its action.
 | `voice` | VoiceCore mode when enabled. Click to choose a voice mode. |
 | `slot` | Current conversation number and total |
 | `name`, `user` | The recipient and your display name |
+| `effort`, `permissions` | Current settings with an arrow for pending choices. Click to change. |
 | `state`, `model` | Current state and model, with a `model` link before a model is known |
 | `title`, `usage` | Conversation title when different from the name, and provider usage when available |
 | `activity` | The group `active waiting queued failed new`. You can also place each count separately. |
@@ -37,7 +38,7 @@ picker. A clipped field loses its underline and its action.
 all conversations. Zero counts for `queued`, `failed` and `new` disappear.
 `ROOST_ACTIVITY=off` hides `failed` and `new`.
 
-The default top row is `app slot voice name state activity model title`.
+The default top row is `app slot voice name state activity model effort title`.
 The default bottom row shows `keys` until a status helper returns text.
 If you move `status` to the top, the bottom keeps its shortcuts. To show
 both on one row, choose the order explicitly.

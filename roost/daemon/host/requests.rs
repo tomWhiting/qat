@@ -54,11 +54,12 @@ pub(super) fn control(shared: &Shared, n: usize, arg: &str) -> Result<String, St
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
-    reason = "two bounded listings per client, with one deadline outside the host lock"
+    reason = "three bounded listings per client, with one deadline outside the host lock"
 )]
 pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
     let (skills, skill_rx) = std::sync::mpsc::sync_channel(1);
     let (models, model_rx) = std::sync::mpsc::sync_channel(1);
+    let (policies, policy_rx) = std::sync::mpsc::sync_channel(1);
     let (request, mut generation) = {
         let mut h = shared.lock().unwrap();
         if let Some(error) = &h.offline {
@@ -69,8 +70,9 @@ pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
         } = &mut *h;
         let room = rooms.get_mut(slot).ok_or("no such slot")?;
         room.catalog_request += 1;
-        provider.discover(room, Kind::Skill, skills)?;
-        provider.discover(room, Kind::Model, models)?;
+        provider.discover(room, slot, Kind::Skill, skills)?;
+        provider.discover(room, slot, Kind::Model, models)?;
+        provider.policies(room, policies)?;
         (room.catalog_request, room.generation)
     };
     let deadline = std::time::Instant::now() + TIMEOUT;
@@ -80,6 +82,9 @@ pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
     let models = model_rx
         .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
         .unwrap_or_else(|_| Err("models unavailable".into()));
+    let policies = policy_rx
+        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or_else(|_| Err("permissions unavailable".into()));
     let mut h = shared.lock().unwrap();
     // A workspace edit may invalidate skills while model/list is
     // outstanding. Only the latest caller can re-read, within its original
@@ -93,7 +98,7 @@ pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
             rooms, provider, ..
         } = &mut *h;
         generation = rooms[slot].generation;
-        provider.discover(&rooms[slot], Kind::Skill, tx)?;
+        provider.discover(&rooms[slot], slot, Kind::Skill, tx)?;
         drop(h);
         skills = rx
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
@@ -116,6 +121,12 @@ pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
     }
     room.skills = skills.unwrap_or_default();
     room.models = models.unwrap_or_default();
+    match policies {
+        Ok(choices) => room.models.append_policies(choices),
+        Err(e) => {
+            let _ = writeln!(out, "error\tpermission\t{}", wire::label(&e));
+        }
+    }
     room.skills.emit("skill", &mut out);
     room.models.emit("model", &mut out);
     Ok(out)

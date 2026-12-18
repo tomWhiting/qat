@@ -7,15 +7,58 @@ use super::*;
     clippy::disallowed_macros,
     reason = "one socket handle and one request at a time per client"
 )]
-pub(super) fn client(mut stream: UnixStream, shared: Shared, path: &Path) -> io::Result<()> {
+pub(super) fn client(
+    mut stream: UnixStream,
+    writer: Arc<UnixStream>,
+    shared: Shared,
+    path: &Path,
+    identity: Option<u64>,
+) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let writer = Arc::new(stream.try_clone()?);
     loop {
         let msg = wire::read(&mut stream)?;
         let mut parts = msg.splitn(3, '\t');
         let op = parts.next().unwrap_or("");
         let n = parts.next().unwrap_or("").parse::<usize>().unwrap_or(0);
         let arg = parts.next().unwrap_or("");
+        if let Some(key) = identity {
+            if op == "compatible" {
+                wire::write(
+                    &writer,
+                    if arg.parse::<u64>().ok() == Some(key) {
+                        "ok"
+                    } else {
+                        "!Provider identity or configuration changed. Existing work left running."
+                    },
+                )?;
+                continue;
+            }
+            if op == "capabilities" {
+                let reply = shared
+                    .lock()
+                    .unwrap()
+                    .command(op, n, arg)
+                    .map_err(io::Error::other)?;
+                wire::write(&writer, &format!("{reply} managed"))?;
+                continue;
+            }
+        }
+        if matches!(op, "model" | "effort" | "permission") {
+            shared
+                .lock()
+                .unwrap()
+                .watchers
+                .retain(|(_, w)| !w.ptr_eq(&Arc::downgrade(&writer)));
+            let result = settings::discover(&shared, n, op).and_then(|()| {
+                if op == "model" {
+                    shared.lock().unwrap().command(op, n, arg)
+                } else {
+                    settings::change(&shared, n, op, arg)
+                }
+            });
+            wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")))?;
+            continue;
+        }
         if matches!(op, "save" | "restore") {
             // A terminal reuses its connection after a workspace operation.
             // Disarm its wake-up before dropping the lock for filesystem I/O.
@@ -24,7 +67,7 @@ pub(super) fn client(mut stream: UnixStream, shared: Shared, path: &Path) -> io:
                 .unwrap()
                 .watchers
                 .retain(|(_, w)| !w.ptr_eq(&Arc::downgrade(&writer)));
-            let result = workspace(&shared, op == "save");
+            let result = workspace(&shared, op == "save", path.parent().unwrap());
             wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")))?;
             continue;
         }

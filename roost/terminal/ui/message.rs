@@ -51,7 +51,11 @@ impl Message {
         }
         self.cols = cols;
         self.styled.clear();
-        if rich && !self.folded && !self.body.contains('\x1b') {
+        if self.kind == "request" {
+            if let Some(summary) = reply::Review::compact(&self.body) {
+                self.styled.extend_from_slice(summary.as_bytes());
+            }
+        } else if rich && !self.folded && !self.body.contains('\x1b') {
             let mut writer = Limited(&mut self.styled, 8 * self.body.len() + 2048);
             let result = match self.kind.as_str() {
                 "command" => {
@@ -75,7 +79,6 @@ impl Message {
                         .and_then(|()| render(body, cols, writer))
                 }
                 "files" => diff(&self.body, writer),
-                "request" => Ok(()),
                 _ => render(&self.body, cols, writer),
             };
             if result.is_err() {

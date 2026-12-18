@@ -354,3 +354,59 @@ fn escaped_request_ids_resolve_without_crossing_slots() {
     assert_eq!(v.get("id").unwrap().raw(), br#""\u0063all""#);
     assert_eq!(v.get("result").unwrap().text("decision"), "approved");
 }
+
+#[test]
+fn staged_policy_is_not_a_sandbox_override_and_must_match_before_prompt() {
+    let (tx, rx) = sync_channel(2);
+    let mut provider = new(tx);
+    let mut rooms = [Room::default()];
+    rooms[0].next_permission = Some("untrusted".into());
+    rooms[0].next_effort = Some("high".into());
+    provider
+        .act(&mut rooms, 0, Action::Send("withhold"))
+        .unwrap();
+    let raw = rx.try_recv().unwrap();
+    let request = Value::parse(raw.as_bytes()).unwrap();
+    let params = request.get("params").unwrap();
+    assert_eq!(params.text("approvalPolicy"), "untrusted");
+    assert!(params.get("sandbox").is_none() && params.get("permissions").is_none());
+    assert!(params.get("effort").is_none());
+    provider.event(&mut rooms,r#"{"id":1,"result":{"thread":{"id":"t"},"model":"m","approvalPolicy":"on-request","sandbox":{"type":"readOnly"}}}"#).unwrap();
+    assert!(rooms[0].failed && rx.try_recv().is_err());
+    assert_eq!(rooms[0].permission, "on-request");
+    assert_eq!(rooms[0].sandbox, "readOnly");
+}
+
+#[test]
+fn policy_discovery_intersects_restrictions_and_unknowns_fail_closed() {
+    let offered=settings::policies(Value::parse(br#"{"result":{"requirements":{"allowedApprovalPolicies":["on-request",{"granular":{}},"future"]}}}"#).unwrap()).unwrap();
+    assert!(offered.permits("on-request"));
+    for name in ["untrusted", "never", "future", "granular"] {
+        assert!(!offered.permits(name));
+    }
+    for raw in [
+        r#"{"error":{}}"#,
+        r#"{"result":{}}"#,
+        r#"{"result":{"requirements":{"allowedApprovalPolicies":false}}}"#,
+    ] {
+        assert!(settings::policies(Value::parse(raw.as_bytes()).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn unrelated_settings_cannot_consume_another_models_staged_effort() {
+    let mut r = room("a");
+    r.selected = Some("next".into());
+    r.next_effort = Some("high".into());
+    settings::updated(
+        &mut r,
+        Value::parse(br#"{"model":"current","effort":"high","approvalPolicy":"untrusted"}"#)
+            .unwrap(),
+    );
+    assert_eq!(r.next_effort.as_deref(), Some("high"));
+    settings::updated(
+        &mut r,
+        Value::parse(br#"{"model":"next","effort":"high"}"#).unwrap(),
+    );
+    assert!(r.next_effort.is_none() && r.selected.is_none());
+}

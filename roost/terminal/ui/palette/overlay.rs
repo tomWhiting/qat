@@ -45,7 +45,14 @@ impl Palette {
         let selected = "\x1b[0;1;48;5;24;38;5;231m";
         write!(out, "\x1b[{}G", a.x + 1)?;
         let mut label = |style: &str, title: &str, right: &str| -> io::Result<()> {
-            write!(out, "{style}  ")?;
+            let (left, right_edge) = if i == 0 {
+                ("╭", "╮")
+            } else if i == a.height - 1 {
+                ("╰", "╯")
+            } else {
+                ("│", "│")
+            };
+            write!(out, "{muted}{left}{style} ")?;
             let hint = if table::width(right.as_bytes(), w) + 15 <= w {
                 right
             } else {
@@ -57,10 +64,13 @@ impl Palette {
                 w - table::width(hint.as_bytes(), w),
                 false,
             )?;
-            write!(out, "{hint}  {RESET}")
+            write!(out, "{hint} {muted}{right_edge}{RESET}")
         };
         let current = self.entry();
         if i == 0 {
+            if let Some(target) = &self.link {
+                return label(accent, target, "");
+            }
             if self.prompt {
                 let entry = current.unwrap();
                 return label(
@@ -86,7 +96,11 @@ impl Palette {
             }
             return label(
                 accent,
-                self.heading,
+                if self.grouped() {
+                    ["Commands", "Actions", "Skills", "Provider"][self.group]
+                } else {
+                    self.heading
+                },
                 &format!(
                     "{}/{}",
                     (self.selected + 1).min(self.results.len()),
@@ -95,14 +109,14 @@ impl Palette {
             );
         }
         if i == 1 {
-            write!(out, "\x1b[0;48;5;237;38;5;255m › ")?;
+            write!(out, "{muted}│\x1b[0;48;5;237;38;5;255m› ")?;
             if !self.prompt && self.editor.text.is_empty() {
                 write!(out, "\x1b[38;5;248m")?;
                 cell(out, b"Type to search", w, false)?;
             } else {
                 cell(out, self.visible_input(a.width).0.as_bytes(), w, false)?;
             }
-            return write!(out, " {RESET}");
+            return write!(out, "{muted}│{RESET}");
         }
         if i == a.height - 1 {
             let hint = if self.editor.overflow {
@@ -120,6 +134,10 @@ impl Palette {
                 }
             } else if current.is_some_and(|e| matches!(e.action, Live(..) | Start(..))) {
                 "Enter  Open   Ctrl-O  Beside"
+            } else if self.heading == "Help" {
+                "Type to filter · ?? literal · /keys to edit"
+            } else if self.grouped() && w >= 36 {
+                "↑↓  Choose    Tab  Category"
             } else if w < 36 {
                 "↑↓  Enter  Esc"
             } else {
@@ -130,6 +148,11 @@ impl Palette {
         if self.prompt {
             let entry = current.unwrap();
             let text = match (entry.action, i) {
+                (Permission, 2) => self.options.target.clone(),
+                (Permission, 3) => entry.hint.clone(),
+                (Permission, 4) => "This conversation · pending requests stay open".into(),
+                (Voice("mic shared"), 2) => "Shared VoiceCore can log microphone audio".into(),
+                (Voice("mic shared"), 3) => "Use this route for dictation in this pane?".into(),
                 (Native(_), 2) => "JSON object · may change provider state".into(),
                 (Native(m), 3) if m.fields.contains(&"threadId") => {
                     let required = m

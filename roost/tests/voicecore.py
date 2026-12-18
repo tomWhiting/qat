@@ -167,7 +167,10 @@ def run(peer):
         assert key in voice("verify", good=False)
         env[key] = old
     assert not peer.says and not peer.heard
+    # Invalid settings for the unused direction cannot disable playback.
+    env["ROOST_EARS"] = server + "/invalid"
     assert voice("voices").splitlines() == ["test_voice","one_more"]
+    env["ROOST_EARS"] = server
     assert not (directory / ".roost").exists()
     for shared in (False, True):
         peer.reset("check")
@@ -221,19 +224,34 @@ def run(peer):
         term.expect(b"no audio sent")
         assert peer.finished.wait(5) and len(peer.heard)==1 and not peer.audio
         term.send(b"/voice shared\r")
+        term.expect(b"may log shared audio")
+        term.send(b" confirm\r")
         assert b"SHARED mic" in term.expect(b"SHARED dictation")
         term.mouse(4,1)
-        term.expect(b"/voice ")
-        term.send(b"voicecore\r")
+        term.expect("✓ shared mic".encode(), plain=True)
+        term.send(b"local mic\r")
         term.expect(b"local dictation")
         term.send(b"/voice local\r")
         term.expect(b"Local helpers")
         term.send(b"\x17a")
         term.expect(b"Speak new replies")
-        term.send(b"/voice shared\r")
+        term.send(b"/voice mic private\r")
+        term.expect(b"local read \xc2\xb7 private dictation")
+        term.send(b"/voice read voicecore\r")
         term.expect(b"auto-read off")
         assert "/voice" not in cli("show","1")
         term.detach()
+        # Deliberately fail the private handshake before requesting mic
+        # permission. Invalid speech settings cannot obstruct that check.
+        env.update(ROOST_MOUTH=server+"/invalid", ROOST_VOICE_SPEED="nan")
+        peer.reset("unconfirmed")
+        term = Terminal("--voicecore-private","attach","1")
+        term.expect(b"1/1")
+        term.send(b"\x17d")
+        term.expect(b"no audio sent")
+        assert peer.finished.wait(5) and len(peer.heard)==1 and not peer.audio
+        term.detach()
+        env.update(ROOST_MOUTH=server, ROOST_VOICE_SPEED="1.2")
         # Explicit per-direction settings outrank a profile, including
         # an empty path. Never advertise private recognition in this case.
         env.update(ROOST_STT="",ROOST_TTS="")

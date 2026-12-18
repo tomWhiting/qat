@@ -36,7 +36,7 @@ pub(super) fn point(
     Point { id, start, end }
 }
 
-fn bytes(m: &Message) -> &[u8] {
+pub(super) fn bytes(m: &Message) -> &[u8] {
     if m.styled.is_empty() {
         m.body.as_bytes()
     } else {
@@ -86,6 +86,18 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn click(&self, row: usize, col: usize) -> Option<(u64, Point)> {
+        if self.origin == Some((row, col))
+            && self.tip.is_none()
+            && !self.expired
+            && self.anchor.start < self.anchor.end
+        {
+            Some((self.anchor.id?, self.anchor))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn begin(&mut self, row: usize, col: usize, anchor: Point) {
         *self = Self {
             origin: Some((row, col)),

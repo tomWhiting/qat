@@ -25,7 +25,12 @@ enum Action {
     Launch(Goal, bool),
     Start(&'static str, Goal, bool),
     Live(usize, usize),
+    Link(bool),
     Attention,
+    Run(&'static str),
+    Info,
+    Permission,
+    Effort,
     Model,
     Skill,
     Voice(&'static str),
@@ -33,8 +38,13 @@ enum Action {
 }
 use Action::*;
 
+#[path = "links.rs"]
+mod links;
+pub(crate) use links::open_command;
 mod local;
 use local::LOCAL;
+#[path = "palette/settings.rs"]
+mod choices;
 mod overlay;
 
 #[expect(
@@ -53,6 +63,9 @@ struct Entry {
     reason = "local actions plus one compiled catalogue, or up to 256 provider choices"
 )]
 pub(super) struct Palette {
+    group: usize,
+    options: choices::Options,
+    link: Option<String>,
     entries: Vec<Entry>,
     hosts: Vec<Endpoint>,
     routing: Option<(Goal, bool)>,
@@ -72,8 +85,11 @@ pub(super) struct Palette {
     reason = "bounded catalogue labels, 128-byte query and one 4096-byte argument"
 )]
 impl Palette {
-    pub(super) fn new(provider: &str) -> Self {
-        let mut p = Self {
+    fn empty() -> Self {
+        Self {
+            group: 0,
+            options: Default::default(),
+            link: None,
             entries: Vec::new(),
             hosts: Vec::new(),
             routing: None,
@@ -85,11 +101,17 @@ impl Palette {
             heading: "Commands",
             empty: "No matches".into(),
             error: "",
-        };
+        }
+    }
+    pub(super) fn new(provider: &str) -> Self {
+        let mut p = Self::empty();
         let has = |cap| provider.split_whitespace().skip(1).any(|word| word == cap);
         for &(title, hint, terms, action) in LOCAL {
             let available = match action {
                 Browse("model") => has("models") || protocol::legacy_models(provider),
+                Browse("permissions" | "effort") => {
+                    !has("observe") && (has("models") || has("permissions") || has("effort"))
+                }
                 Browse("skills") => has("skills"),
                 Launch(..) | Browse("device") => launch::can_route(provider),
                 Shortcut("fork" | "edit") => has("fork"),
@@ -161,6 +183,54 @@ impl Palette {
         p
     }
 
+    pub(super) fn open(v: &mut View) -> Self {
+        let mut p = Self::new(&v.provider);
+        for entry in &mut p.entries {
+            if let Shortcut(name) = entry.action {
+                entry.hint = v.keymap.hint(name);
+                entry.terms.push(' ');
+                entry.terms.push_str(&entry.hint.to_lowercase());
+            }
+        }
+        if v.provider.split_whitespace().skip(1).any(|c| c == "skills") {
+            if let Some((at, data)) = &v.catalog
+                && at.elapsed() < Duration::from_secs(30)
+            {
+                p.loading = Some("shortcuts");
+                p.catalog(data);
+            } else if v.request_catalog() {
+                p.loading = Some("shortcuts");
+            }
+        }
+        p
+    }
+    pub(super) fn help(v: &View, first: Option<u8>) -> Self {
+        let mut p = Self::empty();
+        p.heading = "Help";
+        for &line in &HELP[1..] {
+            let text = v.keymap.help(line);
+            p.add(text, "", "", Info);
+        }
+        for (title, _, terms, action) in LOCAL {
+            if let Shortcut(name) = action {
+                p.add(
+                    String::from(*title),
+                    &v.keymap.hint(name),
+                    &format!("{} {}", terms, v.keymap.hint(name)),
+                    Info,
+                );
+            }
+        }
+        commands::help_entries(|name, doc| p.add(format!("/{name}   {doc}"), "", "", Info));
+        if let Some(c) = first {
+            p.editor.edit(Input::Byte(c));
+        }
+        p.filter();
+        p
+    }
+    fn grouped(&self) -> bool {
+        self.heading == "Commands" && self.link.is_none() && !self.prompt
+    }
     fn add(&mut self, title: String, hint: &str, aliases: &str, action: Action) {
         let terms = format!("{title} {aliases}").to_lowercase();
         self.entries.push(Entry {
@@ -201,6 +271,16 @@ impl Palette {
         };
         let query = text.trim().trim_start_matches('/').to_lowercase();
         for (i, e) in self.entries.iter().enumerate() {
+            if self.group != 0
+                && self.group
+                    != match e.action {
+                        Skill => 2,
+                        Native(_) => 3,
+                        _ => 1,
+                    }
+            {
+                continue;
+            }
             if query.split_whitespace().all(|word| e.terms.contains(word)) {
                 // Stable declaration order for ties. Prefer titles over aliases.
                 let rank = if e.terms.starts_with(&query) {
@@ -233,9 +313,30 @@ impl Palette {
         let Some(topic) = self.loading.take() else {
             return false;
         };
-        let mut menu = commands::Menu::browsing(topic);
+        if self.settings_catalog(topic, data) {
+            return true;
+        }
+        let direct = topic == "shortcuts";
+        if direct && (self.prompt || self.heading != "Commands") {
+            return true;
+        }
+        let mut menu = commands::Menu::browsing(if direct { "skills" } else { topic });
         menu.catalog(data);
         let entries = menu.entries.unwrap_or_default();
+        if direct {
+            for (id, desc) in entries {
+                if commands::shortcut(&id) {
+                    self.add(format!("/{id}"), "Skill", &desc, Skill);
+                }
+            }
+            let selected = self.results.get(self.selected).map(|p| p.1);
+            self.filter();
+            if let Some(index) = selected.and_then(|id| self.results.iter().position(|p| p.1 == id))
+            {
+                self.selected = index;
+            }
+            return true;
+        }
         self.empty = if entries.is_empty() {
             menu.failure
                 .unwrap_or_else(|| "No choices available".into())
@@ -254,7 +355,10 @@ impl Palette {
     }
     fn browse(&mut self, topic: &'static str, v: &mut View) -> bool {
         self.entries.clear();
+        self.group = 0;
+        self.loading = None;
         self.editor = Draft::default();
+        self.capture(v);
         self.heading = match topic {
             "device" => {
                 if !v.start_job(Task::Device, "") {
@@ -265,27 +369,30 @@ impl Palette {
                 "Finding sessions…"
             }
             "voice" => {
-                for &(id, mode) in crate::voice::Voice::MODES {
-                    let labels = mode.labels().concat();
-                    let title = if mode == v.voice {
-                        format!("✓ {id}")
+                for choice in v.voice.choices() {
+                    let title = if choice.active {
+                        format!("✓ {}", choice.title)
                     } else {
-                        id.into()
+                        choice.title.into()
                     };
-                    self.add(title, &labels, id, Voice(id));
+                    self.add(title, choice.about, choice.id, Voice(choice.id));
                 }
                 "Choose voice mode"
             }
             _ => {
-                if !v.start_job(Task::Catalog, "") {
+                if !v.request_catalog() {
                     return false;
                 }
                 self.loading = Some(topic);
                 self.empty = "Loading…".into();
-                if topic == "model" {
-                    "Choose model"
-                } else {
-                    "Choose skill"
+                match topic {
+                    "model" => "Choose model",
+                    "permissions" => {
+                        self.permission_summary();
+                        "Permissions"
+                    }
+                    "effort" => "Reasoning effort",
+                    _ => "Choose skill",
                 }
             }
         };
@@ -393,6 +500,34 @@ impl Palette {
         let area = self.area(size);
         let mut accept = false;
         match input {
+            Input::Byte(b'?')
+                if self.heading == "Help"
+                    && self.editor.text.is_empty()
+                    && v.drafts[&v.slot].text.is_empty() =>
+            {
+                v.drafts.get_mut(&v.slot).unwrap().edit(input);
+                return None;
+            }
+            Input::Byte(9) | Input::Key(Key::BackTab, _) if self.grouped() => {
+                self.group = (self.group + if input == Input::Byte(9) { 1 } else { 3 }) % 4;
+                self.filter();
+            }
+            Input::Mouse(m)
+                if m.kind == MouseKind::Motion && m.button == Button::None && !self.prompt =>
+            {
+                let (x, y) = (
+                    usize::from(m.col).saturating_sub(1),
+                    usize::from(m.row).saturating_sub(1),
+                );
+                if (area.x..area.x + area.width).contains(&x)
+                    && (area.y + 2..area.y + area.height - 1).contains(&y)
+                {
+                    let index = area.start + y - area.y - 2;
+                    if index < self.results.len() {
+                        self.selected = index;
+                    }
+                }
+            }
             Input::Key(Key::Escape | Key::F(11), _) | Input::Byte(3 | 4 | 31) => return None,
             Input::Mouse(m) if m.kind == MouseKind::Press && m.mods.is_empty() => {
                 let x = usize::from(m.col).saturating_sub(1);
@@ -464,6 +599,10 @@ impl Palette {
             let confirm = input == Input::Byte(25);
             let beside = input == Input::Byte(15);
             match entry.action {
+                Link(open) if !confirm && !beside => {
+                    self.follow_link(v, open);
+                    return None;
+                }
                 Live(i, n) if !confirm => {
                     v.jump = Some(Jump {
                         host: self.hosts[i].clone(),
@@ -529,7 +668,12 @@ impl Palette {
                         ("", "".into())
                     }
                     Prompt(op) if confirm => (op, String::new()),
-                    Skill => ("skill", format!("{} {value}", entry.title)),
+                    Permission if confirm => ("permission", entry.title.clone()),
+                    Voice("mic shared") if confirm => ("voice", "mic shared confirm".into()),
+                    Skill => (
+                        "skill",
+                        format!("{} {value}", entry.title.trim_start_matches('/')),
+                    ),
                     Native(m) if confirm => {
                         let json = if value.is_empty() { "{}" } else { value };
                         if lodestone_json::Value::parse(json.as_bytes())
@@ -560,9 +704,39 @@ impl Palette {
                             return None;
                         }
                     }
-                    Model => {
-                        v.execute("model", &entry.title);
+                    Run(op) => {
+                        v.execute(op, "");
                         return None;
+                    }
+                    Info => {}
+                    Effort => {
+                        if self.options.combined {
+                            v.execute("model", &format!("{} {}", self.options.model, entry.title));
+                        } else {
+                            v.execute("effort", &entry.title);
+                        }
+                        return None;
+                    }
+                    Model => {
+                        let id = entry.title.clone();
+                        if !v.provider.split_whitespace().any(|c| c == "stage-effort")
+                            || !self.efforts(&id, true)
+                        {
+                            if protocol::legacy_models(&v.provider) {
+                                v.execute("model", &id);
+                            } else {
+                                v.command("model", &id);
+                            }
+                            return None;
+                        }
+                    }
+                    Voice("mic shared")
+                        if v.voice
+                            .parse("mic shared")
+                            .is_some_and(|mode| v.voice.starts_shared(mode)) =>
+                    {
+                        self.prompt = true;
+                        self.editor = Draft::default();
                     }
                     Voice(id) => {
                         v.execute("voice", id);
@@ -636,7 +810,7 @@ mod tests {
     fn claude_model_field_and_search_share_the_writable_picker() {
         for provider in ["claude send control models", "claude send control"] {
             let mut p = Palette::new(provider);
-            p.editor.text = b"model".to_vec();
+            p.editor.text = b"model".as_slice().into();
             p.filter();
             assert!(matches!(p.entry().unwrap().action, Browse("model")));
         }

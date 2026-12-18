@@ -8,7 +8,10 @@ any order. For example, search for `rename`, press **Enter**, type
 `Rowan` and press **Enter** again. The agent's name changes and your
 unfinished message stays where you left it.
 
-Use the arrows, **Tab**, **Shift-Tab**, **Page Up/Down** or the wheel.
+Use the arrows, **Page Up/Down** or the wheel. **Tab** and **Shift-Tab**
+cycle through all commands, actions, skills and provider calls. Inside a
+picker they move by one row. To search help, press **?** on an empty draft.
+Press **?** again to type a literal question mark.
 Press **Enter** or click a result. **Esc** or a click outside dismisses
 the palette. **Ctrl-U** clears just its input. Search accepts 128 bytes
 and a single-line argument accepts 4096 bytes.
@@ -50,7 +53,11 @@ The agent in this conversation now appears as **Rowan**.
 | --- | --- |
 | `/protocol [TEXT]` | Filter the pinned native methods of the current provider. |
 | `/call METHOD [JSON]` | [Make a native request](README.md#native-requests). Can change provider state. The response stays in this view. |
-| `/help` | Show keyboard shortcuts. Close with **F1** or **Esc**. |
+| `/help` | Show keyboard shortcuts. Type to filter or press **Esc** to close. |
+| `/keys`, `/reload` | Open or reload [keybindings](KEYS.md). A bad edit leaves the current bindings intact. |
+| `/permissions` | Review the active provider, policy and reported access. |
+| `/effort [LEVEL]` | Pick or set reasoning effort. Use `default` to reset. |
+| `/model [ID [LEVEL]]` | Browse models or select one with optional effort. |
 | `/new` | Open a new conversation. |
 | `/go N` | Switch to slot N. |
 | `/resume`, `/resume ID` | Browse [saved conversations](README.md#continue-a-conversation) or open one by ID. |
@@ -58,7 +65,7 @@ The agent in this conversation now appears as **Rowan**.
 | `/find TEXT` | Search this conversation's history. |
 | `/fork`, `/fork TURN` | Branch from the end or through the specified turn. |
 | `/save`, `/restore` | Save the workspace or reopen saved conversations. |
-| `/voice`, `/voice MODE` | Show or choose [speech and dictation](README.md#speak-and-listen) in this pane. Modes are `local`, `voicecore`, `private` and `shared`. |
+| `/voice`, `/voice MODE` | Show or choose [speech and dictation](README.md#speak-and-listen) in this pane. Choose reading or microphone independently. Shared capture requires confirmation. |
 | `/record` | Start or stop timing capture for this pane. **Ctrl-K** also toggles capture. |
 | `/queue TEXT` | Send a message when the slot is ready. **Ctrl-Q** queues an ordinary draft. |
 | `/dequeue`, `/unqueue` | Resume a paused queue or discard waiting messages. |
@@ -81,10 +88,34 @@ press **Enter** again.
   a skill called `review`.
 - `/model ID` selects a model for future turns in this slot.
 
-After discovery, type either command directly with a listed name. Reopen
-the list to refresh it. Provider commands use the same `/skill NAME` form,
+Type a discovered name directly, for example `/review-work check the tests`.
+Roost keeps a short preview of available skills for up to 30 seconds in the
+current view. Reopen `/skills` to refresh it. The host checks the name again
+before running it. Provider commands use the same `/skill NAME` form,
 even when a provider offers a command called `save`. The local `/save`
 always saves the workspace.
+
+When a provider offers effort by model, the palette can ask for both
+together. A header arrow points from the reported value to a pending choice.
+Use `roost settings N` to inspect both. For headless use, `roost catalog N`
+lists choices, `roost model N ID [LEVEL]` selects a model and
+`roost effort N LEVEL` changes effort.
+
+## Permissions and approvals
+
+Use **Permissions** or `/permissions` to see the active slot and its reported
+settings. Select a policy, review its scope and press **Ctrl-Y** to confirm.
+For Codex the sandbox and profile are shown separately and stay unchanged.
+The shell equivalent is `roost catalog N` followed by `roost permission N ID`.
+A provider can refuse a change. If a failed change pauses a queue, inspect
+the effective setting before using `/dequeue`.
+
+Press **Ctrl-G** to review a waiting request or click the request status.
+For recognised approvals, **A** selects Allow once and **D** selects Deny.
+**Enter** confirms. A second click on the same action also confirms.
+**Ctrl-L** toggles the raw payload. **Ctrl-Y** copies the proposed action
+or the raw payload in raw view. **Esc** returns to the draft without answering.
+Changing the mode never decides an outstanding request.
 
 ## Literal text and paste
 

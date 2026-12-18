@@ -6,17 +6,17 @@ use super::*;
     clippy::disallowed_methods,
     reason = "opt-in snapshot of at most 128 provider IDs and short names"
 )]
-pub(super) fn workspace(shared: &Shared, save: bool) -> Result<String, String> {
+pub(super) fn workspace(shared: &Shared, save: bool, dir: &Path) -> Result<String, String> {
     use crate::json::{Json, quote};
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let key = shared.lock().unwrap().provider.key().to_string();
-    let named = format!(".roost/workspace-{key}.jsonl");
-    let legacy = Path::new(".roost/workspace.jsonl");
+    let named = dir.join(format!("workspace-{key}.jsonl"));
+    let legacy = dir.join("workspace.jsonl");
     let path = if save || Path::new(&named).exists() {
         Path::new(&named)
     } else {
-        legacy
+        &legacy
     };
     if key == "demo" {
         return Err("demo has no persistent workspace".into());

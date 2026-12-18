@@ -4,12 +4,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import time
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke import Terminal, check, cli, directory, env, root
+from smoke import Terminal, binary, check, cli, directory, env, root
 
 
 def fixture(config, project, n):
@@ -31,7 +32,7 @@ def test():
     runner = directory / "run"
     runner.write_text('#!/bin/sh\necho "$$" >> "$HOME/launches"\nexec "$FIXTURE_CLI" "$@"\n')
     runner.chmod(0o700)
-    env.update(HOME=str(directory), CLAUDE_CONFIG_DIR=str(config), ROOST_CLAUDE=str(runner),
+    env.update(HOME=str(directory), ROOST_DEVICE_DIR=str(directory/"devices"), CLAUDE_CONFIG_DIR=str(config), ROOST_CLAUDE=str(runner),
                FIXTURE_CLI=str(root/"tests/claude_stream.py"))
     ids = [fixture(config, directory, n) for n in range(1, 33)]
     other = fixture(config, directory/"sibling", 33)
@@ -54,6 +55,13 @@ def test():
     t.expect(b"Archive 32")
     t.send(b"\tsibling")
     t.expect(b"Archive 33")
+    # Only this selected folder. Clearing text must keep the project filter.
+    t.send(b"\x14\x15")
+    t.expect("sibling · 1".encode())
+    t.send(b"Archive 32")
+    t.expect(b"No matches on this page")
+    t.send(b"\x14")
+    t.expect(b"Archive 32")
     t.send(b"\x15Archive 01\x06")
     t.expect(b"Archive 01")
     t.send(b"\r")
@@ -79,12 +87,94 @@ def test():
     t.send(b"\r")
     t.expect(b"my draft")
     assert len(json.loads(cli("list","--json"))["slots"])==2
+    # A cold second provider requires an explicit request. Its saved page is
+    # listed alongside the live Claude worker without changing either slot.
+    t.send(b"\x17l")
+    t.expect(b"Archive 32")
+    assert [h["provider"] for h in json.loads(cli("device"))["hosts"]]==["claude"]
+    t.send(b"\x0c")
+    t.expect(b"Saved work")
+    # Advance and rewind a pair of distinct, opaque provider cursors.
+    t.send(b"\x0e")
+    t.expect(b"Rare title")
+    t.send(b"\x02")
+    t.expect(b"Saved work")
+    t.send(b"codex Saved work\r")
+    t.expect(b"Recovered work")
+    assert int(starts.read_text())==pid
+    t.send(b"hold\r")
+    t.expect(b"hold")
+    def codex(*args):
+        return cli("--provider","codex",*args)
+    assert len(json.loads(codex("list","--json"))["slots"])==1
+    t.send(b"codex draft\x17l")
+    t.expect(b"Archive 32")
+    t.send(b"claude background\r")
+    t.expect(b"my draft")
+    assert len(json.loads(cli("list","--json"))["slots"])==2
+    t.send(b"\x17l")
+    t.expect(b"Saved work")
+    t.send(b"codex working saved-7\r")
+    t.expect(b"codex draft")
+    t.send(b"\x15\x17l")
+    t.expect(b"Archive 32")
+    t.send(b"claude background\r")
+    t.expect(b"my draft")
+    t.send(b"\x17l")
+    t.expect(b"Saved work")
+    t.send(b"codex working\x0f")
+    t.expect("│".encode())
+    assert json.loads(codex("list","--json"))["slots"][0]["state"]=="working"
+    assert json.loads(cli("list","--json"))["slots"][1]["state"]=="background"
+    assert int(starts.read_text())==pid
+    t.send(b"finish codex\r")
+    t.expect(b"Completed finish codex")
+    t.send(b"\x17f")
+    t.expect(b"\x1b[21;12H")
+    # A third host in a different directory also owns slot 1. Tab broadens
+    # discovery without launching a second provider there.
+    sibling=directory/"sibling"
+    sibling.mkdir()
+    def remote(*args):
+        return subprocess.check_output([binary,*args],cwd=sibling,env=env,text=True,timeout=10).strip()
+    try:
+        assert remote("ask","remote marker")=="1"
+        remote("name","1","Kestrel")
+        t.send(b"\x17l")
+        t.expect(b"Saved work")
+        t.send(b"\tsibling codex")
+        t.expect(b"Kestrel")
+        t.send(b"\r")
+        t.expect(b"Message Kestrel")
+        t.send(b"\x17l")
+        t.expect(b"Saved threads")
+        t.send(b"\tclaude background")
+        t.expect(b"live #2")
+        t.send(b"\r")
+        t.expect(b"my draft")
+        assert len(json.loads(cli("device"))["hosts"])==3
+        assert len(json.loads(remote("list","--json"))["slots"])==1
+    finally:
+        if (sibling/".roost/host.sock").exists():
+            remote("stop","--force")
+    # Changing focus leaves both views intact. A replacement host cannot
+    # inherit a pending selection even if it reuses the same slot number.
+    t.send(b"\x17l")
+    t.expect(b"Saved work")
+    t.send(b"codex saved-7")
+    t.expect(b"codex saved-7")
+    codex("stop")
+    assert codex("ask","replacement")=="1"
+    t.send(b"\r")
+    t.expect(b"Host changed")
+    assert len(json.loads(codex("list","--json"))["slots"])==1
+    codex("stop","--force")
     # Open the highlighted saved session in another view. No message,
     # additional CLI process or change to the original draft.
     t.send(b"\x17l")
     t.expect(b"Archive 32")
     t.send(b"Archive 32\x0f")
-    t.expect("│".encode())
+    t.expect("#3 · claude".encode())
     assert json.loads(cli("list","--json"))["slots"][2]["thread"]==ids[-1]
     assert int(starts.read_text())==pid
     t.send(b"\x17f")
@@ -103,7 +193,7 @@ def test():
         assert time.monotonic()<deadline
         time.sleep(.02)
     cli("stop")
-    print("Claude cold browser, two scopes, paging, live reuse, first send, draft and process retention OK")
+    print("Mixed sessions, project scopes, paging, live reuse, stale selection, draft and worker retention OK")
 
 
 if __name__=="__main__":
@@ -112,6 +202,8 @@ if __name__=="__main__":
     try:
         test()
     finally:
+        if (directory/".roost/codex.sock").exists():
+            cli("--provider","codex","stop","--force")
         if (directory/".roost/host.sock").exists():
             cli("stop","--force")
         shutil.rmtree(directory)

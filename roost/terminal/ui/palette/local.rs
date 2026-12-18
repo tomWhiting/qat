@@ -91,6 +91,30 @@ pub(super) const LOCAL: &[Item] = &[
         "search messages history",
         Shortcut("search"),
     ),
+    (
+        "Permissions",
+        "Review",
+        "mode access sandbox policy approvals",
+        Browse("permissions"),
+    ),
+    (
+        "Reasoning effort",
+        "Choose",
+        "thinking reasoning level",
+        Browse("effort"),
+    ),
+    (
+        "Edit keybindings",
+        "Open",
+        "keymap shortcuts configuration",
+        Run("keys"),
+    ),
+    (
+        "Reload keybindings",
+        "Apply",
+        "keymap shortcuts configuration",
+        Run("reload"),
+    ),
     ("Choose model", "Choose", "change switch", Browse("model")),
     ("Browse skills", "Choose", "run skill", Browse("skills")),
     (

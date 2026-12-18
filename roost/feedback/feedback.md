@@ -2,7 +2,16 @@
 
 Checked items have been verified in the context described. Open items still need work or verification. Items marked **Explore** are ideas to try before deciding on a default.
 
-**First pass** — [Claude startup](#claude-startup-before-the-first-message), [model selection](#1-model-selection), [effort](#3-reasoning-effort), [slash commands](#4-skills-and-slash-commands) and [dictation](#6-voice).
+**Shared client and Codex pass on top of `2b87b90`.** The original reports are preserved below. Terminal checks use isolated providers unless a test explicitly identifies the installed CLI. Claude adapter work is tracked separately.
+
+### Next work
+
+| Order | Claude adapter | Shared client and Codex |
+| --- | --- | --- |
+| 1 | [Start a selected session](#claude-startup-before-the-first-message) and [discover its capabilities](#2-claude-skills-commands-and-agents) before typing a prompt. | Exercise the [adapter contract](../plugins/README.md) against the updated Claude plugin, including refusals and changes during a pending approval. |
+| 2 | Report the confirmed [model](#1-model-selection), [effort](#3-reasoning-effort) and [permission mode](#15-permission-modes-and-tool-approvals). Verify changes and refusals on the wire. | Check [dictation](#6-voice) with a real device and [session switching](#10-session-explorer) with live work on both providers. |
+
+The [external adapter fixture](../tests/adapter.py) exercises the [bridge](../providers/bridge.rs) with per-session commands, invalidation, settings and refusals. The [Claude adapter](../plugins/claude.rs) and [controls](../plugins/claude_control.rs) translate native messages. The shared client owns presentation and shortcuts. Keep generated tables and provider-specific parsing out of the views. See [architecture](../ARCHITECTURE.md).
 
 ## 1. Model selection
 
@@ -52,7 +61,9 @@ Ref: Claude Code model picker (including effort) as invoked by `/model` command:
 
 - [x] On an updated Roost host, choose a Claude model before the first message and switch it on the same worker. Verified with the installed CLI against a local test server.
 - [x] Verify that a rejected model change keeps the prompt out of Claude and the worker can recover.
-- [ ] On older hosts, explain when the picker needs an active worker. Keep the draft visible and acknowledge successful changes inline without opening the raw JSON view.
+- [x] Return to the unsent draft after choosing a model from the header or palette. The [terminal fixture](../tests/palette.py) sends two turns with different models on the same conversation worker.
+- [x] Acknowledge a typed model change inline and show pending choices separately in the header.
+- [ ] Explain the active-worker requirement when attaching to an older host and check typed changes there.
 - [ ] Show the actual model reported by Claude in the header. Distinguish a pending choice from the confirmed model.
 - [ ] Retest the header, palette and `/model` with the normal project configuration, including a resumed session.
 
@@ -61,9 +72,12 @@ Ref: Claude Code model picker (including effort) as invoked by `/model` command:
 The [SDK startup reference](claude-agent-typescript-reference.md#startup) describes a way to initialise Claude while the user writes. Roost can send the same `initialize` request from Rust. The reply arrives before a prompt and is distinct from the later `system/init` event.
 
 - [x] Confirm the handshake works without a prompt. One isolated Claude Code 2.1.352 run returned 44 commands, 4 agent definitions and 5 model choices with effort metadata in 81 ms. The process used about 111 MiB RSS. Project hooks and plugins were excluded.
-- [ ] Initialise asynchronously for a chosen project and pass the first prompt to that same worker. Keep the editor responsive if hooks are slow or startup fails.
+- [x] List models before the first prompt. The [adapter](../plugins/claude.rs) uses a disposable `--no-session-persistence` worker in slot zero when there is no live session. That worker never receives a prompt.
+- [ ] When warming is enabled for a selected project, initialise a conversation worker asynchronously. Prove that `initialize` and the first prompt reach the same process exactly once. Keep the disposable catalogue worker separate.
+- [ ] Test slow hooks, failed startup, cancellation, a late reply after switching projects and a resumed session. Preserve the draft, keep input responsive and never retire a worker with active work.
 - [ ] Keep discovery separate from keeping a process alive. Scope cached choices to the project, provider configuration and identity. Refresh them when Claude reports changes.
-- [ ] Make warming configurable. Browsing saved sessions must never launch a worker per result, run project hooks or resume conversations.
+- [x] Browse and select saved Claude sessions without launching Claude. The [session fixture](../tests/sessions.py) checks the process count before the first send.
+- [ ] Make warming configurable and repeat the cold browsing test with warming enabled. Listing results must never run project hooks or resume conversations.
 - [ ] Measure time to usable choices, first send and idle memory with real project settings. Test cancellation and timeout without ending active work.
 
 ## 2. Claude skills, commands and agents
@@ -81,7 +95,8 @@ we should read read the project specific skills/commands/agents from where you w
 **Tasks**
 
 - [x] Inspect the supplied init log. All 61 skills also appear among the 97 slash commands. It also lists 8 agent definitions, 11 MCP servers and 11 plugins.
-- [ ] Populate discovery from the handshake, then reconcile it with the session init event and later updates. Keep available agent definitions separate from running agents.
+- [ ] Return the models, effort choices, commands and agent definitions actually reported by `initialize`. Record which fields are unavailable until the first turn.
+- [ ] Reconcile the result with `system/init` and later updates, including skills, MCP servers and plugins. Test duplicates, removals and stale updates from a different session. Keep agent definitions separate from running agents.
 - [ ] Check coverage of `./.claude/`, `./.agents/` and `$CLAUDE_CONFIG_DIR` with a non-default configuration. Identify local entries Claude hasn't loaded before offering to run them.
 - [ ] Show where each entry came from and explain any restrictions in headless mode. Keep terminal-only commands out of the runnable list.
 
@@ -138,9 +153,13 @@ Then:
 
 **Tasks**
 
-- [ ] Offer the selected model’s supported effort levels for Claude and Codex, including the provider default.
-- [ ] Show the current effort and allow changing it independently of the model. Handle a model change that makes the old effort invalid.
-- [ ] Verify what each provider receives on the next turn and surface rejected choices.
+- [x] Offer model-specific Codex levels and reset through `/effort`. Check pending and confirmed settings in the [terminal](../tests/discovery.py) and [app server](../tests/settings.py).
+- [ ] Offer the live Claude choices and provider default.
+- [x] Change effort independently and keep it scoped to the slot in the [adapter fixture](../tests/adapter.py).
+- [ ] Verify model switches that invalidate an existing effort choice on both live providers.
+- [x] Verify next-turn effort and reset with the installed Codex app server and a local Responses endpoint. Check refused settings with fixtures.
+- [ ] Verify the effective Claude values after a change and a refusal.
+- [ ] For Claude, test [`applyFlagSettings`](claude-agent-typescript-reference.md#applyflagsettings) via `apply_flag_settings` with `effortLevel`, including reset to the model default. Verify the next turn and leave saved user settings alone.
 
 ## 4. Skills and slash commands
 
@@ -161,8 +180,9 @@ normally you'd expect skills to appear in the `/` menu options and run direct li
 
 **Tasks**
 
-- [ ] Include available skills and commands in both the `/` menu and command palette. Deduplicate entries and disambiguate name collisions.
-- [ ] Run a skill directly by name with optional arguments, such as `/qat-experiment`. Keep `/skill` and `/skills` as alternate routes.
+- [x] Find a Codex skill in the palette and run it with instructions in the [terminal fixture](../tests/palette.py).
+- [x] List provider skills in both menus. Filter disabled and interactive-only entries, deduplicate names and invalidate stale choices. Local shortcuts win collisions. Use `/skill NAME` to address the provider explicitly.
+- [x] Run a skill with optional instructions directly by name. Keep `/skill` and `/skills`. The [terminal fixture](../tests/discovery.py) also checks cancellation and an unknown name.
 - [ ] Test both harnesses with a project skill, an unavailable command and an unsent draft.
 
 ## 5. Subagents
@@ -217,8 +237,9 @@ this could be clearer.
 
 - [ ] Reproduce the dictation failure separately for the local helper and VoiceCore. Report the failing step and a useful recovery action.
 - [x] Show the active microphone and playback routes in the picker, including overrides. Mark the current selection. Verified in the Roost worktree with default and custom helpers.
-- [ ] Allow independent input and output choices. Explain where audio goes before enabling a shared route.
-- [ ] Verify streaming dictation, editing, cancellation and retry without losing or sending the draft.
+- [x] Choose microphone and playback independently. Require confirmation before shared capture. [Scripted retries](../tests/voice_routes.py) exercise silent failures and retain the unsent draft.
+- [x] Verify editable partials, final reconciliation and cancellation across panes with [scripted input](../tests/interactions.py).
+- [ ] Retry after a real microphone or service failure on each route. Check that the draft survives exactly once and remains unsent.
 
 ## 7a. Command palette
 
@@ -268,9 +289,11 @@ Lastly, I think we should change the default key binding for the command palette
 
 **Tasks**
 
-- [ ] Use a compact rounded picker with search, category and count on one line. Keep shortcuts visible and remove redundant bars.
+- [x] Give the command palette a rounded border and show the current shortcut.
+- [ ] Fit search, category and count on one row while keeping narrow views readable.
 - [ ] Share the picker layout and navigation with help, model selection, search and sessions. Test mouse and keyboard use on narrow terminals.
-- [ ] Add category switching with Tab. Try bare `:` on an empty prompt and test which modified colon shortcuts terminals can distinguish. Preserve literal typing and paste.
+- [x] Switch categories with Tab and Shift-Tab.
+- [ ] **Explore** colon shortcuts on an empty prompt. Preserve literal typing and paste.
 - [ ] **Explore** optional frequency ranking while keeping exact command matches predictable.
 
 ## 7b. Search
@@ -279,10 +302,12 @@ it would be really good if the search could be live to sort of search through ei
 
 **Tasks**
 
-- [ ] Update results while typing. Cancel stale searches and bound previews on long conversations.
-- [ ] Filter by speaker, tools and conversation scope. Search open tabs by name as well.
-- [ ] Preview and jump to a result. Restore the original reading position and draft on cancellation.
-- [ ] Measure input latency and memory on a large history before deciding whether Lodestone needs changes.
+- [x] Stream previews as the query changes, cancel stale helpers and cap the list at 48 matches. See the [search fixture](../tests/live_search.py).
+- [x] Filter the current conversation by user, assistant and tools. Search open tab names on the current host.
+- [ ] Explore searching message content across conversations.
+- [x] Preview and jump to a result. Cancel without moving the reading position or losing the draft.
+- [x] Measure 32 caret moves while scanning a synthetic 60 MiB record. On macOS 26.6.2 arm64, the release on top of `2b87b90` measured 0.060 ms median and 0.097 ms maximum to PTY output. Renderer RSS went from 2,704 to 2,800 KiB at sample points. Run `python3 -IB tests/live_search.py --measure` in Roost. This excludes helper RSS and display latency.
+- [ ] Repeat on a long, many-message history before changing Lodestone.
 
 ## 8. History navigation, forking and pairing
 
@@ -297,7 +322,8 @@ This is one of the first things that we talked about. The codex side function, i
 
 **Tasks**
 
-- [ ] Make the existing Codex fork action discoverable from a selected message or search result. Show the exact turn boundary before branching.
+- [x] Expose Codex fork through the selected turn with Ctrl-B or **f** on a search result.
+- [ ] Show the precise turn boundary before branching, including turns with multiple inputs.
 - [ ] Open the branch as a linked session with an optional task. Let either side navigate back to the source message.
 - [ ] **Explore** a cross-harness handoff with a reviewable summary, the exact selected message and additional instructions. Show what will be shared before sending.
 - [ ] **Explore** `/side` for a question at the current point. Allow keeping the result as a paired thread and make closing a view distinct from ending work.
@@ -308,7 +334,7 @@ The help menu is just not very nice and not super easy to navigate. It would be 
 
 **Tasks**
 
-- [ ] Make help searchable by action, description and current shortcut using the shared picker.
+- [x] Search help by action, description and current shortcut using the shared picker.
 - [ ] Explain what an action does, when it is available and how to change its binding.
 
 ## 10. Session explorer
@@ -317,9 +343,12 @@ I think the session explorer can be styled a lot nicer. It'd be good to be searc
 
 **Tasks**
 
-- [ ] Combine live and saved Claude and Codex sessions in one searchable view. Identify the provider, project, activity and last update.
-- [ ] Filter across this directory, a chosen project or the whole device. Show the working directory that resume will use.
-- [ ] Reuse an existing live session when possible. Verify switching and opening alongside preserve drafts and running jobs.
+- [x] Find live Claude and Codex sessions across directories in Device sessions. The [device fixture](../tests/device.py) covers independent hosts with matching slot numbers, draft restoration and opening alongside.
+- [x] In the [Claude browser fixture](../tests/sessions.py), filter saved sessions here or across projects, page through results, reuse a live slot and preserve its worker across background activity.
+- [x] Combine live and saved sessions across Claude and Codex in the terminal with `/resume`. Ctrl-L connects the other provider on demand. See the [mixed session fixture](../tests/sessions.py).
+- [ ] Check availability of last activity and timestamps for every source.
+- [x] Switch between this directory and all projects with Tab. Filter by selected project with Ctrl-T. Show the destination directory and provider.
+- [ ] Verify live reuse across hosts in the combined browser. Switch and open alongside during a running job on each provider, then check both drafts and job completion.
 
 ## 11. General UI
 
@@ -330,8 +359,8 @@ I think, I also think it's really important to have visual feedback when mousing
 **Tasks**
 
 - [ ] Give the composer breathing room and move directory and status information below it. Check narrow and short terminals.
-- [ ] Offer `?` for help on an empty prompt, with a way to type a literal question mark.
-- [ ] Highlight interactive elements on hover and keep them identifiable for keyboard users.
+- [x] Press `?` on an empty draft to search help. Press it twice to type a literal question mark.
+- [x] Underline clickable toolbar actions and highlight the hovered action. Verify pointer movement in the [terminal fixture](../tests/discovery.py).
 
 ## 12. Clickable links
 
@@ -341,8 +370,8 @@ We could have all files open in the default app. by default or the remaining fil
 
 **Tasks**
 
-- [ ] Recognise URLs and file paths in messages. Resolve relative paths against the originating project.
-- [ ] Offer open in the system default app and copy path or URL. Test HTML, SVG, spaces and punctuation.
+- [x] Resolve URLs and file paths in messages against the originating project.
+- [x] Offer copy and system open. The [link fixture](../tests/links.py) checks literal arguments and selection with a stand-in launcher.
 - [ ] **Explore** an optional reader pane for supported files while keeping the default-app action available.
 
 ## 13. Keybindings and configuration
@@ -353,9 +382,11 @@ Also, just on that, navigation using... like word-by-word navigation does not se
 
 **Tasks**
 
-- [ ] Open the active bindings file from the palette and reload changes without reattaching. Keep the last working bindings if parsing fails.
-- [ ] Audit which actions and navigation keys can be rebound. Surface conflicts and reflect changes in help and the palette immediately.
-- [ ] Support Option-arrow word movement and Option-delete word deletion. Verify the sequences reported by macOS terminals with multiline and Unicode drafts.
+- [x] Open the active bindings via `/keys` and reload via `/reload` or the palette. Keep working bindings on failure. See the [key tests](../tests/bindings.py).
+- [x] Reflect bindings in help and the palette and report conflicting custom chords.
+- [ ] Review fixed dialog controls and default-only toolbar hints.
+- [x] Handle Option-arrow, word selection and Option-delete with Unicode and multiline drafts in terminal fixtures.
+- [ ] Verify physical keyboard sequences across macOS terminals.
 
 ## 14. One Roost daemon across projects and providers
 
@@ -367,17 +398,19 @@ Desktop ──┼─ Roost daemon ─────┼─ Claude adapter and worke
 Web ──────┘  one session list  └─ Other providers
 ```
 
-Today each Roost host owns one provider in one directory. The shared daemon gives every client one way to find, resume and pair conversations. Each conversation retains its provider, identity, working directory and capabilities. Provider processes can still run independently whenever their configuration or isolation requires it.
+The first managed runtime starts a user daemon in the private device directory. Each project and provider retains its own runtime socket and session state. Existing hosts stay reachable. Custom providers, demos, observers, disabled discovery and very long socket paths can still use standalone processes. See [session ownership](../ARCHITECTURE.md#session-ownership).
 
 The main benefit is simpler routing and lifecycle management. In one local snapshot the two Roost hosts used about 3–4 MiB RSS each, while Codex App Server and one Claude worker each used over 200 MiB. Starting runtimes only when needed matters more for memory than combining the hosts.
 
 **Tasks**
 
-- [ ] Give the daemon one private, user-scoped address. Verify that simultaneous launches from different directories start exactly one daemon.
+- [x] Reject a stale host address after a restart and keep a second host usable when one closes. The [current test](../tests/device.py) uses separate hosts.
+- [x] Race four launches across two directories and both built-in providers. Verify one daemon in a private registry with the [device fixture](../tests/device.py).
 - [ ] Give each conversation a stable Roost ID. Record its provider, native session ID when available, project, working directory and execution identity. Route requests by conversation ID even when old slot numbers collide.
-- [ ] Start provider runtimes on demand. Reuse them only when identity, configuration and permissions are compatible. Keep [Claude startup](#claude-startup-before-the-first-message) independent of browsing saved sessions.
+- [x] Start managed runtimes on demand and refuse mismatched launch identities.
+- [ ] Check configuration changes on disk and simultaneous profiles in the same project. Keep [Claude startup](#claude-startup-before-the-first-message) independent of browsing.
 - [ ] Scope approvals, credentials, tools and read-only access to the intended conversation and provider. Test with two identities in the same directory.
-- [ ] Keep provider failures local. Stall or disconnect one runtime and verify the other still streams, answers approvals and accepts new work.
+- [x] Isolate a failed provider. Verify the other runtime can answer a pending approval and accept another turn. Check a stalled client separately.
 - [ ] Connect terminal, desktop and web clients to the same [session explorer](#10-session-explorer). Allow views to attach, switch and detach independently without moving drafts or stopping background work.
 - [ ] Use conversation and message IDs for [forking and pairing](#8-history-navigation-forking-and-pairing) across projects and providers. Keep the source and destination explicit.
 - [ ] Migrate without interrupting existing hosts. Keep active sessions reachable until their work finishes, preserve saved references and retire the old socket discovery path once safe.
@@ -389,10 +422,14 @@ A Claude request to survey Roost buried the important detail in a screen of JSON
 
 **Tasks**
 
-- [ ] Add `/permissions` and **Permissions** in the command palette. Show the active conversation, harness and effective settings before offering changes. Explain the scope and duration of each choice.
-- [ ] For Claude Code, show the current permission mode and the alternatives available to this session. Use `set_permission_mode` for supported live changes and explain any restrictions.
-- [ ] For Codex, show approval policy and sandbox or permission profile separately. Explain when Codex will ask and what it can access. Offer only combinations the active app server supports.
-- [ ] Show when a change takes effect and confirm it with the harness. If it requires a new session, say so before proceeding. Keep the current session running and leave pending requests unanswered.
-- [ ] Replace the raw JSON prompt with a compact review showing who is asking, the tool, working directory, proposed action and reason for approval. Make the exact command, file changes or requested access readable and copyable. Keep the full provider payload available on demand.
-- [ ] Offer keyboard and mouse actions for **Allow once** and **Deny**. Keep `/allow ID` and `/deny ID`. Offer broader grants only when supported and show exactly what they cover before confirmation.
-- [ ] Test long commands, narrow views, simultaneous requests, cancelled prompts and replies from a second client. Verify that each decision reaches its original request once, leaves drafts intact and cannot affect another session.
+- [x] Add `/permissions` and **Permissions** to review the selected slot, provider and reported settings. Confirm changes with Ctrl-Y.
+- [ ] Review descriptions and scope against the live Claude mode list.
+- [x] Route Claude allow-once, deny and cancellation through the [adapter fixture](../tests/claude_stream.py). It also sends wrong-slot, stale and mismatched replies.
+- [ ] For Claude Code, report the current permission mode and the alternatives available to this session. Test `set_permission_mode` success and refusal with a pending tool request. A mode change must never answer that request on the user's behalf.
+- [x] Show Codex approval policy separately from the reported sandbox and permission profile. Change only policy. The [app server test](../tests/settings.py) checks that the sandbox stays read-only.
+- [x] Distinguish pending and effective choices, surface refusals and leave active approvals unanswered in the settings fixtures.
+- [ ] Verify provider-specific changes that require starting a new session.
+- [x] Review recognised approvals in a compact view. Ctrl-L toggles the original payload and Ctrl-Y copies the action or raw data. Keep the typed reply path for other requests.
+- [x] Choose Allow once or Deny by key or click, then confirm. Retain `/allow ID` and `/deny ID`.
+- [ ] Review any broader provider-supported grants separately.
+- [x] Exercise long commands, narrow views, simultaneous requests, cancellation, second-client replies and draft preservation in the [approval fixture](../tests/approval.py).

@@ -158,16 +158,27 @@ impl Record {
     }
 }
 
+pub(super) fn run(
+    input: impl BufRead,
+    op: &str,
+    query: &str,
+    source: Source<'_>,
+    out: &mut impl Write,
+) -> io::Result<bool> {
+    scan(input, op, query, source, out, None)
+}
+
 #[expect(
     clippy::disallowed_types,
     reason = "one bounded excerpt per matching row, 48 rows in the terminal"
 )]
-pub(super) fn run(
+pub(super) fn scan(
     mut input: impl BufRead,
     op: &str,
     query: &str,
     source: Source<'_>,
     out: &mut impl Write,
+    live: Option<&live::Collector>,
 ) -> io::Result<bool> {
     if query.len() > 4096 {
         return Err(io::Error::other("query exceeds 4096 bytes"));
@@ -240,16 +251,28 @@ pub(super) fn run(
             continue;
         };
         if op == "hits" {
-            let mut result = String::new();
-            row(
-                &mut result,
-                wire::token(&record.thread),
-                wire::token(&record.turn),
-                wire::token(&record.id),
-                &wire::label(&record.kind),
-                &wire::safe(excerpt),
-            );
-            out.write_all(result.as_bytes())?;
+            if let Some(target) = live {
+                if !target.speaker.accepts(&record.kind) {
+                    continue;
+                }
+                target.publish(Found {
+                    turn: wire::token(&record.turn).into(),
+                    item: wire::token(&record.id).into(),
+                    kind: wire::label(&record.kind),
+                    text: wire::safe(excerpt),
+                })?;
+            } else {
+                let mut result = String::new();
+                row(
+                    &mut result,
+                    wire::token(&record.thread),
+                    wire::token(&record.turn),
+                    wire::token(&record.id),
+                    &wire::label(&record.kind),
+                    &wire::safe(excerpt),
+                );
+                out.write_all(result.as_bytes())?;
+            }
             count += 1;
             if count == 48 {
                 return Ok(true);

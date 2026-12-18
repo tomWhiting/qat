@@ -26,8 +26,8 @@ extension Service {
             else { throw VoiceFailure("Invalid response model") }
             return model
         } catch {
-            if shared { throw VoiceFailure("Shared VoiceCore input unavailable · check ROOST_EARS") }
-            throw VoiceFailure("Private VoiceCore input unavailable · no audio sent")
+            if shared { throw VoiceFailure("Shared handshake failed · no audio sent · check ROOST_EARS") }
+            throw VoiceFailure("Private handshake failed · no audio sent · check ROOST_EARS")
         }
     }
 
@@ -47,7 +47,7 @@ extension Service {
                     pipe.offer(.control(event))
                     if event.type == "done" { return }
                 }
-            } catch { pipe.finish(throwing: VoiceFailure("VoiceCore recognition interrupted")) }
+            } catch { pipe.finish(throwing: VoiceFailure("VoiceCore recognition interrupted · check ROOST_EARS")) }
         }
         defer {
             deadline?.cancel()
@@ -64,7 +64,7 @@ extension Service {
         case .microphone:
             deadline = link.deadline(60)
             DispatchQueue.global().async {
-                guard readLine() != nil else { exit(1) }
+                guard readLine() != nil else { note("VoiceCore mic control closed · retry dictation"); exit(1) }
                 pipe.offer(.stop)
             }
             AVCaptureDevice.requestAccess(for: .audio) { allowed in pipe.offer(.access(allowed)) }
@@ -83,7 +83,7 @@ extension Service {
             switch event {
             case .access(let allowed):
                 guard !finishing else { continue }
-                guard allowed else { throw VoiceFailure("Microphone permission denied") }
+                guard allowed else { throw VoiceFailure("Allow Microphone in Privacy & Security") }
                 mic = Microphone()
                 try mic?.start(pipe)
                 deadline?.cancel()

@@ -14,6 +14,17 @@ def notice(method, thread, **values):
 def end(thread, status="completed"):
     notice("turn/completed",thread,turn=dict(id="turn-"+thread,status=status))
 
+levels={"fixture":["low","medium","high"],"fixture-fast":["low","medium"]}
+defaults={"fixture":"medium","fixture-fast":"low"}
+settings={}
+def opened(thread,model,policy):
+    assert "sandbox" not in params and "permissions" not in params
+    settings[thread]=dict(model=model,effort=defaults[model],approvalPolicy=policy,
+                          sandboxPolicy={"type":"readOnly","networkAccess":False},
+                          activePermissionProfile={"id":"fixture-profile"})
+    return dict(model=model,reasoningEffort=defaults[model],approvalPolicy=policy,
+                sandbox=settings[thread]["sandboxPolicy"],activePermissionProfile={"id":"fixture-profile"})
+
 pending = {}
 skill_revision=0
 count = 0
@@ -54,22 +65,51 @@ for raw in sys.stdin:
     elif method=="model/list":
         assert params["includeHidden"] is False
         emit(id=ident,result={"data":[
-            dict(id="fixture",model="fixture",displayName="Fixture"),
-            dict(id="fixture-fast",model="fixture-fast",displayName="Fast fixture"),
+            *[dict(id=id,model=id,displayName=label,defaultReasoningEffort=defaults[id],
+                   supportedReasoningEfforts=[dict(reasoningEffort=e) for e in levels[id]])
+                for id,label in [("fixture","Fixture"),("fixture-fast","Fast fixture")]],
             dict(id="hidden",model="hidden",displayName="Hidden",hidden=True)
         ],"nextCursor":None})
+    elif method=="configRequirements/read":
+        emit(id=ident,result={"requirements":{"allowedApprovalPolicies":["untrusted","on-request","never"]}})
+    elif method=="thread/settings/update":
+        assert set(params)-{"threadId"} in ({"approvalPolicy"},{"effort"})
+        if params.get("approvalPolicy")=="never":
+            emit(id=ident,error={"code":-32602,"message":"fixture policy refusal"})
+            continue
+        if "effort" in params:
+            assert params["effort"] in levels[settings[thread]["model"]]
+            settings[thread]["effort"]=params["effort"]
+            notice("thread/settings/updated",thread,threadSettings=settings[thread])
+        else:
+            assert params["approvalPolicy"] in ("untrusted","on-request")
+            settings[thread]["approvalPolicy"]=params["approvalPolicy"]
+        emit(id=ident,result={})
+        if "approvalPolicy" in params:
+            notice("thread/settings/updated",thread,threadSettings=settings[thread])
     elif method=="thread/start":
         thread=f"room-{ident}"
-        emit(id=ident,result=dict(thread=dict(id=thread,cwd=params["cwd"]),model=params.get("model","fixture")))
+        policy=params.get("approvalPolicy","on-request")
+        if policy=="never":  # Simulate a server constrained despite the catalogue.
+            policy="on-request"
+        emit(id=ident,result=dict(thread=dict(id=thread,cwd=params["cwd"]),
+             **opened(thread,params.get("model","fixture"),policy)))
     elif method=="thread/resume":
         assert params["excludeTurns"] and params["initialTurnsPage"]["limit"]==8
-        emit(id=ident,result=dict(thread=dict(id=thread,preview="Prior work"),model="fixture",
+        emit(id=ident,result=dict(thread=dict(id=thread,preview="Prior work"),**opened(thread,"fixture","on-request"),
             initialTurnsPage={"data":[{"startedAt":1735689600,"items":[{"type":"agentMessage","id":"old","text":"Recovered work"}]}]}))
     elif method in ("turn/start","turn/steer"):
         count+=1
         turn="turn-"+thread
         a=params["input"][0]["text"]
         if method=="turn/start":
+            assert not set(params).intersection({"permissions","sandboxPolicy","approvalPolicy"})
+            state=settings[thread]
+            for field in ("model","effort"):
+                if field in params:
+                    state[field]=params[field]
+            assert state["effort"] in levels[state["model"]],state
+            notice("thread/settings/updated",thread,threadSettings=state)
             t=dict(id=turn,status="inProgress")
             emit(id=ident,result=dict(turn=t))
             notice("turn/started",thread,turn=t)
@@ -100,8 +140,10 @@ for raw in sys.stdin:
             assert a.startswith("$review-work")
             assert params["input"][1]==dict(type="skill",name="review-work",path="/fake/review-work/SKILL.md")
             text+=" · skill received"
-        if params.get("model"):
-            text+=" · model "+params["model"]
+        if params.get("model") or settings[thread]["model"]!="fixture":
+            text+=" · model "+settings[thread]["model"]
+        if a=="read-settings":
+            text+=" · effective "+json.dumps(settings[thread],sort_keys=True)
         if a=="flood":
             for i in range(16):
                 notice("item/completed",thread,turnId=turn,item=dict(type="commandExecution",id=f"bulk-{i}",

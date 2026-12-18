@@ -46,17 +46,29 @@ into the reader or either renderer.
 
 ## Session ownership
 
-The current host serves one provider in one directory. Its socket generation
-and slot together identify a live conversation. The client resolves the
-destination once. Every view must reject stale addresses, including when a
-replacement host reuses a slot. The web page receives opaque handles. Only
-the trusted launcher can select a local path or executable.
+By default the first built-in launch starts one daemon per private user
+registry. The daemon admits a project and provider over a private Unix
+socket. Each runtime has its own provider process, command queue and
+listener. No runtime changes the daemon's working directory or environment.
+Each provider starts with the requesting client's environment, passed over
+the private socket for that launch. Closing a listener leaves the others
+running. With no runtime left the daemon can exit.
 
-The destination design is one daemon per OS user on the device. Every
-directory connects to that daemon. Give sessions stable IDs and keep the
-provider, project, working directory, identity and provider-native ID explicit.
-A new window's directory can suggest where to start work. It cannot silently
-change an existing session. Keep old hosts reachable until their work ends.
+An endpoint's socket generation and slot identify a live conversation.
+The provider's native ID identifies a saved conversation in its account.
+There is no global ID for an unsent draft across restarts. A view pins its
+endpoint before acting and rejects a replaced socket. The web page receives
+opaque handles. Only the trusted launcher selects a path or executable.
+
+Built-in clients check a fingerprint of selected launch variables before
+reusing a managed endpoint. This catches accidental profile changes within
+one OS user. It cannot detect an account change inside a file or provide
+isolation against another process running as that user. For custom identity
+selection use `ROOST_IDENTITY`. A different profile cannot occupy an already
+used provider socket in the same project. Keep earlier hosts reachable until
+their work ends. They predate this check. Custom adapters, manual serving,
+observers, demos, disabled registries and overlong paths can use standalone
+hosts.
 
 - Route capabilities, approvals, credentials and replies to their owning
   conversation. Preserve read-only observers. Fail closed on a stale target.

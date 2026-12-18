@@ -1,10 +1,11 @@
 # Roost
 
 See [Architecture and maintenance](ARCHITECTURE.md) for module ownership,
-dependency rules and the path to one daemon. Run `just check-roost` from
+dependency rules and daemon lifecycle. Run `just check-roost` from
 the repository root to exercise the local release with isolated providers.
 
-Independent Codex and Claude hosts can share a project. Start a conversation, leave it running
+One local daemon can serve both Codex and Claude across projects.
+Start a conversation, leave it running
 and attach from one or more terminals. Each view keeps its own draft and scroll
 position. The provider, speech tools and history reader are independently
 [replaceable](plugins/README.md).
@@ -94,14 +95,16 @@ belong to their pane and host generation. A pane can hold unsent drafts
 from up to 32 inactive hosts. Closing a host leaves its visible drafts
 in that terminal. Copy them before leaving the disconnected view.
 
-Use **Browse Claude sessions** or **Browse Codex sessions** for saved
-history across projects. Picking a record can resume it in the current
-project. To choose a different working directory, start a slot there
-first. Each host has its own slot numbers, saved workspace and permissions.
+Press **Ctrl-W l** or type `/resume` for live and saved conversations.
+Roost reads up to 30 saved results per connected provider in the current
+project and a snapshot of registered live conversations. **Ctrl-L** connects
+the other provider if needed. Browsing alone never starts a worker per result.
+Check the destination before opening a saved session. Claude uses the chosen
+host directory. Codex can report a different project on resume.
 
-- **Ctrl-P** lists live slots. **Ctrl-F** there opens saved sessions.
-  **Ctrl-W l**, `/resume` and **Sessions** in the GUI also open the browser.
-- **Tab** in Saved switches between this directory and all projects.
+- **Ctrl-P** lists live slots. **Ctrl-F** there opens the combined browser.
+- **Tab** switches between this directory and all projects. In all projects,
+  **Ctrl-T** filters by the selected directory. Repeat to clear the filter.
   Type to filter by title, preview, path, source or ID. **Ctrl-F** or
   **Search titles** asks the provider to search beyond this page.
   Claude searches sampled titles and previews. **Ctrl-N** goes to older
@@ -114,7 +117,7 @@ first. Each host has its own slot numbers, saved workspace and permissions.
 Codex lists non-archived CLI, VS Code, app-server and exec sessions in
 this Codex home. Finish the turn in another client before moving here.
 Roost cannot take over a separate process's running turn. Live badges
-cover only this host. Keep one writer per conversation.
+reflect the last snapshot. Keep one writer per conversation.
 
 [Claude Code](plugins/README.md#claude-code) discovery reads local metadata.
 Selecting an ID prepares the slot. The first send resumes it in the host's
@@ -129,14 +132,24 @@ background work. A forced stop can end that work.
 `roost --provider claude list --json`, `roost --provider codex attach 1` or
 `roost --provider claude stop` to address a particular host in this directory.
 The first host still owns the default socket. Explicit selection reuses
-an existing provider or starts an independent host for launch commands.
+an existing provider or starts a runtime for launch commands.
+Use `roost new` to create an empty slot without submitting a prompt.
+
+The first built-in runtime starts a daemon in the private device directory.
+The daemon exits after its last runtime closes. A stop addresses the selected
+runtime. Existing standalone hosts remain available. Custom providers, demos,
+observers, disabled device discovery and very long socket paths can still use
+standalone processes. Set `ROOST_IDENTITY` consistently for an execution
+identity. Mismatched launch profiles are refused on managed connections.
+See [session ownership](ARCHITECTURE.md#session-ownership) for the limits.
 
 Discovery reads up to 256 private registration files under
 `$HOME/.roost/devices` and requests current rosters only on demand.
 The files identify provider and socket. They contain no messages.
 Set `ROOST_DEVICE_DIR` to a private absolute directory for an isolated
 group, or to an empty string to disable discovery. Hosts launched before
-this release, observers, demos and third-party plugins do not register.
+registration was available, observers, demos and third-party plugins can
+be absent from this list.
 A slow host, an unreachable Unix socket or the two-second or 2 MiB
 listing bounds can leave entries out. A writable GUI launch URL can
 access other registered sessions. Keep it private.
@@ -224,13 +237,16 @@ busy audio and active history results. F2, F3 and F4 also work for reading,
 dictation and automatic reading respectively.
 
 Type `/voice` to see this pane's setting. Use a launch flag before `attach`
-to choose it on entry. A new split inherits the setting.
+to choose it on entry. A new split inherits the setting. Change one direction
+with `/voice read local`, `/voice read voicecore`, `/voice mic local`,
+`/voice mic private` or `/voice mic shared confirm`. The palette marks both
+active routes and asks for confirmation before enabling shared capture.
 
 | Inside Roost | Launch flag | Read aloud | Dictation |
 | --- | --- | --- | --- |
 | `/voice local` | Default | macOS say | On-device |
 | `/voice voicecore` | `--voicecore` | VoiceCore | On-device |
-| `/voice shared` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
+| `/voice shared confirm` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
 | `/voice private` | `--voicecore-private` | VoiceCore | Requires explicit private acknowledgement |
 
 VoiceCore sends text to the speech service when reading, including automatic
@@ -248,9 +264,11 @@ See [VoiceCore setup](plugins/README.md#voicecore-on-macos) and the
 
 ## Find an earlier idea
 
-**Ctrl-F** opens a separate search field and leaves your draft alone. Enter
-runs a case-sensitive literal search over message text. Up/down or **p/n**
-moves between results. **Enter** locates a recent message or requests the
+**Ctrl-F** previews case-sensitive literal matches as you type. **Tab** cycles
+through all messages, user, assistant, tools and open tabs on this host.
+**Ctrl-P** goes straight to tab search. **Esc** cancels without moving the
+reading position or changing the draft. **Enter** accepts the preview.
+Up/down or **p/n** moves between results. **Enter** locates a recent message or requests the
 older message by ID. Page Up/Down scrolls the result. **Esc** returns.
 The terminal keeps up to 48 hits. The command line streams all matching records
 with one excerpt per record, including the turn and item IDs.
@@ -297,7 +315,8 @@ The files stay under `.roost/` until removed.
 | Gesture | Action |
 | --- | --- |
 | Click the app or slot number | Open the conversation picker. Scroll and click a row to switch. Click **Tab attention** to filter or right-click to go back. |
-| Click the underlined name or model | Prepare a rename or browse models. A draft already in progress is stashed. |
+| Click an underlined name, model or effort | Open the corresponding picker over the current draft. |
+| Click a URL or file path | Copy it or open it in the system default app. Dragging still selects text. |
 | Drag across text, then Ctrl-Y | Copy selected message bodies or prompt text. Headers and shortcuts stay out. Esc clears the selection. |
 | Click a sender or right-click a message | Inspect details. Right-click again or click the bottom row to close. |
 | Click message text | Select it for copy, read or fork. Click a tool heading to expand or collapse it. |
@@ -305,6 +324,11 @@ The files stay under `.roost/` until removed.
 | Wheel | Scroll the pane under the pointer. Keyboard focus stays put until you click. |
 | Click the line above the draft | While reading history, return to live output. At the live end, open this slot's waiting request if present. |
 | Click a bottom shortcut | Run the displayed action. A custom status line is display-only. |
+
+Links can be HTTP(S), local `file://` URLs, absolute paths or paths relative
+to the conversation project. Quote paths containing spaces or use Markdown
+links or inline code. `ROOST_OPEN` names an optional executable that takes one
+literal argument. Set it to an empty value to disable opening.
 
 Click and release on **Detach** to leave the host running. With unsent
 drafts, the warning requires a keyboard **Ctrl-D** to discard them. Press

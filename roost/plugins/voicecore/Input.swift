@@ -85,7 +85,7 @@ final class Microphone {
         guard format.sampleRate > 0, format.channelCount > 0, !format.isInterleaved,
               format.commonFormat == .pcmFormatFloat32,
               let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1)
-        else { throw VoiceFailure("No compatible microphone available") }
+        else { throw VoiceFailure("No compatible microphone available · check Sound input") }
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             // The tap owns its buffer only until return. Copy one channel.
             guard buffer.frameLength > 0, buffer.frameLength <= 16384,
@@ -99,7 +99,8 @@ final class Microphone {
             events.offer(.samples(copy))
         }
         installed = true
-        try engine.start()
+        do { try engine.start() }
+        catch { throw VoiceFailure("Mic failed to start · check Sound input and retry") }
     }
 
     func stop() {

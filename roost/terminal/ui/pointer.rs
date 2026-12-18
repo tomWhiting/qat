@@ -79,6 +79,9 @@ impl View {
         let right = m.button == Button::Right;
         if m.kind != MouseKind::Press {
             if left && frame.first > 0 {
+                if m.kind == MouseKind::Release && self.click_link(row, col) {
+                    return None;
+                }
                 self.drag(row, col, m.kind == MouseKind::Release);
             }
             return None;
@@ -96,6 +99,9 @@ impl View {
             *offset = offset.saturating_add_signed(wheel);
             return (right || (left && row == frame.h)).then(|| key(Key::Escape));
         }
+        if self.find.is_some() {
+            return Some(Input::Mouse(m));
+        }
         if !self.hits.is_empty() {
             if let Some(hit) = self.hits.get_mut(self.hit) {
                 hit.offset = hit.offset.saturating_add(wheel);
@@ -112,13 +118,13 @@ impl View {
             return Some(Input::Mouse(m));
         }
         if frame.first == 0 {
-            return None;
+            return self.review_mouse(row, col, wheel, left);
         }
         if wheel != 0 {
             self.scroll += wheel as i64;
             return None;
         }
-        let editing = self.find.is_some() || self.reply.is_some();
+        let editing = self.reply.is_some();
         if row == frame.h {
             if left && frame.bar.is_empty() {
                 return self.chrome_click(row, col);
@@ -130,9 +136,7 @@ impl View {
         }
         if row >= frame.first {
             if left {
-                let d = if let Some(d) = self.find.as_mut() {
-                    d
-                } else if let Some(reply) = self.reply.as_mut() {
+                let d = if let Some(reply) = self.reply.as_mut() {
                     &mut reply.editor
                 } else {
                     self.drafts.get_mut(&self.slot)?

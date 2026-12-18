@@ -20,7 +20,14 @@ const COMMANDS: &[Command] = &[
         "Browse saved threads or open by ID",
     ),
     Command("name", Required("AGENT"), "Name this conversation's agent"),
-    Command("model", Optional("ID"), "Choose a provider model"),
+    Command("model", Optional("ID [EFFORT]"), "Choose a provider model"),
+    Command(
+        "effort",
+        Optional("LEVEL"),
+        "Reasoning for the selected model",
+    ),
+    Command("permissions", Bare, "Review access and approval policy"),
+    Command("keys", Bare, "Edit keybindings"),
     Command("skills", Bare, "Browse provider skills"),
     Command(
         "voice",
@@ -38,6 +45,7 @@ const COMMANDS: &[Command] = &[
         "Run a native request · may change provider state",
     ),
     Command("record", Bare, "Start or stop timing capture"),
+    Command("reload", Bare, "Reload keybindings"),
     Command("help", Bare, "Show keyboard shortcuts"),
     Command("new", Bare, "Start a conversation"),
     Command("go", Required("N"), "Switch to slot N"),
@@ -54,6 +62,12 @@ const COMMANDS: &[Command] = &[
     Command("deny", Required("N"), "Decline request N"),
     Command("answer", Required("N TEXT"), "Answer request N"),
 ];
+
+pub(super) fn help_entries(mut add: impl FnMut(&str, &str)) {
+    for Command(name, _, doc) in COMMANDS {
+        add(name, doc);
+    }
+}
 
 /// A missing, malformed or misspelt command must never fall through to send.
 fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
@@ -105,6 +119,7 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
     reason = "one provider's 256 skills and 128 models at most"
 )]
 pub(super) struct Menu {
+    shortcuts: Vec<(String, String)>,
     index: usize,
     dismissed: bool,
     drawn: bool,
@@ -239,6 +254,9 @@ impl Matches<'_> {
     }
 }
 
+pub(super) fn shortcut(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('/') && !COMMANDS.iter().any(|c| c.0 == id)
+}
 impl Menu {
     pub(super) fn browsing(topic: &'static str) -> Self {
         Self {
@@ -247,6 +265,12 @@ impl Menu {
         }
     }
 
+    pub(super) fn shortcuts(&mut self, data: &str) {
+        let mut menu = Self::browsing("skills");
+        menu.catalog(data);
+        self.shortcuts = menu.entries.unwrap_or_default();
+        self.shortcuts.retain(|(id, _)| shortcut(id));
+    }
     pub(super) fn failed(&mut self) {
         *self = Self::default();
     }
@@ -358,6 +382,16 @@ impl Menu {
                             about: c.2,
                         }),
                 );
+            list.choices.extend(
+                self.shortcuts
+                    .iter()
+                    .filter(|(id, _)| id.starts_with(body))
+                    .map(|(id, desc)| Choice {
+                        name: id,
+                        args: Bare,
+                        about: desc,
+                    }),
+            );
         }
         let needle = body.split_once(' ').map_or(body, |(_, arg)| arg);
         if let Some(i) = list.choices.iter().position(|c| c.name == needle) {
@@ -374,7 +408,9 @@ impl Menu {
                 *self = Menu::default();
                 return false;
             }
-            Input::Byte(8 | 15 | 32..=255) | Input::Key(Key::Delete, _) => {
+            Input::Byte(8 | 15 | 32..=255)
+            | bindings::BACKSPACE_WORD
+            | Input::Key(Key::Delete, _) => {
                 self.index = 0;
                 self.dismissed = false;
                 return false;
@@ -417,7 +453,10 @@ impl Menu {
             }
             Input::Byte(9 | 10 | 13) => {
                 if list.complete(d) {
-                    *self = Menu::default();
+                    *self = Menu {
+                        shortcuts: std::mem::take(&mut self.shortcuts),
+                        ..Menu::default()
+                    };
                 }
             }
             _ => return false,
@@ -443,8 +482,12 @@ impl Menu {
 }
 
 impl View {
+    pub(super) fn request_catalog(&mut self) -> bool {
+        self.jobs.iter().any(|job| job.task == Task::Catalog) || self.start_job(Task::Catalog, "")
+    }
+
     fn browse(&mut self, op: &'static str) {
-        if self.start_job(Task::Catalog, "") {
+        if self.request_catalog() {
             self.menu = Menu::browsing(op);
             self.drafts
                 .get_mut(&self.slot)
@@ -454,6 +497,22 @@ impl View {
     }
 
     pub(super) fn command_key(&mut self, input: Input) -> bool {
+        if input == Input::Byte(b'/')
+            && self.drafts[&self.slot].text.is_empty()
+            && self
+                .provider
+                .split_whitespace()
+                .skip(1)
+                .any(|cap| cap == "skills")
+        {
+            if let Some((at, data)) = &self.catalog
+                && at.elapsed() < Duration::from_secs(30)
+            {
+                self.menu.shortcuts(data);
+            } else {
+                self.request_catalog();
+            }
+        }
         self.menu
             .key(self.drafts.get_mut(&self.slot).unwrap(), input)
     }
@@ -480,11 +539,23 @@ impl View {
         }
         let (op, value) = match parse(&self.drafts[&slot], queue) {
             Ok((op, value)) => (op, value.to_owned()),
-            Err(why) => {
-                self.notice = why.into();
-                return;
-            }
+            Err(why) => match self.direct_skill().filter(|_| !queue) {
+                Some(command) => ("skill", command.to_owned()),
+                None => {
+                    self.notice = why.into();
+                    return;
+                }
+            },
         };
+        if matches!(op, "send" | "queue" | "skill")
+            && self
+                .jobs
+                .iter()
+                .any(|j| j.task == Task::Setting && j.slot == slot)
+        {
+            self.notice = "Wait for the pending setting before sending".into();
+            return;
+        }
         let accepted = self.execute(op, &value);
         if accepted {
             self.menu = Menu::default();
@@ -498,10 +569,23 @@ impl View {
             }
         }
     }
+    fn direct_skill(&self) -> Option<&str> {
+        let d = &self.drafts[&self.slot];
+        if d.pasted || d.overflow {
+            return None;
+        }
+        let value = std::str::from_utf8(&d.text).ok()?.strip_prefix('/')?;
+        let name = value.split_once(' ').map_or(value, |(id, _)| id);
+        self.menu
+            .shortcuts
+            .iter()
+            .any(|(id, _)| id == name)
+            .then_some(value)
+    }
     // Run a validated operation. Only the composer owns its draft and history.
     #[expect(
-        clippy::disallowed_types,
-        reason = "one selected model ID sent to an existing legacy worker"
+        clippy::disallowed_macros,
+        reason = "bounded provider setting and local keymap error"
     )]
     pub(super) fn execute(&mut self, op: &'static str, value: &str) -> bool {
         match op {
@@ -509,13 +593,21 @@ impl View {
                 self.help = true;
                 true
             }
+            "reload" => {
+                self.notice = match self.keymap.reload() {
+                    Ok(()) => "Keybindings reloaded".into(),
+                    Err(e) => format!("Kept previous bindings · {}", wire::label(&format!("{e}"))),
+                };
+                true
+            }
+            "keys" => self.start_job(Task::Keys, ""),
             "protocol" => self.inspect_protocol(value),
             "call" => self.start_job(Task::Call, value),
             "record" => self.toggle_record(),
             "voice" => {
                 let mut reset = false;
                 if !value.is_empty() {
-                    let Some(mode) = crate::voice::Voice::parse(value) else {
+                    let Some(mode) = self.voice.parse(value) else {
                         self.notice = crate::voice::USAGE.into();
                         return false;
                     };
@@ -530,10 +622,11 @@ impl View {
                     }
                     // Never carry permission to auto-read local replies
                     // into a remote speech service, even on a hidden slot.
-                    if self.voice == crate::voice::Voice::Local
-                        && mode != self.voice
-                        && std::env::var_os("ROOST_TTS").is_none()
-                    {
+                    if self.voice.starts_shared(mode) && !value.ends_with(" confirm") {
+                        self.notice = crate::voice::SHARED_WARNING.into();
+                        return false;
+                    }
+                    if self.voice.starts_remote_read(mode) {
                         for draft in self.drafts.values_mut() {
                             reset |= std::mem::take(&mut draft.auto);
                         }
@@ -576,11 +669,16 @@ impl View {
                 self.browse(op);
                 false
             }
-            "model" if crate::protocol::legacy_models(&self.provider) => {
-                let mut request = String::from("set_model {\"model\":");
-                request.push_str(&crate::json::quote(value));
-                request.push('}');
-                self.start_job(Task::Call, &request)
+            "permissions" | "effort" if value.is_empty() => {
+                self.palette = palette::Palette::field(self, op);
+                self.palette.is_some()
+            }
+            "permission" | "effort" | "model" => {
+                if self.jobs.iter().any(|j| j.task == Task::Setting) {
+                    self.notice = "A settings change is already pending".into();
+                    return false;
+                }
+                self.start_job(Task::Setting, &format!("{op} {value}"))
             }
             _ => self.command(op, value),
         }

@@ -30,14 +30,24 @@ impl View {
             field(&mut rows, 0, w, GOLD, "Resize terminal")?
         } else if self.help {
             for (i, line) in HELP.iter().take(h).enumerate() {
-                field(&mut rows, i, w, if i == 0 { TEAL } else { RESET }, line)?;
+                field(
+                    &mut rows,
+                    i,
+                    w,
+                    if i == 0 { TEAL } else { RESET },
+                    &self.keymap.help(line),
+                )?;
             }
         } else if let Some((id, offset)) = self.details {
             self.draw_details(&mut rows, id, offset, w, h)?;
+        } else if self.find.is_some() {
+            self.paint_search(&mut rows, w, h, focus)?;
         } else if !self.hits.is_empty() {
             self.render_hit(&mut rows, w, h)?;
         } else if let Some(p) = &mut self.picker {
             p.draw(&self.meta, &self.drafts, &mut rows, w, h, self.activity)?;
+        } else if self.draw_review(&mut rows, w, h, focus)? {
+            return Ok(());
         } else {
             let d = self.drafts.get_mut(&self.slot).unwrap();
             if focus
@@ -67,18 +77,18 @@ impl View {
                 focus,
                 interactive: self.find.is_none() && self.reply.is_none(),
             };
+            self.pointer.chrome.1 = self.hover;
             bars.paint(&mut rows, 0, w, &mut self.pointer.chrome)?;
-            let finding = self.find.is_some();
             let replying = self.reply.is_some();
             let stale = self
                 .reply
                 .as_ref()
                 .is_some_and(|r| r.token != self.question || self.question == "0");
             let stashed = d.stash_len();
-            let menu = self.menu.visible(d, focus && !finding && !replying);
+            let menu = self.menu.visible(d, focus && !replying);
             let active = self.reply.as_mut().map_or(d, |r| &mut r.editor);
             let mut anchor = active.anchor;
-            let editor = self.find.as_mut().unwrap_or(active);
+            let editor = &mut *active;
             let selected_draft = self.selection.draft(&editor.text);
             editor.text.push(b' ');
             let (mut draft, range) = message::editable(
@@ -194,8 +204,6 @@ impl View {
                 self.notice.clone()
             } else if stale {
                 "Request closed · Esc back".into()
-            } else if finding {
-                "Find in history · Enter search · Esc back".into()
             } else if replying {
                 format!("Request {} waiting", self.question)
             } else if let Some(j) = self.jobs.last() {
@@ -203,7 +211,7 @@ impl View {
             } else if editor.overflow {
                 "Draft too large · Ctrl-U to clear".into()
             } else if self.question != "0" {
-                format!("Request {} waiting · see instructions above", self.question)
+                format!("Request {} waiting · Ctrl-G review", self.question)
             } else if anchor.is_some() {
                 "Reading history · End to follow".into()
             } else if self.clipped {
@@ -243,9 +251,7 @@ impl View {
                 } else {
                     DIM
                 },
-                &if finding {
-                    format!("  Find  ─  {status}")
-                } else {
+                &{
                     let target = if observing {
                         format!("  Read only · {agent}")
                     } else if replying {
@@ -309,8 +315,6 @@ impl View {
             active.anchor = anchor;
             self.pointer.bar = if !focus {
                 "  F7 focus   F6 layout"
-            } else if finding {
-                "  Esc cancel search"
             } else if replying {
                 "  Esc cancel reply   ·   Your message draft is separate"
             } else {

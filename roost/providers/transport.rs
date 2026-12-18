@@ -28,7 +28,7 @@ impl Drop for Process {
 )]
 pub fn launch() -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout>)> {
     let external = std::env::var_os("ROOST_PROVIDER");
-    let mut cmd = if let Some(path) = &external {
+    let cmd = if let Some(path) = &external {
         Command::new(path)
     } else {
         let mut cmd = Command::new(
@@ -37,18 +37,37 @@ pub fn launch() -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout
         cmd.arg("app-server");
         cmd
     };
+    launch_in(cmd, external.is_some())
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "one isolated provider process and bounded queue per project runtime"
+)]
+pub fn launch_in(
+    mut cmd: Command,
+    external: bool,
+) -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout>)> {
+    let cwd = match cmd.get_current_dir() {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_dir()?,
+    }
+    .into_os_string()
+    .into_string()
+    .map_err(|_| io::Error::other("non-UTF8 provider directory"))?;
     let mut child = Process(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?);
+    drop(cmd);
     let mut input = child.0.stdin.take().unwrap();
     let mut reader = BufReader::new(child.0.stdout.take().unwrap());
     let (tx, rx) = sync_channel::<String>(128);
     let (ready, reply) = sync_channel(1);
     std::thread::spawn(move || {
         let result = (|| -> io::Result<_> {
-            let provider: Box<dyn Provider> = if external.is_some() {
+            let provider: Box<dyn Provider> = if external {
                 Box::new(bridge::hello(tx, &mut reader)?)
             } else {
                 codex::handshake(&mut input, &mut reader)?;
-                Box::new(codex::new(tx))
+                Box::new(codex::new(tx).in_project(cwd))
             };
             Ok((provider, reader))
         })();

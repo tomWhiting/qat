@@ -22,6 +22,12 @@ function-key actions in the composer.
 | l | `recent` | F10 | Browse saved threads |
 | e | `select-all` | Ctrl-Space | Select the entire draft |
 
+Use **Option-Left** and **Option-Right** to cross a word. Add **Shift**
+to select it. **Option-Delete** on the Mac backspace key removes the
+previous word. Option with forward Delete removes the next one. Words
+are separated by Unicode whitespace, including line breaks. Punctuation
+and emoji stay with the surrounding word.
+
 Drag in the draft or hold **Shift** with arrows, Home or End. Type or
 paste to replace the selection, or copy it with **Ctrl-Y**. Ctrl-Space
 depends on the terminal delivering NUL. Use Page Up/Down in the slash
@@ -39,9 +45,23 @@ either list opens the selection beside your current conversation.
 
 ## Change the keys for one terminal
 
-Save a UTF-8 text file and set `ROOST_KEYS` to its path when attaching.
-For example, run `ROOST_KEYS="$HOME/.roost-keys" roost attach`. Reattach
-to reload. This example swaps send and queue and adds two chords.
+Open **Commands** with **Ctrl-W c**, choose **Edit keybindings** and
+save your changes. Then choose **Reload keybindings** in the same
+palette. Both panes pick up the new map, including the shortcuts in
+help and the palette. Other terminals keep their own maps. A failed
+reload keeps the last working bindings and reports the problem.
+The typed commands are `/keys` and `/reload`.
+
+Roost reads `$HOME/.roost-keys` if present. **Edit keybindings** creates
+it if needed with a commented list of composer shortcuts. To use a
+different existing UTF-8 file, run `ROOST_KEYS=/path/to/keys roost attach`.
+Relative paths use the launch directory even after switching projects.
+Roost opens the file with the macOS text editor or Linux `xdg-open`.
+Set `ROOST_KEYS_EDITOR` to a graphical editor launcher that takes one file
+path and returns promptly. It runs without a shell. An empty value
+disables opening. Editing the file externally and reloading still works.
+
+This example swaps send and queue and adds two chords.
 
 ```text
 # Press Ctrl-W, then v, then r to start or stop reading.
@@ -84,6 +104,11 @@ Ctrl-J and Ctrl-M share Enter. Use Ctrl-O and Ctrl-Q as portable defaults.
 - For `Enter`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`,
   `PageDown`, `Insert`, `Delete` and `F1` through `F12`, use modifiers
   `Ctrl-`, `Shift-` and `Option-` (also `Alt-`) when the terminal reports them.
+- Bind the Mac Option-Delete key as `Option-Backspace`. `Option-Delete`
+  names the separate forward Delete key. Roost recognises modified
+  arrow and Delete reports, Escape followed by `b`, `f` or `d`, and
+  Escape followed by the backspace byte (DEL or BS). A terminal that
+  sends only ordinary arrows cannot distinguish Option-arrow.
 - A custom binding replaces any conflicting default. Use `ignore` to
   disable a key. A file with unknown names, duplicate bindings or a chord
   that is also the beginning of another custom chord fails at load time.
@@ -94,7 +119,9 @@ Ctrl-J and Ctrl-M share Enter. Use Ctrl-O and Ctrl-Q as portable defaults.
   paste cannot distinguish a paste from typing.
 - These settings apply to the message composer. Dialogs, search, pickers
   and approval replies keep their own controls. A detach confirmation
-  still requires Ctrl-D. On-screen shortcut references show the defaults.
+  still requires Ctrl-D. Help and palette entries show the first matching
+  custom binding, then a remaining default, or `Unbound`. Toolbar labels
+  show defaults. Their click actions remain independent of the keymap.
 
 ## Other action names
 
@@ -106,7 +133,13 @@ Ctrl-J and Ctrl-M share Enter. Use Ctrl-O and Ctrl-Q as portable defaults.
 | Ctrl-F, Ctrl-L, Ctrl-Y, Ctrl-X, Ctrl-B | `search`, `details`, `copy`, `edit`, `fork` |
 | Ctrl-A or Home, Ctrl-E, Ctrl-U | `start`, `end`, `clear` |
 | Ctrl-R, Ctrl-T | `older`, `newer` |
-| Backspace, Delete | `backspace`, `delete` |
+| Backspace or Ctrl-H, Delete | `backspace`, `delete` |
+| Option-Left, Option-Right | `word-left`, `word-right` |
+| Option-Backspace, Option-Delete | `backspace-word`, `delete-word` |
+| Shift-Left, Shift-Right | `select-left`, `select-right` |
+| Shift-Up, Shift-Down | `select-up`, `select-down` |
+| Shift-Home, Shift-End | `select-start`, `select-end` |
+| Shift-Option-Left, Shift-Option-Right | `select-word-left`, `select-word-right` |
 | Left, Right, Up, Down | `left`, `right`, `up`, `down` |
 | PageUp, PageDown, End | `page-up`, `page-down`, `follow` |
 | Ctrl-K | `record` |

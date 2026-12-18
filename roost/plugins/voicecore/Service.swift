@@ -17,7 +17,7 @@ struct Service {
     let style: String?
     let speed: Double?
 
-    init() throws {
+    init(operation: String? = nil) throws {
         let env = ProcessInfo.processInfo.environment
         let file = Bundle.main.executableURL!.deletingLastPathComponent()
             .appendingPathComponent("roost-voicecore.json")
@@ -29,7 +29,10 @@ struct Service {
         }
         func origin(_ key: String, _ port: Int) throws -> URL {
             let name = "ROOST_\(key.uppercased())"
-            let raw = env[name] ?? local[key] ?? "ws://127.0.0.1:\(port)"
+            // Unused routes must not block the selected helper. Check and
+            // verify deliberately exercise both endpoints.
+            let unused = key == "mouth" ? operation == "dictate" : operation == "read" || operation == "voices"
+            let raw = (unused ? nil : env[name] ?? local[key]) ?? "ws://127.0.0.1:\(port)"
             guard let url = URL(string: raw), ["ws", "wss"].contains(url.scheme),
                   url.host?.isEmpty == false, url.user == nil, url.password == nil,
                   url.fragment == nil, url.query == nil, url.path.isEmpty || url.path == "/"
@@ -40,7 +43,7 @@ struct Service {
         ears = try origin("ears", 8090)
         shared = env["ROOST_VOICECORE"] == "shared"
         style = env["ROOST_VOICE_STYLE"] ?? local["style"]
-        if let raw = env["ROOST_VOICE_SPEED"] ?? local["speed"] {
+        if operation != "dictate", let raw = env["ROOST_VOICE_SPEED"] ?? local["speed"] {
             guard let value = Double(raw), value.isFinite, value > 0 else {
                 throw VoiceFailure("ROOST_VOICE_SPEED must be a positive number")
             }

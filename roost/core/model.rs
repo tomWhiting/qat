@@ -48,7 +48,26 @@ pub trait Provider: Send {
     ) -> Result<(), String> {
         Err("provider has no native control interface".into())
     }
-    fn discover(&mut self, _: &Room, _: Kind, reply: Listing) -> Result<(), String> {
+    /// Apply to an existing conversation without answering pending requests.
+    /// Reply with confirmed fields only. A provider can also publish settings
+    /// asynchronously in its ordinary event stream.
+    fn configure(
+        &mut self,
+        _room: &Room,
+        _slot: usize,
+        _setting: &str,
+        _value: &str,
+        _reply: Recent,
+    ) -> Result<(), String> {
+        Err("provider does not support changing live settings".into())
+    }
+    /// Optional additional restrictions from providers whose policy discovery
+    /// is independent of model discovery.
+    fn policies(&mut self, _room: &Room, reply: Listing) -> Result<(), String> {
+        let _ = reply.send(Ok(Choices::default()));
+        Ok(())
+    }
+    fn discover(&mut self, _: &Room, _: usize, _: Kind, reply: Listing) -> Result<(), String> {
         let _ = reply.send(Ok(Choices::default()));
         Ok(())
     }
@@ -119,7 +138,17 @@ pub struct Room {
     pub agent: String,
     pub usage: String,
     pub model: String,
+    /// Last provider report. An empty value means unknown.
+    pub effort: String,
+    pub permission: String,
+    pub sandbox: String,
+    pub profile: String,
+    /// A requested value must not masquerade as a confirmed one.
     pub selected: Option<String>,
+    pub next_effort: Option<String>,
+    pub next_permission: Option<String>,
+    pub configuring: bool,
+    pub settings_revision: u64,
     pub cwd: String,
     pub skills: Choices,
     pub models: Choices,
@@ -178,7 +207,7 @@ impl Room {
         }
     }
     pub fn busy(&self) -> bool {
-        self.pending || !self.turn.is_empty() || self.question.is_some()
+        self.configuring || self.pending || !self.turn.is_empty() || self.question.is_some()
     }
     pub fn note(&mut self, kind: &'static str, body: &str) {
         self.put("", kind, body, false);

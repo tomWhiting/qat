@@ -195,7 +195,18 @@ pub(super) fn list_choices(v: Value<'_>, cwd: Option<&str>) -> Result<Choices, S
             let id = model.text("model");
             let id = if id.is_empty() { model.text("id") } else { id };
             let desc = model.text("displayName");
-            out.push(Kind::Model, id, String::new(), &desc);
+            let levels = model
+                .get("supportedReasoningEfforts")
+                .filter(|v| v.raw().starts_with(b"["));
+            out.model(
+                id,
+                &desc,
+                levels
+                    .into_iter()
+                    .flat_map(|v| v.children())
+                    .map(|x| x.value.text("reasoningEffort")),
+                model.text("defaultReasoningEffort"),
+            );
         }
     }
     Ok(out)

@@ -9,11 +9,24 @@ use lodestone_json::Value;
 pub(super) struct Hit {
     pub turn: String,
     pub item: String,
-    kind: String,
-    text: String,
+    pub(super) kind: String,
+    pub(super) text: String,
     full: bool,
     private: bool,
     pub(super) offset: isize,
+}
+impl Hit {
+    pub(super) fn preview(found: roost_client::history::Found) -> Self {
+        Self {
+            turn: found.turn,
+            item: found.item,
+            kind: found.kind,
+            text: found.text,
+            full: false,
+            private: false,
+            offset: 0,
+        }
+    }
 }
 
 #[expect(
@@ -97,7 +110,13 @@ impl View {
                 return true;
             }
         }
-        let selection = if matches!(task, Task::Copy | Task::Read)
+        let selection = if task == Task::Copy && !query.is_empty() {
+            Some(query.to_owned())
+        } else if task == Task::Copy
+            && let Some(review) = self.reply.as_ref().and_then(|r| r.review.as_ref())
+        {
+            Some(review.copy().to_owned())
+        } else if matches!(task, Task::Copy | Task::Read)
             && self.hits.is_empty()
             && self.details.is_none()
         {
@@ -236,12 +255,34 @@ impl View {
                 Task::Status => unreachable!("status has a separate slot"),
                 Task::Read => self.notice = "Speech finished".into(),
                 Task::Copy => self.notice = "Copied".into(),
+                Task::Open => self.notice = "Opened".into(),
+                Task::Keys => {
+                    self.notice = "Opened keybindings · Save, then Reload keybindings".into()
+                }
                 Task::Call => {
                     if job.slot == self.slot {
                         self.private_page("Provider response", data);
                     }
                 }
+                Task::Setting => {
+                    self.refresh = true;
+                    if job.slot == self.slot {
+                        self.notice =
+                            "Setting accepted · check current and next turn values".into();
+                    }
+                }
                 Task::Catalog => {
+                    if job.slot != self.slot {
+                        continue;
+                    }
+                    self.catalog = None;
+                    if self.provider.split_whitespace().any(|c| c == "skills")
+                        && data.len() <= 256 * 1024
+                        && !data.lines().any(|l| l.starts_with("error\tskill\t"))
+                    {
+                        self.menu.shortcuts(&data);
+                        self.catalog = Some((Instant::now(), data.clone()));
+                    }
                     if let Some(p) = &mut self.palette
                         && p.catalog(&data)
                     {
@@ -317,7 +358,10 @@ impl View {
                 if self.jobs.iter().any(|j| j.task == Task::Catalog) {
                     self.menu.failed();
                 }
-                let waiting = self.jobs.iter().any(|j| j.task == Task::Call);
+                let waiting = self
+                    .jobs
+                    .iter()
+                    .any(|j| matches!(j.task, Task::Call | Task::Setting));
                 self.jobs.clear();
                 self.notice = if waiting {
                     "Stopped waiting · provider may still act"
