@@ -253,8 +253,12 @@ toggles automatic reading for new replies in this view and slot. It skips
 busy audio and active history results. F2, F3 and F4 also work for reading,
 dictation and automatic reading respectively.
 
-Type `/voice` to see this pane's setting. Use a launch flag before `attach`
-to choose it on entry. A new split inherits the setting. Change one direction
+Type `/voice` to choose reading and dictation in this pane. Checkmarks show
+the current routes. Use `/voice status` to see them without opening the picker.
+Search for `:voicecore dictation` from an empty draft. Select **shared** and
+confirm with **Ctrl-Y** only if the service may receive and log audio.
+The **private** route requires an explicit acknowledgement from the server.
+Use a launch flag before `attach` to choose a route on entry. A new split inherits the setting. Change one direction
 with `/voice read local`, `/voice read voicecore`, `/voice mic local`,
 `/voice mic private` or `/voice mic shared confirm`. The palette marks both
 active routes and asks for confirmation before enabling shared capture.
@@ -274,7 +278,8 @@ private handshake stops before microphone access and never retries as shared.
 
 On-device recognition requires `roost-dictate` beside the executable and
 an available local language. Set `ROOST_LOCALE=en_AU` to request a locale.
-macOS can ask for microphone or speech recognition permission on first use.
+macOS can ask for microphone permission. On macOS 26, the helper uses an
+installed local speech model. Older systems can also ask for speech recognition permission.
 Explicit `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` settings take precedence.
 See [VoiceCore setup](plugins/README.md#voicecore-on-macos) and the
 [helper contracts](plugins/README.md#voice-and-clipboard).

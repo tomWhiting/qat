@@ -196,6 +196,8 @@ impl Palette {
                 entry.terms.push_str(&entry.hint.to_lowercase());
             }
         }
+        p.voice_choices(v, false);
+        p.filter();
         if v.provider.split_whitespace().skip(1).any(|c| c == "skills") {
             if let Some((at, data)) = &v.catalog
                 && at.elapsed() < Duration::from_secs(30)
@@ -414,6 +416,24 @@ impl Palette {
             self.add(format!("{key} · {name}"), detail, detail, action);
         }
     }
+    fn voice_choices(&mut self, v: &View, include_overrides: bool) {
+        for choice in v.voice.choices() {
+            if choice.id.is_empty() && !include_overrides {
+                continue;
+            }
+            let title = if choice.active {
+                format!("✓ {}", choice.title)
+            } else {
+                choice.title.into()
+            };
+            let action = if choice.id.is_empty() {
+                Info
+            } else {
+                Voice(choice.id)
+            };
+            self.add(title, choice.about, choice.id, action);
+        }
+    }
     fn browse(&mut self, topic: &'static str, v: &mut View) -> bool {
         self.entries.clear();
         self.group = 0;
@@ -430,14 +450,7 @@ impl Palette {
                 "Finding sessions…"
             }
             "voice" => {
-                for choice in v.voice.choices() {
-                    let title = if choice.active {
-                        format!("✓ {}", choice.title)
-                    } else {
-                        choice.title.into()
-                    };
-                    self.add(title, choice.about, choice.id, Voice(choice.id));
-                }
+                self.voice_choices(v, true);
                 "Choose voice mode"
             }
             _ => {

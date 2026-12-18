@@ -1,15 +1,6 @@
 // No transcript metadata, cookies or automatic redirects on either stream.
 import Foundation
 
-struct VoiceFailure: Error {
-    let message: String
-    init(_ message: String) { self.message = message }
-}
-
-func note(_ message: String) {
-    FileHandle.standardError.write(Data((message + "\n").utf8))
-}
-
 struct Service {
     let mouth: URL
     let ears: URL

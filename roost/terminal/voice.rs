@@ -26,7 +26,8 @@ pub struct Choice {
     pub active: bool,
 }
 
-pub const USAGE: &str = "/voice read local|voicecore · /voice mic local|private|shared";
+pub const USAGE: &str =
+    "/voice to choose · /voice read local|voicecore · /voice mic local|private|shared";
 pub const SHARED_WARNING: &str = "VoiceCore may log shared audio · /voice mic shared confirm";
 
 impl Voice {
@@ -69,21 +70,21 @@ impl Voice {
             ("read local", "local read", "Speak on this Mac", read),
             (
                 "read voicecore",
-                "voicecore read",
+                "VoiceCore read",
                 "Send text to VoiceCore",
                 read,
             ),
-            ("mic local", "local mic", "On-device recognition", mic),
+            ("mic local", "local dictation", "On-device recognition", mic),
             (
                 "mic private",
-                "private mic",
-                "VoiceCore · private handshake required",
+                "VoiceCore dictation · private",
+                "Requires private acknowledgement",
                 mic,
             ),
             (
                 "mic shared",
-                "shared mic",
-                "VoiceCore may log microphone audio",
+                "VoiceCore dictation · shared",
+                "May log microphone audio",
                 mic,
             ),
         ]

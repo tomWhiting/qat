@@ -120,7 +120,9 @@ Where no candidate dominates, keep the trade-off visible in the
   terminal without replacing a draft. Search help by action and see
   its current composer binding after reload. Open Commands with a colon on
   an empty prompt. Keep a literal leading colon and pasted text available.
-  Give Help more room than Commands when the terminal allows. Separate
+  Give Help more room than Commands when the terminal allows. Keep the
+  terminal background throughout a palette. Choose dictation independently
+  of reading and confirm shared microphone capture. Separate
   the draft from status and history on taller panes. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.

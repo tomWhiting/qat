@@ -91,14 +91,13 @@ impl Palette {
     }
 
     fn line(&self, out: &mut impl Write, a: &Area, i: usize) -> io::Result<()> {
-        let w = a.width - 4;
-        let normal = "\x1b[0;48;5;235;38;5;253m";
-        let muted = "\x1b[0;48;5;235;38;5;248m";
-        let accent = "\x1b[0;1;48;5;235;38;5;79m";
-        let selected = "\x1b[0;1;48;5;24;38;5;231m";
+        let w = a.width - 5;
+        let normal = "\x1b[0m";
+        let muted = "\x1b[0;38;5;248m";
+        let accent = "\x1b[0;1;38;5;79m";
+        let selected = "\x1b[0;1m";
         write!(out, "\x1b[{}G", a.x + 1)?;
-        // The outside cells use the terminal background. Painting them
-        // with the interior fill would put a square behind each curve.
+        // Keep the terminal background everywhere, even on the cursor row.
         let edge = "\x1b[0;38;5;245m";
         if i == 0 || i == a.height - 1 {
             let (l, r) = if i == 0 {
@@ -109,7 +108,8 @@ impl Palette {
             return write!(out, "{edge}{l}{}{r}{RESET}", "─".repeat(a.width - 2));
         }
         let mut label = |style: &str, title: &str, right: &str| -> io::Result<()> {
-            write!(out, "{edge}│{style} ")?;
+            let mark = if style == selected { '›' } else { ' ' };
+            write!(out, "{edge}│{style}{mark} ")?;
             let rw = table::width(right.as_bytes(), w);
             if rw > 0 && rw + 10 < w {
                 cell(out, title.as_bytes(), w - rw - 1, false)?;
@@ -132,7 +132,7 @@ impl Palette {
             );
         }
         if i == 1 + usize::from(self.prompt) {
-            write!(out, "{edge}│\x1b[0;48;5;237;38;5;255m› ")?;
+            write!(out, "{edge}│\x1b[0m› ")?;
             if !self.prompt && self.editor.text.is_empty() {
                 write!(out, "\x1b[38;5;248m")?;
                 cell(out, b"Type to search", a.input_width, false)?;

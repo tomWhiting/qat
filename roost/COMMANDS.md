@@ -76,7 +76,7 @@ The agent in this conversation now appears as **Rowan**.
 | `/find TEXT` | Search this conversation's history. |
 | `/fork`, `/fork TURN` | Branch from the end or through the specified turn. |
 | `/save`, `/restore` | Save the workspace or reopen saved conversations. |
-| `/voice`, `/voice MODE` | Show or choose [speech and dictation](README.md#speak-and-listen) in this pane. Choose reading or microphone independently. Shared capture requires confirmation. |
+| `/voice`, `/voice MODE` | Choose [speech and dictation](README.md#speak-and-listen) independently in this pane. Use `/voice status` to show both. Shared capture requires confirmation. |
 | `/record` | Start or stop timing capture for this pane. **Ctrl-K** also toggles capture. |
 | `/queue TEXT` | Send a message when the slot is ready. **Ctrl-Q** queues an ordinary draft. |
 | `/dequeue`, `/unqueue` | Resume a paused queue or discard waiting messages. |

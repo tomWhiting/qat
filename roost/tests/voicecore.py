@@ -228,7 +228,7 @@ def run(peer):
         term.send(b" confirm\r")
         assert b"SHARED mic" in term.expect(b"SHARED dictation")
         term.mouse(4,1)
-        term.expect("✓ shared mic".encode(), plain=True)
+        term.expect("✓ VoiceCore dictation · shared".encode(), plain=True)
         term.send(b"local mic\r")
         term.expect(b"local dictation")
         term.send(b"/voice local\r")
@@ -257,7 +257,7 @@ def run(peer):
         env.update(ROOST_STT="",ROOST_TTS="")
         term=Terminal("--voicecore-private","attach","1")
         assert b"STT override" in term.expect(b"1/1")
-        term.send(b"/voice\r")
+        term.send(b"/voice status\r")
         label=term.expect(b"dictation off")
         assert b"speech off" in label and b"private dictation" not in label
         term.send(b"\x17d")

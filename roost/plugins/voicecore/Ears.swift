@@ -27,7 +27,7 @@ extension Service {
             return model
         } catch {
             if shared { throw VoiceFailure("Shared handshake failed · no audio sent · check ROOST_EARS") }
-            throw VoiceFailure("Private handshake failed · no audio sent · check ROOST_EARS")
+            throw VoiceFailure("Private handshake failed · no audio sent · /voice to choose another mic")
         }
     }
 
@@ -85,7 +85,7 @@ extension Service {
                 guard !finishing else { continue }
                 guard allowed else { throw VoiceFailure("Allow Microphone in Privacy & Security") }
                 mic = Microphone()
-                try mic?.start(pipe)
+                try mic?.start({ pipe.offer(.samples($0)) }, failed: { pipe.finish(throwing: $0) })
                 deadline?.cancel()
                 note(shared ? "@roost shared" : "@roost listening")
             case .samples(let block):

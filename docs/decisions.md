@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D77 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D78 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1269,6 +1269,7 @@ preparation changes enough to reconsider the default.
 
 A filled corner cell leaves a square outside a rounded glyph. Draw the
 outline on the terminal background and fill only the interior cells.
+[D78](#2026-12-18--d78--use-the-terminal-background-and-separate-voice-routes) revises the interior fill.
 Reclaim the title and navigation rows for results. Put scope and count
 beside the query and reserve extra rows for confirmations, restrictions
 and help. Share the [overlay geometry](../roost/terminal/ui/palette/overlay.rs)
@@ -1280,3 +1281,17 @@ on an empty prompt, preserve doubled punctuation and paste, and keep
 the strip available through [bar configuration](../roost/APPEARANCE.md).
 Revisit the cutoffs if [terminal checks](../roost/tests/palette.py)
 show lost input space or hidden actions at smaller dimensions.
+
+## 2026-12-18 · D78 · Use the terminal background and separate voice routes
+
+Even an inset fill leaves a rectangle inside a rounded border. Keep the
+default background throughout, with a bold marker for [selection](../roost/tests/palette.py).
+Offer microphone and reading choices in both Commands and the voice picker.
+Keep shared capture explicit when a private handshake fails.
+
+On macOS 26 the terminal can lack the speech usage string required by the
+legacy helper, causing an abort before recording. Use the installed on-device
+[transcriber](../roost/plugins/dictate/Analyzer.swift) and share capture
+and resampling with VoiceCore. Keep the legacy path for older systems.
+Revisit if [offline verification](../roost/plugins/dictate/check) loses
+partial results or a supported locale cannot run locally.

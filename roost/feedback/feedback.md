@@ -254,7 +254,7 @@ this could be clearer.
 
 **Tasks**
 
-- [ ] Reproduce the dictation failure separately for the local helper and VoiceCore. Report the failing step and a useful recovery action.
+- [x] A macOS speech authorization abort in Rex led to [on-device recognition](../plugins/dictate/Analyzer.swift) on macOS 26. The [local check](../plugins/dictate/check) verifies generated speech. Shared VoiceCore returned the test sentence. Private recognition failed before sending audio. Choose a route via `/voice` or search `:voicecore dictation`. Live microphone retries remain open below.
 - [x] Show the active microphone and playback routes in the picker, including overrides. Mark the current selection. Verified in the Roost worktree with default and custom helpers.
 - [x] Choose microphone and playback independently. Require confirmation before shared capture. [Scripted retries](../tests/voice_routes.py) exercise silent failures and retain the unsent draft.
 - [x] Verify editable partials, final reconciliation and cancellation across panes with [scripted input](../tests/interactions.py).
@@ -309,7 +309,7 @@ Lastly, I think we should change the default key binding for the command palette
 **Tasks**
 
 - [x] Give the command palette a rounded border and show the current shortcut.
-- [x] Fit search, category and count on one row. Use the terminal background behind the outline. Drop the persistent navigation bars and keep confirmations and refusal reasons visible. The [terminal fixture](../tests/palette.py) checks the outline, widths and inline category. Very narrow views shorten the category or omit the count.
+- [x] Fit search, category and count on one row. Keep the terminal background throughout and mark selection without a filled row. Drop the persistent navigation bars and keep confirmations and refusal reasons visible. The [terminal fixture](../tests/palette.py) checks the outline, widths and inline category. Very narrow views shorten the category or omit the count.
 - [ ] Share the picker layout and navigation with help, model selection, search and sessions. Test mouse and keyboard use on narrow terminals.
 - [x] Switch categories with Tab and Shift-Tab.
 - [x] Open Commands with `:` on an empty prompt or `Ctrl+:` while composing. Use `::` for a literal colon. Verify bracketed paste, editable drafts, remapping and supported [key reports](../terminal/ui/bindings.rs).

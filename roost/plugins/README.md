@@ -373,9 +373,13 @@ exec /usr/bin/say -r 215
 [On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
 from the package directory. `target/release/roost-dictate --check` checks launch
 only. F3 starts microphone access. Wait for **Listening** before speaking.
-If the local helper exits before then, check Microphone and Speech Recognition
-in macOS Privacy & Security, the selected Sound input and the on-device language
-in `ROOST_LOCALE`. An empty helper setting disables that action.
+On macOS 26 with Swift 6.2 or newer, the helper uses Apple's
+[on-device SpeechAnalyzer](https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition).
+Run `plugins/dictate/check` with the Australian English voice and speech
+model installed to verify partial and final text without recording or playback.
+Check Microphone in macOS Privacy & Security, Sound input and the language
+in `ROOST_LOCALE`. Older builds also require Speech Recognition permission
+and a terminal that declares its usage. An empty helper setting disables that action.
 
 ## VoiceCore on macOS
 

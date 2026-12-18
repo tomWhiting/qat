@@ -34,7 +34,7 @@ const COMMANDS: &[Command] = &[
     Command(
         "voice",
         Optional("MODE"),
-        "Voice · local, voicecore, private or shared",
+        "Choose dictation and read-aloud services",
     ),
     Command(
         "protocol",
@@ -637,9 +637,13 @@ impl View {
             "protocol" => self.inspect_protocol(value),
             "call" => self.start_job(Task::Call, value),
             "record" => self.toggle_record(),
+            "voice" if matches!(value, "" | "mic" | "mic voicecore" | "read") => {
+                self.palette = palette::Palette::field(self, op);
+                self.palette.is_some()
+            }
             "voice" => {
                 let mut reset = false;
-                if !value.is_empty() {
+                if value != "status" {
                     let Some(mode) = self.voice.parse(value) else {
                         self.notice = crate::voice::USAGE.into();
                         return false;
@@ -671,7 +675,7 @@ impl View {
                 if reset {
                     self.notice.push_str(" · auto-read off");
                 } else {
-                    self.notice.push_str(" · ^W r read · ^W d dictate");
+                    self.notice.push_str(" · /voice to change");
                 }
                 true
             }

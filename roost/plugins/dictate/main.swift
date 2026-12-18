@@ -1,6 +1,5 @@
-// Optional macOS speech-to-text helper. No audio file and no network fallback.
-// All state transitions happen on the main queue. A newline commits the draft,
-// closing the control pipe alone cancels recording.
+// Live dictation writes no audio file and never falls back to a network service.
+// A newline finishes the draft. Closing the control pipe cancels recording.
 import AVFoundation
 import Foundation
 import Speech
@@ -15,6 +14,7 @@ if CommandLine.arguments.contains("--check") {
     exit(0)
 }
 
+// Compatibility path for systems without SpeechAnalyzer.
 final class Dictation {
     private lazy var engine = AVAudioEngine()
     private let request = SFSpeechAudioBufferRecognitionRequest()
@@ -96,6 +96,18 @@ final class Dictation {
     }
 }
 
+#if compiler(>=6.2)
+if #available(macOS 26.0, *) {
+    Task {
+        do { try await transcribe() }
+        catch let error as VoiceFailure { fail(error.message) }
+        catch { fail("On-device recognition failed · check ROOST_LOCALE or choose /voice") }
+    }
+    dispatchMain()
+}
+#endif
+
+guard CommandLine.arguments.count == 1 else { fail("Audio verification requires macOS 26") }
 let dictation = Dictation()
 DispatchQueue.global().async {
     guard readLine() != nil else { fail("Local mic control closed · restart dictation") }

@@ -19,6 +19,11 @@ def layout():
         for corner in "╭╮╰╯":
             assert corner.encode() in frame
         assert edge + "╭".encode() in frame and edge + "╰".encode() in frame
+        # The outline, query, selection and body share the terminal background.
+        side = re.escape(edge + "│".encode())
+        segments = re.findall(side + rb"(.*?)" + side, frame)
+        assert segments and all(b"48;" not in row for row in segments), segments[:2]
+        assert "\x1b[0;1m› ".encode() in segments[1]
         plain = re.sub(rb"\x1b\[[0-9;]*m", b"", frame).decode()
         rows = re.findall(r"\x1b\[\d+G([╭│╰][^\x1b]*)",plain)
         rows = rows[:next(i+1 for i,row in enumerate(rows) if row.endswith("╯"))]
@@ -86,7 +91,7 @@ def palette():
         t.send(b"voicecore\r")
         t.expect(b"local dictation", plain=True)
         t.send(b"\x17cvoice mode\r")
-        t.expect("✓ voicecore".encode(), plain=True)
+        t.expect("✓ VoiceCore".encode(), plain=True)
         t.send(b"local\r")
         t.expect(b"Local helpers", plain=True)
         t.send(b"held draft")
