@@ -542,7 +542,8 @@ fn structured_results_are_listed_and_what_an_item_carried_is_kept() {
     );
     assert!(part(0, "raw-result").starts_with(r#"{"content":[{"type":"text""#));
     assert!(part(0, "raw-result").contains(r#""_meta":{"took":4}"#));
-    assert_eq!(held[1].output(), "One hit.\n\ncount: 1");
+    // What the server put in words follows the answer it describes.
+    assert_eq!(held[1].output(), "count: 1\n\n[also in text]\nOne hit.");
     // A plain answer stays the server's words. What came with it is kept
     // for inspection and stays out of the transcript.
     assert_eq!(
@@ -618,14 +619,16 @@ fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
             "error: quota\nretry: 30",
         ),
         ("list", text(r#"[{"x":1}]"#), "[0].x: 1"),
+        // A number and prose are the server's own words, kept as written
+        // in the order sent.
+        ("number", text("2"), "2"),
+        (
+            "mixed",
+            format!("{},{}", text("Two found."), text(r#"{"seen":true}"#)),
+            "Two found.\nseen: true",
+        ),
     ];
-    let mut items: Vec<String> = cases.iter().map(|(id, text, _)| item(id, text)).collect();
-    // A number and prose are the server's words and come first.
-    items.push(item("number", &text("2")));
-    items.push(item(
-        "mixed",
-        &format!("{},{}", text("Two found."), text(r#"{"seen":true}"#)),
-    ));
+    let items: Vec<String> = cases.iter().map(|(id, text, _)| item(id, text)).collect();
     let turns = format!(
         r#"[{{"id":"t","status":"completed","items":[{}]}}]"#,
         items.join(",")
@@ -646,11 +649,6 @@ fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
         assert_eq!(held[n].output(), expected, "{id}");
         assert_eq!(held[n].get("result"), Some("fields"));
     }
-    assert_eq!(held[7].output(), format!("2\n\n{answer}"));
-    assert_eq!(
-        held[8].output(),
-        format!("Two found.\n\n{answer}\n\n[also in text]\nseen: true")
-    );
     assert!(held.iter().all(|record| !record.output().contains('{')));
 }
 
@@ -659,39 +657,42 @@ fn telling_a_repeat_has_a_fixed_cost_and_text_beside_an_answer_a_fixed_size() {
     use projection::{ALSO, COMPARE, beside};
     let json = format!(r#"{{"v":"{}"}}"#, "z".repeat(10_000));
     let answer = Value::parse(json.as_bytes()).unwrap();
-    let spaced = format!("  {}  ", json.replace(':', " : "));
+    // A block is the JSON string the provider sent, read where it lies.
+    let quoted = [
+        format!("  {}  ", json.replace(':', " : ")),
+        json.clone(),
+        r#"{"other":1}"#.to_owned(),
+        "No change.".to_owned(),
+        "{not json".to_owned(),
+    ]
+    .map(|text| crate::json::quote(&text));
+    let block = |n: usize| Value::parse(quoted[n].as_bytes()).unwrap();
+    let cost = quoted[0].len() + json.len();
     // A repeat costs the bytes of both and nothing is added for it.
     let (mut work, mut extra) = (COMPARE, String::new());
-    assert!(beside(answer, &spaced, &mut work, &mut extra));
-    assert_eq!(
-        (work, extra.as_str()),
-        (COMPARE - spaced.len() - json.len(), "")
-    );
+    beside(answer, block(0), &mut work, &mut extra);
+    assert_eq!((work, extra.as_str()), (COMPARE - cost, ""));
     // With the allowance one byte short, the same repeat is not read. It
     // is kept as written, within the shared size, and says it was cut.
-    let mut work = spaced.len() + json.len() - 1;
-    assert!(beside(answer, &spaced, &mut work, &mut extra));
-    assert_eq!(work, spaced.len() + json.len() - 1);
+    let mut work = cost - 1;
+    beside(answer, block(0), &mut work, &mut extra);
+    assert_eq!(work, cost - 1);
     assert_eq!(extra.len(), ALSO + "\n…".len());
     assert!(extra.starts_with(r#"  {"v" : "zzz"#) && extra.ends_with("z\n…"));
     // Later blocks add nothing and are neither parsed nor compared.
     let before = (work, extra.clone());
-    assert!(beside(answer, &json, &mut work, &mut extra));
-    assert!(beside(answer, r#"{"other":1}"#, &mut work, &mut extra));
+    beside(answer, block(1), &mut work, &mut extra);
+    beside(answer, block(2), &mut work, &mut extra);
+    beside(answer, block(3), &mut work, &mut extra);
     assert_eq!((work, extra), before);
-    // Prose is never taken from where the server put it.
-    assert!(!beside(
-        answer,
-        "No change.",
-        &mut COMPARE.clone(),
-        &mut String::new()
-    ));
-    assert!(!beside(
-        answer,
-        "{not json",
-        &mut COMPARE.clone(),
-        &mut String::new()
-    ));
+    // Prose is kept as written and is not compared. Text that only looks
+    // like JSON is read once and kept the same way.
+    let (mut work, mut extra) = (COMPARE, String::new());
+    beside(answer, block(3), &mut work, &mut extra);
+    assert_eq!((work, extra.as_str()), (COMPARE, "No change."));
+    beside(answer, block(4), &mut work, &mut extra);
+    assert_eq!(work, COMPARE - quoted[4].len() - json.len());
+    assert_eq!(extra, "No change.\n{not json");
 
     // Seven repeats of a 10 KiB answer: three are read and left out, the
     // fourth is past the allowance and the rest find no room.
@@ -707,6 +708,85 @@ fn telling_a_repeat_has_a_fixed_cost_and_text_beside_an_answer_a_fixed_size() {
     assert_eq!(listed.len(), "v: ".len() + 10_000);
     assert_eq!(also.len(), ALSO + "\n…".len());
     assert!(also.starts_with(r#"{"v":"zzz"#) && also.ends_with("z\n…"));
+}
+
+#[test]
+fn nothing_sent_beside_a_structured_answer_can_crowd_it_out() {
+    // A 2 KiB answer under 300 KiB of prose, a different JSON block and a
+    // closing remark. The answer leads and is whole. Everything else shares
+    // one allowance, is cut on a character and says so.
+    let answer = format!(
+        r#"{{"total":40,"rows":[{}]}}"#,
+        (0..40)
+            .map(|n| format!(r#"{{"id":{n},"name":"row {n} of the answer"}}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let text = |words: &str| format!(r#"{{"type":"text","text":{}}}"#, crate::json::quote(words));
+    let prose = "Résumé of the search.\n".repeat(13_000);
+    let item = format!(
+        r#"{{"type":"mcpToolCall","id":"big","server":"s","tool":"t","status":"completed","arguments":{{}},"result":{{"content":[{},{},{}],"structuredContent":{answer},"_meta":{{"pad":"{}"}}}}}}"#,
+        text(&prose),
+        text(r#"{"total":41}"#),
+        text("Done."),
+        "m".repeat(200_000),
+    );
+    assert!(item.len() > 500_000);
+    let mut listed = String::new();
+    crate::json::fields(
+        &mut listed,
+        Value::parse(answer.as_bytes()).unwrap(),
+        &[],
+        usize::MAX,
+    );
+    let check = |body: &str| {
+        let record = Record::parse(body).unwrap();
+        let (first, also) = record.output().split_once("\n\n[also in text]\n").unwrap();
+        assert_eq!(first, listed);
+        assert!(also.starts_with("Résumé of the search.\nRésumé") && also.ends_with("\n…"));
+        assert!(
+            also.len() <= projection::ALSO + "\n…".len(),
+            "{}",
+            also.len()
+        );
+        assert!(!also.contains("total") && !also.contains("Done."));
+        // The result as returned is kept from its start and says it was cut.
+        let raw = record
+            .parts()
+            .find(|(kind, _)| *kind == "raw-result")
+            .unwrap()
+            .1;
+        assert!(raw.starts_with(r#"{"content":[{"type":"text","text":"R"#));
+        assert!(
+            raw.len() <= 4096 + 16 && raw.ends_with("… [clipped]"),
+            "{}",
+            raw.len()
+        );
+        body.len()
+    };
+    // A history page has no item limit of its own, so these are the
+    // projection's own bounds: the answer, 8 KiB beside it and the sections.
+    let page = projection::render_item(Value::parse(item.as_bytes()).unwrap(), true).unwrap();
+    assert!(check(&page.1) < listed.len() + projection::ALSO + 6 * 1024);
+    let mut r = room("a");
+    let turns = format!(r#"[{{"id":"t","status":"completed","items":[{item}]}}]"#);
+    projection::restore_turns(&mut r, Value::parse(turns.as_bytes()).unwrap(), false);
+    check(&r.entries[0].body);
+
+    // An answer that is mostly line breaks is listed within the output
+    // limit, not at three bytes for each break.
+    let lines = format!(r#"{{"log":"{}"}}"#, "a\\n".repeat(30_000));
+    let item = format!(
+        r#"{{"type":"mcpToolCall","id":"log","server":"s","tool":"t","status":"completed","arguments":{{}},"result":{{"content":[],"structuredContent":{lines}}}}}"#
+    );
+    let page = projection::render_item(Value::parse(item.as_bytes()).unwrap(), true).unwrap();
+    let output = Record::parse(&page.1).unwrap().output();
+    assert!(output.starts_with("log:\n  a\n  a\n") && output.ends_with("\n…"));
+    assert!(
+        output.len() <= data::activity::OUTPUT + "\n…".len(),
+        "{}",
+        output.len()
+    );
 }
 
 #[test]

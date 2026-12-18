@@ -106,96 +106,117 @@ const SHOWN: &[&str] = &[
     "action",
 ];
 
-/// The text blocks of a result, with anything else named in its place. A
-/// block that `elsewhere` accounts for is left to it.
+/// The text blocks of a result, with anything else named in its place.
 #[expect(clippy::disallowed_types, reason = "one bounded result")]
-fn said(
-    blocks: Option<Value<'_>>,
-    text_type: &str,
-    mut elsewhere: impl FnMut(&str) -> bool,
-) -> String {
+fn said(blocks: Option<Value<'_>>, text_type: &str) -> String {
     let mut text = String::new();
-    let list = blocks.filter(|b| b.raw().starts_with(b"["));
-    for block in list.into_iter().flat_map(|b| b.children()).map(|c| c.value) {
-        let words = if block.text("type") == text_type {
-            block.text("text")
-        } else {
-            "[non-text content]".into()
-        };
-        if block.text("type") == text_type && elsewhere(&words) {
-            continue;
-        }
+    for block in each(blocks) {
         if !text.is_empty() {
             text.push('\n');
         }
-        text.push_str(&words);
+        match words(block, text_type) {
+            Some(words) => text.push_str(&crate::json::decode(words)),
+            None => text.push_str(OTHER),
+        }
     }
     text
+}
+
+const OTHER: &str = "[non-text content]";
+
+fn each(blocks: Option<Value<'_>>) -> impl Iterator<Item = Value<'_>> {
+    let list = blocks.filter(|b| b.raw().starts_with(b"["));
+    list.into_iter().flat_map(|b| b.children()).map(|c| c.value)
+}
+
+/// The text of a block of the wanted type, still as the provider wrote it.
+fn words<'a>(block: Value<'a>, text_type: &str) -> Option<Value<'a>> {
+    block
+        .get("type")
+        .is_some_and(|kind| kind.equals_str(text_type))
+        .then(|| block.get("text"))?
+        .filter(|text| text.raw().starts_with(b"\""))
 }
 
 /// Bytes of a structured answer and its text read to tell whether the
 /// text repeats the answer. Past this, both are kept without comparing.
 pub(super) const COMPARE: usize = 64 * 1024;
-/// All the text shown beside one structured answer.
+/// Everything shown beside one structured answer, whatever its kind.
 pub(super) const ALSO: usize = SECTION;
+const CUT: &str = "\n…";
 
-/// Deal with a text block that looks like JSON sent beside a structured
-/// answer. MCP has a server repeat its answer as text for older clients,
-/// and nothing makes the two agree. A block written the same as the answer
-/// is left out. Any other is listed by name in `extra`, or kept there as
-/// written once `work` is spent, so only a true repeat goes unshown. Every
-/// block shares the size of `extra`, which says where it was cut. Returns
-/// false for prose, which stays where the server put it.
+/// Add `text` to what is shown beside an answer, within what is left of
+/// the shared allowance. `size` is its whole length, which may be more
+/// than was decoded.
 #[expect(clippy::disallowed_types, reason = "text within the shared budget")]
-pub(super) fn beside(answer: Value<'_>, block: &str, work: &mut usize, extra: &mut String) -> bool {
-    if !block.trim_start().starts_with(['{', '[']) {
-        return false;
-    }
-    // With no room left, nothing a block holds could be shown. It is not
-    // read, and the mark says something was left out.
-    let room = ALSO.saturating_sub(extra.len());
-    if room == 0 {
-        if !extra.ends_with('…') {
-            extra.push_str("\n…");
-        }
-        return true;
-    }
-    let cost = block.len() + answer.raw().len();
-    let mut value = None;
-    if cost <= *work {
-        *work -= cost;
-        let Ok(parsed) = Value::parse(block.as_bytes()) else {
-            return false;
-        };
-        if crate::json::same(answer, parsed) {
-            return true;
-        }
-        value = Some(parsed);
-    }
+fn add(extra: &mut String, text: &str, size: usize) {
     if !extra.is_empty() {
         extra.push('\n');
     }
-    match value {
-        Some(value) => crate::json::fields(extra, value, &[], room),
-        None => {
-            let keep = block.floor_char_boundary(block.len().min(room));
-            extra.push_str(&block[..keep]);
-            if keep < block.len() {
-                extra.push_str("\n…");
-            }
-        }
+    let room = ALSO.saturating_sub(extra.len());
+    extra.push_str(&text[..text.floor_char_boundary(text.len().min(room))]);
+    if size > room {
+        extra.push_str(CUT);
     }
-    true
 }
 
+/// Add one text block sent beside a structured answer to `extra`, which
+/// every block shares. MCP has a server repeat its answer as text for older
+/// clients, and nothing makes the two agree. A block written the same as
+/// the answer is left out. Other JSON is listed by name, or kept as written
+/// once `work` is spent, and prose is kept as written, so only a true
+/// repeat goes unshown. No more of a block is decoded than can be compared
+/// or shown, and none of it once the allowance is full.
+#[expect(clippy::disallowed_types, reason = "text within the shared budget")]
+pub(super) fn beside(answer: Value<'_>, text: Value<'_>, work: &mut usize, extra: &mut String) {
+    let room = ALSO.saturating_sub(extra.len() + 1);
+    if room == 0 || extra.ends_with(CUT) {
+        if !extra.ends_with(CUT) {
+            extra.push_str(CUT);
+        }
+        return;
+    }
+    // Enough to show, and to see whether it could be JSON.
+    let (shown, size) = crate::json::within(text, room + 1);
+    let cost = text.raw().len() + answer.raw().len();
+    if shown.trim_start().starts_with(['{', '[']) && cost <= *work {
+        *work -= cost;
+        // The raw text is within the allowance, so the whole is too.
+        let whole = crate::json::decode(text);
+        if let Ok(value) = Value::parse(whole.as_bytes()) {
+            if !crate::json::same(answer, value) {
+                if !extra.is_empty() {
+                    extra.push('\n');
+                }
+                crate::json::fields(extra, value, &[], room);
+            }
+            return;
+        }
+    }
+    add(extra, &shown, size);
+}
+
+/// The start of `raw` as text within `max` bytes, saying when there was
+/// more. Nothing past that is copied.
 #[expect(clippy::disallowed_types, reason = "one bounded section")]
-fn clip(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        text.truncate(text.floor_char_boundary(max));
+fn start(raw: &[u8], max: usize) -> String {
+    let head = &raw[..raw.len().min(max)];
+    let valid = std::str::from_utf8(head).map_or_else(|e| e.valid_up_to(), str::len);
+    let mut text = String::from_utf8_lossy(&head[..valid]).into_owned();
+    if valid < raw.len() {
         text.push('\n');
         text.push_str(data::activity::CLIPPED);
     }
     text
+}
+
+#[expect(clippy::disallowed_types, reason = "one bounded section")]
+fn clip(text: String, max: usize) -> String {
+    if text.len() > max {
+        start(text.as_bytes(), max)
+    } else {
+        text
+    }
 }
 
 #[expect(
@@ -222,7 +243,7 @@ impl Call {
                 let mut text = String::new();
                 crate::json::fields(&mut text, args, &[], RAW);
                 parts.push(("fields", text));
-                parts.push(("raw", clip(args.raw_id(), RAW)));
+                parts.push(("raw", start(args.raw(), RAW)));
             }
         };
         let mut call = Self {
@@ -262,26 +283,29 @@ impl Call {
                 arguments(&mut call.parts);
                 let result = item.get("result").filter(|r| r.raw() != b"null");
                 let content = result.and_then(|r| r.get("content"));
-                // The server's own structured answer, after whatever it
-                // put in words and before anything else its text states.
+                // The server's own structured answer comes first, so nothing
+                // sent with it can push it out of the record. Whatever its
+                // text says follows, within one allowance.
                 let data = result
                     .and_then(|r| r.get("structuredContent"))
                     .filter(|d| d.raw() != b"null");
-                let (mut work, mut extra) = (COMPARE, String::new());
-                let mut text = said(content, "text", |block| {
-                    data.is_some_and(|data| beside(data, block, &mut work, &mut extra))
-                });
+                let mut text = String::new();
                 if let Some(data) = data {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
-                    }
                     crate::json::fields(&mut text, data, &[], data::activity::OUTPUT);
+                    let (mut work, mut extra) = (COMPARE, String::new());
+                    for block in each(content) {
+                        match words(block, "text") {
+                            Some(words) => beside(data, words, &mut work, &mut extra),
+                            None => add(&mut extra, OTHER, OTHER.len()),
+                        }
+                    }
                     if !extra.is_empty() {
                         text.push_str("\n\n[also in text]\n");
                         text.push_str(&extra);
                     }
-                    call.listed(result.map(|r| r.raw_id()).unwrap_or_default());
+                    call.listed(result.map_or(&[][..], |r| r.raw()));
                 } else {
+                    text = said(content, "text");
                     call.list(&mut text);
                 }
                 if let Some(reason) = item
@@ -300,7 +324,7 @@ impl Call {
                     None => tool,
                 };
                 arguments(&mut call.parts);
-                let mut text = said(item.get("contentItems"), "inputText", |_| false);
+                let mut text = said(item.get("contentItems"), "inputText");
                 call.list(&mut text);
                 if item.get("success").is_some_and(|s| s.raw() == b"false") {
                     call.status = "failed".into();
@@ -347,12 +371,12 @@ impl Call {
             crate::json::fields(&mut listed, value, &[], data::activity::OUTPUT);
         }
         if !listed.is_empty() {
-            self.listed(std::mem::replace(text, listed));
+            self.listed(std::mem::replace(text, listed).as_bytes());
         }
     }
-    fn listed(&mut self, original: String) {
+    fn listed(&mut self, original: &[u8]) {
         self.notes.push(("result", "fields".into()));
-        self.parts.push(("raw-result", clip(original, RAW)));
+        self.parts.push(("raw-result", start(original, RAW)));
     }
 
     /// Each changed file with the provider's own patch text, unaltered.

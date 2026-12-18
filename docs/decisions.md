@@ -1449,9 +1449,13 @@ most their combined length. Another member order, a subset, an escape
 spelled differently or a repeated name reads as different, and then both
 are kept. Each result has 64 KiB of answer and text to read for this.
 Past it nothing more is parsed or compared and a block that looks like
-JSON is kept as written. Everything shown beside one answer shares 8 KiB
-and ends with `…` where it was cut. Once that is full, later blocks are
-not read. The flattener holds no more of a value than it can show.
+JSON is kept as written. The answer comes first. Everything sent with it,
+prose included, follows under `[also in text]`, shares 8 KiB and ends with
+`…` where it was cut, so nothing can push the answer out of the record.
+Once that is full, later blocks are not decoded. A block is decoded only
+as far as it can be compared or shown, and the result as returned is
+copied only as far as it is kept. The flattener holds no more of a value
+than it can show and counts its own names, indentation and line breaks.
 
 A serializer that orders members differently in the two copies now shows
 both. That costs rows, not information. Evidence is in the
@@ -1460,4 +1464,3 @@ comparison is asserted to the byte, and seven repeats of a 10 KiB answer
 are read three times and no more. Revisit if a common server is seen to
 order the two copies differently, or if 8 KiB beside an answer hides
 something that mattered.
-

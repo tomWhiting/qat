@@ -90,7 +90,7 @@ pub fn same(a: Value<'_>, b: Value<'_>) -> bool {
     clippy::disallowed_types,
     reason = "scratch for one value, bounded by the caller's limit"
 )]
-fn within(value: Value<'_>, limit: usize) -> (String, usize) {
+pub fn within(value: Value<'_>, limit: usize) -> (String, usize) {
     let raw = value.raw();
     let mut bytes = Vec::new();
     let mut size = 0;
@@ -114,7 +114,8 @@ fn within(value: Value<'_>, limit: usize) -> (String, usize) {
 /// arguments or structured result without its envelope. Nested members are
 /// named by path. A multi-line string follows its name, indented. Members
 /// whose path is in `skip` are left out for a caller that shows them itself.
-/// Stops with a final `…` line at `limit` bytes.
+/// Names, indentation and line breaks count towards `limit`. A listing cut
+/// there ends with a `…` line, which alone may pass it.
 #[expect(
     clippy::disallowed_types,
     reason = "one bounded display section and the path of the member being written"
@@ -180,7 +181,17 @@ fn walk(
         }
         return true;
     }
-    if out.len() >= end {
+    // Names, separators, indentation and line breaks all count, so what
+    // is written never passes `end`. A name with no room for any of its
+    // value is not written at all.
+    let mark = out.len();
+    if !path.is_empty() {
+        out.push_str(path);
+        out.push(':');
+    }
+    let named = out.len();
+    if named >= end {
+        out.truncate(mark);
         return false;
     }
     // Hold no more of a value than can be shown: its allowance, or one
@@ -192,23 +203,29 @@ fn walk(
         text.truncate(text.floor_char_boundary(each));
         let _ = write!(text, "… ({size} bytes)");
     }
-    let keep = &text[..text.floor_char_boundary(text.len().min(room))];
     if path.is_empty() {
-        out.push_str(keep);
-    } else if keep.contains('\n') {
-        out.push_str(path);
-        out.push(':');
-        for line in keep.split('\n') {
+        out.push_str(&text);
+    } else if text.contains('\n') {
+        for line in text.split('\n') {
+            if out.len() > end {
+                break;
+            }
             out.push_str("\n  ");
             out.push_str(line);
         }
     } else {
-        out.push_str(path);
-        out.push_str(": ");
-        out.push_str(keep);
+        out.push(' ');
+        out.push_str(&text);
+    }
+    if out.len() > end {
+        out.truncate(out.floor_char_boundary(end));
+        if out[named..].trim().is_empty() {
+            out.truncate(mark);
+        }
+        return false;
     }
     out.push('\n');
-    whole && keep.len() == text.len()
+    whole
 }
 
 #[cfg(test)]
@@ -273,8 +290,11 @@ mod tests {
             "timeout: 5\nflag: true\nnone: null\nnote:\n  a\n  b\ndeep.list[0]: 1\ndeep.list[1].k: v\ndeep.empty: {}\ntab key: x"
         );
         let mut out = String::new();
-        fields(&mut out, Value::parse(raw).unwrap(), &[], 20);
+        fields(&mut out, Value::parse(raw).unwrap(), &[], 24);
         assert_eq!(out, "command: ls\ntimeout: 5\n…");
+        let mut out = String::new();
+        fields(&mut out, Value::parse(raw).unwrap(), &[], 20);
+        assert_eq!(out, "command: ls\n…");
         // An outline states the size of what it shortens and carries on.
         let long = br#"{"stdout":"0123456789abcdef","interrupted":false,"file":{"content":"line\nline\nline","lines":3}}"#;
         let mut out = String::new();
@@ -300,6 +320,28 @@ mod tests {
             out,
             "command: ls\ntimeout: 5\nflag: true\nnone: null\ndeep.empty: {}\ntab key: x"
         );
+        // Names, indentation and line breaks count towards the limit. Only
+        // the mark that says a listing was cut may pass it.
+        let lines = format!(r#"{{"first":1,"log":"{}","last":2}}"#, "ab\\n".repeat(400));
+        for limit in [0, 1, 7, 8, 9, 12, 13, 14, 40, 41, 64, 1000] {
+            let mut out = String::from("kept ");
+            fields(
+                &mut out,
+                Value::parse(lines.as_bytes()).unwrap(),
+                &[],
+                limit,
+            );
+            let added = &out["kept ".len()..];
+            assert!(
+                added.ends_with('…') && added.len() <= limit + "\n…".len(),
+                "{limit}: {added:?}"
+            );
+            // A name is written whole with some of its value, or not at all.
+            assert!(
+                ["…", "first: 1\n…"].contains(&added) || added.starts_with("first: 1\nlog:\n  a"),
+                "{limit}: {added:?}"
+            );
+        }
         // A long value costs what is shown of it, whatever its size.
         let big = format!(r#"{{"a":"{}","b":1}}"#, "é".repeat(50_000));
         let value = Value::parse(big.as_bytes()).unwrap();
@@ -310,7 +352,7 @@ mod tests {
         assert_eq!(out, "a: éééé… (100000 bytes)\nb: 1");
         let mut out = String::new();
         fields(&mut out, value, &[], 9);
-        assert_eq!(out, "a: éééé\n…");
+        assert_eq!(out, "a: ééé\n…");
         // Past the depth bound a member is shown as it was written.
         let deep = br#"{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}"#;
         let mut out = String::new();
