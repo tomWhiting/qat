@@ -578,6 +578,8 @@ One point against `747f5d8`, in four parts: budgets held only for what was kept,
 
 `nothing_sent_beside_a_structured_answer_can_crowd_it_out` runs a 500 KiB item through the page path, which has no item limit, and through the room. The answer is whole and first in both, what follows is at most 8 KiB and its mark, and the raw result is its first 4 KiB. A value of 30,000 line breaks is listed within the output limit. Both failed on `747f5d8`.
 
+Two [projection cases](../providers/codex/routing.rs) caught gaps in `4708274`. A literal `Working\n…` hid the following `Build failed`, and 500 image placeholders grew the supplementary text to 8,536 bytes. Text, fields and placeholders now share one stopping condition. The source can contain a literal ellipsis anywhere. The display allows 8,192 bytes plus one four-byte cut marker. [Prefix decoding](../harness/wire/src/json.rs) stops at a complete character or escape. Inspection outlines still count the full decoded size when reporting it.
+
 **Remaining limits.** A result with no structured answer is its own text, and a command's output likewise. Those are still decoded whole, because a history page returns them whole. Their size is bounded by the 16 MiB limit on one provider line.
 
 ## 18. Future ideas for discussion

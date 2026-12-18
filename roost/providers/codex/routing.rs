@@ -623,6 +623,11 @@ fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
         // in the order sent.
         ("number", text("2"), "2"),
         (
+            "ellipsis",
+            format!("{},{}", text("Working\n…"), text("Build failed")),
+            "Working\n…\nBuild failed",
+        ),
+        (
             "mixed",
             format!("{},{}", text("Two found."), text(r#"{"seen":true}"#)),
             "Two found.\nseen: true",
@@ -666,7 +671,7 @@ fn telling_a_repeat_has_a_fixed_cost_and_text_beside_an_answer_a_fixed_size() {
         "{not json".to_owned(),
     ]
     .map(|text| crate::json::quote(&text));
-    let block = |n: usize| Value::parse(quoted[n].as_bytes()).unwrap();
+    let block = |n: usize| Some(Value::parse(quoted[n].as_bytes()).unwrap());
     let cost = quoted[0].len() + json.len();
     // A repeat costs the bytes of both and nothing is added for it.
     let (mut work, mut extra) = (COMPARE, String::new());
@@ -708,6 +713,33 @@ fn telling_a_repeat_has_a_fixed_cost_and_text_beside_an_answer_a_fixed_size() {
     assert_eq!(listed.len(), "v: ".len() + 10_000);
     assert_eq!(also.len(), ALSO + "\n…".len());
     assert!(also.starts_with(r#"{"v":"zzz"#) && also.ends_with("z\n…"));
+}
+
+#[test]
+fn non_text_blocks_share_the_limit_and_the_single_cut_mark() {
+    let image = r#"{"type":"image","data":"AA==","mimeType":"image/png"}"#;
+    let images = [image; 500].join(",");
+    for first in [
+        String::new(),
+        "x".repeat(projection::ALSO),
+        "é".repeat(projection::ALSO),
+        format!(r#"{{"log":"{}"}}"#, "x".repeat(projection::ALSO)),
+    ] {
+        let item = format!(
+            r#"{{"type":"mcpToolCall","id":"mixed","server":"s","tool":"t","status":"completed","arguments":{{}},"result":{{"content":[{{"type":"text","text":{}}},{images}],"structuredContent":{{"ok":true}}}}}}"#,
+            crate::json::quote(&first)
+        );
+        let page = projection::render_item(Value::parse(item.as_bytes()).unwrap(), true).unwrap();
+        let output = Record::parse(&page.1).unwrap().output();
+        let also = output.strip_prefix("ok: true\n\n[also in text]\n").unwrap();
+        assert!(
+            also.len() <= projection::ALSO + "\n…".len(),
+            "{}",
+            also.len()
+        );
+        assert!(also.ends_with("\n…"));
+        assert_eq!(also.matches('…').count(), 1);
+    }
 }
 
 #[test]

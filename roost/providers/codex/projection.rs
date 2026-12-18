@@ -145,55 +145,54 @@ pub(super) const COMPARE: usize = 64 * 1024;
 pub(super) const ALSO: usize = SECTION;
 const CUT: &str = "\n…";
 
-/// Add `text` to what is shown beside an answer, within what is left of
-/// the shared allowance. `size` is its whole length, which may be more
-/// than was decoded.
+/// Append one block beside a structured answer. False ends the entire
+/// listing, including non-text blocks. Provider text can itself end in
+/// an ellipsis, so the caller must never infer clipping from the output.
 #[expect(clippy::disallowed_types, reason = "text within the shared budget")]
-fn add(extra: &mut String, text: &str, size: usize) {
-    if !extra.is_empty() {
-        extra.push('\n');
-    }
-    let room = ALSO.saturating_sub(extra.len());
-    extra.push_str(&text[..text.floor_char_boundary(text.len().min(room))]);
-    if size > room {
-        extra.push_str(CUT);
-    }
-}
-
-/// Add one text block sent beside a structured answer to `extra`, which
-/// every block shares. MCP has a server repeat its answer as text for older
-/// clients, and nothing makes the two agree. A block written the same as
-/// the answer is left out. Other JSON is listed by name, or kept as written
-/// once `work` is spent, and prose is kept as written, so only a true
-/// repeat goes unshown. No more of a block is decoded than can be compared
-/// or shown, and none of it once the allowance is full.
-#[expect(clippy::disallowed_types, reason = "text within the shared budget")]
-pub(super) fn beside(answer: Value<'_>, text: Value<'_>, work: &mut usize, extra: &mut String) {
-    let room = ALSO.saturating_sub(extra.len() + 1);
-    if room == 0 || extra.ends_with(CUT) {
-        if !extra.ends_with(CUT) {
+pub(super) fn beside(
+    answer: Value<'_>,
+    text: Option<Value<'_>>,
+    work: &mut usize,
+    extra: &mut String,
+) -> bool {
+    let mark = extra.len();
+    let room = ALSO.saturating_sub(mark + usize::from(mark != 0));
+    if room == 0 {
+        if mark <= ALSO {
             extra.push_str(CUT);
         }
-        return;
+        return false;
     }
-    // Enough to show, and to see whether it could be JSON.
-    let (shown, size) = crate::json::within(text, room + 1);
-    let cost = text.raw().len() + answer.raw().len();
-    if shown.trim_start().starts_with(['{', '[']) && cost <= *work {
-        *work -= cost;
-        // The raw text is within the allowance, so the whole is too.
-        let whole = crate::json::decode(text);
-        if let Ok(value) = Value::parse(whole.as_bytes()) {
-            if !crate::json::same(answer, value) {
-                if !extra.is_empty() {
-                    extra.push('\n');
+    if mark != 0 {
+        extra.push('\n');
+    }
+    let cut = if let Some(text) = text {
+        let (shown, cut) = crate::json::prefix(text, room);
+        let cost = text.raw().len() + answer.raw().len();
+        // An MCP server may repeat its answer for older clients. Only
+        // decode past the display prefix for a bounded comparison.
+        if shown.trim_start().starts_with(['{', '[']) && cost <= *work {
+            *work -= cost;
+            let whole = cut.then(|| crate::json::decode(text));
+            let json = whole.as_deref().unwrap_or(&shown);
+            if let Ok(value) = Value::parse(json.as_bytes()) {
+                if crate::json::same(answer, value) {
+                    extra.truncate(mark);
+                    return true;
                 }
-                crate::json::fields(extra, value, &[], room);
+                return crate::json::fields(extra, value, &[], room);
             }
-            return;
         }
+        extra.push_str(&shown);
+        cut
+    } else {
+        extra.push_str(&OTHER[..room.min(OTHER.len())]);
+        OTHER.len() > room
+    };
+    if cut {
+        extra.push_str(CUT);
     }
-    add(extra, &shown, size);
+    !cut
 }
 
 /// The start of `raw` as text within `max` bytes, saying when there was
@@ -294,9 +293,8 @@ impl Call {
                     crate::json::fields(&mut text, data, &[], data::activity::OUTPUT);
                     let (mut work, mut extra) = (COMPARE, String::new());
                     for block in each(content) {
-                        match words(block, "text") {
-                            Some(words) => beside(data, words, &mut work, &mut extra),
-                            None => add(&mut extra, OTHER, OTHER.len()),
+                        if !beside(data, words(block, "text"), &mut work, &mut extra) {
+                            break;
                         }
                     }
                     if !extra.is_empty() {

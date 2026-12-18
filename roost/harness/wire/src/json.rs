@@ -84,6 +84,27 @@ pub fn same(a: Value<'_>, b: Value<'_>) -> bool {
     tokens(a.raw()).eq(tokens(b.raw()))
 }
 
+/// A display prefix and whether any input remains. Stop decoding at the
+/// first scalar or escape that cannot fit. Only outlines need a full count.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one decode buffer bounded by both display room and source size"
+)]
+pub fn prefix(value: Value<'_>, limit: usize) -> (String, bool) {
+    let raw = value.raw();
+    if raw.first() == Some(&b'"') {
+        let input = &raw[1..raw.len() - 1];
+        let mut bytes = vec![0; limit.min(input.len())];
+        let (used, more) = lodestone_json::decode_prefix(input, false, &mut bytes);
+        bytes.truncate(used);
+        return (String::from_utf8(bytes).unwrap_or_default(), more);
+    }
+    let (text, size) = within(value, limit);
+    let more = text.len() < size;
+    (text, more)
+}
+
 /// A string's text up to `limit` bytes with its full decoded length, or
 /// that much of any other value as written. Nothing past the limit is held.
 #[expect(
@@ -115,22 +136,30 @@ pub fn within(value: Value<'_>, limit: usize) -> (String, usize) {
 /// named by path. A multi-line string follows its name, indented. Members
 /// whose path is in `skip` are left out for a caller that shows them itself.
 /// Names, indentation and line breaks count towards `limit`. A listing cut
-/// there ends with a `…` line, which alone may pass it.
+/// there ends with a `…` line, which alone may pass it. Returns whether
+/// the listing fit, independently of any literal ellipsis in the data.
 #[expect(
     clippy::disallowed_types,
     reason = "one bounded display section and the path of the member being written"
 )]
-pub fn fields(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize) {
+pub fn fields(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize) -> bool {
     outline(out, value, skip, limit, usize::MAX)
 }
 
 /// The same lines with each value held to `each` bytes and its full size
 /// stated, so one long text cannot crowd out the members after it.
 #[expect(clippy::disallowed_types, reason = "see `fields`")]
-pub fn outline(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize, each: usize) {
+pub fn outline(
+    out: &mut String,
+    value: Value<'_>,
+    skip: &[&str],
+    limit: usize,
+    each: usize,
+) -> bool {
     let start = out.len();
     let mut path = String::new();
-    if !walk(out, value, &mut path, skip, (start + limit, each), 0) {
+    let complete = walk(out, value, &mut path, skip, (start + limit, each), 0);
+    if !complete {
         if out.len() > start && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -139,6 +168,7 @@ pub fn outline(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize, 
     if out.ends_with('\n') {
         out.pop();
     }
+    complete
 }
 
 #[expect(clippy::disallowed_types, reason = "see `fields`")]
@@ -159,7 +189,7 @@ fn walk(
             if list {
                 let _ = write!(path, "[{n}]");
             } else {
-                let name = child.key.map_or_else(String::new, |key| within(key, 256).0);
+                let name = child.key.map_or_else(String::new, |key| prefix(key, 256).0);
                 if mark > 0 {
                     path.push('.');
                 }
@@ -194,14 +224,20 @@ fn walk(
         out.truncate(mark);
         return false;
     }
-    // Hold no more of a value than can be shown: its allowance, or one
-    // byte past the room left, which is enough to know it did not fit.
+    // Count the full value only when an outline can show its byte count.
     let room = end - out.len();
-    let (mut text, size) = within(value, each.min(room.saturating_add(1)));
-    let whole = size == text.len() || size > each;
-    if size > each {
-        text.truncate(text.floor_char_boundary(each));
-        let _ = write!(text, "… ({size} bytes)");
+    let (text, cut) = if each < room {
+        let (mut text, size) = within(value, each);
+        if size > each {
+            let _ = write!(text, "… ({size} bytes)");
+        }
+        (text, false)
+    } else {
+        prefix(value, room)
+    };
+    if cut && text.is_empty() {
+        out.truncate(mark);
+        return false;
     }
     if path.is_empty() {
         out.push_str(&text);
@@ -225,12 +261,23 @@ fn walk(
         return false;
     }
     out.push('\n');
-    whole
+    !cut
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefixes_keep_whole_escapes_and_report_only_real_cuts() {
+        let value = Value::parse(br#""a\u00e9\ud83d\ude00\n\u2026""#).unwrap();
+        let all = "aé😀\n…";
+        for limit in 0..=all.len() + 1 {
+            let (text, cut) = prefix(value, limit);
+            assert_eq!(text, &all[..all.floor_char_boundary(limit)]);
+            assert_eq!(cut, limit < all.len());
+        }
+    }
 
     #[test]
     fn the_same_value_is_told_by_its_tokens_alone() {
