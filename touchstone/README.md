@@ -4,12 +4,16 @@ Pick a sentence from an earlier conversation. Make it a plan, send work
 from it, keep talking and bring one finding back. Anyone should be able to
 open the files afterwards and establish which version each person received.
 
+Conversation branches stay independent. [Read across them](SPEC.md#read-across-branches)
+by reference. Taking a finding into your own document records a local edit
+and a link to its source.
+
 [Specification](SPEC.md) · [Plan](PLAN.md) · [Discussion](guiding-light-context.md) · [Shared example](fixtures/README.md)
 
 ## Hand out the work
 
-Each brief is a standalone assignment. Send the relevant file or paste the
-corresponding line below. All paths refer to the same checkout.
+Send one brief per contributor. All three start in the same qat checkout.
+Only the execution brief also covers the separate Codex Channels checkout.
 
 ```text
 Take the history assignment in /Users/deanwhiting/Developer/seats/astra/qat/touchstone/history/BRIEF.md. Read it and the linked conventions, then carry the assignment through its acceptance cases.
@@ -23,13 +27,13 @@ Take the scoped execution and Codex assignment in /Users/deanwhiting/Developer/s
 Take the Roost integration assignment in /Users/deanwhiting/Developer/seats/astra/qat/touchstone/roost/BRIEF.md. Read it and the linked conventions, then carry the assignment through its acceptance cases.
 ```
 
-| Owner | Write here | First thing others can consume |
+| Owner | Write here | First handoff |
 | --- | --- | --- |
 | [History](history/BRIEF.md) | `touchstone/history/` | Recover the pinned B passage after C exists. |
 | [Execution](execution/BRIEF.md) | `touchstone/execution/`, Roost's Codex adapter and its focused tests, necessary Codex fork changes | Compare the child request with the next parent request. |
 | [Roost](roost/BRIEF.md) | `touchstone/roost/`, shared files at this level, workspace integration and Roost outside the adapter | Select B, preview a proposal, accept it and return to the draft. |
 
-## What is here today
+## What the scaffold covers
 
 This is a separate Cargo workspace. The small [shared library](lib.rs)
 defines borrowed values for a pinned source, assignment and report. History

@@ -12,6 +12,8 @@ the selected context, detailed authoring instructions and return contract.
 The parent can keep working. It receives the proposal and references. Its
 next request contains none of the child's private working material.
 A second assignment can start at B after the parent has reached C.
+Return a pinned reference to the worker's result. Resolving it must work
+without merging the worker branch or keeping its checkout open.
 
 ## What belongs where
 
@@ -29,22 +31,18 @@ channel handling, normal CLI, configuration, approvals and sandbox intact.
 Keep Touchstone terminology, Git handling and authoring policy in the client.
 No new dependency from Roost to a vendor runtime.
 
-At handoff another contributor had edits in `roost/providers/codex/routing.rs`
-and `roost/harness/wire/src/json.rs`. Recheck the diff. Preserve their work,
-coordinate any overlapping changes and keep new cases separate where possible.
+## Compare requests using a local provider fixture
 
-## Investigate with two actual requests
+Show the child request and the next parent request. Distinguish the original
+A → B authoring job from the later B → D assignment. The latter must not
+inherit the instructions for writing B. The child produces the document.
+The host uses history to pin it and returns the reference with the report.
+If the caller requires structured output, report unsupported enforcement.
 
-First show the smallest child request and the next parent request against
-a local peer. Distinguish the original A → B authoring job from the later
-B → D assignment. The latter must not inherit the instructions for writing B.
-Return a document and pinned sources. A return contract may require structured
-output. Report unsupported enforcement honestly.
+The following paths are relative to `codex-rs/` at revision `54024de032`.
+Choose the simplest correct route for each case.
 
-The following are leads from fork revision `54024de032`. Choose the simplest
-correct route for each case.
-
-- `codex-rs/app-server/src/thread_sample.rs` and
+- `app-server/src/thread_sample.rs` and
   `app-server-protocol/src/protocol/v2/thread_sample.rs` implement experimental
   `thread/sample`. It checks the latest turn of a loaded persistent root.
   Text can be null after a tool attempt. Verify source eligibility,
@@ -59,7 +57,7 @@ correct route for each case.
   establish that a provider reconstructed an identical historical request.
 - For a native function, inspect `dynamicTools` and `item/tool/call`. Check
   response routing and cancellation with a waiting parent. Relevant tests
-  live under `codex-rs/app-server/tests/suite/v2/`, especially
+  live under `app-server/tests/suite/v2/`, especially
   `thread_sample.rs`, `thread_fork.rs` and `dynamic_tools.rs`.
 
 If a case fails, save the smallest request and observed failure before
@@ -82,7 +80,7 @@ existing protocol is sufficient, show that and leave the fork untouched.
   A matching cache key is insufficient evidence of a cache hit.
 
 Run focused offline tests for the packages touched. Start with
-`cargo test --offline --locked -p touchstone-execution` from Touchstone
-once cases exist. Report which operations work unchanged, any fork delta,
+`cargo test --offline --locked -p touchstone-execution` from Touchstone.
+Report which operations work unchanged, any fork delta,
 both repository revisions, the request comparisons and remaining limits.
 No live models, installs, service restarts or full Responses client.

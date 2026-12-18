@@ -6,7 +6,7 @@ Start with one question. Can we turn an old Roost reply into an editable
 plan, keep working, bring back one finding and still recover exactly what
 each participant received?
 
-## Agree on one example first
+## Shared example
 
 The integrator owns the shared example, public Rust interfaces and workspace
 wiring. Use the [two-worker case](SPEC.md#the-two-worker-case) with local
@@ -21,11 +21,8 @@ fixtures. A–F label events in the example, independent of their Git hashes.
 
 ## Three parallel assignments
 
-| Owner | Owns | First handoff |
-| --- | --- | --- |
-| History and files | Touchstone storage, Git/Grit integration and storage tests | Resolve B after edits, branch closure and restart using Git alone. |
-| Scoped work | Context assembly, skill execution, Codex adapter and provider fixtures | Show the child request and the parent's next request side by side. Only the child receives authoring instructions. |
-| Roost and integration | Shared example, daemon, client, terminal and end-to-end checks | Select a passage, compare revisions, accept a change and return to the same conversation and draft. |
+Each owner can start against the shared example. The [briefs](README.md#hand-out-the-work)
+define ownership and the first handoff. Use this list for progress.
 
 ### History and files
 
@@ -34,7 +31,7 @@ fixtures. A–F label events in the example, independent of their Git hashes.
   saves, unrelated staged files and an interrupted write.
 - [ ] Try event commits, branches and worktrees on demand. Compare one
   selected change against the common base. Surface a conflicting edit.
-  Check Grit's writes independently with Git.
+  Check any Grit writes independently with Git.
 
 ### Scoped work
 
@@ -50,14 +47,15 @@ fixtures. A–F label events in the example, independent of their Git hashes.
 - [ ] Use the fixture to connect selection, Create Touchstone, comparison
   and acceptance through the [existing Roost boundaries](../roost/ARCHITECTURE.md).
   Keep the terminal responsive while the job runs.
-- [ ] Replace fixture storage with the real checkout. Run A–F through
-  Roost. Restart during dispatch and verify that reopening history neither
-  repeats work nor substitutes a newer message.
+- [ ] Run A–F through Roost using a disposable conversation repository and
+  a local provider fixture. Restart during dispatch and verify that reopening
+  history neither repeats work nor substitutes a newer message.
 
 ## Review together
 
-- [ ] Open F in an ordinary editor. Recover B from Git. Trace the accepted
-  finding to D. Check that C's requirement survived and E remains available.
+- [ ] Open F in an ordinary editor. Recover B from Git. Verify F follows
+  only the receiving tip. Follow F's pinned reference to D after closing
+  any worktrees. Check that C's requirement survived and E remains available.
   Repeat with overlapping edits and verify that neither side is overwritten.
 - [ ] Compare capture on and off for the same local input. Record write
   latency, lookup time, branch startup, disk use, peak memory and idle work.

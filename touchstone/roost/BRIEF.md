@@ -46,9 +46,10 @@ interface changes centrally. Keep the provider-specific code with its owner.
 - [ ] Drive a real terminal client against local peers. Select a passage,
   preview and decline a proposal, then accept one. A declined proposal
   leaves the original intact. The original draft and scroll position survive.
-- [ ] Run A–F with the actual history implementation. Compare the result
-  with F as an independent expectation. Recover B with Git, inspect D and E
-  and demonstrate the conflicting edit without losing the parent's change.
+- [ ] Run A–F with the actual history implementation. Open D and E by
+  reference. Show that previewing either leaves C unchanged. Accept only
+  the selected edits and compare the resulting bytes with F. Surface E's
+  competing edit without losing the parent's change.
 - [ ] Close and reconnect during an assignment. Late, duplicate or wrong
   identity results cannot change another conversation. Opening an old
   action cannot execute it. Show missing history and uncertain outcomes.

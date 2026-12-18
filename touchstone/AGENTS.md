@@ -14,14 +14,17 @@ contradicts the intended outcome, show the smallest counterexample.
   the storage boundary, relative paths and half-open UTF-8 byte ranges.
   A–F are test labels only. Reject unsafe paths, ambiguous references and
   invalid selections. The shared values are inputs to check, never authority.
-- Keep source, assignment and provider call identities distinct. One ID
-  survives a redelivered report. A deliberate retry gets a new ID linked to
-  its predecessor. Reading a file, link or event cannot dispatch work.
-- Own only the files in your brief. Inspect status and existing edits first.
-  Leave other contributors' changes intact. The integrator owns shared types,
-  fixtures, progress, manifests outside your area, lockfiles and the dependency
-  allowlist. For a needed shared change send a failing case and the smallest
-  proposed interface. Continue locally against the fixture meanwhile.
+- Keep source, assignment and provider call identities distinct. A repeated
+  delivery carries the original assignment ID. A deliberate new attempt gets
+  its own ID and links back. Reading a file, link or event cannot dispatch work.
+- Never merge conversation branches. Read across them by pinned reference.
+  Accept selected edits on the recipient's branch alone. Retain worker
+  branches when their worktrees close.
+- Inspect status and existing edits first. Leave other contributors' changes
+  intact. In qat the integrator owns shared types, the A–F fixtures, progress,
+  workspace wiring, lockfiles and the dependency allowlist. Each contributor
+  owns their focused tests. If a shared interface falls short, show the
+  integrator the smallest case and continue against the fixture meanwhile.
 - Rust 2024, standard library and reviewed local crates only for Touchstone.
   Follow the workspace lints and heap rules. Keep retained data and queues
   bounded. No provider I/O, repository scans or process waits on a render

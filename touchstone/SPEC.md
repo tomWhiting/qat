@@ -15,12 +15,12 @@ It can become important long after it was written.
 
 1. Select a paragraph in a Roost conversation. Choose **Create Touchstone**.
    The selection can extend across messages. Preserve the source revisions.
-2. Fork at the chosen point. Only the fork receives the authoring instructions,
-   document conventions and selected references. It writes Markdown and
-   returns the proposed document with links to its sources.
-3. Inspect the result beside the conversation. Accept it as a revision of
-   the selected message or keep it as a separate message. The original
-   remains readable. A summary can sit alongside both.
+2. Fork at the chosen point. Give the child the selected references.
+   Only the child receives the authoring instructions and conventions.
+   It returns a proposed Markdown document and references to its sources.
+3. Inspect the proposal beside the conversation. Leave it on the child
+   branch, adopt it as a new message or revise a chosen message. The
+   originals remain readable. A summary can sit alongside them.
 4. Dispatch work from any passage. The parent can continue while the work
    runs. Open a result, compare it with the assignment and take a selected
    change without importing the worker's conversation.
@@ -114,13 +114,26 @@ prose alone does not keep a Git object alive. Preserve referenced external
 payloads with the history. Use Git notes for later annotations that can
 change independently. Losing a note must never change replay.
 
-Git ancestry shows where work came from. First-parent history gives a useful
-view of a branch. Neither establishes what the model received. Start without
-a second authoritative `history.jsonl`. If a separate event stream proves
-necessary, specify which record owns each fact and how recovery works before
-introducing it.
+**Git records ancestry. References connect independent work.** Touchstone
+never merges conversation branches. This rule concerns conversation
+history only. The project being worked on keeps its own Git workflow.
 
-### Save, share and incorporate
+Start with Git as the event history. If measurements justify a separate
+event stream, identify which record owns each fact and how recovery works.
+
+### Read across branches
+
+Read another branch's committed file directly by revision and path, even
+after its worktree closes. The read requires no checkout switch or write
+to either document. A later save leaves an earlier pinned reference intact.
+
+Sharing a finding can end with a reference. If the recipient chooses to
+adopt text, record the selected edit in a new commit on the receiving
+branch with its previous tip as the sole parent. Cite the source revision,
+path and optional passage in the event. Leave the source branch untouched.
+Receiving a result never imports the worker's transcript or instructions.
+
+### Save and accept edits
 
 Automatically capture observed complete saves, including editor file
 replacement. File notifications alone cannot guarantee every intermediate
@@ -132,9 +145,7 @@ the failure. Do not claim a recorded send.
 Commit only the intended paths. Preserve unrelated edits and staging. Check
 the expected branch tip before advancing it. If it moved, compare against
 the common base and surface overlapping changes. Saving a revision leaves
-other branches alone. Sharing a reference makes the change inspectable.
-Incorporation records the selected result and its origin on the receiving
-branch. A full merge is optional.
+other branches alone.
 
 ### The two-worker case
 
@@ -147,16 +158,23 @@ A   original discussion
    └─ E   second worker proposes a different revision
 ```
 
-Both assignments pin B. F retains the parent's change at C and cites the
-selected passage at D. E remains available for comparison. If D and C edit
-the same sentence, the parent sees the conflict before accepting it.
-A reviewer can start from B and examine F without inheriting either worker's
-deliberations. Opening B must still show B.
+The diagram shows document revisions. Both assignments pin B. F retains
+C's requirement and cites D. In this example C is F's only Git parent.
+If the conversation continues before acceptance, F follows the receiving
+branch's latest commit. Neither D nor E becomes an ancestor of F.
+
+The [worked example](fixtures/README.md) also tests a conflict. E revises
+the line already changed in F. Show both versions before applying any edit.
+A reviewer can start from B and examine F without inheriting either
+worker's deliberations. Opening B must still show B.
 
 ## Context and scoped work
 
-A launch chooses a starting event, the material to supply and the result
-wanted. Offer original history, a summary, a Touchstone or selected references.
+Choose separately where work branches and what the worker receives. The
+Git branch records where the work started. The provider request records
+what went into context. A worktree is just a place to edit files.
+
+Offer original history, a summary, a Touchstone or selected references.
 Allow the original plan and today's implementation to be used together.
 Record that choice. A later summary cannot replace the historical input.
 
@@ -165,8 +183,10 @@ parent at B ────── continues working ──────────�
        └─ fork → load skill → resolve sources → write and pin result ─┘
 ```
 
-Keep the skill revision, temporary instructions, attempts and working
-material on the child branch. Return only the requested result and references.
+Record which skill revision the child used. Keep its temporary instructions,
+attempts and working material on its branch. Return only the requested
+result and references. A reference is enough to locate a document. Include
+its contents in the parent's next request only when asked.
 A failed or cancelled child leaves the parent's accepted document untouched.
 The child can be revisited. The parent's ongoing permissions and project
 constraints still apply.
@@ -250,7 +270,7 @@ scope and cost before live model calls, parallel agent runs or load tests.
 | Exercise | Pass condition |
 | --- | --- |
 | Send, edit externally, reopen | The sent bytes and latest edit are both recoverable. A simultaneous save, duplicate timestamp or midnight rollover loses neither message. |
-| Run the two-worker case | B, C, D, E and F remain inspectable. Taking one finding preserves unrelated edits. Neither worker's instructions enter the parent's next request. |
+| Run the two-worker case | F follows the receiving tip alone. Its reference still opens D after both worker worktrees close. Taking one finding preserves unrelated edits. Neither worker's instructions enter the parent's next request. |
 | Inspect a failed action and correct it | Inspection runs nothing. One explicit retry creates one linked attempt. Reverse-order results stay paired. |
 | Restart during capture or dispatch | No false completion, duplicate send, lost draft or silent fallback to a newer body. |
 | Close worktrees and rebuild indexes | Git still recovers source revisions. Roost reconstructs references, branches and action outcomes without a running worker. |

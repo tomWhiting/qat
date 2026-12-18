@@ -35,9 +35,12 @@ With Roost stopped, the evidence is still intelligible through Git.
 
 - [ ] Create A and B through the public interface. Read B's specified range
   after C and after reopening the repository. Compare exact bytes with Git.
-- [ ] Produce D and E on independent branches. Incorporate the selected
-  finding into C and compare the bytes with F. Keep D's private note out.
-  A conflicting E stays available without overwriting F.
+- [ ] Read D and E across branches without switching checkouts or merging.
+  Accept the selected finding on C and compare the bytes with F. Keep D's
+  private note out. A conflicting E stays available without overwriting F.
+- [ ] Inspect F's commit with Git. Its only parent is the receiving tip
+  immediately before acceptance. Follow its pinned reference to D after
+  the worker branch advances, with no worker checkout open.
 - [ ] Replace a file as an editor would during submission. The submission
   and pinned revision agree or the caller receives a recoverable failure.
   Exercise a repeated timestamp, midnight rollover and unrelated staged work.
