@@ -1,0 +1,268 @@
+# Touchstone
+
+**Design for the first experiment** · [Guiding discussion](guiding-light-context.md)
+
+Open an old reply in a text editor, turn it into a plan, and give two people
+or agents different parts of it. Keep talking. Bring back one finding. Later,
+open the plan as it was sent, as either agent received it, or as it stands now.
+Follow the finding back to the work behind it.
+
+The first message needs no title, project classification, template or plan.
+A **Touchstone** is a passage or document someone chooses to work from.
+It can become important long after it was written.
+
+## The first useful loop
+
+1. Select a paragraph in a Roost conversation. Choose **Create Touchstone**.
+   The selection can extend across messages. Preserve the source revisions.
+2. Fork at the chosen point. Only the fork receives the authoring instructions,
+   document conventions and selected references. It writes Markdown and
+   returns the proposed document with links to its sources.
+3. Inspect the result beside the conversation. Accept it as a revision of
+   the selected message or keep it as a separate message. The original
+   remains readable. A summary can sit alongside both.
+4. Dispatch work from any passage. The parent can continue while the work
+   runs. Open a result, compare it with the assignment and take a selected
+   change without importing the worker's conversation.
+5. Close Roost. Read the files and inspect the history with an ordinary
+   editor and Git. Reopen Roost and follow the same references.
+
+The first implementation should complete this loop with local fixtures
+before a live trial. Everything below describes intended behaviour. The
+[storage experiment](#the-storage-experiment) decides how much Git can carry.
+
+## A file can change. A past observation cannot.
+
+A text message has a stable identity and an ordinary Markdown body. The
+recorder assigns a path when the message first appears. A later edit keeps
+that identity. A new interpretation can have its own identity and cite one
+or more original passages.
+
+```text
+prime/
+└── 2026/
+    └── 12/
+        ├── 19/
+        │   ├── 235956.md
+        │   └── 235956-2.md
+        └── 20/
+            └── 000012.md
+```
+
+The clock organises files. It cannot establish identity, causality or
+ownership. Allocate collision-safe names across branches, including when
+clocks repeat. A conversation can cross midnight without moving older files.
+
+Use Markdown directly. Headings, paragraphs, links, lists, checkboxes,
+tables and fences already give the reader structure. Preserve unfamiliar
+syntax and the author's formatting. No front matter, generated IDs in the
+prose, compulsory sections or second editable JSON document are required.
+A skill can require a particular outline or a structured return value for
+one assignment.
+
+### What a reference means
+
+| Question | Read from |
+| --- | --- |
+| What was sent? | The body at the original message event. |
+| What did the worker receive? | The ordered inputs pinned when its assignment was dispatched. |
+| What did it read later? | The recorded result of that read, to the extent captured. |
+| What is current? | The selected branch's working copy, with pending edits visible. |
+| What did we agree to? | The specific revision explicitly accepted for that purpose. |
+
+A bare reference may follow the working copy. Resolve it once at use and
+retain the exact revision. A pinned reference always opens the same bytes.
+For a passage, retain the source revision and exact range. A heading is a
+convenient way to find it. If a later edit makes the passage ambiguous,
+show the original and let the reader choose. Never silently retarget it.
+
+Use Markdown links and offer `@` completion for messages, actions, agents,
+paths and URLs. A mention alone neither sends a message nor fetches content.
+Opening, including, asking a question and dispatching are distinct choices.
+Search and backlinks are derived views and can be rebuilt.
+
+## The storage experiment
+
+Start with one private Git repository for the conversation tree, separate
+from the source repository under discussion. Give each independent line of
+work a branch at its originating commit. Materialise a linked worktree when
+a writer needs one. A reader can inspect a historical blob directly.
+A branch is a perspective, never a security boundary.
+
+Try **one commit per meaningful event**. A sent message, completed reply,
+revision, assignment, tool invocation, outcome or acceptance qualifies.
+Accumulate streaming fragments into their event. Record interrupted output
+as incomplete. A metadata-only event can use an empty commit.
+
+Use a short description as the commit subject. Keep the facts needed to
+interpret the event in the commit or in immutable records it identifies.
+For example, the commit that first records a plan might contain
+
+```text
+Draft the restoration plan
+
+Event: message
+Message: M4
+Role: assistant
+Body: 2026/12/19/235956.md
+```
+
+The containing commit identifies that snapshot. It never needs to contain
+its own hash. Subsequent references resolve to the full object ID and path.
+Keep earlier revisions reachable even after a worktree closes. A hash in
+prose alone does not keep a Git object alive. Preserve referenced external
+payloads with the history. Use Git notes for later annotations that can
+change independently. Losing a note must never change replay.
+
+Git ancestry shows where work came from. First-parent history gives a useful
+view of a branch. Neither establishes what the model received. Start without
+a second authoritative `history.jsonl`. If a separate event stream proves
+necessary, specify which record owns each fact and how recovery works before
+introducing it.
+
+### Save, share and incorporate
+
+Automatically capture observed complete saves, including editor file
+replacement. File notifications alone cannot guarantee every intermediate
+version. At submission, dispatch and return, pin the actual bytes used before
+proceeding. An edit racing a send must never make the recorded body differ
+from the submitted body. If capture fails, preserve the draft and report
+the failure. Do not claim a recorded send.
+
+Commit only the intended paths. Preserve unrelated edits and staging. Check
+the expected branch tip before advancing it. If it moved, compare against
+the common base and surface overlapping changes. Saving a revision leaves
+other branches alone. Sharing a reference makes the change inspectable.
+Incorporation records the selected result and its origin on the receiving
+branch. A full merge is optional.
+
+### The two-worker case
+
+```text
+A   original discussion
+└─ B   accepted plan
+   ├─ C   parent adds a requirement
+   │  └─ F   parent accepts one finding from D
+   ├─ D   first worker revises the plan
+   └─ E   second worker proposes a different revision
+```
+
+Both assignments pin B. F retains the parent's change at C and cites the
+selected passage at D. E remains available for comparison. If D and C edit
+the same sentence, the parent sees the conflict before accepting it.
+A reviewer can start from B and examine F without inheriting either worker's
+deliberations. Opening B must still show B.
+
+## Context and scoped work
+
+A launch chooses a starting event, the material to supply and the result
+wanted. Offer original history, a summary, a Touchstone or selected references.
+Allow the original plan and today's implementation to be used together.
+Record that choice. A later summary cannot replace the historical input.
+
+```text
+parent at B ────── continues working ─────────── receives result and references
+       └─ fork → load skill → resolve sources → write and pin result ─┘
+```
+
+Keep the skill revision, temporary instructions, attempts and working
+material on the child branch. Return only the requested result and references.
+A failed or cancelled child leaves the parent's accepted document untouched.
+The child can be revisited. The parent's ongoing permissions and project
+constraints still apply.
+
+At the provider boundary, resolve each text body from its pinned revision.
+Reuse native event shapes and identities where possible. Retain the order
+and content of available roles, instructions, tool declarations, calls,
+results and non-text items needed for reconstruction. Record what was
+actually supplied separately from what was merely accessible. Distinguish
+an exact recorded request from a reconstruction when a provider hides or
+compacts context. Missing, clipped or restricted data stays visibly missing.
+
+To tell a running agent about a change, append the revision, its difference
+or a reference as new input. Reconstructing a past request never executes
+its actions. Keeping the earlier request prefix identical preserves the
+opportunity for cache reuse. Report actual cached input when available.
+A branch, revision or matching cache key cannot promise a hit.
+
+## Actions and tools
+
+The shell remains the primary way to read, search and edit. Use the same
+files from a terminal, an editor or Roost. Keep the model-facing choices small.
+
+| Capability | Purpose |
+| --- | --- |
+| Shell | Work with ordinary files and programs. |
+| Agent | Dispatch from a chosen point with scoped instructions and a return contract. |
+| Revisit | Find, inspect, compare or prepare a new attempt from a previous action. |
+| Touchstone | Optional shortcut for resolving perspectives and commissioning a document. |
+
+Each new tool invocation supplies a brief description of intent. The recorder
+adds available facts automatically, including time, caller, assignment,
+provider, working directory, code branch and revision, dirty state, inputs,
+outcome and links to evidence. Preserve provider call IDs. Pair parallel
+results by identity even when they finish out of order. Imported records
+without a description remain usable.
+
+Search the action log and open retained output by range. A correction can
+change just one argument, prompt fragment or model. Show the change before
+execution. A new attempt gets its own identity, points to its predecessor
+and uses current permissions. Viewing a record or retrying delivery of a
+record must never repeat an action. Report uncertain execution after a
+disconnect rather than automatically rerunning it.
+
+Capture only output available at the observation point. If a pipeline has
+already discarded lines, the record cannot supply them. Keep large payloads
+out of the ordinary Markdown checkout. Preserve retrievable data within the
+configured limits and expose omissions. Keep history private by default.
+Sharing a result must not publish the repository or unrelated credentials.
+
+## Roost and Codex
+
+Follow [Roost's ownership boundaries](../roost/ARCHITECTURE.md). Keep the
+history usable without a renderer. The daemon coordinates recording and
+dispatch. Adapters translate native events. The terminal and GUI follow the
+same references. No provider or Git library dependencies flow into qat,
+Lodestone or the rendering primitives. Keep production Rust free of external
+crates.
+
+Ordinary Codex remains available unchanged. Try the existing app-server
+facilities first. A dynamic function tool can route through `item/tool/call`.
+A historical turn fork can carry an assignment. Experimental `thread/sample`
+is a candidate for text-only work at the latest eligible turn. Verify each
+capability before advertising it. Explain unsupported boundaries instead
+of silently substituting the latest context. Keep the document conventions
+out of Codex itself.
+
+Use [Grit](guiding-light-context.md#grit-on-the-existing-checkout) as the
+first command-line client to evaluate. Its JSON output is useful to Roost
+and its Markdown output to agents. Check stored results independently with
+Git. Grit 0.6.0 advertises commit trailers and empty commits, and can stage
+every change by default. Verify path isolation before enabling automatic
+writes. The on-disk history must remain usable with Git alone.
+
+## How to judge the experiment
+
+Start offline in the checkout. Use a small recorded conversation, a local
+provider fixture and ordinary Git as independent references. Coordinate
+scope and cost before live model calls, parallel agent runs or load tests.
+
+| Exercise | Pass condition |
+| --- | --- |
+| Send, edit externally, reopen | The sent bytes and latest edit are both recoverable. A simultaneous save, duplicate timestamp or midnight rollover loses neither message. |
+| Run the two-worker case | B, C, D, E and F remain inspectable. Taking one finding preserves unrelated edits. Neither worker's instructions enter the parent's next request. |
+| Inspect a failed action and correct it | Inspection runs nothing. One explicit retry creates one linked attempt. Reverse-order results stay paired. |
+| Restart during capture or dispatch | No false completion, duplicate send, lost draft or silent fallback to a newer body. |
+| Close worktrees and rebuild indexes | Git still recovers source revisions. Roost reconstructs references, branches and action outcomes without a running worker. |
+| Disable the integration | Ordinary Codex still starts, resumes and works without Touchstone. |
+
+Measure commit latency, history lookup, time to open a branch, checkout
+bytes, peak memory and idle activity against the same input without capture.
+Keep storage work off the input and rendering paths. Bound queued writes
+and resident buffers. Opening a reference must not materialise the whole
+history. Pause with a recoverable error if a limit prevents faithful capture.
+
+Decide from those measurements whether Git alone can sustain the event rate,
+when a worktree is worth its cost and whether a native Touchstone tool earns
+its place alongside Shell and Agent. A Bash rewrite, standalone Responses
+client, network service and new workflow language are outside this experiment.

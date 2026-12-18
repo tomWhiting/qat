@@ -7,7 +7,7 @@ verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
 
 # Must pass before every commit.
-check: lint test check-roost
+check: lint test check-roost check-touchstone
 
 # Listen to the clipboard through Haiku, or use "just listen read FILE" locally.
 [positional-arguments]
@@ -45,6 +45,14 @@ lint: boundaries
 
 test:
     cargo nextest run --locked --workspace
+
+# Check the isolated history and dispatch contracts without launching a provider.
+[working-directory: 'touchstone']
+check-touchstone: boundaries
+    cargo fmt --all --check
+    cargo clippy --workspace --offline --locked -- -D warnings
+    cargo clippy --workspace --all-targets --offline --locked -- -D warnings {{ test_heap }}
+    cargo test --workspace --offline --locked
 
 # Check the standalone Roost workspace and exercise release binaries with local peers.
 [working-directory: 'roost']

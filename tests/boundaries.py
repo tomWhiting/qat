@@ -1,4 +1,4 @@
-"""Check every declared dependency edge across all three Cargo workspaces."""
+"""Check every declared dependency edge across the product Cargo workspaces."""
 import json
 from pathlib import Path
 import subprocess
@@ -16,8 +16,12 @@ PATHS = {
     "roost-gui": ROOT / "roost/gui",
     "roost-plugins": ROOT / "roost/plugins",
     "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
+    "touchstone": ROOT / "touchstone",
+    **{"touchstone-" + n: ROOT / "touchstone" / n for n in ("history", "execution", "roost")},
 }
 EDGES = {
+    "touchstone-history": {"touchstone"},
+    "touchstone-execution": {"touchstone"},
     "qat": QAT | (LOD - {"lodestone-pipeline"}),
     "lodestone-jq": {"lodestone-json"},
     "kks-reader": {"qat-terminal", "qat-view"},
@@ -40,7 +44,10 @@ EDGES = {
 
 # The terminal example uses the view. Only two existing property-test
 # suites may pull a registry dependency. None of these edges may ship.
-DEV = {"qat-terminal": {"qat-view"}, "qat": {"lodestone-pipeline"}}
+DEV = {
+    "qat-terminal": {"qat-view"}, "qat": {"lodestone-pipeline"},
+    "touchstone-roost": {"touchstone", "touchstone-history", "touchstone-execution"},
+}
 
 
 def violations(packages):
@@ -63,7 +70,7 @@ def violations(packages):
 
 def main():
     packages = []
-    for workspace in ("qat", "roost", "kks-reader"):
+    for workspace in ("qat", "roost", "kks-reader", "touchstone"):
         manifest = subprocess.check_output([
             "cargo", "metadata", "--format-version", "1", "--locked", "--offline",
             "--no-deps", "--manifest-path", str(PATHS[workspace] / "Cargo.toml")
@@ -79,6 +86,11 @@ def main():
     # look-alike packages, including hidden, inactive and optional build edges.
     by_name = {p["name"]: p for p in packages}
     for owner, target in [
+        ("touchstone", "roost"), ("touchstone", "outside"),
+        ("touchstone-history", "touchstone-execution"), ("touchstone-execution", "touchstone-history"),
+        ("touchstone-history", "roost-core"), ("touchstone-execution", "codex-core"),
+        ("qat-terminal", "touchstone"), ("qat-view", "touchstone-roost"),
+        ("lodestone-json", "touchstone-history"), ("roost-terminal", "touchstone-execution"),
         ("qat-view", "qat-source"), ("qat-terminal", "roost"), ("qat", "roost-markup"),
         ("lodestone-json", "qat-source"), ("qat-source", "ops-bench"), ("ops-bench", "qat-source"),
         ("roost", "qat"), ("roost-markup", "roost"), ("kks-reader", "roost"),

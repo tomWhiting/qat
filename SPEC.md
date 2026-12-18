@@ -148,6 +148,12 @@ Where no candidate dominates, keep the trade-off visible in the
   and require an explicit decision for an interactive approval. The reader
   and its terminal libraries stay independent of provider code.
 
+- **H2 · Revisitable messages.** In a Touchstone-enabled Roost session,
+  edit a past reply without changing the text previously sent. Assign work
+  from a selected passage, compare independent revisions and take one
+  finding back. Recover the original and assigned versions after restart.
+  Keep ordinary Codex available when the integration is disabled.
+
 ## What experiments may change
 
 The [first implementation choices](docs/decisions.md) are revisable.

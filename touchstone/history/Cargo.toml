@@ -1,0 +1,14 @@
+[package]
+name = "touchstone-history"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+touchstone.workspace = true
