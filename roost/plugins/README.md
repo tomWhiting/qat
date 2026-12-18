@@ -209,10 +209,11 @@ no mode, the adapter waits up to ten seconds for that report. If Claude
 stays in another mode, a live change replies with that mode and a staged
 change fails the send. A change never answers a pending tool request.
 
-`bypassPermissions` is offered only when the host was started with
-`ROOST_CLAUDE_BYPASS=1`. Claude is then launched with
-`--allow-dangerously-skip-permissions`, which permits the mode without
-entering it.
+By default Roost launches Claude with `--allow-dangerously-skip-permissions`.
+This permits switching to `bypassPermissions` later. Claude still chooses its
+initial mode. Set `ROOST_CLAUDE_BYPASS=0` before starting the Claude host
+to omit the flag and remove the choice. The launch setting applies to
+all workers on that host. Existing hosts retain their launch settings.
 
 #### Child work and unprompted turns
 

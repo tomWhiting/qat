@@ -433,7 +433,7 @@ def check_settings(binary):
         assert a.turn("r-still","withheld by loss",slot=2,thread=other)==lost
         state=a.turn("r-found","state",slot=2,thread=other,model="haiku")
         assert "model=claude-haiku effort=None mode=plan starts=1" in state,state
-    with Adapter(binary) as a:
+    with Adapter(binary,ROOST_CLAUDE_BYPASS="0") as a:
         state=a.turn("r-plain","state")
         assert "model=claude-sonnet effort=None mode=default starts=1" in state,state
         # A model without levels states that it has none.
@@ -507,8 +507,15 @@ def check_settings(binary):
         if "--timeout" in args:
             a.send("configure","c-slow",slot=2,thread="",setting="effort",value="low")
             assert "No active" in a.refusal("c-slow")
+    with Adapter(binary) as a:
+        # Make bypass selectable by default without entering it at startup.
+        a.send("models","c-before",thread="")
+        assert "bypassPermissions" in [m["id"] for m in a.result("c-before")["permissions"]]
+        assert "mode=default " in a.turn("r-default","state")
+        for mode in ("plan","bypassPermissions","default"):
+            a.send("configure","c-switch",thread=a.thread,setting="permission",value=mode)
+            assert a.result("c-switch")==dict(permission=mode)
     with Adapter(binary,ROOST_CLAUDE_BYPASS="1",ROOST_CLAUDE_SUBAGENT_TEXT="1") as a:
-        # The dangerous mode is offered only when the adapter was started for it.
         state=a.turn("r-open","state",permission="bypassPermissions")
         assert "mode=bypassPermissions forward=true starts=1" in state,state
         a.send("models","c-modes",thread=a.thread)

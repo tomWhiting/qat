@@ -163,7 +163,7 @@ def main(binary):
             assert rows["agents-only"]["enabled"] is False and rows["agents-only"]["location"] == ".agents"
             assert "user-agent" in {x["name"] for x in listing["agents"]}
             assert any(m.get("supportedEffortLevels") for m in listing["models"])
-            assert "bypassPermissions" not in {m["id"] for m in listing["permissions"]}
+            assert "bypassPermissions" in {m["id"] for m in listing["permissions"]}
             assert "@" not in json.dumps(listing["settings"]) and "account" not in listing
             began = time.monotonic()
             a.send("models", "c-again", slot=None)
@@ -207,10 +207,10 @@ def main(binary):
             # A mode change is confirmed and leaves a pending request alone.
             a.send("configure", "c-plan", thread=thread, setting="permission", value="plan")
             assert a.reply("c-plan")["result"] == dict(permission="plan")
+            a.send("configure", "c-open", thread=thread, setting="permission", value="bypassPermissions")
+            assert a.reply("c-open")["result"] == dict(permission="bypassPermissions")
             a.send("configure", "c-ask", thread=thread, setting="permission", value="default")
             assert a.reply("c-ask")["result"] == dict(permission="default")
-            a.send("configure", "c-open", thread=thread, setting="permission", value="bypassPermissions")
-            assert "unavailable" in a.reply("c-open", refused=True)["error"]
             a.send("send", "r-write", text="writemarker", thread=thread)
             ask = a.until(lambda r: r.get("event") == "approval")
             a.send("configure", "c-edits", thread=thread, setting="permission", value="acceptEdits")

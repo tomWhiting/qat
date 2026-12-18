@@ -454,7 +454,7 @@ A Claude request to survey Roost buried the important detail in a screen of JSON
 - [x] Show Codex approval policy separately from the reported sandbox and permission profile. Change only policy. The [app server test](../tests/settings.py) checks that the sandbox stays read-only.
 - [x] Distinguish pending and effective choices, surface refusals and leave active approvals unanswered in the settings fixtures.
 - [ ] Verify provider-specific changes that require starting a new session.
-  - Claude: `bypassPermissions` needs a launch option. It is listed as unavailable with that reason and refused, unless the host was started with `ROOST_CLAUDE_BYPASS=1`. Changing it for a running conversation is not offered.
+  - New Claude hosts allow switching to `bypassPermissions` by default. The [settings fixture](../tests/claude_stream.py) checks that a fresh worker starts in its usual mode, then switches from plan to bypass and back to default. Set `ROOST_CLAUDE_BYPASS=0` at launch to disable that choice. The [terminal fixture](../tests/catalog_ui.py) checks the refusal.
 - [x] Review recognised approvals in a compact view. Ctrl-L toggles the original payload and Ctrl-Y copies the action or raw data. Keep the typed reply path for other requests.
 - [x] Choose Allow once or Deny by key or click, then confirm. Retain `/allow ID` and `/deny ID`.
 - [ ] Review any broader provider-supported grants separately.

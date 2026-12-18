@@ -129,6 +129,9 @@ finish a pending user message.
 Use **Permissions** or `/permissions` to see the active slot and its reported
 settings. Select a policy, review its scope and press **Ctrl-Y** to confirm.
 For Codex the sandbox and profile are shown separately and stay unchanged.
+For Claude, Roost makes `bypassPermissions` selectable by default. Selecting
+it lets Claude run tools without normal permission prompts. To hide this
+choice, set `ROOST_CLAUDE_BYPASS=0` before starting the Claude host.
 The shell equivalent is `roost catalog N` followed by `roost permission N ID`.
 A provider can refuse a change. If a failed change pauses a queue, inspect
 the effective setting before using `/dequeue`.

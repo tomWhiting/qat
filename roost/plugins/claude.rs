@@ -1160,7 +1160,8 @@ fn main() -> io::Result<()> {
         startup: Duration::from_secs(u64::from(setting("ROOST_CLAUDE_INIT_SECS", 60, 1..=600)?)),
         warm: setting("ROOST_CLAUDE_WARM", 0, 0..=8)? as usize,
         forward: setting("ROOST_CLAUDE_SUBAGENT_TEXT", 0, 0..=1)? == 1,
-        bypass: setting("ROOST_CLAUDE_BYPASS", 0, 0..=1)? == 1,
+        // Permit a later mode switch. Claude still chooses its initial mode.
+        bypass: setting("ROOST_CLAUDE_BYPASS", 1, 0..=1)? == 1,
     };
     let (tx, rx) = sync_channel(4);
     let commands = tx.clone();

@@ -10,7 +10,7 @@ from smoke import Terminal, binary, check, cli, directory, env, root
 
 def test():
     env.update(HOME=str(directory), CLAUDE_CONFIG_DIR=str(directory / "config"),
-               ROOST_PROVIDER=str(binary.with_name("roost-claude")),
+               ROOST_PROVIDER=str(binary.with_name("roost-claude")), ROOST_CLAUDE_BYPASS="0",
                ROOST_CLAUDE=str(root / "tests/claude_stream.py"))
     local = directory / ".agents/skills/local-only"
     local.mkdir(parents=True)
