@@ -35,6 +35,7 @@ pub fn launch() -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout
             std::env::var_os("ROOST_CODEX").unwrap_or_else(|| "codex-channels".into()),
         );
         cmd.arg("app-server");
+        codex::context::inherit(&mut cmd);
         cmd
     };
     launch_in(cmd, external.is_some())
@@ -48,6 +49,16 @@ pub fn launch_in(
     mut cmd: Command,
     external: bool,
 ) -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout>)> {
+    let context = codex::context::take(&mut cmd, external)?;
+    if !external {
+        for key in [
+            "ROOST_CLAUDE_CONTEXT",
+            "ROOST_CLAUDE_SYSTEM_PROMPT",
+            "ROOST_CLAUDE_TOOLS",
+        ] {
+            cmd.env_remove(key);
+        }
+    }
     let cwd = match cmd.get_current_dir() {
         Some(path) => path.to_path_buf(),
         None => std::env::current_dir()?,
@@ -67,7 +78,7 @@ pub fn launch_in(
                 Box::new(bridge::hello(tx, &mut reader)?)
             } else {
                 codex::handshake(&mut input, &mut reader)?;
-                Box::new(codex::new(tx).in_project(cwd))
+                Box::new(codex::new(tx).in_project(cwd, context))
             };
             Ok((provider, reader))
         })();

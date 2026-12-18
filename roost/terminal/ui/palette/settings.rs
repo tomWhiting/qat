@@ -46,6 +46,7 @@ impl Palette {
     }
     pub(super) fn settings_catalog(&mut self, topic: &str, data: &str) -> bool {
         let mut policy_count = 0;
+        let mut unavailable = 0;
         for line in data.lines() {
             let mut row = line.split('\t');
             let (Some(kind), Some(id), Some(detail)) = (row.next(), row.next(), row.next()) else {
@@ -62,6 +63,15 @@ impl Palette {
                         .insert(id.into(), (detail.into(), default.into()));
                 }
             }
+            if kind == "unavailable-permission" && topic == "permissions" && unavailable < 32 {
+                self.add(
+                    id.into(),
+                    detail,
+                    &format!("approval unavailable {detail}"),
+                    Unavailable,
+                );
+                unavailable += 1;
+            }
             if kind == "permission"
                 && topic == "permissions"
                 && self.options.can_set_permission
@@ -73,7 +83,7 @@ impl Palette {
         }
         match topic {
             "permissions" => {
-                if policy_count == 0 {
+                if policy_count == 0 && unavailable == 0 {
                     self.add(
                         "No mode changes offered for this session".into(),
                         "",

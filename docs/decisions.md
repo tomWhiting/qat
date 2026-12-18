@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D74 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D76 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1209,3 +1209,58 @@ separately. An approval answers one request, even when two views are open.
 See [settings](../roost/tests/settings.py) and [review](../roost/tests/approval.py).
 Revisit the addressing scheme when a project needs concurrent identities
 for the same provider, or a handle must survive daemon replacement.
+
+## 2026-12-18 · D75 · Confirm Claude's state before a prompt and match replies by message
+
+Roost sent a prompt to a Claude process that had reported nothing. Models
+came from a separate query, and commands, agents, effort and permission
+mode were unknown. A background completion in the same session ended the
+active run and its real reply was lost.
+
+Options were to read the first turn's report, to scan local directories, or
+to perform Claude's handshake on every process. The first is too late for
+a choice made before a message. The second guesses what Claude loaded.
+Choose the handshake, then confirm each requested setting before writing
+the prompt. Refuse the send when a setting is not in effect. Keep what
+Claude declares, what this session can enter and what is confirmed as
+separate lists. The local scan only names entries Claude did not load.
+
+Give every prompt its own message ID. A reply belongs to a run when Claude
+echoes that ID. Work Claude starts by itself gets a separate run. Child
+output is keyed by its task and stays out of the parent's items.
+
+Keep the latest handshake per adapter and answer a conversation without a
+process from it. What a running process reports afterwards describes that
+process alone, so one conversation's change never alters another's list.
+A replacement process restores its conversation's kept choices as soon as
+it starts. A later choice then replaces them. Restoring at the next prompt
+let an older kept mode override a newer one. A permission request belongs
+to the run whose message made the call. One with no such run is refused.
+
+Warming stays off by default because a warmed process is a session and
+runs its hooks. Only `prepare` warms. A process reporting running work is
+never given up for another. The listing process runs no hooks. See the
+[evidence](../roost/research/README.md#claude-startup-discovery-and-settings--2026-12-18),
+[fixture](../roost/tests/claude_stream.py) and [wire examples](../roost/plugins/README.md#startup-and-reuse).
+
+Revisit if Claude reports terminal-only commands or a default effort in the
+handshake, stops echoing message IDs, or offers a way to read the
+permission mode. See [D76](#2026-12-18--d76--prepare-new-conversations-on-request) for the client policy.
+
+## 2026-12-18 · D76 · Prepare new conversations on request
+
+A listing can answer discovery questions. A prepared session also pays
+for a worker and can run project hooks. Starting every listed worker would
+make browsing expensive and observable. Waiting for a prompt always puts
+initialization on the first send. Allow a bounded, opt-in warm worker when
+creating a blank conversation. Ignore late settings after a user choice.
+See the [terminal case](../roost/tests/background_ui.py) and
+[stale reply case](../roost/tests/activity.py).
+
+Keep [context profiles](../roost/CONTEXT.md) in the provider launch
+identity so a new choice cannot silently reuse an incompatible runtime.
+Use native process options for Claude and thread options for Codex.
+Changing shared model files would affect unrelated sessions. Local captures
+show that providers retain some instructions or tools. Revisit when either
+offers per-session control over those residuals or when the cost of
+preparation changes enough to reconsider the default.

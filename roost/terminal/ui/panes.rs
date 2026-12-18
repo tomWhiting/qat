@@ -293,7 +293,7 @@ impl Panes {
                 .map_err(io::Error::other)?,
             Goal::Live(n) => n,
             Goal::Saved if !different => current.slot,
-            Goal::Saved => wire::request(&mut conn, "ensure", 0, "")?
+            Goal::Saved => wire::request(&mut conn, "ensure", 0, "browse")?
                 .parse()
                 .map_err(io::Error::other)?,
         };

@@ -68,6 +68,11 @@ exercise the provider adapters against the new release.
   The manifest lists 47 additional implementation-only names separately.
   Pattern matching can miss indirect calls or change with new minification.
   Recheck source changes before accepting a refreshed manifest.
+- Claude permission modes come from the `PermissionMode` schema. Each
+  enumerated mode must have exactly one described definition, and a stated
+  launch requirement is kept apart from the description. An undescribed
+  mode, a repeated definition or text left over stops generation. The table
+  says what the release declares. The running session decides what it allows.
 - Claude message names come from the 41 `SDKMessage` alternatives.
   `MESSAGES` maps wire type, subtype and SDK name. Match `user` replay by
   `isReplay` and distinguish result errors by their enumerated subtypes.

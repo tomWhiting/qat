@@ -63,7 +63,10 @@ fn identity(provider: &str) -> u64 {
                         || key.starts_with("ROOST_CLAUDE")
                 }
                 _ => {
-                    key.starts_with("CODEX_") || key.starts_with("OPENAI_") || key == "ROOST_CODEX"
+                    key.starts_with("CODEX_")
+                        || key.starts_with("OPENAI_")
+                        || key == "ROOST_CODEX"
+                        || key.starts_with("ROOST_CODEX_")
                 }
             }
         })

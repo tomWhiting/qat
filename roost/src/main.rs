@@ -46,6 +46,7 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost list [--json] | show N  inspect activity or recent conversation
   roost send N 'message'        start a turn or steer the active turn
   roost new                     create an empty slot and print its number
+  roost tasks N                 list current and recent provider tasks
   roost catalog N               discover available skills and models
   roost skill N NAME [TEXT]     invoke a discovered skill
   roost model N ID [LEVEL]      choose a model for subsequent turns
@@ -230,6 +231,7 @@ fn main() -> io::Result<()> {
             | "call"
             | "catalog"
             | "model"
+            | "tasks"
             | "settings"
             | "effort"
             | "permission"
@@ -334,6 +336,7 @@ fn main() -> io::Result<()> {
             | "catalog"
             | "model"
             | "settings"
+            | "tasks"
             | "effort"
             | "permission"
             | "skill"

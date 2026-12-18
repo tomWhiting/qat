@@ -91,11 +91,11 @@ impl View {
         true
     }
     pub(super) fn start_job(&mut self, task: Task, query: &str) -> bool {
-        if matches!(task, Task::Search | Task::Call)
+        if matches!(task, Task::Search | Task::Call | Task::Activity)
             && self
                 .jobs
                 .iter()
-                .any(|j| matches!(j.task, Task::Search | Task::Call))
+                .any(|j| matches!(j.task, Task::Search | Task::Call | Task::Activity))
         {
             self.notice = "Already waiting for results · Esc stops waiting".into();
             return false;
@@ -258,6 +258,11 @@ impl View {
                 Task::Open => self.notice = "Opened".into(),
                 Task::Keys => {
                     self.notice = "Opened keybindings · Save, then Reload keybindings".into()
+                }
+                Task::Activity => {
+                    if job.slot == self.slot {
+                        self.private_page("Subagents and tasks", data);
+                    }
                 }
                 Task::Call => {
                     if job.slot == self.slot {

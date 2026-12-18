@@ -21,6 +21,7 @@ pub enum Task {
     Catalog,
     Setting,
     Call,
+    Activity,
     Get,
     Copy,
     Open,
@@ -35,6 +36,7 @@ impl Task {
             Self::Read => "Speaking · F2 stop",
             Self::Dictate => "Dictating · F3 finish · Esc cancel",
             Self::Get => "Opening message",
+            Self::Activity => "Reading background tasks",
             Self::Call => "Waiting for provider · Esc stops waiting",
             Self::Setting => "Applying setting",
             Self::Catalog => "Discovering skills and models",
@@ -100,6 +102,7 @@ impl Job {
                 c
             }
             Task::Call
+            | Task::Activity
             | Task::Setting
             | Task::Catalog
             | Task::Recent
@@ -113,6 +116,8 @@ impl Job {
                 } else if task == Task::Call {
                     let (method, _) = text.split_once(' ').unwrap_or((text, ""));
                     c.arg("call").arg(slot.to_string()).arg(method).arg("-");
+                } else if task == Task::Activity {
+                    c.arg("tasks").arg(slot.to_string());
                 } else if task == Task::Catalog {
                     c.arg("catalog").arg(slot.to_string());
                 } else if task == Task::Recent {
@@ -180,6 +185,7 @@ impl Job {
                     Task::Read
                         | Task::Dictate
                         | Task::Setting
+                        | Task::Activity
                         | Task::Call
                         | Task::Recent
                         | Task::Device
@@ -238,6 +244,7 @@ impl Job {
                     | Task::Open
                     | Task::Setting
                     | Task::Catalog
+                    | Task::Activity
                     | Task::Recent
                     | Task::Get
                     | Task::Route
@@ -315,6 +322,7 @@ impl Job {
                     | Task::Device
                     | Task::Setting
                     | Task::Call
+                    | Task::Activity
                     | Task::Recent
                     | Task::Keys => 18,
                     Task::Status => 2,

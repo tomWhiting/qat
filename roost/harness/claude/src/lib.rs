@@ -150,17 +150,32 @@ impl Frame<'_> {
 }
 
 /// Form a normal input without interpreting a leading slash or interpolating JSON.
+#[expect(clippy::disallowed_types, reason = "one escaped user message")]
+pub fn user_text(text: &str) -> Result<String, &'static str> {
+    user_message(text, "")
+}
+
+/// Claude reports when an identified input is queued, started and completed.
+/// A caller needs that to tell its own turn from one Claude began unprompted.
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
     reason = "one escaped user message"
 )]
-pub fn user_text(text: &str) -> Result<String, &'static str> {
+pub fn user_message(text: &str, id: &str) -> Result<String, &'static str> {
     if text.len() > harness_wire::FRAME_LIMIT {
         return Err("message too long");
     }
+    if id.len() > 128 || id.chars().any(char::is_control) {
+        return Err("invalid Claude message ID");
+    }
+    let label = if id.is_empty() {
+        String::new()
+    } else {
+        format!(r#","uuid":{}"#, quote(id))
+    };
     bounded(format!(
-        r#"{{"type":"user","message":{{"role":"user","content":{}}},"parent_tool_use_id":null}}"#,
+        r#"{{"type":"user","message":{{"role":"user","content":{}}},"parent_tool_use_id":null{label}}}"#,
         quote(text)
     ))
 }

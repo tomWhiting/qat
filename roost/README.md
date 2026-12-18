@@ -22,6 +22,22 @@ Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.
 
+## Before the first message
+
+Use [context controls](CONTEXT.md) to choose a smaller starting prompt,
+set your own instructions or select Claude tools. Defaults stay unchanged.
+
+To prepare a Claude worker while composing a new message, start the host
+with `ROOST_CLAUDE_WARM=1 roost --provider claude`. Keep that environment
+on reconnect. Set 0 (the default) to wait for the first prompt or 1–8 to
+bound unused prepared workers. This does not cap active conversations.
+A warm worker may run project hooks. Browsing saved conversations leaves
+them cold. Model and command discovery can use a separate short-lived
+process with hooks disabled.
+
+Use [Subagents and background tasks](COMMANDS.md#background-work) to
+inspect a provider's report without sending a message.
+
 ## Try it locally
 
 From this directory, build the standalone release with the default Cargo

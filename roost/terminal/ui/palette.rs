@@ -29,6 +29,7 @@ enum Action {
     Attention,
     Run(&'static str),
     Info,
+    Unavailable,
     Permission,
     Effort,
     Model,
@@ -113,6 +114,7 @@ impl Palette {
                     !has("observe") && (has("models") || has("permissions") || has("effort"))
                 }
                 Browse("skills") => has("skills"),
+                Run("subagents") => has("tasks"),
                 Launch(..) | Browse("device") => launch::can_route(provider),
                 Shortcut("fork" | "edit") => has("fork"),
                 Shortcut("recent") => has("recent"),
@@ -274,7 +276,7 @@ impl Palette {
             if self.group != 0
                 && self.group
                     != match e.action {
-                        Skill => 2,
+                        Skill | Unavailable => 2,
                         Native(_) => 3,
                         _ => 1,
                     }
@@ -326,7 +328,17 @@ impl Palette {
         if direct {
             for (id, desc) in entries {
                 if commands::shortcut(&id) {
-                    self.add(format!("/{id}"), "Skill", &desc, Skill);
+                    self.add(
+                        format!("/{id}"),
+                        if desc.is_empty() { "Skill" } else { &desc },
+                        &desc,
+                        Skill,
+                    );
+                }
+            }
+            for (id, detail) in menu.unavailable {
+                if commands::shortcut(&id) {
+                    self.add(format!("/{id}"), &detail, &detail, Unavailable);
                 }
             }
             let selected = self.results.get(self.selected).map(|p| p.1);
@@ -337,7 +349,7 @@ impl Palette {
             }
             return true;
         }
-        self.empty = if entries.is_empty() {
+        self.empty = if entries.is_empty() && menu.unavailable.is_empty() {
             menu.failure
                 .unwrap_or_else(|| "No choices available".into())
         } else {
@@ -350,8 +362,54 @@ impl Palette {
                 self.add(id, &about, &about, Skill);
             }
         }
+        for (id, detail) in menu.unavailable {
+            self.add(id, &detail, &detail, Unavailable);
+        }
+        if topic == "skills" {
+            self.definitions(data);
+        }
         self.filter();
         true
+    }
+
+    // Definitions, installed plugins and servers describe the provider.
+    // None are skill invocations or running tasks.
+    fn definitions(&mut self, data: &str) {
+        for (key, name, detail, action) in data
+            .lines()
+            .filter_map(|line| {
+                let (tag, row) = line.split_once('\t')?;
+                let kind = match tag {
+                    "agent" => "Agent definition",
+                    "unavailable-agent" => "Agent definition",
+                    "server" => "Server",
+                    "plugin" => "Plugin",
+                    _ => return None,
+                };
+                let (id, detail) = row.split_once('\t')?;
+                if id.is_empty()
+                    || id.len() > 128
+                    || detail.chars().count() > 128
+                    || row.chars().any(|c| c != '\t' && c.is_control())
+                    || detail.contains('\t')
+                {
+                    return None;
+                }
+                Some((
+                    kind,
+                    id,
+                    detail,
+                    if tag == "unavailable-agent" {
+                        Unavailable
+                    } else {
+                        Info
+                    },
+                ))
+            })
+            .take(256)
+        {
+            self.add(format!("{key} · {name}"), detail, detail, action);
+        }
     }
     fn browse(&mut self, topic: &'static str, v: &mut View) -> bool {
         self.entries.clear();
@@ -708,7 +766,7 @@ impl Palette {
                         v.execute(op, "");
                         return None;
                     }
-                    Info => {}
+                    Info | Unavailable => {}
                     Effort => {
                         if self.options.combined {
                             v.execute("model", &format!("{} {}", self.options.model, entry.title));

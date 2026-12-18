@@ -2,14 +2,16 @@
 
 Checked items have been verified in the context described. Open items still need work or verification. Items marked **Explore** are ideas to try before deciding on a default.
 
-**Shared client and Codex pass on top of `2b87b90`.** The original reports are preserved below. Terminal checks use isolated providers unless a test explicitly identifies the installed CLI. Claude adapter work is tracked separately.
+The original reports are preserved below. Terminal checks use isolated providers unless a test explicitly identifies the installed CLI.
 
-### Next work
+### Current work
 
-| Order | Claude adapter | Shared client and Codex |
+| Area | Verified | Next |
 | --- | --- | --- |
-| 1 | [Start a selected session](#claude-startup-before-the-first-message) and [discover its capabilities](#2-claude-skills-commands-and-agents) before typing a prompt. | Exercise the [adapter contract](../plugins/README.md) against the updated Claude plugin, including refusals and changes during a pending approval. |
-| 2 | Report the confirmed [model](#1-model-selection), [effort](#3-reasoning-effort) and [permission mode](#15-permission-modes-and-tool-approvals). Verify changes and refusals on the wire. | Check [dictation](#6-voice) with a real device and [session switching](#10-session-explorer) with live work on both providers. |
+| [Startup](#claude-startup-before-the-first-message) and [subagents](#5-subagents) | [New slots, cold browsing and private task view](../tests/background_ui.py). [Stale replies, effort reset and independent follow-ups](../tests/activity.py). | Repeat with nested agents and normal project settings after resume. |
+| [Commands](#4-skills-and-slash-commands) and [permissions](#15-permission-modes-and-tool-approvals) | [Entry origins and unavailable choices](../tests/catalog_ui.py). | Check additional grant scopes with each provider. |
+| [Context controls](#16-context-controls) | Both installed CLIs against local endpoints. | Verify subscription behaviour separately. |
+| [Dictation](#6-voice) and [session switching](#10-session-explorer) | See cases below. | Check a real device and simultaneous live work on both providers. |
 
 The [external adapter fixture](../tests/adapter.py) exercises the [bridge](../providers/bridge.rs) with per-session commands, invalidation, settings and refusals. The [Claude adapter](../plugins/claude.rs) and [controls](../plugins/claude_control.rs) translate native messages. The shared client owns presentation and shortcuts. Keep generated tables and provider-specific parsing out of the views. See [architecture](../ARCHITECTURE.md).
 
@@ -64,7 +66,8 @@ Ref: Claude Code model picker (including effort) as invoked by `/model` command:
 - [x] Return to the unsent draft after choosing a model from the header or palette. The [terminal fixture](../tests/palette.py) sends two turns with different models on the same conversation worker.
 - [x] Acknowledge a typed model change inline and show pending choices separately in the header.
 - [ ] Explain the active-worker requirement when attaching to an older host and check typed changes there.
-- [ ] Show the actual model reported by Claude in the header. Distinguish a pending choice from the confirmed model.
+- [x] Show the actual model reported by Claude in the header. Distinguish a pending choice from the confirmed model.
+  - Adapter done. A `settings` event on the active run carries the confirmed `model` as listed and the `resolved` ID Claude runs. A listing gives the same before a first message. The [terminal fixture](../tests/background_ui.py) shows `claude-sonnet → haiku` and checks that the next report resolves to `claude-haiku`. The selectable alias stays usable for effort choices.
 - [ ] Retest the header, palette and `/model` with the normal project configuration, including a resumed session.
 
 ### Claude startup before the first message
@@ -73,12 +76,17 @@ The [SDK startup reference](claude-agent-typescript-reference.md#startup) descri
 
 - [x] Confirm the handshake works without a prompt. One isolated Claude Code 2.1.352 run returned 44 commands, 4 agent definitions and 5 model choices with effort metadata in 81 ms. The process used about 111 MiB RSS. Project hooks and plugins were excluded.
 - [x] List models before the first prompt. The [adapter](../plugins/claude.rs) uses a disposable `--no-session-persistence` worker in slot zero when there is no live session. That worker never receives a prompt.
-- [ ] When warming is enabled for a selected project, initialise a conversation worker asynchronously. Prove that `initialize` and the first prompt reach the same process exactly once. Keep the disposable catalogue worker separate.
+- [x] When warming is enabled for a selected project, initialise a conversation worker asynchronously. Prove that `initialize` and the first prompt reach the same process exactly once. Keep the disposable catalogue worker separate.
+  - Before the first prompt, only `prepare` starts that conversation's process. Every process now answers `initialize` and `get_settings` before its prompt, which waits without blocking other conversations. The [fixture](../tests/claude_stream.py) refuses a prompt unless its own process was initialised exactly once and compares process IDs. The [installed CLI run](../research/claude_startup.py) checks one launch serves both. The catalogue process stays private and takes no prompt. The greeting offers `prepare` only when warming is enabled. The [host](../providers/bridge/activity.rs) requests preparation for new blank conversations when the adapter advertises it.
 - [ ] Test slow hooks, failed startup, cancellation, a late reply after switching projects and a resumed session. Preserve the draft, keep input responsive and never retire a worker with active work.
-- [ ] Keep discovery separate from keeping a process alive. Scope cached choices to the project, provider configuration and identity. Refresh them when Claude reports changes.
+  - Adapter cases pass in the fixture: a refused, ended, slow and unanswered start, the startup deadline, interruption while waiting, a late reply from a replaced process and resumed sessions. A failure reports `Claude startup failed · message not sent` and leaves other conversations running. Only an unused process is ever replaced. Still open: a real slow hook, and the draft and input in the terminal.
+- [x] Keep discovery separate from keeping a process alive. Scope cached choices to the project, provider configuration and identity. Refresh them when Claude reports changes.
+  - The adapter, which is one project, environment and login, keeps the latest handshake and answers a conversation without a process from it. A second listing took 6 ms with no process running. A running process answers from its own reports, and a change to its commands emits `skills_changed` once on its next run.
 - [x] Browse and select saved Claude sessions without launching Claude. The [session fixture](../tests/sessions.py) checks the process count before the first send.
-- [ ] Make warming configurable and repeat the cold browsing test with warming enabled. Listing results must never run project hooks or resume conversations.
+- [x] Make warming configurable and repeat the cold browsing test with warming enabled. Listing results must never run project hooks or resume conversations.
+  - `ROOST_CLAUDE_WARM` sets how many unused processes may wait, from 0 to 8. The default is 0. Saved-session browsing starts nothing with warming on or off. Claude Code 2.1.352 ran the project's session-start hook for the listing process, so that process now starts with hooks disabled. The installed CLI run checks the hook stays unrun. A warmed process is the conversation itself and does run them. A listing no longer readies a process. A readied process in which Claude reports running work is never replaced, released when idle or displaced by another conversation's prompt. The fixture checks each of those with a resumed conversation.
 - [ ] Measure time to usable choices, first send and idle memory with real project settings. Test cancellation and timeout without ending active work.
+  - Measured in an isolated project with a local model: see the [record](../research/README.md#claude-startup-discovery-and-settings--2026-12-18). With this repository's own settings one listing took 179 ms for 98 commands, 7 agents and 5 models. Cancellation and timeout are covered in the fixture. First send and idle memory with real settings need a paid prompt and remain unmeasured.
 
 ## 2. Claude skills, commands and agents
 
@@ -95,10 +103,14 @@ we should read read the project specific skills/commands/agents from where you w
 **Tasks**
 
 - [x] Inspect the supplied init log. All 61 skills also appear among the 97 slash commands. It also lists 8 agent definitions, 11 MCP servers and 11 plugins.
-- [ ] Return the models, effort choices, commands and agent definitions actually reported by `initialize`. Record which fields are unavailable until the first turn.
-- [ ] Reconcile the result with `system/init` and later updates, including skills, MCP servers and plugins. Test duplicates, removals and stale updates from a different session. Keep agent definitions separate from running agents.
-- [ ] Check coverage of `./.claude/`, `./.agents/` and `$CLAUDE_CONFIG_DIR` with a non-default configuration. Identify local entries Claude hasn't loaded before offering to run them.
-- [ ] Show where each entry came from and explain any restrictions in headless mode. Keep terminal-only commands out of the runnable list.
+- [x] Return the models, effort choices, commands and agent definitions actually reported by `initialize`. Record which fields are unavailable until the first turn.
+  - `models`, `skills` and `catalog` return one [listing](../plugins/README.md#discovery) with Claude's rows. `stage` says how much is known. Until a first turn Claude does not say which commands are skills or terminal-only, nor name MCP servers and plugins. The handshake gives no default effort per model.
+- [x] Reconcile the result with `system/init` and later updates, including skills, MCP servers and plugins. Test duplicates, removals and stale updates from a different session. Keep agent definitions separate from running agents.
+  - Each process keeps its own listing over the shared handshake. Its turn reports and later changes replace only its own. A [unit test](../plugins/claude_catalog.rs) covers duplicates, removal, additions, private fields left out and two processes that differ. The fixture adds a skill in one conversation, starts another, and checks the first keeps it while the second and a blank slot never gain it. Definitions are under `agents` and running work under `tasks`.
+- [x] Check coverage of `./.claude/`, `./.agents/` and `$CLAUDE_CONFIG_DIR` with a non-default configuration. Identify local entries Claude hasn't loaded before offering to run them.
+  - Claude Code 2.1.352 loaded `./.claude` and a non-default `$CLAUDE_CONFIG_DIR`, and ignored `./.agents` unless linked. The adapter scans all three by name. An entry Claude did not report is listed with `"enabled":false`, its location and a reason, and a send naming it is refused.
+- [x] Show where each entry came from and explain any restrictions in headless mode. Keep terminal-only commands out of the runnable list.
+  - Adapter done. Rows carry Claude's `source` unchanged, and `interactiveOnly` with a reason once Claude names terminal-only commands. A send naming one is refused. Before a first turn they cannot be told apart. The [palette test](../tests/catalog_ui.py) checks the origin, reason and refusal from the terminal with a draft present.
 
 ## 3. Reasoning effort
 
@@ -154,12 +166,16 @@ Then:
 **Tasks**
 
 - [x] Offer model-specific Codex levels and reset through `/effort`. Check pending and confirmed settings in the [terminal](../tests/discovery.py) and [app server](../tests/settings.py).
-- [ ] Offer the live Claude choices and provider default.
+- [x] Offer the live Claude choices and provider default.
+  - The listing passes on each model's levels. `default` returns to the model's own level and the reply names it. Checked through `roost catalog` and `roost effort` with the fixture CLI. The picker itself was not rechecked.
 - [x] Change effort independently and keep it scoped to the slot in the [adapter fixture](../tests/adapter.py).
 - [ ] Verify model switches that invalidate an existing effort choice on both live providers.
+  - Claude fixture only: after a switch to a model without levels the `settings` event states `"effort":null`, and a level kept for the earlier model is not pressed on the new one. Not yet checked with the installed CLI.
 - [x] Verify next-turn effort and reset with the installed Codex app server and a local Responses endpoint. Check refused settings with fixtures.
-- [ ] Verify the effective Claude values after a change and a refusal.
-- [ ] For Claude, test [`applyFlagSettings`](claude-agent-typescript-reference.md#applyflagsettings) via `apply_flag_settings` with `effortLevel`, including reset to the model default. Verify the next turn and leave saved user settings alone.
+- [x] Verify the effective Claude values after a change and a refusal.
+  - Effort is applied, then read back with `get_settings`, because Claude drops an unsupported level without an error. With the installed CLI the next model request carried the chosen level, and a refused level sent no request.
+- [x] For Claude, test [`applyFlagSettings`](claude-agent-typescript-reference.md#applyflagsettings) via `apply_flag_settings` with `effortLevel`, including reset to the model default. Verify the next turn and leave saved user settings alone.
+  - Covered by the [installed CLI run](../research/claude_startup.py): a level, a reset with `null`, the level in the following request and no user settings file written. A replacement process restores the conversation's model, effort and mode as soon as it starts, so a choice made afterwards replaces the kept one instead of being overridden by it. The fixture changes each setting on a saved conversation and checks the next prompt. If Claude will not take a kept setting back, the send fails and says which.
 
 ## 4. Skills and slash commands
 
@@ -184,6 +200,7 @@ normally you'd expect skills to appear in the `/` menu options and run direct li
 - [x] List provider skills in both menus. Filter disabled and interactive-only entries, deduplicate names and invalidate stale choices. Local shortcuts win collisions. Use `/skill NAME` to address the provider explicitly.
 - [x] Run a skill with optional instructions directly by name. Keep `/skill` and `/skills`. The [terminal fixture](../tests/discovery.py) also checks cancellation and an unknown name.
 - [ ] Test both harnesses with a project skill, an unavailable command and an unsent draft.
+  - Claude adapter: a project command ran by name with its arguments on the installed CLI. An unloaded or unknown name was refused before any model request. The draft case is open.
 
 ## 5. Subagents
 
@@ -197,8 +214,10 @@ I think this would be really cool to be able to actually see what's going on in 
 
 **Tasks**
 
-- [ ] Add `/subagents` to show running and completed work, its parent and the latest reported activity.
+- [x] Add `/subagents` to show running and completed work, its parent and the latest reported activity.
+  - Adapter ready. `tasks` returns up to 64 children per conversation with parent, agent, status and latest text. `task` events report each change. Use the palette, `/subagents` or `roost tasks N`. The [terminal check](../tests/background_ui.py) preserves the draft.
 - [ ] Route Claude child messages by `parent_tool_use_id`. Test optional text forwarding with nested agents and forked skills. Keep child output separate from the parent transcript.
+  - Routing and separation done. Child output arrives as `child` events keyed by task and parent call, and never as parent items. Each prompt carries its own ID. A reply is matched by that ID, so a background completion can no longer end the prompt's run or withdraw its approval. Turns Claude begins by itself use a separate run. A permission request is shown under the run whose message made the call. A prompt still waiting never receives one from Claude's own turn, and a request no open run owns is refused. Checked with one background child on the installed CLI. `ROOST_CLAUDE_SUBAGENT_TEXT=1` requests forwarded text. Nested agents and forked skills are untested.
 - [ ] Verify which Codex activity and child threads can be followed. Show when only status is available.
 - [ ] Open a child from its parent and return to the same reading position and draft.
 
@@ -348,7 +367,8 @@ I think the session explorer can be styled a lot nicer. It'd be good to be searc
 - [x] Combine live and saved sessions across Claude and Codex in the terminal with `/resume`. Ctrl-L connects the other provider on demand. See the [mixed session fixture](../tests/sessions.py).
 - [ ] Check availability of last activity and timestamps for every source.
 - [x] Switch between this directory and all projects with Tab. Filter by selected project with Ctrl-T. Show the destination directory and provider.
-- [ ] Verify live reuse across hosts in the combined browser. Switch and open alongside during a running job on each provider, then check both drafts and job completion.
+- [x] Verify reuse of scripted workers through the [combined browser](../tests/sessions.py). Check both drafts, simultaneous work, open beside, completion and host replacement. Filter by exact ID even if a directory contains the number in a title.
+- [ ] Repeat with both installed providers in the combined browser. Switch and open alongside during a running job on each provider, then check both drafts and job completion.
 
 ## 11. General UI
 
@@ -408,6 +428,7 @@ The main benefit is simpler routing and lifecycle management. In one local snaps
 - [x] Race four launches across two directories and both built-in providers. Verify one daemon in a private registry with the [device fixture](../tests/device.py).
 - [ ] Give each conversation a stable Roost ID. Record its provider, native session ID when available, project, working directory and execution identity. Route requests by conversation ID even when old slot numbers collide.
 - [x] Start managed runtimes on demand and refuse mismatched launch identities.
+- [x] Reject reuse after a launch profile change in the [managed host fixture](../tests/device.py).
 - [ ] Check configuration changes on disk and simultaneous profiles in the same project. Keep [Claude startup](#claude-startup-before-the-first-message) independent of browsing.
 - [ ] Scope approvals, credentials, tools and read-only access to the intended conversation and provider. Test with two identities in the same directory.
 - [x] Isolate a failed provider. Verify the other runtime can answer a pending approval and accept another turn. Check a stalled client separately.
@@ -424,12 +445,28 @@ A Claude request to survey Roost buried the important detail in a screen of JSON
 
 - [x] Add `/permissions` and **Permissions** to review the selected slot, provider and reported settings. Confirm changes with Ctrl-Y.
 - [ ] Review descriptions and scope against the live Claude mode list.
+  - Claude reports no list. Descriptions are generated from its published schema, and the build fails if a mode lacks one. The listing separates declared `modes`, available `permissions` and `unavailable` ones with reasons. The [review test](../tests/catalog_ui.py) shows the launch requirement and blocks confirmation of an unavailable mode. A comparison with a live mode list remains unavailable.
+- [x] Keep approvals attached to the requesting run. The [terminal case](../tests/background_ui.py) allows a provider follow-up, then checks that the waiting user prompt continues and a duplicate answer is refused. The [adapter fixture](../tests/claude_stream.py) also checks ambiguous requests and wrong-run replies.
 - [x] Route Claude allow-once, deny and cancellation through the [adapter fixture](../tests/claude_stream.py). It also sends wrong-slot, stale and mismatched replies.
-- [ ] For Claude Code, report the current permission mode and the alternatives available to this session. Test `set_permission_mode` success and refusal with a pending tool request. A mode change must never answer that request on the user's behalf.
+- [x] For Claude Code, report the current permission mode and the alternatives available to this session. Test `set_permission_mode` success and refusal with a pending tool request. A mode change must never answer that request on the user's behalf.
+  - The mode is confirmed from Claude's own report, including an empty acknowledgement and a mode Claude left unchanged. Fixture and installed CLI: a change during a pending write left the request pending and the file unwritten until answered.
 - [x] Show Codex approval policy separately from the reported sandbox and permission profile. Change only policy. The [app server test](../tests/settings.py) checks that the sandbox stays read-only.
 - [x] Distinguish pending and effective choices, surface refusals and leave active approvals unanswered in the settings fixtures.
 - [ ] Verify provider-specific changes that require starting a new session.
+  - Claude: `bypassPermissions` needs a launch option. It is listed as unavailable with that reason and refused, unless the host was started with `ROOST_CLAUDE_BYPASS=1`. Changing it for a running conversation is not offered.
 - [x] Review recognised approvals in a compact view. Ctrl-L toggles the original payload and Ctrl-Y copies the action or raw data. Keep the typed reply path for other requests.
 - [x] Choose Allow once or Deny by key or click, then confirm. Retain `/allow ID` and `/deny ID`.
 - [ ] Review any broader provider-supported grants separately.
 - [x] Exercise long commands, narrow views, simultaneous requests, cancellation, second-client replies and draft preservation in the [approval fixture](../tests/approval.py).
+
+## 16. Context controls
+
+Keep the ordinary provider defaults. Allow a smaller starting context and explicit instructions for a particular launch. See [profiles and limits](../CONTEXT.md).
+
+- [x] Keep the default unchanged and reject unknown profiles. Keep these options out of the terminal renderer.
+- [x] For new Codex threads, request fewer automatic instructions and tools while preserving the approval policy and sandbox. Test literal overrides and unchanged resume requests in the [Codex check](../tests/context_codex.py).
+- [x] For Claude workers, support minimal and bare launches, literal system text and an explicit tool list. Verify zero advertised tools and a single named tool in the [Claude check](../tests/context_claude.py).
+- [x] Inspect actual outgoing payloads with both installed CLIs and local endpoints. Claude retained two system blocks. GPT-5.5 retained `apply_patch` and Astra retained developer content.
+- [ ] Verify minimal Claude with subscription authentication. Keep bare mode explicit.
+- [ ] Check whether the remaining Codex tools can be removed per thread without changing shared model definitions.
+- [ ] Compare model quality, request cost and latency on the same tasks before recommending a profile.

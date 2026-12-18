@@ -10,7 +10,7 @@ import time
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke import Terminal, binary, check, cli, directory, env, root
+from smoke import wait_for_daemon, Terminal, binary, check, cli, directory, env, root
 
 
 def fixture(config, project, n):
@@ -58,7 +58,9 @@ def test():
     # Only this selected folder. Clearing text must keep the project filter.
     t.send(b"\x14\x15")
     t.expect("sibling · 1".encode())
-    t.send(b"Archive 32")
+    # The picker also searches the path. A PID containing "32" makes
+    # "Archive 32" match the sibling's Archive 33. Use the exact thread ID.
+    t.send(ids[-1].encode())
     t.expect(b"No matches on this page")
     t.send(b"\x14")
     t.expect(b"Archive 32")
@@ -173,7 +175,7 @@ def test():
     # additional CLI process or change to the original draft.
     t.send(b"\x17l")
     t.expect(b"Archive 32")
-    t.send(b"Archive 32\x0f")
+    t.send(ids[-1].encode()+b"\x0f")
     t.expect("#3 · claude".encode())
     assert json.loads(cli("list","--json"))["slots"][2]["thread"]==ids[-1]
     assert int(starts.read_text())==pid
@@ -206,4 +208,5 @@ if __name__=="__main__":
             cli("--provider","codex","stop","--force")
         if (directory/".roost/host.sock").exists():
             cli("stop","--force")
+        wait_for_daemon(directory/"devices")
         shutil.rmtree(directory)

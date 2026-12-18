@@ -222,3 +222,15 @@ pub static MESSAGES: &[(&str, &str, &str)] = &[
     ("user", "", "SDKUserMessage"),
     ("user", "", "SDKUserMessageReplay"),
 ];
+
+/// Declared permission mode, its meaning and any launch option it requires.
+/// A declaration is not an offer. A session can still refuse a mode.
+#[rustfmt::skip]
+pub static PERMISSION_MODES: &[(&str, &str, &str)] = &[
+    ("acceptEdits", "Auto-accept file edit operations", ""),
+    ("auto", "Use a model classifier to approve/deny permission prompts", ""),
+    ("bypassPermissions", "Bypass all permission checks", "allowDangerouslySkipPermissions"),
+    ("default", "Standard behavior, prompts for dangerous operations", ""),
+    ("dontAsk", "Don't prompt for permissions, deny if not pre-approved", ""),
+    ("plan", "Planning mode, no actual tool execution", ""),
+];

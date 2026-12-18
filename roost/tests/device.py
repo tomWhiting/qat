@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke import Terminal, binary, check, cli, directory, env, root
+from smoke import wait_for_daemon, Terminal, binary, check, cli, directory, env, root
 
 
 def cold_launch():
@@ -72,6 +72,8 @@ read ready
             wait(pair,"show","1",until=lambda s: "Completed " + cwd.name in s)
             run(pair,"save")
             assert (cwd / ".roost/workspace-codex.jsonl").is_file()
+        assert "identity" in run(lanes[0], "new", ok=False, ROOST_CODEX_CONTEXT="minimal")
+        assert "identity" in run(lanes[1], "new", ok=False, ROOST_CLAUDE_CONTEXT="minimal")
         assert "identity" in run(lanes[0], "ask", "wrong account", ok=False, CODEX_HOME=str(directory/"other"))
         assert "identity" in run(lanes[1], "ask", "wrong account", ok=False, CLAUDE_CONFIG_DIR=str(directory/"other"))
         wrong = dict(profile, CODEX_HOME=str(directory/"other"))
@@ -131,10 +133,7 @@ read ready
         for cwd, provider in lanes:
             subprocess.run([binary,"--provider",provider,"stop","--force"],cwd=cwd,env=profile,
                            capture_output=True,timeout=10)
-    deadline = time.monotonic() + 4
-    while (registry/"daemon.sock").exists():
-        assert time.monotonic() < deadline, "daemon retained after last stop"
-        time.sleep(.01)
+    wait_for_daemon(registry)
     assert not list(registry.glob("*.live"))
     print("Cold race, one daemon, mixed providers, identity refusal and isolated projects OK")
 
@@ -261,4 +260,5 @@ if __name__ == "__main__":
                                cwd=directory, env=env, capture_output=True, timeout=10)
             if (directory/".roost/host.sock").exists():
                 cli("stop", "--force")
+        wait_for_daemon(directory/"devices")
         shutil.rmtree(directory)

@@ -37,6 +37,12 @@ pub type Recent = std::sync::mpsc::SyncSender<Result<String, String>>;
     reason = "transfer owned provider errors across the reader boundary"
 )]
 pub trait Provider: Send {
+    /// Optional asynchronous preparation of a newly allocated blank slot.
+    /// The caller must always be able to send without waiting for this.
+    fn prepare(&mut self, _slot: usize) {}
+    fn tasks(&mut self, _: &Room, _: usize, _: Recent) -> Result<(), String> {
+        Err("provider does not report background tasks".into())
+    }
     /// A native request has a private response channel, separate from chat history.
     fn control(
         &mut self,
@@ -138,6 +144,8 @@ pub struct Room {
     pub agent: String,
     pub usage: String,
     pub model: String,
+    /// Exact provider ID when the selectable model is an alias.
+    pub resolved: String,
     /// Last provider report. An empty value means unknown.
     pub effort: String,
     pub permission: String,
@@ -161,6 +169,8 @@ pub struct Room {
     pub question: Option<u64>,
     pub failed: bool,
     pub background_hold: bool,
+    /// A provider-initiated turn can overlap a foreground prompt.
+    pub follow_up: Option<String>,
     pub entries: VecDeque<Entry>,
     pub rev: u64,
     pub dropped: bool,
@@ -198,7 +208,7 @@ impl Room {
             "paused"
         } else if self.failed {
             "error"
-        } else if self.background_hold {
+        } else if self.background_hold || self.follow_up.is_some() {
             "background"
         } else if self.thread.is_empty() {
             "draft"

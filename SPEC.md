@@ -120,6 +120,10 @@ Where no candidate dominates, keep the trade-off visible in the
   terminal without replacing a draft. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.
+  Allow opt-in preparation of new conversations. Browsing saved sessions
+  must not warm their workers. Keep provider follow-ups and child activity
+  distinct from the user turn. Allow explicit reductions in starting context
+  without weakening sandbox or approval settings.
   Find live and saved sessions in either
   harness across directories. Start either provider inside the client.
   Address the intended project and host even when slots have the same

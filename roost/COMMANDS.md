@@ -101,6 +101,18 @@ Use `roost settings N` to inspect both. For headless use, `roost catalog N`
 lists choices, `roost model N ID [LEVEL]` selects a model and
 `roost effort N LEVEL` changes effort.
 
+## Background work
+
+Press **Ctrl-W** then **c** and find **Subagents and background tasks**,
+or enter `/subagents`. Escape returns to the draft. The private view shows
+up to 64 reported tasks, their status, parent and latest text. Reopen it
+to refresh. From the shell use `roost tasks N` for slot N.
+
+The Claude adapter reports child work separately from the main answer.
+To request forwarded child text, set `ROOST_CLAUDE_SUBAGENT_TEXT=1` before
+starting the host. A provider follow-up has its own completion and cannot
+finish a pending user message.
+
 ## Permissions and approvals
 
 Use **Permissions** or `/permissions` to see the active slot and its reported

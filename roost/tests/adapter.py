@@ -50,7 +50,10 @@ def test(binary):
         cli("new")
         cli("new")
         first = cli("catalog",1)
-        assert "only-shell" not in first and "disabled" not in first and first.count("shared")==1
+        for name in ("only-shell", "disabled"):
+            assert "unavailable-skill\t"+name in first, first
+            assert not any(row.startswith("skill\t"+name+"\t") for row in first.splitlines())
+        assert first.count("shared")==1
         assert "check-1" in first and "check-2" in cli("catalog",2)
         cli("skill",2,"check-1",fail="unknown skill")
         cli("model",1,"engine","high")

@@ -763,7 +763,7 @@ pub fn attach(
     let slot = if let Some(i) = slot {
         i
     } else {
-        wire::request(&mut conn, "ensure", 0, "")?
+        wire::request(&mut conn, "ensure", 0, if browse { "browse" } else { "" })?
             .parse()
             .map_err(io::Error::other)?
     };

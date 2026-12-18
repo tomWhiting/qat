@@ -140,6 +140,7 @@ impl Question {
 )]
 pub struct Codex {
     project: String,
+    context_fields: String,
     tx: SyncSender<String>,
     serial: u64,
     pending: harness_wire::Calls<u64, Pending, 256>,
@@ -187,6 +188,7 @@ pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<
 )]
 pub fn new(tx: SyncSender<String>) -> Codex {
     Codex {
+        context_fields: String::new(),
         project: std::env::current_dir()
             .ok()
             .and_then(|p| p.into_os_string().into_string().ok())
@@ -203,8 +205,9 @@ pub fn new(tx: SyncSender<String>) -> Codex {
     reason = "bounded pending call and question storage, one event at a time"
 )]
 impl Codex {
-    pub(crate) fn in_project(mut self, project: String) -> Self {
+    pub(crate) fn in_project(mut self, project: String, context_fields: String) -> Self {
         self.project = project;
+        self.context_fields = context_fields;
         self
     }
     fn cwd(&self, room: &Room) -> Result<String, String> {
@@ -281,7 +284,12 @@ impl Codex {
             self.call(
                 Pending::Room(slot, Operation::Open(Some(prompt))),
                 names::THREAD_START,
-                format!(r#"{{"cwd":{}{}}}"#, quote(&path), settings::start(r)),
+                format!(
+                    r#"{{"cwd":{}{}{}}}"#,
+                    quote(&path),
+                    settings::start(r),
+                    self.context_fields
+                ),
             )?;
             r.cwd = path;
             r.pending = true;
@@ -585,6 +593,7 @@ impl Codex {
     }
 }
 
+pub(crate) mod context;
 mod projection;
 mod settings;
 use projection::{list_choices, page, record, restore_turns, sessions};

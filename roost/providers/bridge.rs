@@ -1,5 +1,6 @@
 //! External provider protocol. Run IDs disambiguate late output from a
 //! previous turn in the same slot. An adapter never chooses another slot.
+mod activity;
 use crate::{
     data::catalog::{Choices, Kind, Listing},
     json::{Json, quote},
@@ -27,10 +28,13 @@ pub struct Bridge {
     controls: harness_wire::Calls<String, Reply, 64>,
     dynamic_models: bool,
     dynamic_skills: bool,
-    approvals: Vec<(usize, String)>,
+    // One outstanding question per slot. The owner may be a provider follow-up.
+    approvals: Vec<(usize, String, String)>,
 }
 enum Reply {
     Data(Recent),
+    Prepared(usize),
+    Tasks(Recent),
     Catalog(Kind, Listing),
 }
 #[expect(clippy::disallowed_types, reason = "4 KiB adapter greeting")]
@@ -70,6 +74,9 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
                     | "permissions"
                     | "stage-permission"
                     | "stage-effort"
+                    | "prepare"
+                    | "tasks"
+                    | "turns"
             ) {
                 capabilities.push(' ');
                 capabilities.push_str(&s)
@@ -93,23 +100,18 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
     if dynamic_models {
         capabilities.push_str(" models");
     }
-    let mut choices = |key, kind, field, cap| {
-        let mut rows = Choices::default();
-        if let Some(list) = v.get(key) {
-            for item in list.children().map(|entry| entry.value) {
-                rows.push(
-                    kind,
-                    item.text(field),
-                    String::new(),
-                    &item.text("description"),
-                );
-            }
-            capabilities.push_str(cap);
-        }
-        rows
+    let commands = if v.get("commands").is_some() {
+        capabilities.push_str(" skills");
+        Choices::skills(&line).map_err(io::Error::other)?
+    } else {
+        Choices::default()
     };
-    let commands = choices("commands", Kind::Skill, "name", " skills");
-    let models = choices("models", Kind::Model, "id", " models");
+    let models = if v.get("models").is_some() {
+        capabilities.push_str(" models");
+        Choices::models(&line).map_err(io::Error::other)?
+    } else {
+        Choices::default()
+    };
     // Observation is exclusive. An adapter cannot advertise writes alongside it.
     if v.get("capabilities")
         .is_some_and(|caps| caps.children().any(|c| c.value.equals_str("observe")))
@@ -143,6 +145,18 @@ impl Provider for Bridge {
     }
     fn shutdown(&mut self) {
         let _ = self.tx.try_send(String::new());
+    }
+    fn prepare(&mut self, slot: usize) {
+        if self.offers("prepare") {
+            // Speculative. Failure must not block or consume the first prompt.
+            let _ = self.request("prepare", slot, "", Reply::Prepared(slot));
+        }
+    }
+    fn tasks(&mut self, room: &Room, slot: usize, reply: Recent) -> Result<(), String> {
+        if !self.offers("tasks") {
+            return Err("provider does not report background tasks".into());
+        }
+        self.request("tasks", slot, &room.thread, Reply::Tasks(reply))
     }
     fn configure(
         &mut self,
@@ -302,7 +316,7 @@ impl Provider for Bridge {
             let index = self
                 .approvals
                 .iter()
-                .position(|(n, _)| *n == slot && r.question == Some(token))
+                .position(|(n, _, _)| *n == slot && r.question == Some(token))
                 .ok_or("request no longer pending here")?;
             let allow = match op {
                 "allow" => true,
@@ -313,8 +327,8 @@ impl Provider for Bridge {
                 .try_send(format!(
                     r#"{{"op":"answer","slot":{},"run":{},"id":{},"allow":{allow}}}"#,
                     slot + 1,
-                    quote(&r.turn),
-                    quote(&self.approvals[index].1)
+                    quote(&self.approvals[index].1),
+                    quote(&self.approvals[index].2)
                 ))
                 .map_err(|_| "provider writer full or closed")?;
             self.approvals.swap_remove(index);
@@ -411,18 +425,32 @@ impl Provider for Bridge {
                     _ => Err("invalid control reply".into()),
                 };
                 match reply {
+                    Reply::Prepared(slot) => {
+                        if let Ok(raw) = result
+                            && let Some(room) = rooms.get_mut(slot)
+                            && activity::prepared(room, &raw)
+                        {
+                            return Ok(Change::All);
+                        }
+                    }
+                    Reply::Tasks(tx) => {
+                        let _ = tx.try_send(result.and_then(|s| activity::snapshot(&s)));
+                    }
                     Reply::Data(tx) => {
                         let _ = tx.try_send(result);
                     }
                     Reply::Catalog(kind, tx) => {
                         let _ = tx.try_send(result.and_then(|s| match kind {
                             Kind::Model => Choices::models(&s),
-                            Kind::Skill => skills(&s),
+                            Kind::Skill => Choices::skills(&s),
                         }));
                     }
                 }
             }
             return Ok(Change::None);
+        }
+        if let Some(change) = self.activity(rooms, &run, v) {
+            return Ok(change);
         }
         // Process activity can outlive the turn that started it.
         if v.get("event").is_some_and(|e| e.equals_str("background"))
@@ -440,10 +468,12 @@ impl Provider for Bridge {
             }
             return Ok(Change::None);
         }
-        let Some(slot) = rooms
-            .iter()
-            .position(|r| !run.is_empty() && (r.turn == run || r.observer.as_ref() == Some(&run)))
-        else {
+        let Some(slot) = rooms.iter().position(|r| {
+            !run.is_empty()
+                && (r.turn == run
+                    || r.observer.as_ref() == Some(&run)
+                    || r.follow_up.as_ref() == Some(&run))
+        }) else {
             return Ok(Change::None);
         };
         let thread = v.text("thread");
@@ -460,8 +490,7 @@ impl Provider for Bridge {
                 || (!rooms[slot].thread.is_empty() && rooms[slot].thread != thread))
         {
             let r = &mut rooms[slot];
-            self.approvals.retain(|(n, _)| *n != slot);
-            r.question = None;
+            self.close_question(slot, r, &run);
             r.error("Provider reported an inconsistent thread ID");
             r.turn.clear();
             return Ok(Change::All);
@@ -473,8 +502,7 @@ impl Provider for Bridge {
         }
         let event = v.text("event");
         if matches!(event.as_str(), "done" | "error") {
-            self.approvals.retain(|(n, _)| *n != slot);
-            r.question = None;
+            self.close_question(slot, r, &run);
         }
         if observed && matches!(event.as_str(), "done" | "error") {
             r.observer = Some(String::new());
@@ -499,7 +527,7 @@ impl Provider for Bridge {
                 self.serial += 1;
                 let n = self.serial;
                 r.question = Some(n);
-                self.approvals.push((slot, id));
+                self.approvals.push((slot, run.clone(), id));
                 r.note("request", &format!("{text}\n/allow {n}    /deny {n}"));
             }
             "cancelled" if !observed => {
@@ -507,7 +535,7 @@ impl Provider for Bridge {
                 let Some(i) = self
                     .approvals
                     .iter()
-                    .position(|(n, key)| *n == slot && *key == id)
+                    .position(|(n, owner, key)| *n == slot && *owner == run && *key == id)
                 else {
                     return Ok(Change::None);
                 };
@@ -521,31 +549,7 @@ impl Provider for Bridge {
                 r.dropped |= v.get("partial").is_some_and(|x| x.raw() == b"true");
             }
             "session" | "settings" if !observed => {
-                for (key, field) in [
-                    ("model", &mut r.model),
-                    ("effort", &mut r.effort),
-                    ("permission", &mut r.permission),
-                ] {
-                    let value = v.text(key);
-                    if valid(&value) {
-                        *field = value;
-                    }
-                }
-                if v.get("model").is_some() && r.selected.as_ref() == Some(&r.model) {
-                    r.selected = None;
-                }
-                if r.selected.is_none()
-                    && v.get("effort").is_some()
-                    && r.next_effort.as_ref() == Some(&r.effort)
-                {
-                    r.next_effort = None;
-                }
-                if v.get("permission").is_some()
-                    && r.next_permission.as_ref() == Some(&r.permission)
-                {
-                    r.next_permission = None;
-                }
-                r.settings_revision += 1;
+                activity::settings(r, v);
             }
             "skills_changed" if !observed => {
                 r.generation += 1;
@@ -605,34 +609,4 @@ impl Provider for Bridge {
 }
 fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "at most 256 provider commands, with no paths"
-)]
-fn skills(raw: &str) -> Result<Choices, String> {
-    let data = harness_wire::object(raw)?;
-    let rows = data
-        .get("commands")
-        .or_else(|| data.get("skills"))
-        .filter(|v| v.raw().starts_with(b"["))
-        .ok_or("missing provider commands")?;
-    let mut out = Choices::default();
-    for item in rows.children().take(256).map(|v| v.value) {
-        let id = if item.raw().starts_with(b"\"") {
-            crate::json::decode(item)
-        } else {
-            item.text("name")
-        };
-        if item.get("enabled").is_some_and(|v| v.raw() != b"true")
-            || item
-                .get("interactiveOnly")
-                .is_some_and(|v| v.raw() != b"false")
-        {
-            continue;
-        }
-        out.push(Kind::Skill, id, String::new(), &item.text("description"));
-    }
-    Ok(out)
 }

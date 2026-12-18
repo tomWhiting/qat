@@ -10,10 +10,11 @@ use crate::json::{Json, quote};
 )]
 pub(super) fn snapshot(key: &str, room: &Room) -> String {
     format!(
-        r#"{{"provider":{},"thread":{},"model":{},"effort":{},"permission":{},"sandbox":{},"profile":{},"nextModel":{},"nextEffort":{},"nextPermission":{}}}"#,
+        r#"{{"provider":{},"thread":{},"model":{},"resolved":{},"effort":{},"permission":{},"sandbox":{},"profile":{},"nextModel":{},"nextEffort":{},"nextPermission":{}}}"#,
         quote(key),
         quote(&room.thread),
         quote(&room.model),
+        quote(&room.resolved),
         quote(&room.effort),
         quote(&room.permission),
         quote(&room.sandbox),

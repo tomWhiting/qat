@@ -1,5 +1,31 @@
 //! Bounded requests that can outlive the host lock.
 use super::*;
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "a bounded snapshot for the requesting view only"
+)]
+pub(super) fn tasks(shared: &Shared, n: usize, arg: &str) -> Result<String, String> {
+    if !arg.is_empty() {
+        return Err("tasks takes only a slot".into());
+    }
+    let slot = n.checked_sub(1).ok_or("expected a conversation slot")?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    {
+        let mut h = shared.lock().unwrap();
+        if let Some(reason) = &h.offline {
+            return Err(reason.clone());
+        }
+        let Host {
+            provider, rooms, ..
+        } = &mut *h;
+        let room = rooms.get(slot).ok_or("no such slot")?;
+        provider.tasks(room, slot, tx)?;
+    }
+    rx.recv_timeout(crate::model::CONTROL_TIMEOUT)
+        .unwrap_or_else(|_| Err("no activity reply".into()))
+}
+
 #[expect(
     clippy::disallowed_types,
     reason = "one bounded native result per attached caller"

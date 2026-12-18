@@ -145,6 +145,74 @@ uses only cumulative `draft` and `final` text. Rolling capture, cursor
 injection, the floating overlay and recent items stay in KKS. Recheck this
 private interface when the desktop worker changes.
 
+## Claude startup, discovery and settings · 2026-12-18
+
+Can a Claude conversation be initialised, listed and configured before its
+first prompt, with every setting confirmed and every reply attributed to
+the prompt that asked for it?
+
+```sh
+cargo build --locked --offline --release -p roost-plugins
+python3 -IB tests/claude_stream.py --check target/release/roost-claude --timeout
+python3 -IB research/claude_startup.py target/release/roost-claude
+```
+
+The first command needs no CLI. The [driver](claude_startup.py) runs the
+installed Claude Code behind the adapter in a new home and project under
+`target`, with a local model stub and no account. It checks the handshake
+precedes the prompt on one process, commands and agents by origin, an
+unlinked `.agents` skill reported as unloaded, model and effort in the
+following model request, a refused effort that sends no request, reset
+without a saved settings file, a project command by name, a mode change
+during a pending write, a background child and the follow-up turn Claude
+starts alone.
+
+macOS 26.6.2 arm64 on an Apple M5 Pro, Claude Code 2.1.352, release adapter
+built from `495ea00` with this change, three runs:
+
+| Measure | Result |
+|---|---|
+| First listing, private process started and ended | 202–209 ms |
+| Later listing, no process | 5 ms |
+| Cold first reply: start, handshake, settings and local reply | 127–141 ms |
+| `prepare` until usable, warming on | 113–120 ms |
+| First reply on the warmed process | 19–43 ms |
+| Idle warmed process | 119–120 MiB RSS |
+
+With this repository's own Claude settings, one listing took 179 ms and
+returned 98 commands, 7 agents and 5 models in 41 KiB. No prompt was sent.
+The release adapter is 686,560 bytes. Its size at `495ea00` was not taken.
+
+Observations the adapter now depends on:
+
+- `initialize` answers without a prompt and can be repeated. It lists
+  commands, agent definitions and models. Skills, terminal-only commands,
+  MCP servers and plugins are named only by a turn's `system/init`.
+- Claude ran the project's session-start hook for a process that received
+  only `initialize`. The listing process therefore starts with
+  `--settings '{"disableAllHooks":true}'`. The listing was unchanged and
+  the hook stayed unrun. A warmed process runs it once, as a session would.
+- `apply_flag_settings` accepts any `effortLevel` and silently drops an
+  unsupported one. `get_settings` shows the level in effect.
+- `set_permission_mode` may name the new mode, name none or leave the mode
+  unchanged. A `system/status` report follows a change. A pending
+  `can_use_tool` request stays pending.
+- A prompt's `uuid` is echoed in `user_message_uuids` on the status,
+  assistant and result frames of its turn. A second prompt written during a
+  turn joins it. A turn Claude starts by itself carries an `origin` and no
+  echo. Before this change, such a result ended the active run and its
+  real reply was lost.
+- A warmed process wrote no transcript before its first prompt.
+
+Limits. The model is a stub, so timings exclude inference and account
+lookups. First send and idle memory with real project settings need a paid
+prompt and are unmeasured. One background child was followed. Nested
+agents, forked skills and forwarded foreground text are untested. A slow
+hook was imitated by a delayed handshake. `prepare` and the `turn`, `task`
+and `child` events were verified at the adapter only. Kept choices restored
+to a replacement process, held work and approvals owned by a run are
+covered by the fixture and not yet by the installed CLI.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

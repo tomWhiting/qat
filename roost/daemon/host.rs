@@ -135,7 +135,7 @@ impl Host {
             if timed {
                 let _ = write!(
                     out,
-                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     wire::label(&r.agent),
                     r.rev,
                     r.queued(),
@@ -145,7 +145,8 @@ impl Host {
                     wire::token(&r.profile),
                     wire::token(r.selected.as_deref().unwrap_or("")),
                     wire::token(r.next_effort.as_deref().unwrap_or("")),
-                    wire::token(r.next_permission.as_deref().unwrap_or(""))
+                    wire::token(r.next_permission.as_deref().unwrap_or("")),
+                    wire::token(&r.resolved)
                 );
             }
             out.push('\0');
@@ -171,6 +172,9 @@ impl Host {
         } else {
             arg
         };
+        // Opening the browser can need a blank display slot. It must stay
+        // cold even when the user opts in to warming new conversations.
+        let browsing = op == "ensure" && arg == "browse";
         let op = match op {
             // Resolve against the live roster under the same lock as slot
             // allocation. Two clients opening one saved ID share the slot.
@@ -310,7 +314,12 @@ impl Host {
                 return Ok(out);
             }
             "stop" => {
-                if arg != "--force" && self.rooms.iter().any(|r| r.background_hold) {
+                if arg != "--force"
+                    && self
+                        .rooms
+                        .iter()
+                        .any(|r| r.background_hold || r.follow_up.is_some())
+                {
                     return Err(
                         "Background work may still be running. Detach instead or use stop --force"
                             .into(),
@@ -365,7 +374,12 @@ impl Host {
         };
         let r = self.rooms.get_mut(index).ok_or("no such slot")?;
         let action = match op {
-            "new" => None,
+            "new" => {
+                if !browsing {
+                    self.provider.prepare(index);
+                }
+                None
+            }
             "model" => {
                 settings::select(r, arg, self.provider.capabilities())?;
                 None

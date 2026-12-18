@@ -7,6 +7,7 @@ use Arg::{Bare, Optional, Required};
 #[derive(Clone, Copy)]
 enum Arg {
     Bare,
+    Unavailable,
     Optional(&'static str),
     Required(&'static str),
 }
@@ -29,6 +30,7 @@ const COMMANDS: &[Command] = &[
     Command("permissions", Bare, "Review access and approval policy"),
     Command("keys", Bare, "Edit keybindings"),
     Command("skills", Bare, "Browse provider skills"),
+    Command("subagents", Bare, "Show subagents and background tasks"),
     Command(
         "voice",
         Optional("MODE"),
@@ -116,7 +118,7 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "one provider's 256 skills and 128 models at most"
+    reason = "one provider listing and up to 256 unavailable command labels"
 )]
 pub(super) struct Menu {
     shortcuts: Vec<(String, String)>,
@@ -126,6 +128,7 @@ pub(super) struct Menu {
     browsing: Option<&'static str>,
     pub(super) entries: Option<Vec<(String, String)>>,
     pub(super) failure: Option<String>,
+    pub(super) unavailable: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -185,13 +188,22 @@ impl Matches<'_> {
         if header > 0 {
             let count = self.choices.len();
             let at = (self.index + 1).min(count);
+            let controls = if self
+                .choices
+                .get(self.index)
+                .is_some_and(|c| matches!(c.args, Arg::Unavailable))
+            {
+                "Unavailable   Esc close"
+            } else {
+                "↑ ↓ choose   Tab fill   Enter accept   Esc close"
+            };
             field(
                 rows,
                 top,
                 w,
                 DIM,
                 &format!(
-                    "  {} {at}/{count}   ↑ ↓ choose   Tab fill   Enter accept   Esc close",
+                    "  {} {at}/{count}   {controls}",
                     match self.topic {
                         Topic::Commands => "Commands",
                         Topic::Skills => "Skills",
@@ -225,6 +237,7 @@ impl Matches<'_> {
             let name = item.name;
             let usage = match item.args {
                 Bare => format!("{slash}{name}"),
+                Arg::Unavailable => format!("{name} · unavailable"),
                 Optional(arg) => format!("/{name} [{arg}]"),
                 Required(arg) => format!("/{name} {arg}"),
             };
@@ -244,6 +257,9 @@ impl Matches<'_> {
         let Some(c) = self.choices.get(self.index) else {
             return false;
         };
+        if matches!(c.args, Arg::Unavailable) {
+            return false;
+        }
         let text = match self.topic {
             Topic::Skills => format!("/skill {} ", c.name),
             Topic::Models => format!("/model {}", c.name),
@@ -290,11 +306,11 @@ impl Menu {
             let (topic, why) = line.strip_prefix("error\t")?.split_once('\t')?;
             (topic == kind && !why.is_empty()).then(|| wire::label(why))
         });
-        self.entries = Some(
+        let rows = |tag: &str, limit| {
             data.lines()
                 .filter_map(|line| {
                     let mut row = line.splitn(3, '\t');
-                    if row.next()? != kind {
+                    if row.next()? != tag {
                         return None;
                     }
                     let name = row.next()?;
@@ -310,8 +326,14 @@ impl Menu {
                     Some((name.to_owned(), about.to_owned()))
                 })
                 .take(limit)
-                .collect(),
-        );
+                .collect()
+        };
+        self.entries = Some(rows(kind, limit));
+        self.unavailable = if topic == "skills" {
+            rows("unavailable-skill", 256)
+        } else {
+            rows("unavailable-model", 128)
+        };
         self.index = 0;
         self.drawn = false;
     }
@@ -350,7 +372,7 @@ impl Menu {
                 list.empty = "  Reading provider catalog…";
                 return list;
             };
-            list.empty = if entries.is_empty() {
+            list.empty = if entries.is_empty() && self.unavailable.is_empty() {
                 self.failure
                     .as_deref()
                     .unwrap_or("  None reported by this provider")
@@ -368,6 +390,16 @@ impl Menu {
                             about: desc,
                         }),
                 );
+            list.choices.extend(
+                self.unavailable
+                    .iter()
+                    .filter(|(id, _)| id.contains(filter))
+                    .map(|(id, desc)| Choice {
+                        name: id,
+                        args: Arg::Unavailable,
+                        about: desc,
+                    }),
+            );
         } else if !body.starts_with('/') && !body.contains('\n') {
             list.topic = Topic::Commands;
             list.empty = "  Unknown command · // for literal text";
@@ -601,6 +633,7 @@ impl View {
                 true
             }
             "keys" => self.start_job(Task::Keys, ""),
+            "subagents" => self.start_job(Task::Activity, ""),
             "protocol" => self.inspect_protocol(value),
             "call" => self.start_job(Task::Call, value),
             "record" => self.toggle_record(),

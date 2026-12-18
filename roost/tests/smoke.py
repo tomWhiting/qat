@@ -30,6 +30,15 @@ def check(n,marker):
         if marker in result:return result
     raise AssertionError((n,marker,result))
 
+def wait_for_daemon(registry):
+    # The last host can acknowledge stop before the supervisor has closed
+    # its socket. Deleting daemon.start in that window races its final lock.
+    deadline = time.monotonic() + 4
+    while (registry/"daemon.sock").exists():
+        assert time.monotonic() < deadline, "daemon retained after last stop"
+        time.sleep(.01)
+
+
 class Terminal:
     def __init__(self,*args):
         self.m,self.s=os.openpty()

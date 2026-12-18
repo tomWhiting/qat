@@ -14,6 +14,12 @@ pub(super) const LOCAL: &[Item] = &[
         "threads recent history projects",
         Shortcut("recent"),
     ),
+    (
+        "Subagents and background tasks",
+        "View",
+        "child agents jobs activity",
+        Run("subagents"),
+    ),
     ("New conversation", "Ctrl-N", "new session", Shortcut("new")),
     (
         "Open saved session by ID",

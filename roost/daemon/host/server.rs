@@ -78,6 +78,10 @@ pub(super) fn client(
                 Err(e) => writeln!(stream, "!{}", wire::label(&e)),
             };
         }
+        if op == "tasks" {
+            let result = requests::tasks(&shared, n, arg);
+            return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
+        }
         if op == "call" {
             let result = control(&shared, n, arg);
             return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));

@@ -95,13 +95,154 @@ The CLI's own login, settings, permissions and billing apply. This path
 does not start a Lyx identity, supply its inbox or attach to an existing
 Lyx session. Keep a single writer per conversation. Text blocks, tool
 calls, text results and usage are shown. Nested streams stay out of the
-main answer. Steering, provider commands and forks remain unavailable.
+main answer. Steering and forks remain unavailable.
 
-The adapter asks the session worker for `list_models`. If there is no
-worker yet, it uses a short-lived process with `--no-session-persistence`
-and sends no prompt. On a change, the next send waits up to ten seconds
-for the matching `set_model` acknowledgement. Refusal or timeout fails
-that turn and leaves the worker available for another selection.
+#### Startup and reuse
+
+Every Claude process answers `initialize` and `get_settings` before it
+receives a prompt. A send that arrives first waits for both, then for each
+requested setting, and is written once. Startup has 60 seconds by default.
+Set `ROOST_CLAUDE_INIT_SECS` from 1 to 600 to change that. A refused, ended
+or late start reports `Claude startup failed · message not sent` with the
+reason. Interrupting a waiting send ends that process only. Other
+conversations continue. A reply from a replaced process is discarded.
+
+Warming is off by default. Set `ROOST_CLAUDE_WARM` from 1 to 8 to allow that
+many unused processes at once. The greeting then includes `prepare`. Only
+that request starts a conversation's process ahead of a prompt. It returns
+the listing once the process is usable, and the first prompt goes to that
+same process. An unused process ends after the idle interval, or five
+minutes when none is set, and whenever a newer `prepare` needs its place.
+A process in which Claude reports running work is never given up for
+another, is not released when idle and does not count against the
+allowance. A prompt or `prepare` for a different conversation in its slot
+is refused. Warming starts Claude in the project, so its session hooks can
+run. A listing and browsing saved sessions never start a conversation's
+process.
+
+```jsonl
+{"op":"prepare","slot":2,"run":"c7","thread":""}
+{"event":"control","run":"c7","result":{"stage":"handshake","commands":[],"models":[],"settings":{"model":"sonnet","permission":"default"}}}
+```
+
+A conversation's model, effort and permission mode are kept with its slot.
+A replacement process restores them as soon as it starts, before a prompt,
+a `configure` or a listing is answered. A later choice therefore replaces
+the kept one. If Claude will not take a kept setting back, each send fails
+with `Claude model NAME was not restored · … · message not sent` until
+that setting is chosen again.
+
+#### Discovery
+
+`models`, `skills` and `catalog` return one listing. It is held for the
+project, configuration directory and login the adapter was started with.
+The first request starts a private process with `--no-session-persistence`.
+It never receives a prompt and ends once it has answered. Later requests
+are served from memory. Pass `"refresh":true` to ask a new private process.
+
+A request naming a slot with a running process for that `thread` is
+answered from what that process has reported: its handshake, its turns and
+its later changes. Those reports never reach another conversation. Any
+other request gets the latest handshake, with `stage` `handshake`. Processes
+that gave the same handshake share one copy.
+
+| Field | Contents |
+|---|---|
+| `stage` | `handshake` until a turn has reported its own lists, then `turn`. |
+| `commands` | `name`, `description`, `argumentHint`, `aliases` and `source` such as `project`, `user`, `plugin` or `builtin`. After a turn, `kind` is `skill` or `command`. |
+| `agents` | Definitions with `name`, `description` and `model`. Running work is under `tasks`. |
+| `models` | Claude's choices unchanged, including `supportedEffortLevels`. |
+| `servers`, `plugins` | MCP server `name` and `status`, plugin `name` and `source`. Known after a turn. Paths are omitted. |
+| `modes`, `permissions`, `unavailable` | See [permission modes](#permission-modes). |
+| `settings` | The confirmed `model`, `resolved` model ID, `effort` and `permission`. |
+
+Claude names terminal-only commands with the first turn. From then on they
+carry `"interactiveOnly":true` and a reason, and a send naming one is
+refused. Before that turn Claude answers such a command itself.
+
+The adapter also looks in `.claude` and `.agents` in the project and in
+`$CLAUDE_CONFIG_DIR` or `~/.claude` for skills, commands and agents. An
+entry Claude did not report is listed with `"enabled":false`, its `source`,
+`location` and a reason. It cannot be run by name. The scan reads names
+only, up to 128 entries per directory and 2 KiB per file.
+
+When a conversation's set of runnable commands changes, its next active
+run emits `skills_changed`. A send with `"command":"name"` runs `/name`
+with the text as its arguments. A name that conversation's process has not
+reported is refused before Claude sees the prompt.
+
+#### Model and effort
+
+A send may carry `model`, `effort` and `permission`. Each is applied in
+that order and confirmed before the prompt is written. The model uses
+`set_model`. Effort uses `apply_flag_settings` for this process only and
+is read back with `get_settings`, since Claude drops an unsupported level
+without an error. `default` returns to the model's own level. Saved user
+settings are never written. A refusal names the setting, ends that run with
+`message not sent` and leaves the process usable.
+
+```jsonl
+{"op":"send","slot":1,"run":"r9","thread":"session-5","text":"Go on","model":"sonnet","effort":"low"}
+{"run":"r9","event":"settings","model":"sonnet","resolved":"claude-sonnet-5-5","effort":"low","permission":"default"}
+{"op":"configure","slot":1,"run":"c8","thread":"session-5","setting":"effort","value":"default"}
+{"event":"control","run":"c8","result":{"effort":"medium"}}
+```
+
+`settings` is emitted on the active run whenever a confirmed value changes.
+`model` is the matching entry in `models` and `resolved` is the ID Claude
+runs. In the event `effort` is `null` when the model has no levels, so a
+stale level can be cleared. A listing omits it. `configure` accepts
+`model`, `effort` and `permission` and replies with the value in effect.
+For a saved conversation without a process it starts one, as the next
+prompt would have.
+
+#### Permission modes
+
+`modes` lists every mode this Claude Code version declares, with its
+description and any launch option it `requires`. The table is generated
+from Claude's published schema. `permissions` holds the modes this process
+can enter. `unavailable` gives the others with a reason, including any
+Claude itself refused. `settings.permission` is the confirmed mode.
+
+A change is confirmed by Claude's own report. If the acknowledgement names
+no mode, the adapter waits up to ten seconds for that report. If Claude
+stays in another mode, a live change replies with that mode and a staged
+change fails the send. A change never answers a pending tool request.
+
+`bypassPermissions` is offered only when the host was started with
+`ROOST_CLAUDE_BYPASS=1`. Claude is then launched with
+`--allow-dangerously-skip-permissions`, which permits the mode without
+entering it.
+
+#### Child work and unprompted turns
+
+Each prompt carries its own message ID. A reply belongs to a run when
+Claude names that ID in `user_message_uuids` or `user_message_uuid`. A
+result with a provider `origin` never belongs to a prompt. With neither,
+the adapter falls back to whether Claude reported the prompt as started.
+Work Claude begins by itself is reported under a separate run. It cannot
+end the prompt's run or withdraw its approval.
+
+A tool permission request is shown under the run that made the call.
+Claude names the call in that run's message. Failing that, the request
+goes to the one open run that is speaking. A prompt still waiting to be
+taken up never receives a request from Claude's own turn. Such a request
+arrives as `approval` on the `turn` run and is answered with that run. A
+request no open run can be shown to own is refused without asking.
+
+```jsonl
+{"run":"a4-1","event":"turn","thread":"session-5","origin":"provider"}
+{"event":"task","thread":"session-5","id":"t1","parent":"toolu_1","agent":"Explore","title":"Find callers","kind":"local_agent","status":"running","text":"","depth":1,"background":true}
+{"event":"child","thread":"session-5","task":"t1","parent":"toolu_1","kind":"agent","id":"m3.0","text":"Two callers."}
+{"op":"tasks","slot":1,"run":"c9","thread":"session-5"}
+{"event":"control","run":"c9","result":{"tasks":[{"id":"t1","status":"completed","text":"Two callers."}],"dropped":0}}
+```
+
+`task` follows a child from start to finish. `child` carries its output
+with the parent tool call, and never enters the parent's items. `tasks`
+returns up to 64 children for the conversation with their latest text.
+`dropped` counts those that did not fit. Set `ROOST_CLAUDE_SUBAGENT_TEXT=1`
+to ask Claude to forward the text of foreground children as well.
 
 Claude Code routes tool permission requests through stdio. Review the full
 request before choosing `/allow N` or `/deny N`. Approval applies to that
@@ -130,12 +271,17 @@ does not undo an action or retry it.
 
 From the Roost package, exercise a simulated peer with
 `python3 -IB tests/claude_stream.py --check target/release/roost-claude`.
-Append `--timeout` to check the four-call limit and ten-second deadline.
+Append `--timeout` to check the four-call limit and ten-second deadlines.
+Name `controls`, `startup`, `discovery`, `settings` or `routing` after the
+binary to run only those sections.
 With a local Claude executable, run
 `python3 -IB tests/claude_loopback.py target/release/roost-claude /path/to/claude`.
 It uses a fresh home and project under `target`, dummy credentials and a
 local model stub. It checks a refused write, an explicitly allowed write
 and two context queries, then removes that test directory.
+`python3 -IB research/claude_startup.py target/release/roost-claude` runs
+the installed CLI the same way through startup, discovery, settings, a
+pending approval and child work, and prints startup times and idle memory.
 
 ### KKS Dictate
 

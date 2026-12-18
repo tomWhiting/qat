@@ -83,4 +83,8 @@ fn callbacks_and_control_responses_preserve_opaque_ids() {
         parse(&msg).unwrap().descriptor().unwrap().name,
         names::SDK_USER_MESSAGE
     );
+    let named = user_message("hello", "id\"1").unwrap();
+    assert_eq!(parse(&named).unwrap().raw.text("uuid"), "id\"1");
+    assert!(!msg.contains("uuid"));
+    assert!(user_message("hello", "bad\nid").is_err());
 }

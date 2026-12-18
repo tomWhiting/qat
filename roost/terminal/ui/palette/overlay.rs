@@ -119,6 +119,18 @@ impl Palette {
             return write!(out, "{muted}│{RESET}");
         }
         if i == a.height - 1 {
+            if let Some(entry) = current
+                && matches!(entry.action, Unavailable)
+            {
+                return label(
+                    muted,
+                    entry
+                        .hint
+                        .rsplit_once(" · ")
+                        .map_or(&entry.hint, |(_, why)| why),
+                    "",
+                );
+            }
             let hint = if self.editor.overflow {
                 "Ctrl-U to reset · input too long or multiline"
             } else if !self.error.is_empty() {
@@ -181,6 +193,7 @@ impl Palette {
                 (Prompt("protocol"), 2) => "Optional filter · leave empty for all methods".into(),
                 (Start(..), 2) => "Enter or paste the absolute project directory".into(),
                 (Skill, 2) => "Optional instructions for this skill".into(),
+                (Skill, 3) => entry.hint.clone(),
                 (Prompt(_), 2) => "Confirm this action or press Esc to cancel".into(),
                 _ => String::new(),
             };
@@ -189,6 +202,25 @@ impl Palette {
         let index = a.start + i - 2;
         if let Some(&(_, id)) = self.results.get(index) {
             let e = &self.entries[id];
+            let unavailable;
+            let hint = if matches!(e.action, Unavailable) {
+                unavailable = if let Some((source, _)) = e.hint.rsplit_once(" · ")
+                    && table::width(source.as_bytes(), w) + 30 <= w
+                {
+                    format!("{source} · Unavailable")
+                } else {
+                    "Unavailable".into()
+                };
+                &unavailable
+            } else if matches!(e.action, Skill | Info)
+                && table::width(e.hint.as_bytes(), w) + 15 > w
+            {
+                e.hint
+                    .split_once(" · ")
+                    .map_or(&*e.hint, |(source, _)| source)
+            } else {
+                &e.hint
+            };
             return label(
                 if index == self.selected {
                     selected
@@ -196,7 +228,7 @@ impl Palette {
                     normal
                 },
                 &e.title,
-                &e.hint,
+                hint,
             );
         }
         label(muted, if index == 0 { &self.empty } else { "" }, "")
