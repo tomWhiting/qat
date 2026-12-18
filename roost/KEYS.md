@@ -120,8 +120,14 @@ Ctrl-J and Ctrl-M share Enter. Use Ctrl-O and Ctrl-Q as portable defaults.
 - These settings apply to the message composer. Dialogs, search, pickers
   and approval replies keep their own controls. A detach confirmation
   still requires Ctrl-D. Help and palette entries show the first matching
-  custom binding, then a remaining default, or `Unbound`. Toolbar labels
-  show defaults. Their click actions remain independent of the keymap.
+  custom binding, then a remaining default, or `Unbound`. With a custom
+  map the composer toolbar uses the same hints, with `^` for Ctrl. A button
+  without a binding stays clickable. Reloading updates both panes.
+
+Open help and type an action name, key or phrase such as `stash` or
+`previous word`. The footer shows the binding syntax for the selected
+action. Use `/keys` to edit the file and `/reload` to apply changes.
+Help never runs the action you are looking up.
 
 ## Other action names
 

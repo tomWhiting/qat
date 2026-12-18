@@ -131,6 +131,25 @@ impl Palette {
                     "",
                 );
             }
+            if let Some(Entry {
+                action: Binding(name),
+                hint,
+                ..
+            }) = current
+                && !self.editor.overflow
+                && (!self.editor.text.is_empty() || self.selected != 0)
+            {
+                let keys = if hint == "Unbound" || hint.ends_with('…') {
+                    "KEYS"
+                } else {
+                    hint
+                };
+                return label(
+                    muted,
+                    &format!("{keys} = {name}   ·   /keys to edit   /reload"),
+                    "Esc  Close",
+                );
+            }
             let hint = if self.editor.overflow {
                 "Ctrl-U to reset · input too long or multiline"
             } else if !self.error.is_empty() {

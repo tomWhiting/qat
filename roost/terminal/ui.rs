@@ -88,7 +88,7 @@ const HELP: &[&str] = &[
     "Right-click message for details. /voice selects helpers",
     "/find TEXT      /fork [TURN_ID]",
     "/save           /restore        {cancel} cancel helper",
-    "F1    close help",
+    "Esc   close help",
 ];
 
 mod editor;

@@ -41,6 +41,8 @@ def test():
     assert not starts.exists()
     page = json.loads(cli("sessions"))
     assert page["provider"]=="claude" and [r["id"] for r in page["rows"]]==ids[::-1][:30]
+    assert page["rows"][0]["updated"] == 1700000032
+    assert json.loads(cli("list","--json"))["slots"][0]["updated"] == 0
     older = json.loads(cli("sessions","--cursor",page["next"]))
     assert [r["id"] for r in older["rows"]]==ids[1::-1] and not older["next"]
     cli("sessions","--cursor","oops",ok=False)
@@ -48,6 +50,8 @@ def test():
     assert ids[0] in cli("recent","archive 01")
     assert json.loads(cli("route","codex"))["provider"]=="codex"
     assert json.loads(cli("list","--json"))["provider"]=="claude"
+    records = json.loads(cli("--provider","codex","sessions","--all"))["rows"]
+    assert {r["id"]:r["updated"] for r in records} == {"saved-7":1735689600, "other-8":0}
     cli("--provider","codex","stop")
     t.send(b"\x0e")
     t.expect(b"Archive 01")
@@ -108,7 +112,9 @@ def test():
     t.expect(b"hold")
     def codex(*args):
         return cli("--provider","codex",*args)
-    assert len(json.loads(codex("list","--json"))["slots"])==1
+    live = json.loads(codex("list","--json"))["slots"]
+    assert len(live)==1 and live[0]["updated"]>0
+    assert json.loads(cli("list","--json"))["slots"][1]["updated"]>0
     t.send(b"codex draft\x17l")
     t.expect(b"Archive 32")
     t.send(b"claude background\r")

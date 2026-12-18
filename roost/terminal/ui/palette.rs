@@ -29,6 +29,7 @@ enum Action {
     Attention,
     Run(&'static str),
     Info,
+    Binding(&'static str),
     Unavailable,
     Permission,
     Effort,
@@ -42,6 +43,7 @@ use Action::*;
 #[path = "links.rs"]
 mod links;
 pub(crate) use links::open_command;
+pub(super) mod guide;
 mod local;
 use local::LOCAL;
 #[path = "palette/settings.rs"]
@@ -209,19 +211,23 @@ impl Palette {
     pub(super) fn help(v: &View, first: Option<u8>) -> Self {
         let mut p = Self::empty();
         p.heading = "Help";
-        for &line in &HELP[1..] {
-            let text = v.keymap.help(line);
-            p.add(text, "", "", Info);
+        for &(name, description) in guide::GUIDE {
+            let hint = v.keymap.hint(name);
+            let aliases = LOCAL
+                .iter()
+                .find(|(_, _, _, a)| matches!(a, Shortcut(n) if *n == name))
+                .map_or(String::new(), |(title, _, terms, _)| {
+                    format!("{title} {terms}")
+                });
+            p.add(
+                format!("{name}   {description}"),
+                &hint,
+                &format!("{hint} {aliases}"),
+                Binding(name),
+            );
         }
-        for (title, _, terms, action) in LOCAL {
-            if let Shortcut(name) = action {
-                p.add(
-                    String::from(*title),
-                    &v.keymap.hint(name),
-                    &format!("{} {}", terms, v.keymap.hint(name)),
-                    Info,
-                );
-            }
+        for &line in &HELP[1..] {
+            p.add(v.keymap.help(line), "", "", Info);
         }
         commands::help_entries(|name, doc| p.add(format!("/{name}   {doc}"), "", "", Info));
         if let Some(c) = first {
@@ -766,7 +772,7 @@ impl Palette {
                         v.execute(op, "");
                         return None;
                     }
-                    Info | Unavailable => {}
+                    Info | Binding(_) | Unavailable => {}
                     Effort => {
                         if self.options.combined {
                             v.execute("model", &format!("{} {}", self.options.model, entry.title));

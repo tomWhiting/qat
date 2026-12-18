@@ -64,6 +64,7 @@ impl View {
             let observing = matches!(m.state.as_str(), "following" | "ended");
             let accent = identity::accent(self.slot);
             let bars = chrome::Bars {
+                toolbar: &self.keymap.toolbar(),
                 meta: &self.meta,
                 slot: self.slot,
                 agent,

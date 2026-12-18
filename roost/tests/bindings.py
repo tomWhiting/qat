@@ -33,7 +33,14 @@ def test():
         active = "Ctrl-W z = help\nEnter = newline\nCtrl-Q = send\n"
         path.write_text(active)
         t.send(b"\x17creload keybindings\r")
-        t.expect(b"Keybindings reloaded")
+        frame=t.expect(b"^W z help",plain=True)
+        assert b"^W z help" in frame and b"F1 help" not in frame, frame[-450:]
+        t.send(b"\x17zstash")
+        t.expect(b"Recover a saved draft",plain=True)
+        t.send(b"\x15send")
+        t.expect(b"Ctrl-Q = send",plain=True)
+        t.send(b"\x1b")
+        t.expect(b"\x1b[21;8H\x1b[?25h")
         t.send(b"\x17ckeyboard shortcuts")
         t.expect(b"Ctrl-W z", plain=True)
         t.send(b"\x1b")

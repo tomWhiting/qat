@@ -119,7 +119,52 @@ impl View {
     }
 }
 
+// Resolve labels once per successful reload. Clicks always dispatch
+// the action itself, even when every shortcut to it is unbound.
+const SHORTCUTS: [(&str, &str, &str); 9] = [
+    ("pick", "picker", "^P"),
+    ("find", "search", "^F"),
+    ("read", "read", "F2"),
+    ("dictate", "dictate", "F3"),
+    ("split", "split", "F6"),
+    ("focus", "focus", "F7"),
+    ("detach", "detach", "^D"),
+    ("commands", "palette", "^W c"),
+    ("help", "help", "F1"),
+];
+
+#[derive(Default)]
+#[expect(clippy::disallowed_types, reason = "nine cached toolbar labels")]
+pub(super) struct Toolbar([String; SHORTCUTS.len()]);
+
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_types,
+    reason = "build once per keymap"
+)]
+impl Toolbar {
+    pub(super) fn build(hints: &[(Input, String)], defaults: bool) -> Self {
+        Self(std::array::from_fn(|i| {
+            let (field, action, compact) = SHORTCUTS[i];
+            let label = if field == "commands" {
+                "Commands"
+            } else {
+                field
+            };
+            match hints
+                .iter()
+                .find(|(key, _)| Some(*key) == bindings::action(action))
+            {
+                None => label.into(),
+                Some(_) if defaults => format!("{compact} {label}"),
+                Some((_, k)) => format!("{} {label}", k.replace("Ctrl-", "^")),
+            }
+        }))
+    }
+}
+
 pub(super) struct Bars<'a> {
+    pub toolbar: &'a Toolbar,
     pub meta: &'a [Meta],
     pub slot: usize,
     pub agent: &'a str,
@@ -225,7 +270,6 @@ impl Bars<'_> {
     fn paint_fields(&self, fields: &[&str], bar: &mut Bar<'_, impl Write>) -> io::Result<()> {
         let m = &self.meta[self.slot - 1];
         let pick = Some(Action::Key(Input::Byte(16)));
-        let f = |n| Some(Action::Key(Input::Key(Key::F(n), Mods::NONE)));
         for &field in fields {
             if bar.used == bar.width {
                 break;
@@ -283,16 +327,17 @@ impl Bars<'_> {
                     },
                     bar,
                 )?,
-                "pick" => bar.put("^P pick", pick)?,
-                "find" => bar.put("^F find", Some(Action::Key(Input::Byte(6))))?,
-                "read" => bar.put("F2 read", f(2))?,
-                "dictate" => bar.put("F3 dictate", f(3))?,
-                "split" => bar.put("F6 split", f(6))?,
-                "focus" => bar.put("F7 focus", if self.focus { f(7) } else { None })?,
-                "detach" => bar.put("^D detach", Some(Action::Key(Input::Byte(4))))?,
-                "commands" => bar.put("^W c Commands", f(11))?,
-                "help" => bar.put("F1 help", f(1))?,
-                _ => {}
+                _ => {
+                    if let Some((i, (_, name, _))) = SHORTCUTS
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (key, _, _))| *key == field)
+                    {
+                        let action =
+                            bindings::action(name).filter(|_| field != "focus" || self.focus);
+                        bar.put(&self.toolbar.0[i], action.map(Action::Key))?;
+                    }
+                }
             }
         }
         Ok(())
@@ -351,6 +396,13 @@ mod tests {
     }
 
     #[test]
+    fn removing_all_picker_keys_drops_the_hint_but_keeps_the_action() {
+        let map = bindings::Keys::parse("Ctrl-P = ignore").unwrap().keymap();
+        assert_eq!(map.toolbar().0[0], "pick");
+        assert_eq!(bindings::action(SHORTCUTS[0].1), Some(Input::Byte(16)));
+    }
+
+    #[test]
     fn default_shortcut_positions_and_custom_fields_use_the_same_actions() {
         let meta = [Meta {
             state: "working".into(),
@@ -364,7 +416,9 @@ mod tests {
             settings: Default::default(),
             read: 0,
         }];
+        let map = bindings::Keys::parse("").unwrap().keymap();
         let bars = Bars {
+            toolbar: &map.toolbar(),
             meta: &meta,
             slot: 1,
             agent: &meta[0].agent,

@@ -354,7 +354,7 @@ The help menu is just not very nice and not super easy to navigate. It would be 
 **Tasks**
 
 - [x] Search help by action, description and current shortcut using the shared picker.
-- [ ] Explain what an action does, when it is available and how to change its binding.
+- [x] Explain what each composer action does, including when a selection, provider feature or second pane is needed. The [guide](../terminal/ui/palette/guide.rs) is checked against every default binding. Search shows the effective shortcut and how to change it in the [terminal test](../tests/bindings.py).
 
 ## 10. Session explorer
 
@@ -365,7 +365,7 @@ I think the session explorer can be styled a lot nicer. It'd be good to be searc
 - [x] Find live Claude and Codex sessions across directories in Device sessions. The [device fixture](../tests/device.py) covers independent hosts with matching slot numbers, draft restoration and opening alongside.
 - [x] In the [Claude browser fixture](../tests/sessions.py), filter saved sessions here or across projects, page through results, reuse a live slot and preserve its worker across background activity.
 - [x] Combine live and saved sessions across Claude and Codex in the terminal with `/resume`. Ctrl-L connects the other provider on demand. See the [mixed session fixture](../tests/sessions.py).
-- [ ] Check availability of last activity and timestamps for every source.
+- [x] Check timestamp availability for both built-in providers in the [session fixture](../tests/sessions.py). Saved Claude uses the transcript modification time. Codex uses `updatedAt` when supplied. Live slots expose the observed time of the last entry, which can predate later streaming updates. Missing times and empty slots return zero and display as a dash. The picker uses the newer time for a matched saved and live session.
 - [x] Switch between this directory and all projects with Tab. Filter by selected project with Ctrl-T. Show the destination directory and provider.
 - [x] Verify reuse of scripted workers through the [combined browser](../tests/sessions.py). Check both drafts, simultaneous work, open beside, completion and host replacement. Filter by exact ID even if a directory contains the number in a title.
 - [ ] Repeat with both installed providers in the combined browser. Switch and open alongside during a running job on each provider, then check both drafts and job completion.
@@ -404,7 +404,8 @@ Also, just on that, navigation using... like word-by-word navigation does not se
 
 - [x] Open the active bindings via `/keys` and reload via `/reload` or the palette. Keep working bindings on failure. See the [key tests](../tests/bindings.py).
 - [x] Reflect bindings in help and the palette and report conflicting custom chords.
-- [ ] Review fixed dialog controls and default-only toolbar hints.
+- [x] Update composer toolbar hints on reload. Leave unbound buttons clickable. Keep the fixed dialog and detach confirmation keys documented in [Keys](../KEYS.md#rules).
+- [ ] Check reachability of each fixed dialog control with alternative keyboards and a remapped composer.
 - [x] Handle Option-arrow, word selection and Option-delete with Unicode and multiline drafts in terminal fixtures.
 - [ ] Verify physical keyboard sequences across macOS terminals.
 

@@ -253,6 +253,7 @@ struct Node {
     reason = "at most one node per key and one prefix from the 64 KiB map plus defaults"
 )]
 struct Map {
+    toolbar: super::chrome::Toolbar,
     nodes: Vec<Node>,
     hints: Vec<(Input, String)>,
     at: usize,
@@ -331,6 +332,10 @@ pub(super) struct Keymap(std::rc::Rc<RefCell<Map>>);
     reason = "short labels from one bounded keymap and help template"
 )]
 impl Keymap {
+    pub(super) fn toolbar(&self) -> Ref<'_, super::chrome::Toolbar> {
+        Ref::map(self.0.borrow(), |map| &map.toolbar)
+    }
+
     pub(super) fn reload(&self) -> io::Result<()> {
         let next = Map::load(false)?;
         self.0.replace(next);
@@ -406,6 +411,7 @@ impl Map {
             ));
         }
         let mut map = Self {
+            toolbar: Default::default(),
             nodes: Default::default(),
             at: 0,
             prefix: Default::default(),
@@ -425,6 +431,10 @@ impl Map {
                 }
             }
         }
+        let defaults = source
+            .lines()
+            .all(|s| s.trim().is_empty() || s.trim().starts_with('#'));
+        map.toolbar = super::chrome::Toolbar::build(&map.hints, defaults);
         Ok(map)
     }
 
@@ -542,7 +552,7 @@ impl Keys {
     }
 
     #[cfg(test)]
-    fn parse(source: &str) -> io::Result<Self> {
+    pub(super) fn parse(source: &str) -> io::Result<Self> {
         Ok(Self::new(Map::parse(source)?))
     }
 
@@ -714,6 +724,22 @@ mod tests {
         assert_eq!(typed(&mut keys, b"\x1b[200~", true), [Input::PasteStart]);
         assert_eq!(typed(&mut keys, bytes, true), bytes.map(Input::Pasted));
         assert_eq!(typed(&mut keys, b"\x1b[201~", true), [Input::PasteEnd]);
+    }
+
+    #[test]
+    fn each_default_has_one_searchable_explanation() {
+        let guide = super::super::palette::guide::GUIDE;
+        for line in DEFAULTS.trim().lines() {
+            let (_, name) = line.split_once(" = ").unwrap();
+            assert_eq!(
+                guide.iter().filter(|(key, _)| *key == name).count(),
+                1,
+                "{name}"
+            );
+        }
+        for (name, _) in guide {
+            assert!(action(name).is_some(), "{name}");
+        }
     }
 
     #[test]

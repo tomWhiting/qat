@@ -37,6 +37,12 @@ and common local actions. **Send current draft** and **Queue current draft**
 require **Ctrl-Y**. Editor keystrokes and actions specific to an open
 dialog remain in that context.
 
+The session browser shows age from the saved transcript modification time
+for Claude and the provider update time for Codex. Live rows use the time
+of the last entry. For a matched session the newer timestamp wins. A dash
+means the time is unknown. The age can stay unchanged while an existing
+entry streams.
+
 ## Typed shortcuts
 
 Type `/` at the start of a message to see commands above the draft. Keep

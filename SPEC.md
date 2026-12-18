@@ -117,7 +117,8 @@ Where no candidate dominates, keep the trade-off visible in the
 - **H1 · Native provider calls.** In Roost, inspect a provider's declared
   methods offline and send a native request to an open session. Keep its
   reply separate from the conversation. Find actions by name in the
-  terminal without replacing a draft. Review native changes before
+  terminal without replacing a draft. Search help by action and see
+  its current composer binding after reload. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.
   Allow opt-in preparation of new conversations. Browsing saved sessions
