@@ -6,6 +6,73 @@ directory. Helpers inherit your environment and can see the text sent to them.
 Choose them accordingly. The examples use Python 3.11+, the shell or Swift.
 None is required to run the native Codex client.
 
+## Optional Rust adapters
+
+From the Roost package directory, build the two executables. Each uses
+only the standard library and the local Lodestone JSON reader.
+
+```sh
+cargo build --release --locked --offline -p roost-plugins
+bin="$PWD/target/release"
+```
+
+### Claude Code
+
+In a project without an existing Roost host, choose the Claude provider
+at startup. Use a fresh project for a first try. Changing the environment
+on an existing client leaves its host alone.
+
+```sh
+ROOST_PROVIDER="$bin/roost-claude" roost
+```
+
+In the same directory, `roost gui` and other terminals can join the host.
+`roost capabilities` reports the active provider. Use `roost open SESSION_ID`
+to select a saved Claude conversation in that host. The first send resumes
+it by ID. Old turns stay with Claude. The Codex saved list is unavailable
+here. Use an external history reader for older content.
+
+The adapter launches `ROOST_CLAUDE` or `claude` directly. Each active
+slot has a separate Claude process. Successive prompts use the same
+stream until the CLI exits or sits idle for 60 seconds. Set
+`ROOST_CLAUDE_IDLE_SECS` before startup to change that interval. Zero
+releases the CLI after each turn. A later send resumes by ID. Interruption
+requests cancellation, closes input and reaps the process. Roost queues
+new turns. The adapter never retries a prompt after a broken connection.
+
+The CLI's own login, settings, permissions and billing apply. This path
+does not start a Lyx identity, supply its inbox or attach to an existing
+Lyx session. Keep a single writer per conversation. Text blocks, tool
+calls, text results and usage are shown. Nested streams stay out of the
+main answer. Interactive approvals, steering, provider commands and forks
+are unavailable. An unexpected control request fails the turn.
+
+### KKS Dictate
+
+In a terminal with the KKS Dictate app built, point at its helper.
+`app` below is the absolute path of that app bundle. Use the same
+settings with the Claude provider or a different provider.
+
+```sh
+ROOST_STT="$bin/roost-kks" \
+ROOST_KKS_WORKER="$app/Contents/Helpers/kks-recent" roost
+```
+
+**Ctrl-W d** starts or finishes a take. **Esc** cancels. This launches
+a separate capture with the KKS vocabulary. Leave the desktop shortcut
+alone during the take. The worker sends audio to the chosen Voicecore
+listener. The default is the local Mac listener (port 47444, configurable
+with `KKS_VOICE_PORT`). Explicitly set `ROOST_KKS_BACKEND=remote` to use
+the remote listener through a trusted loopback forward (default 47443,
+overridable with `KKS_VOICE_TUNNEL_PORT`). The adapter never opens a
+tunnel or switches services on failure. The terminal may need microphone
+access. The desktop app's menu selection is independent.
+
+Only corrected drafts and the final text reach the editor. The adapter
+requests text, removes voice enrolment references, starts a single take
+and rejects audio frames. It has no clipboard, synthetic keystroke or
+Accessibility path. The GUI currently has no dictation control.
+
 ## Status line
 
 Set `ROOST_STATUS` in the attaching terminal to an executable path. For

@@ -54,6 +54,10 @@ A running host keeps its provider. The provider's login, model, sandbox and
 approval configuration apply. Live prompts consume normal provider usage.
 Threads here share working files. Use separate worktrees for conflicting edits.
 
+The [native Claude Code and KKS Dictate adapters](plugins/README.md#optional-rust-adapters)
+can run together or independently. Each lives outside the terminal, GUI
+and host. The default provider and speech helpers stay the same.
+
 ## Continue a conversation
 
 Run `roost open THREAD_ID` in the project directory. The terminal and

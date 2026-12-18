@@ -6,6 +6,70 @@ question, require independent replies and a surviving host across detach.
 For the second, require the exact late ID, the cross-buffer Unicode match
 and no published hit from a malformed record. Timing is descriptive.
 
+## Claude Code and KKS Dictate · 2026-12-18
+
+Can the user edit recognition in the terminal and send only the corrected
+words through a persistent Claude Code session? Can that conversation
+survive both processes exiting?
+
+```sh
+cargo build --locked --offline --release -p roost -p roost-plugins
+python3 -IB tests/native.py
+python3 -IB research/claude_loopback.py
+```
+
+On macOS 26.6.2 arm64, release based on `237e6bd`, the second driver ran
+the installed Claude Code 2.1.351 in bare mode, with a fresh home, tools
+disabled and a localhost Messages fixture. A private PTY drove Roost and
+the Rust KKS adapter against a scripted desktop worker. No model account,
+microphone or desktop insertion was involved. No request arrived during
+recognition. The next request contained the manual correction and new
+suffix, once Enter was pressed. Two turns kept one CLI process and
+displayed two text blocks each, exactly once. After stopping and starting
+the host, a new CLI resumed by ID and the third request included both
+earlier prompts and replies.
+
+One `ps` sample after the second turn gave 123,888 KiB RSS for Claude,
+1,808 KiB for the adapter and 2,192 KiB for the host. These are separate
+resident sets after terminal detach. They can share pages. This does
+not estimate long sessions or a configured Lyx agent.
+
+The first driver checks cancellation, explicit remote selection, private
+control pipe release, oversized and incomplete replies, tools, interrupt,
+idle expiry, concurrent slots and failure isolation. The earlier Python
+adapter replaced block one with block two and raised an argument error
+when given a tool. Both adapters now retain both blocks and the tool.
+The built KKS desktop worker separately rejected an invalid listener port
+before capture. Live speech, native microphone permission and private
+network delivery remain unmeasured.
+
+### Integration boundary
+
+At `ablative-mono` revision `50b195a09f`, see
+`services/lyx/src/harness/claude_code/{command,input,stream,plugin}.rs`,
+`src/launch/running.rs` and `src/dispatching/claude.rs` under that service.
+Lyx builds the command with the profile, environment, hooks and MCP
+servers, writes stream-json messages and observes the CLI. Dispatch
+exposes the stream via `--shown` and ends with the task. A named terminal
+seat has its own attachment path. Neither supplies a general persistent
+Claude JSON-RPC socket for another writer. The direct Roost adapter
+implements the CLI protocol and leaves identity management to Lyx.
+
+For an existing Lyx seat, keep the session lock and sole input writer
+in Lyx. First prove a read-only Roost view can reconcile `lyx history`
+and `lyx watch` across a reconnect without duplicate messages. Before
+allowing input, require a way to address the exact running session, reject
+a stale intervention after restart and route a pending permission once.
+Launching a second Claude on the same transcript would lose that guarantee.
+
+KKS was changing in the main checkout over `129b6e2`. The relevant paths
+are `kks-reader/desktop/Worker.swift` and
+`kks-reader/recent/src/{desktop,realtime}.rs`. The private worker accepts
+`m` for one take, `s` for finish and control EOF for release. The adapter
+uses only cumulative `draft` and `final` text. Rolling capture, cursor
+injection, the floating overlay and recent items stay in KKS. Recheck this
+private interface when the desktop worker changes.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

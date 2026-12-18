@@ -1,0 +1,19 @@
+[package]
+name = "roost-plugins"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+lodestone-json = {path = "../../lodestone/crates/lodestone-json"}
+
+[lib]
+path = "pipe.rs"
+
+[[bin]]
+name = "roost-claude"
+path = "claude.rs"
+
+[[bin]]
+name = "roost-kks"
+path = "kks.rs"
