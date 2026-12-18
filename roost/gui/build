@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target/release/roost-gui target/swift-cache
+export TMPDIR="$PWD/target"
+cargo build --offline --locked --release -p roost-gui --target wasm32-unknown-unknown
+cargo build --offline --locked --release -p roost
+out=target/release/roost-gui
+cp target/wasm32-unknown-unknown/release/roost_gui.wasm "$out/lexer.wasm"
+cp gui/index.html gui/app.css gui/surface.css gui/app.mjs gui/bridge.mjs gui/icons.mjs gui/text.mjs gui/surface.mjs gui/client.mjs "$out/"
+node gui/package.mjs "$out"
+if [ "$(uname -s)" = Darwin ]; then
+    swiftc -parse-as-library -O -warnings-as-errors -whole-module-optimization \
+        -module-cache-path "$PWD/target/swift-cache" \
+        gui/macos/Window.swift -o "$out/RoostWindow"
+fi

@@ -1,0 +1,16 @@
+[package]
+name = "roost-terminal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+roost-client.workspace = true
+roost-core.workspace = true
+roost-markup.workspace = true
+qat-terminal.workspace = true
+qat-view.workspace = true
+lodestone-json.workspace = true

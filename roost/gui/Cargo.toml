@@ -1,0 +1,12 @@
+[package]
+name = "roost-gui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lex.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+roost-markup = { path = "../markup" }

@@ -59,6 +59,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-claude"
+version = "0.1.0"
+dependencies = [
+ "harness-wire",
+]
+
+[[package]]
+name = "harness-codex"
+version = "0.1.0"
+dependencies = [
+ "harness-wire",
+]
+
+[[package]]
+name = "harness-wire"
+version = "0.1.0"
+dependencies = [
+ "lodestone-json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -150,10 +171,45 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "roost"
 version = "0.1.0"
 dependencies = [
+ "roost-client",
+ "roost-core",
+ "roost-daemon",
+ "roost-terminal",
+]
+
+[[package]]
+name = "roost-client"
+version = "0.1.0"
+dependencies = [
+ "harness-claude",
+ "harness-codex",
+ "harness-wire",
  "lodestone-json",
  "lodestone-search",
- "qat-terminal",
- "qat-view",
+ "roost-core",
+]
+
+[[package]]
+name = "roost-core"
+version = "0.1.0"
+dependencies = [
+ "harness-wire",
+]
+
+[[package]]
+name = "roost-daemon"
+version = "0.1.0"
+dependencies = [
+ "harness-wire",
+ "lodestone-json",
+ "roost-core",
+ "roost-providers",
+]
+
+[[package]]
+name = "roost-gui"
+version = "0.1.0"
+dependencies = [
  "roost-markup",
 ]
 
@@ -163,6 +219,37 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "qat-source",
+]
+
+[[package]]
+name = "roost-plugins"
+version = "0.1.0"
+dependencies = [
+ "harness-claude",
+ "harness-wire",
+ "lodestone-json",
+]
+
+[[package]]
+name = "roost-providers"
+version = "0.1.0"
+dependencies = [
+ "harness-codex",
+ "harness-wire",
+ "lodestone-json",
+ "roost-core",
+]
+
+[[package]]
+name = "roost-terminal"
+version = "0.1.0"
+dependencies = [
+ "lodestone-json",
+ "qat-terminal",
+ "qat-view",
+ "roost-client",
+ "roost-core",
+ "roost-markup",
 ]
 
 [[package]]

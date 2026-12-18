@@ -7,7 +7,7 @@ verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
 
 # Must pass before every commit.
-check: lint test
+check: lint test check-roost
 
 # Listen to the clipboard through Haiku, or use "just listen read FILE" locally.
 [positional-arguments]
@@ -33,15 +33,29 @@ all: check prove mutants
 gaps:
     python3 -IB tests/progress.py --open
 
-lint:
+[private]
+boundaries:
+    python3 -IB tests/boundaries.py
+
+lint: boundaries
     cargo fmt --all
     python3 -IB tests/progress.py
-    python3 -IB tests/boundaries.py
     cargo clippy --locked --workspace
     cargo clippy --locked --workspace --all-targets -- {{ test_heap }}
 
 test:
     cargo nextest run --locked --workspace
+
+# Check the standalone Roost workspace and exercise release binaries with local peers.
+[working-directory: 'roost']
+check-roost: boundaries
+    cargo fmt --all --check
+    python3 -IB harness/generate/test_generate.py
+    cargo clippy --workspace --offline --locked -- -D warnings
+    cargo clippy --workspace --all-targets --offline --locked -- -D warnings {{ test_heap }}
+    cargo test --workspace --offline --locked
+    cargo build --release --offline --locked -p roost -p roost-plugins
+    python3 -IB tests/check.py
 
 # Check claims and replay with all cited Git objects, including the later report.
 claims:

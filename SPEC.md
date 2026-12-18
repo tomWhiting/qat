@@ -112,6 +112,22 @@ correct reference under equal budgets. Record regressions as well as wins.
 Where no candidate dominates, keep the trade-off visible in the
 [ledger](docs/decisions.md) before choosing.
 
+## Workspace clients
+
+- **H1 · Native provider calls.** In Roost, inspect a provider's declared
+  methods offline and send a native request to an open session. Keep its
+  reply separate from the conversation. Find actions by name in the
+  terminal without replacing a draft. Review native changes before
+  dispatch from the palette. Choose a model before a first or later
+  message. Withhold the prompt if Claude fails to confirm the change.
+  Find live and saved sessions in either
+  harness across directories. Start either provider inside the client.
+  Address the intended project and host even when slots have the same
+  number. Browsing and switching preserve other
+  drafts and running work. Keep read-only observers read-only
+  and require an explicit decision for an interactive approval. The reader
+  and its terminal libraries stay independent of provider code.
+
 ## What experiments may change
 
 The [first implementation choices](docs/decisions.md) are revisable.

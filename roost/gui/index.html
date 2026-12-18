@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="./app.css">
+<link rel="icon" href="data:,">
+<title>Roost</title>
+<script type="module" src="./app.mjs"></script>
+</head>
+<body>
+<div id="frame">
+  <aside id="sidebar" aria-label="Conversations">
+    <div class="brand">
+      <svg viewBox="0 0 34 34" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M2 23.2C14 22 8.6 4 22 4c4 0 6.2 3 7.3 5.7l4 2.5-5 1.9C26 30 13.7 30.3 2 23.2Z"/><circle fill="var(--side)" cx="23.1" cy="10.3" r="1.65"/><path d="M5 24Q17 26 21 15" stroke="var(--side)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+      <strong>Roost</strong>
+      <button id="collapse" class="icon" title="Hide conversations" aria-label="Hide conversations" data-icon="side"></button>
+    </div>
+    <button id="new" data-icon="plus">New conversation</button>
+    <div id="routes" hidden>
+      <span id="project"></span>
+      <button id="newCodex">New Codex</button>
+      <button id="newClaude">New Claude</button>
+    </div>
+    <button id="resume" data-icon="history" aria-haspopup="dialog" aria-controls="saved">Sessions</button>
+    <label class="filter" data-icon="search"><input type="search" id="filter" placeholder="Filter conversations" aria-label="Filter conversations"></label>
+    <div class="section">Conversations <span id="count"></span></div>
+    <nav id="rooms"></nav>
+    <footer><span class="dot"></span><span id="connection" role="status">Connecting</span><button id="retry" class="icon" title="Reconnect" aria-label="Reconnect" data-icon="retry"></button></footer>
+  </aside>
+  <main>
+    <header id="top">
+      <button id="expand" class="icon" title="Show conversations" aria-label="Show conversations" data-icon="side"></button>
+      <div id="identity"><h1 id="agent">Roost</h1><span id="status"></span></div>
+      <button id="roomLink" class="icon" data-icon="link" title="Reference this conversation" aria-label="Reference this conversation" disabled></button>
+      <span id="model"></span>
+      <button id="connections" aria-expanded="false">Links<span id="total"></span></button>
+    </header>
+    <div class="viewport">
+      <div id="scroll" tabindex="0" aria-label="Conversation">
+        <div class="measure">
+          <div id="earlier" hidden>Earlier items are outside the live view.</div>
+          <div id="messages"></div>
+          <div id="empty" hidden><span data-icon="message"></span><h2>New conversation</h2></div>
+        </div>
+      </div>
+      <button id="latest" class="icon" data-icon="follow" title="Follow latest" aria-label="Follow latest" hidden></button>
+    </div>
+    <div class="bottom measure">
+      <div id="notice" role="status" hidden></div>
+      <div id="pending" hidden><span></span><button data-icon="close" class="icon" aria-label="Cancel link" title="Cancel link"></button></div>
+      <form id="compose">
+        <textarea id="draft" aria-label="Message" rows="1" placeholder="Write a message…" disabled></textarea>
+        <div class="controls">
+          <span id="recipient"></span>
+          <span id="hint">Shift ↵ for a new line</span>
+          <button id="stop" class="icon" type="button" title="Interrupt turn" aria-label="Interrupt turn" data-icon="stop" hidden></button>
+          <button id="queue" type="button" title="Queue after this turn" data-icon="queue" hidden>Queue</button>
+          <button id="send" class="icon" type="submit" title="Send message" aria-label="Send message" data-icon="arrow" disabled></button>
+        </div>
+      </form>
+    </div>
+  </main>
+  <aside id="links" aria-label="Links" hidden>
+    <header><strong>Links</strong><button id="save" data-icon="download" title="Export links" aria-label="Export links" class="icon"></button><button id="close" data-icon="close" title="Close links" aria-label="Close links" class="icon"></button></header>
+    <div id="list"></div>
+    <footer>Kept in this window until you close it.</footer>
+  </aside>
+  <button id="shade" aria-label="Close conversations"></button>
+</div>
+<dialog id="saved" aria-labelledby="saved-title">
+  <header>
+    <h2 id="saved-title">Sessions</h2><span id="provider"></span>
+    <button id="dismiss" class="icon" aria-label="Close sessions" data-icon="close"></button>
+  </header>
+  <div class="modes" role="group" aria-label="Session list">
+    <button id="history" aria-pressed="true" aria-controls="choices">Saved</button>
+    <button id="live" aria-pressed="false" aria-controls="choices">Live</button>
+    <button id="device" aria-pressed="false" aria-controls="choices" hidden>Device</button>
+  </div>
+  <form id="lookup">
+    <input type="search" id="term" maxlength="1024" autofocus autocomplete="off" aria-label="Filter sessions" aria-controls="choices">
+    <button type="submit">Search titles</button>
+  </form>
+  <div id="pages" class="scopes"><label><input type="checkbox" id="allProjects"> All projects</label>
+    <button id="recent">Latest</button><button id="newer">Newer</button><button id="older">Older</button></div>
+  <div class="scopes" id="devicePages" hidden>
+    <button id="rescan" data-icon="retry">Refresh</button><button id="backDevice">Previous</button><button id="nextDevice">Next</button>
+  </div>
+  <div id="result" role="status"></div>
+  <div id="choices" role="group" aria-label="Matching sessions"></div>
+  <footer id="sessionHint"></footer>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,22 @@
+#!/bin/sh
+# From a clean checkout, check the protocol crates and both release adapters.
+# For a full snapshot comparison supply MAP_DIRECTORY SDK_DIRECTORY CODEX CLAUDE.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "$#" -ne 0 ] && [ "$#" -ne 4 ]; then
+    echo 'Usage: harness/check [MAP_DIRECTORY SDK_DIRECTORY CODEX CLAUDE]' >&2
+    exit 2
+fi
+python3 -IB harness/generate/test_generate.py
+python3 -IB ../tests/boundaries.py
+cargo test --workspace --locked --offline
+cargo build --release --locked --offline -p roost -p roost-plugins
+python3 -IB tests/claude_stream.py --check target/release/roost-claude --timeout
+if [ "$#" -eq 4 ]; then
+    python3 -IB harness/generate/generate.py --check --map "$1" --sdk "$2"
+    python3 -IB harness/generate/probe.py "$4" --check
+    python3 -IB tests/protocol.py target/release/roost --matrix "$1/matrix.json" --codex "$3" --claude "$4"
+    ROOST_CODEX="$3" python3 -IB research/loopback.py 2
+else
+    python3 -IB tests/protocol.py target/release/roost
+fi

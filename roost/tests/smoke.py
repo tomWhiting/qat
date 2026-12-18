@@ -16,7 +16,7 @@ binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).res
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
-env.update(ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
+env.update(ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
 
 def cli(*args,ok=True,stdin=None):
     p=subprocess.run([binary,*args],cwd=directory,env=env,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
@@ -157,11 +157,31 @@ def protocol():
         a.expect(b"1/3")
         a.send(b"\x1b[21~")
         a.expect(b"Saved threads")
+        a.send(b"vscode")
+        a.expect(b"No matches on this page")
+        a.send(b"\t")
+        a.expect("all projects · 1    › vscode".encode())
+        a.send(b"xyz")
+        a.expect(b"No matches on this page")
+        a.send(b"\x15project vscode")
+        a.expect(b"other-8")
+        a.send(b"\x15Rare\x06")
+        a.expect(b"Rare title")
+        a.send(b"\x12")
+        a.expect(b"Saved work")
+        a.send(b"\x0e")
+        a.expect(b"Rare title")
+        a.send(b"\x12")
+        a.expect(b"Saved work")
         a.send(b"\r")
         a.expect(b"Recovered work")
         a.detach()
         check(3,"Recovered work")
         cli("resume","saved-7",ok=False)
+        a=Terminal("open","saved-7")
+        a.expect(b"Recovered work")
+        a.detach()
+        assert len(json.loads(cli("list","--json"))["slots"])==3
         old=[json.loads(row) for row in cli("events","3","--once").splitlines()]
         assert next(row for row in old if row.get("id")=="old")["observed"]==1735689600
         for text,op,out in [("review","deny","decline"),("question","answer","indigo")]:
@@ -313,8 +333,10 @@ def attention():
         check(4,"/answer ")
         t.expect(b"1 waiting")
         t.mouse(2,1)
-        t.expect(b"Tab attention")
-        t.mouse(27,1)
+        header=t.expect(b"Tab attention").split(b"Tab attention")[0]
+        prefix=header[header.rindex(b"  Conversations"):].decode()
+        assert "codex" in prefix
+        t.mouse(len(prefix)+1,1)
         listing=t.expect(b"Check")
         assert b"Attention" in listing and b"Here" not in listing
         assert b"Review" in listing and b"Build" in listing
@@ -682,4 +704,7 @@ if __name__=="__main__":
         helpers()
         bridge()
         subprocess.run([sys.executable,"-IB",root/"tests/interactions.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/palette.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/sessions.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/device.py"],check=True)
         shutil.rmtree(directory)

@@ -6,6 +6,156 @@ question, require independent replies and a surviving host across detach.
 For the second, require the exact late ID, the cross-buffer Unicode match
 and no published hit from a malformed record. Timing is descriptive.
 
+## Native protocols
+
+Run `harness/check` from the Roost package for workspace tests, dependency
+checks, release builds, control deadlines, synthetic peers and a private
+terminal. With retained provider captures and local binaries, run the full
+check. Paths are relative to this package or absolute.
+
+```sh
+harness/check ../../capability-map \
+  ../../claude-catalog-352/inputs/node_modules/@anthropic-ai/claude-agent-sdk \
+  "$(command -v codex-channels)" "$(command -v claude)"
+```
+
+The full check also reconstructs both descriptor tables and compares the
+380 release IDs with the original map. It checks Claude control probes and
+uses private workspaces under `target` with synthetic loopback responses.
+No live model account is needed. Use `python3 -IB tests/lyx.py` to check
+the observer boundary and `python3 -IB tests/smoke.py` for terminal regressions.
+
+On macOS 26.6.2 arm64, based on `fb98a2a`, two concurrent Codex streams
+returned the correct thread for each slot during generation. Resume,
+catalogue discovery, eleven-turn history, search and branching worked
+across host restarts. A permission refusal through Claude left the requested
+file absent. A subsequent approval wrote the exact bytes in the fixture.
+Context, model and cost queries returned to the requesting client.
+Release sizes before and after were 1,200,672 and 1,368,480 bytes for Roost,
+454,032 and 504,304 for the native Claude adapter. These are file sizes.
+No comparative memory or latency claim follows.
+
+Synthetic calls check framing and correlation with placeholder parameters.
+The end-to-end checks exercise a subset of methods. Before adding any new
+approval kind, demonstrate refusal, cancellation, stale responses and an
+explicit decision through the host with an isolated provider.
+
+## Observing Lyx records · 2026-12-18
+
+Can two clients inspect a session without starting a second writer? Does
+following many sessions require one reader process per agent?
+
+```sh
+cargo build --locked --offline --release -p roost -p roost-plugins
+python3 -IB tests/lyx.py
+python3 -IB research/lyx_follow.py
+gui/check
+```
+
+On macOS 26.6.2 arm64, release based on `0a678d5`, one host and one reader
+followed 60 small synthetic transcripts. After opening all slots each
+process showed 2,496 KiB RSS. Both CPU times read 0.01 s before and after
+five seconds quiet at the resolution of `ps`. One append per file and CLI
+checks of all 60 slots took 474 ms together. The single timer backs off to
+one wake per second across all slots and blocks indefinitely with none.
+Revisit the polling choice if that idle interval hinders live use.
+
+A separate sample on a local 870,118,262-byte Codex stream took 32 ms
+through `roost lyx AGENT --headless` in a new directory. The first
+`roost show SLOT` returned messages at 37 ms from launch. A sample about
+half a second later showed 3,664 KiB RSS for the host and 2,816 KiB for
+the adapter. Only the recent window was requested. These are single
+observations, with unknown file cache state and potentially shared pages.
+They exclude any UI or agent process. Concurrent opens, split writes,
+foreign messages, a changed session, terminal write refusals and the web
+controls use fixtures. The Claude loopback below also runs an independent
+observer against the installed CLI's own transcript through the third turn,
+including the restart. The Lyx announcement there is synthetic. A live
+Claude launch under Lyx remains unverified.
+
+## Claude Code and KKS Dictate · 2026-12-18
+
+Can the user edit recognition in the terminal and send only the corrected
+words through a persistent Claude Code session? Can that conversation
+survive both processes exiting?
+
+```sh
+cargo build --locked --offline --release -p roost -p roost-plugins
+python3 -IB tests/native.py
+python3 -IB research/claude_loopback.py
+```
+
+On Claude Code 2.1.352, the second driver also checked that the saved
+list found a transcript written by the installed CLI. Looking it up
+left the original process in place. A cold host in another directory
+found the record under all projects. The first send included the earlier
+messages at the loopback server. [Terminal fixtures](../tests/sessions.py)
+cover the two scopes, navigation, drafts, worker identity and background
+shutdown protection. The task events in those fixtures are synthetic.
+
+On macOS 26.6.2 arm64, release based on `237e6bd`, the second driver ran
+the installed Claude Code 2.1.351 in bare mode, with a fresh home, tools
+disabled and a localhost Messages fixture. A private PTY drove Roost and
+the Rust KKS adapter against a scripted desktop worker. No model account,
+microphone or desktop insertion was involved. No request arrived during
+recognition. The next request contained the manual correction and new
+suffix, once Enter was pressed. Two turns kept one CLI process and
+displayed two text blocks each, exactly once. After stopping and starting
+the host, a new CLI resumed by ID and the third request included both
+earlier prompts and replies.
+
+One `ps` sample after the second turn gave 123,888 KiB RSS for Claude,
+1,808 KiB for the adapter and 2,192 KiB for the host. These are separate
+resident sets after terminal detach. They can share pages. This does
+not estimate long sessions or a configured Lyx agent.
+
+The first driver checks cancellation, explicit remote selection, private
+control pipe release, oversized and incomplete replies, tools, interrupt,
+idle expiry, concurrent slots and failure isolation. The earlier Python
+adapter replaced block one with block two and raised an argument error
+when given a tool. Both adapters now retain both blocks and the tool.
+The built KKS desktop worker separately rejected an invalid listener port
+before capture. Live speech, native microphone permission and private
+network delivery remain unmeasured.
+
+### Integration boundary
+
+At `ablative-mono` revision `50b195a09f`, see
+`services/lyx/src/harness/claude_code/{command,input,stream,plugin}.rs`,
+`src/launch/running.rs` and `src/dispatching/claude.rs` under that service.
+Lyx builds the command with the profile, environment, hooks and MCP
+servers, writes stream-json messages and observes the CLI. Dispatch
+exposes the stream via `--shown` and ends with the task. A named terminal
+seat has its own attachment path. Neither supplies a general persistent
+Claude JSON-RPC socket for another writer. The direct Roost adapter
+implements the CLI protocol and leaves identity management to Lyx.
+
+For an existing Lyx seat, keep the session lock and sole input writer
+in Lyx. First prove a read-only Roost view can reconcile `lyx history`
+and `lyx watch` across a reconnect without duplicate messages. Before
+allowing input, require a way to address the exact running session, reject
+a stale intervention after restart and route a pending permission once.
+Launching a second Claude on the same transcript would lose that guarantee.
+
+KKS was changing in the main checkout over `129b6e2`. The relevant paths
+are `kks-reader/desktop/Worker.swift` and
+`kks-reader/recent/src/{desktop,realtime}.rs`. The private worker accepts
+`m` for one take, `s` for finish and control EOF for release. The adapter
+uses only cumulative `draft` and `final` text. Rolling capture, cursor
+injection, the floating overlay and recent items stay in KKS. Recheck this
+private interface when the desktop worker changes.
+
+## Saved sessions and editing · 2026-12-18
+
+On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB
+research/loopback.py 2` found the isolated app-server threads in both
+directory scopes and resumed history on a fresh host. `gui/check` and
+`python3 -IB tests/smoke.py` checked saved session browsing and slot reuse
+with a scripted provider. The terminal test edited a partial transcript
+before its final revision and checked the copied result. `python3 -IB
+tests/voicecore.py` exercised the voice protocol. No physical microphone
+or personal conversation was used.
+
 ## Repeat
 
 From the Roost directory with Rust, Python 3.11+, local sockets and PTYs.
@@ -32,13 +182,121 @@ python3 -IB research/loopback.py 60 --tool
 From the parent workspace, run `cargo test --locked --offline -p lodestone-json`
 for the shared parser and `python3 -IB tests/boundaries.py` for dependency edges.
 
+## Graphical view · 2026-12-18
+
+Can a host retain its own references, layout and navigation while reusing the
+same view on web and desktop? Repeat with [`gui/check`](../gui/check) from
+Roost. On a working tree based on `d981289`, macOS 26.6.2 arm64, Rust
+1.100.1 release, Node 26.13.1, Swift 6.3.2 and Chrome 159.0.8154.108,
+the [two-mount checks](../gui/tests/embed.mjs) exercised different views
+using identical keys, reordering, stale text, source punctuation, malformed
+drops and a table exhausting its presentation budget. A selection in a
+streaming paragraph initially disappeared when the next text arrived.
+The test checks that it survives plain appends and formatted replacements,
+then ceases to match after the selected text changes.
+
+The [standalone check](../gui/tests/integration.mjs) drove the actual release
+through a fresh private host and scripted provider. It covered Unicode
+submission, active turn queueing and interruption, a 60-slot roster, a
+pointer drag from a selected substring, links across conversations,
+eviction, request handling, draft retention and refusal to attach to a
+replacement host. The [AppKit check](../gui/tests/WebKit.swift) exercised
+offline updates, syntax, a Unicode range, native event delivery, source
+geometry and live WebKit attachment. A host-level collapsed selection
+initially lost a real WebKit range. The regression now checks both ends
+in the composed range. The Mac save panel and physical Mac dragging still
+need an interactive check.
+
+One Chrome run at 900 × 720 loaded 512 rows of 504 ASCII characters into
+the offline embed and replaced only the final row 120 times. The initial
+synchronous insert and scroll took 7.4 ms. Updating and reading the tail's
+layout took 0.1 ms at the median and 0.2 ms at p95. All 511 other body nodes
+survived. After forced collections Chrome reported 601, 1436 and 755 KiB
+of used JS heap before, during and after the view, with 19, 9747 and 19
+DOM nodes. These timings exclude presentation to the display. Heap figures
+exclude native browser, adapter and provider costs. The structural assertions
+are the guard. Timing and heap samples are descriptive.
+
+## Voice while working · 2026-12-18
+
+Can a terminal keep a microphone helper open without waking to poll it?
+Finishing should insert text into the original draft even after a switch.
+Reject a missing selection, an automatic read of the draft, a lost terminal,
+a premature or partial transcript, audio sent without the selected handshake,
+an automatic send or leaked text in the timing trace.
+
+From Roost on macOS with Swift, run the standard checks above and
+
+```sh
+plugins/voicecore/check
+python3 -IB research/voice_latency.py 10
+python3 -IB research/loopback.py 60 --tool --dictate
+```
+
+The [offline check](../plugins/voicecore/check) uses the installed helper,
+a local WebSocket fixture, the real PCM converter, private terminals and a
+manual AVAudioEngine. Test the 1 kHz tone at 8, 16, 24, 44.1, 48 and 96 kHz.
+Check the packet sizes, final duration, zero crossings and RMS at 16 kHz.
+Exercise a mismatched ID, non-finite and incomplete audio, missing and
+numeric private acknowledgements, multiple finals, wrong words, interrupted
+recognition and cancellation. The mixer must return 115,200 samples in order
+and close with pending buffers. Offline mode reports rendered buffers. Only
+a real device can report played-back buffers. A borrowed semaphore permit
+previously trapped when an interrupted engine discarded its callback.
+
+On Apple M5 Pro, macOS 26.6.2, rustc 1.100.1, release builds based on
+`129b6e2`, use the same 96 × 22 PTY and Python speech double. Wait for the
+helper to signal ready. Time Ctrl-W d through visible insertion, including
+process exit. Discard the warmup and measure 40 takes. The ten-second idle
+interval samples just the foreground renderer with proc_pid_rusage.
+
+| Variant | Idle CPU ms | Finish median ms | p95 ms | RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Voice integration still polling every 32 ms | 5.55 | 34.23 | 34.32 | 2,112 |
+| Wake on output and paint on insertion | 0.00 | 3.13 | 3.36 | 2,096 |
+
+The two binaries had SHA-256 prefixes `a9169b0eeacc` and `baa20877f54f`.
+Polling after a pipe closes is still bounded by the helper deadline.
+Recognition time, microphone startup and physical display lag are outside
+this measurement. The near-zero CPU reading applies only to a quiet helper
+and a settled host.
+
+The longer checks below deliberately run in real time, outside the quick
+suite. The previous five-minute kill lost the entire take. Ask for the
+words after 270 seconds, keeping the original 300-second hard limit for
+an unresponsive process. Require no submitted message in either case.
+
+```sh
+python3 -IB research/voice_latency.py 240
+python3 -IB research/voice_latency.py --limit
+python3 -IB research/voice_latency.py --stall
+```
+
+On the final release the four-minute run recorded 0.00 ms additional
+renderer CPU, 2,112 KiB RSS and 2.72 / 2.88 ms median / p95 Finish time.
+The automatic finish returned text at 269.98 seconds. With the helper
+deliberately ignoring Finish the client reaped it at 299.99 seconds and
+the earlier typed draft still survived a stash and restore.
+
+During 60 concurrent loopback Codex streams with a local dictation double,
+one RSS sample in KiB was 2,688 host, 2,144 terminal owner, 2,224 renderer
+and 210,944 app server. These are separate resident sets with possible
+shared pages. The speech double is excluded. Twelve key-to-PTY observations
+ranged from 0.06 to 0.20 ms. With 490 settled display items and no recording,
+the typing driver measured 0.073 ms p95 for 160 keys. Timing is descriptive.
+
+The live `roost voice verify --shared` run returned the expected words with
+the numeral 7 from 2.325 seconds of synthetic speech. The deployed private
+recognition route was unavailable. Repeat the private check after a service
+change and test hardware only from an interactive session.
+
 ## Input during long conversations · 2026-12-17
 
 Does a settled prompt pay the stream timer or the cost of laying
 out the entire retained transcript? Require exact draft and cursor bytes,
 visible page markers, all events after submitting the paste, restoration
 and no initial layout of off-screen history. Reject a fast partial frame.
-[Window tests](../src/ui/window.rs) compare sparse IDs, clipping, held
+[Window tests](../terminal/ui/window.rs) compare sparse IDs, clipping, held
 positions, short pages, folds and extreme deltas with a fully measured
 QAT viewport. Cold layout on 512 items touches at most five in the
 18-row fixture. A visible large item still needs its own layout.

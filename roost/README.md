@@ -1,11 +1,22 @@
 # Roost
 
-One headless host per working directory. Start a conversation, leave it running
+See [Architecture and maintenance](ARCHITECTURE.md) for module ownership,
+dependency rules and the path to one daemon. Run `just check-roost` from
+the repository root to exercise the local release with isolated providers.
+
+Independent Codex and Claude hosts can share a project. Start a conversation, leave it running
 and attach from one or more terminals. Each view keeps its own draft and scroll
 position. The provider, speech tools and history reader are independently
 [replaceable](plugins/README.md).
 
-Type **/** to browse [commands and provider skills](COMMANDS.md). Use
+Run `gui/build` once to add the optional [graphical client and embeddable
+view](gui/README.md). Use `roost gui` for a Mac window or `roost gui --web`
+for the browser. Both attach to the same project host. The terminal and
+headless host run independently of these assets.
+
+In the terminal, click **Commands** or press **Ctrl-W** then **c** to
+[search actions and skills](COMMANDS.md) while keeping your draft in place.
+Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 [custom keys and chords](KEYS.md) or [move and hide bar fields](APPEARANCE.md).
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.
@@ -13,13 +24,14 @@ same working directory.
 ## Try it locally
 
 From this directory, build the standalone release with the default Cargo
-target. The release uses only local Rust crates. The optional Mac dictation
-helper needs the Swift toolchain.
+target. The release uses only local Rust crates. The optional Mac voice
+helpers need the Swift toolchain.
 
 ```sh
 mkdir -p target
-TMPDIR="$PWD/target" cargo build --release --locked --offline
+cargo build --release --locked --offline
 plugins/dictate/build
+plugins/voicecore/build
 roost="$PWD/target/release/roost"
 "$roost" demo 60
 ```
@@ -47,6 +59,87 @@ By default the host launches `codex-channels app-server` on stdio. Set
 A running host keeps its provider. The provider's login, model, sandbox and
 approval configuration apply. Live prompts consume normal provider usage.
 Threads here share working files. Use separate worktrees for conflicting edits.
+
+The [native Claude Code and KKS Dictate adapters](plugins/README.md#optional-rust-adapters)
+can run together or independently. Each lives outside the terminal, GUI
+and host. The default provider and speech helpers stay the same.
+
+## Follow an existing Lyx session
+
+Build `cargo build --release --locked --offline -p roost -p roost-plugins`.
+In a directory without another Roost host, run `roost lyx AGENT` for the
+terminal, add `--gui` for a Mac window or `--web` for a browser. Use
+`roost lyx AGENT --headless` to print the slot number and attach later.
+Repeat for more agents in the same directory. **Ctrl-P** switches slots.
+
+This is a [read-only view of recent records](plugins/README.md#lyx).
+Keep sending and approving in the original session. Roost starts no
+agent process. **Ctrl-D** detaches and `roost stop` ends the observer host.
+
+## Continue a conversation
+
+From a writable Codex or Claude conversation open **Commands** with
+**Ctrl-W c**. Choose **New Claude session** or **New Codex session**.
+**Enter** opens it in this pane and **Ctrl-O** opens it alongside.
+Choose the **in another directory** variant and paste an absolute path
+to work in a different project. The focused project determines where
+terminal actions run. The [GUI](gui/README.md) labels the launch project
+separately.
+
+**Device sessions** in Commands or **Ctrl-P**, then **Ctrl-G**, shows
+registered live Roost slots across projects and providers. Filter by name,
+provider, title, state, thread ID or directory. The GUI has **Sessions →
+Device**. The local host keeps working when you switch. Terminal drafts
+belong to their pane and host generation. A pane can hold unsent drafts
+from up to 32 inactive hosts. Closing a host leaves its visible drafts
+in that terminal. Copy them before leaving the disconnected view.
+
+Use **Browse Claude sessions** or **Browse Codex sessions** for saved
+history across projects. Picking a record can resume it in the current
+project. To choose a different working directory, start a slot there
+first. Each host has its own slot numbers, saved workspace and permissions.
+
+- **Ctrl-P** lists live slots. **Ctrl-F** there opens saved sessions.
+  **Ctrl-W l**, `/resume` and **Sessions** in the GUI also open the browser.
+- **Tab** in Saved switches between this directory and all projects.
+  Type to filter by title, preview, path, source or ID. **Ctrl-F** or
+  **Search titles** asks the provider to search beyond this page.
+  Claude searches sampled titles and previews. **Ctrl-N** goes to older
+  results, **Ctrl-B** to newer ones and **Ctrl-R** to the latest.
+- **Enter** opens a row. **Ctrl-O** opens it beside your current conversation
+  in the terminal. **Ctrl-W f** changes focus. Each pane keeps its drafts.
+  A live ID reuses the slot. Opening it twice shows the same conversation.
+- For a known ID use `roost open THREAD_ID`, `/resume ID` or **Open ID**.
+
+Codex lists non-archived CLI, VS Code, app-server and exec sessions in
+this Codex home. Finish the turn in another client before moving here.
+Roost cannot take over a separate process's running turn. Live badges
+cover only this host. Keep one writer per conversation.
+
+[Claude Code](plugins/README.md#claude-code) discovery reads local metadata.
+Selecting an ID prepares the slot. The first send resumes it in the host's
+working directory. Earlier turns stay in Claude. Workers remain running
+by default, including after detach. Ordinary `roost stop` refuses reported
+background work. A forced stop can end that work.
+
+### From a shell
+
+`roost browse claude` and `roost browse codex` select the provider on entry.
+`roost device` lists registered live hosts and slots as JSON. Use
+`roost --provider claude list --json`, `roost --provider codex attach 1` or
+`roost --provider claude stop` to address a particular host in this directory.
+The first host still owns the default socket. Explicit selection reuses
+an existing provider or starts an independent host for launch commands.
+
+Discovery reads up to 256 private registration files under
+`$HOME/.roost/devices` and requests current rosters only on demand.
+The files identify provider and socket. They contain no messages.
+Set `ROOST_DEVICE_DIR` to a private absolute directory for an isolated
+group, or to an empty string to disable discovery. Hosts launched before
+this release, observers, demos and third-party plugins do not register.
+A slow host, an unreachable Unix socket or the two-second or 2 MiB
+listing bounds can leave entries out. A writable GUI launch URL can
+access other registered sessions. Keep it private.
 
 ## Keep track of who you’re talking to
 
@@ -115,18 +208,43 @@ shortcut hints. **F1** still opens help.
 
 ## Speak and listen
 
-- **F2** reads the selected message, search excerpt or latest reply. Press
-  again to stop. **F4** toggles automatic reading for this view and slot.
-  Auto-read skips a reply when another helper or a history result is active.
-- **F3** starts dictation. Press again to finish or **Esc** to cancel. The
-  text goes into the original slot's draft even if you switch conversations.
-  Review and press Enter to send. Dictation never approves a request.
-- macOS defaults to `say`, `pbcopy` and the optional sibling
-  `roost-dictate`. The first dictation can prompt for microphone and speech
-  recognition access. The helper requires on-device language support.
-  Set `ROOST_LOCALE=en_AU` to request a specific locale. No audio file is saved.
-- Set `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` per terminal to use other
-  executables. See the [pipe contracts](plugins/README.md#voice-and-clipboard).
+Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
+is ready. Both bundled helpers can update the draft as you speak. Edit
+the words as they arrive. Once you edit recognised text, Roost keeps your
+version and appends new speech. Check the join if recognition changes the
+word count. Repeat **Ctrl-W d** to finish. **Esc** cancels and removes
+untouched provisional speech. Your edits stay in the original draft even
+if you switch slots. Review before sending. Dictation cannot approve a request.
+At 4½ minutes the client asks for final words, with a hard stop at five minutes.
+
+**Ctrl-W r** reads a drag selection (including an unsent draft), a selected
+message, a search result or the latest reply. Repeat to stop. **Ctrl-W a**
+toggles automatic reading for new replies in this view and slot. It skips
+busy audio and active history results. F2, F3 and F4 also work for reading,
+dictation and automatic reading respectively.
+
+Type `/voice` to see this pane's setting. Use a launch flag before `attach`
+to choose it on entry. A new split inherits the setting.
+
+| Inside Roost | Launch flag | Read aloud | Dictation |
+| --- | --- | --- | --- |
+| `/voice local` | Default | macOS say | On-device |
+| `/voice voicecore` | `--voicecore` | VoiceCore | On-device |
+| `/voice shared` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
+| `/voice private` | `--voicecore-private` | VoiceCore | Requires explicit private acknowledgement |
+
+VoiceCore sends text to the speech service when reading, including automatic
+reading. Moving from local speech to VoiceCore turns off automatic reading
+for all slots in this pane. Shared dictation may be journalled or observed,
+even on a private network. Private applies only to recognition. A failed
+private handshake stops before microphone access and never retries as shared.
+
+On-device recognition requires `roost-dictate` beside the executable and
+an available local language. Set `ROOST_LOCALE=en_AU` to request a locale.
+macOS can ask for microphone or speech recognition permission on first use.
+Explicit `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` settings take precedence.
+See [VoiceCore setup](plugins/README.md#voicecore-on-macos) and the
+[helper contracts](plugins/README.md#voice-and-clipboard).
 
 ## Find an earlier idea
 
@@ -197,12 +315,13 @@ capture. Some terminals reserve right-click for their own menu.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl-N, Ctrl-P, F10 | New draft, filter live slots, filter up to 30 recent Codex threads here |
+| Ctrl-N, Ctrl-P, F10 | New draft, filter live slots, browse saved sessions |
 | Tab, Shift-Tab, Ctrl-], `/go 42` | Next, previous in order, switch back, jump to slot |
 | F6, F7 | Cycle columns, rows, single view. Change focus. Small windows fall back to one view |
 | Page Up/Down, End | Scroll, return to live output |
 | F5, F8, F9 | Fold tools, switch mouse capture for native selection, toggle rich text |
-| Ctrl-Y | Copy selected message, search result or latest reply |
+| Shift-arrows, Ctrl-W e | Extend selection, select the whole draft. Type or paste to replace it |
+| Ctrl-Y | Copy selection, selected message, search result or latest reply |
 | Enter, Ctrl-Q or Ctrl-Enter | Send or steer now, or queue a new turn |
 | Shift-Enter, Option-Enter or Ctrl-O | Insert a line break. Ctrl-O works when the terminal reports modified Enter as ordinary Enter |
 | Ctrl-S | Stash a draft. Send a different message or run a command to get the last draft back. Press on empty to restore it directly |
@@ -235,9 +354,17 @@ The host holds up to eight queued prompts totalling 128 KiB per slot.
 A failed or interrupted turn pauses pending work. Use `/dequeue` to resume
 or `/unqueue` to clear waiting prompts. Queues and model overrides survive
 detaching and end with the host. Catalog discovery reads up to 256 skills
-and the first 128 models, within 128 KiB per list. Older running hosts need
-a fresh host process for discovery and queues. Let active work finish and
-save any thread IDs you need before stopping a host.
+and the first 128 models, within 128 KiB per list.
+
+Click the model in the header, use **Ctrl-W** then **c** → **Choose model**
+or type `/model`. Claude Code supplies the choices. Before a first turn,
+Roost asks a short-lived Claude process with session persistence disabled.
+Choosing a model keeps the draft intact. Roost waits for Claude to confirm
+the change before sending the next message. A refusal holds back that message.
+
+A fresh terminal can also switch an existing worker on an older Claude
+host with native controls. Choosing before the first message requires an
+updated host. Let active work finish before retiring an old host.
 
 Unsent drafts, stashes and recall history belong to a terminal. Ctrl-D asks again if
 detaching would discard a draft or active dictation. Closing the terminal
@@ -257,7 +384,8 @@ provider mismatch. Save after threads have received IDs. Keep the private
 | `events 3 [--once]` | Follow coalesced JSONL state and item updates or take one snapshot |
 | `reply 3 deny 12`, `interrupt 3` | Answer a numbered request or interrupt the turn |
 | `name 3 TITLE`, `save`, `restore` | Label a slot, save the workspace, reopen saved threads |
-| `recent [TITLE]`, `resume THREAD_ID` | Query saved Codex conversations, resume by ID |
+| `open THREAD_ID`, `resume THREAD_ID` | Open and attach, or resume into a new slot without attaching |
+| `recent [TITLE]`, `sessions [--all] [--cursor TOKEN] [TITLE]` | Saved conversations here, or a page of JSON metadata |
 | `export 3`, `search 3 TEXT`, `get 3 ITEM_ID [TURN_ID]` | Stream JSONL, search the slot's history, fetch one message |
 | `search - TEXT < archive.jsonl` | Search normalized JSONL directly without a host |
 | `fork 3 [TURN_ID]`, `before 3 TURN_ID` | Branch through or before a turn into a new slot |
@@ -270,6 +398,55 @@ Codex history requests read eight turns per page, newest turns first. Export
 covers the text, commands, plans, file diffs and tool summaries Roost understands.
 Use [a history adapter](plugins/README.md#history) for an external store.
 The demo and external provider fallback expose only the recent display.
+
+## Native requests
+
+Use `/protocol thread/read` inside a Codex conversation or
+`/protocol get_context_usage` in a Claude conversation. Filter by method,
+field or type. Use **Esc** to go back. Methods labelled `/call` have a direct
+request path. Type `/call thread/read` or `/call get_context_usage` to try
+one. A private, scrollable result opens in this terminal. Use Page Up,
+Page Down or the wheel and **Esc**. The preview stops at 32 KiB.
+
+The same catalogue works offline. Each JSONL row carries its capability-map
+ID, pinned version, direction, exposure, parameter and reply names, and field
+lists. `outbound` describes client requests on the wire. `callRoute` records
+the subset exposed as direct calls. The host owns initialization, and the
+Claude adapter owns interruption. A particular connection may lack a
+listed method due to its version, account, permissions or feature flags.
+
+```sh
+roost protocol codex thread/read
+roost protocol claude usage
+roost capabilities
+roost call 1 thread/read '{"includeTurns":false}'
+roost call 0 thread/list '{"limit":5}'
+```
+
+Run calls in the directory of a running host. Use `0` for Codex host
+requests and an existing slot for conversation calls. Roost supplies
+a declared top-level `threadId` from that slot and refuses conflicting
+values. **A slot is not a sandbox.** A native method can act on other
+resources, run commands, change settings, or reference a path or another
+session in its arguments. Use normal Roost commands for lifecycle actions
+such as resuming and forking so the host can track their state.
+
+For [Claude Code](plugins/README.md#claude-code), keep a worker open and try
+`roost call 1 list_models` or `roost call 1 get_session_cost`.
+A control call never wakes a released Claude process. Lyx observers are
+read-only. New clients need a new host for native calls. Check
+`roost capabilities` for `control` and restart only when idle.
+
+Use `-` in place of JSON to read parameters from stdin. Typed native
+commands with pasted content are refused in the terminal. Call results
+go only to the requesting client. Provider events and effects of the
+call can still be visible to every connected client. Parameters are
+limited to 128 KiB, results to 1 MiB. The host waits up to 12 seconds.
+Stopping the wait, timing out or exceeding the reply budget leaves the
+outcome uncertain. Check provider state before repeating a mutation.
+
+See [the portable Rust libraries](harness/README.md) and
+[provider extensions](plugins/README.md#native-controls-and-approvals).
 
 ## Limits and verification
 

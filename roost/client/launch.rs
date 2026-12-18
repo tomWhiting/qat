@@ -1,0 +1,215 @@
+//! Resolve and pin one destination for CLI, terminal and GUI callers.
+use crate::{endpoint, wire};
+use std::env;
+use std::fs::DirBuilder;
+use std::io;
+use std::os::unix::{
+    fs::{DirBuilderExt, MetadataExt},
+    net::UnixStream,
+    process::CommandExt,
+};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "one local socket path and process UID at startup"
+)]
+pub fn socket(demo: bool) -> io::Result<PathBuf> {
+    let dir = Path::new(".roost");
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let m = dir.symlink_metadata()?;
+    let uid = Command::new("/usr/bin/id").arg("-u").output()?;
+    if !m.is_dir()
+        || m.mode() & 0o077 != 0
+        || String::from_utf8_lossy(&uid.stdout).trim() != m.uid().to_string()
+    {
+        return Err(io::Error::other(
+            "expected a private .roost directory owned by this user",
+        ));
+    }
+    Ok(dir.join(if demo { "demo.sock" } else { "host.sock" }))
+}
+
+/// Providers with an installed launch route. A custom observer never gains
+/// launch rights just because it advertises a matching method.
+pub struct Builtin {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub resume_on_send: bool,
+    lane: &'static str,
+}
+pub const BUILTINS: &[Builtin] = &[
+    Builtin {
+        key: "claude",
+        name: "Claude",
+        resume_on_send: true,
+        lane: "claude.sock",
+    },
+    Builtin {
+        key: "codex",
+        name: "Codex",
+        resume_on_send: false,
+        lane: "codex.sock",
+    },
+];
+pub fn builtin(name: &str) -> Option<&'static Builtin> {
+    BUILTINS.iter().find(|b| b.key == name)
+}
+pub fn can_route(caps: &str) -> bool {
+    let mut words = caps.split_whitespace();
+    words.next().and_then(builtin).is_some() && !words.any(|s| s == "observe")
+}
+
+fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Result<UnixStream> {
+    if let Ok(s) = UnixStream::connect(path) {
+        return Ok(s);
+    }
+    let mut cmd = Command::new(env::current_exe()?);
+    match provider {
+        Some("claude") => {
+            let adapter = env::current_exe()?
+                .canonicalize()?
+                .with_file_name("roost-claude");
+            if !adapter.is_file() {
+                return Err(io::Error::other(
+                    "build roost-plugins alongside roost for Claude",
+                ));
+            }
+            cmd.env("ROOST_PROVIDER", adapter);
+        }
+        Some("codex") => {
+            cmd.env_remove("ROOST_PROVIDER");
+        }
+        _ => {}
+    }
+    if demo {
+        cmd.arg("--demo");
+    }
+    let mut child = cmd
+        .arg("--lane")
+        .arg(path.file_name().unwrap())
+        .args(["serve", count])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Ok(s) = UnixStream::connect(path) {
+            return Ok(s);
+        }
+        if child.try_wait()?.is_some() {
+            return Err(io::Error::other(
+                "host could not start. Run serve in the foreground for diagnostics",
+            ));
+        }
+        if Instant::now() > until {
+            return Err(io::Error::other(
+                "host still starting. Try attach or check serve",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one project address and one bounded provider greeting"
+)]
+pub fn connect(
+    mut path: PathBuf,
+    op: &str,
+    count: &str,
+    demo: bool,
+    requested: Option<&str>,
+    pin: Option<endpoint::Endpoint>,
+) -> io::Result<(PathBuf, UnixStream)> {
+    // Resolve and start under one project lock, including competing first
+    // launches from different providers. Never replace the primary host.
+    let autostart = pin.is_none()
+        && matches!(
+            op,
+            "" | "demo"
+                | "start"
+                | "ask"
+                | "open"
+                | "observe"
+                | "browse"
+                | "route"
+                | "sessions"
+                | "recent"
+                | "resume"
+                | "restore"
+        );
+    let guard = if autostart {
+        let file = std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(path.with_extension("start"))?;
+        file.lock()?;
+        Some(file)
+    } else {
+        None
+    };
+    if let Some(want) = requested {
+        let other = path.with_file_name(
+            builtin(want)
+                .ok_or_else(|| io::Error::other("unknown provider"))?
+                .lane,
+        );
+        let alternate = if let Ok(mut existing) = UnixStream::connect(&path) {
+            existing.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let caps = wire::request(&mut existing, "capabilities", 0, "")?;
+            if caps.split_whitespace().any(|s| s == "observe") {
+                return Err(io::Error::other("read-only observer"));
+            }
+            caps.split_whitespace().next() != Some(want)
+        } else {
+            UnixStream::connect(&other).is_ok()
+        };
+        if alternate {
+            path = other;
+        }
+    } else if !demo
+        && pin.is_none()
+        && (autostart || matches!(op, "list" | "capabilities"))
+        && env::var_os("ROOST_PROVIDER").is_none()
+        && UnixStream::connect(&path).is_err()
+    {
+        let other = path.with_file_name("codex.sock");
+        if UnixStream::connect(&other).is_ok() {
+            path = other;
+        }
+    }
+    let mut conn = if let Some(pin) = pin {
+        path = pin.path();
+        pin.connect()?
+    } else if autostart {
+        start(&path, demo, count, requested)?
+    } else {
+        UnixStream::connect(&path)
+            .map_err(|_| io::Error::other("no host in this directory. Run start first"))?
+    };
+    drop(guard);
+    conn.set_read_timeout(Some(Duration::from_secs(10)))?;
+    conn.set_write_timeout(Some(Duration::from_secs(5)))?;
+    if let Some(expected) = requested {
+        let caps = wire::request(&mut conn, "capabilities", 0, "")?;
+        let actual = caps.split_whitespace().next().unwrap_or("unknown");
+        if actual != expected || caps.split_whitespace().skip(1).any(|s| s == "observe") {
+            return Err(io::Error::other(format!(
+                "Expected {expected}, found {actual}. No action sent. Refresh Device sessions."
+            )));
+        }
+    }
+    Ok((path, conn))
+}

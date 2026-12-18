@@ -1,0 +1,218 @@
+{
+  "claudeControls": {
+    "bridgeCasesWithoutDirectEvidence": [
+      "file_suggestions",
+      "set_color"
+    ],
+    "declared": {
+      "apply_flag_settings": "Request",
+      "background_tasks": "Request",
+      "can_use_tool": "Callback",
+      "cancel_async_message": "Request",
+      "elicitation": "Callback",
+      "file_suggestions": "Request",
+      "get_binary_version": "Request",
+      "get_context_usage": "Request",
+      "get_hooks_listing": "Request",
+      "get_session_cost": "Request",
+      "get_settings": "Request",
+      "get_task_output": "Request",
+      "get_usage": "Request",
+      "hook_callback": "Callback",
+      "initialize": "Request",
+      "interrupt": "Request",
+      "list_models": "Request",
+      "list_permission_rules": "Request",
+      "mcp_call": "Request",
+      "mcp_message": "Duplex",
+      "mcp_read_resource": "Request",
+      "mcp_reconnect": "Request",
+      "mcp_set_servers": "Request",
+      "mcp_status": "Request",
+      "mcp_toggle": "Request",
+      "read_file": "Request",
+      "register_repo_root": "Request",
+      "reload_output_styles": "Request",
+      "reload_plugins": "Request",
+      "reload_skills": "Request",
+      "rename_session": "Request",
+      "request_user_dialog": "Callback",
+      "rewind_files": "Request",
+      "seed_read_state": "Request",
+      "set_color": "Unknown",
+      "set_has_subscribers": "Request",
+      "set_max_thinking_tokens": "Request",
+      "set_model": "Request",
+      "set_permission_mode": "Request",
+      "stop_task": "Request",
+      "update_settings": "Request"
+    },
+    "implementationOnly": {
+      "ask_remote_control": "Request",
+      "channel_enable": "Request",
+      "claim_session": "Request",
+      "claude_authenticate": "Request",
+      "claude_oauth_callback": "Request",
+      "claude_oauth_wait_for_completion": "Request",
+      "decide_held_peer_message": "Request",
+      "end_session": "Request",
+      "export_conversation": "Request",
+      "generate_session_title": "Request",
+      "get_chrome_browsers": "Request",
+      "get_chrome_dialog": "Request",
+      "get_memory_dialog": "Request",
+      "get_plan": "Request",
+      "get_sandbox_dialog": "Request",
+      "get_skills_dialog": "Request",
+      "get_spend_tags": "Request",
+      "get_status": "Request",
+      "host_auth_token_refresh": "Callback",
+      "mcp_authenticate": "Request",
+      "mcp_clear_auth": "Request",
+      "mcp_oauth_callback_url": "Request",
+      "message_rated": "Request",
+      "oauth_token_refresh": "Callback",
+      "prompt_draft_activity": "Request",
+      "remote_control": "Request",
+      "remote_control_work_secret": "Callback",
+      "report_under_notice": "Request",
+      "select_chrome_browser": "Request",
+      "set_chrome_browser_hints": "Request",
+      "set_cwd": "Request",
+      "set_mcp_permission_mode_override": "Request",
+      "set_peer_delivery": "Request",
+      "set_prompt_suggestions_paused": "Request",
+      "set_spend_tags": "Request",
+      "side_question": "Request",
+      "submit_feedback": "Request",
+      "submit_survey_feedback": "Request",
+      "ui_copy": "Callback",
+      "ui_prompt_fill": "Callback",
+      "ui_prompt_paint": "Callback",
+      "ui_prompt_read": "Callback",
+      "ui_prompt_suggest": "Callback",
+      "ui_read_selection": "Callback",
+      "ui_view": "Callback",
+      "ultrareview_launch": "Request",
+      "update_queued_message": "Request"
+    },
+    "streamProbe": {
+      "binaryHashes": [
+        "366bea1a9845844a54b928f99fb746a1c1924c3eaceac684b9f601e7a65d5148",
+        "c9b7e901c9bac72684925bff4564aa1d6f0e2f60c638163c939e2b55c702b11b"
+      ],
+      "results": {
+        "file_suggestions": "accepted",
+        "get_binary_version": "accepted",
+        "get_session_cost": "accepted",
+        "list_models": "accepted",
+        "mcp_call": "recognized_invalid_tool",
+        "register_repo_root": "accepted",
+        "set_color": "unsupported",
+        "set_has_subscribers": "accepted"
+      },
+      "version": "2.1.352"
+    }
+  },
+  "codexExperimentalFields": {
+    "command/exec": [
+      "permissionProfile"
+    ],
+    "thread/delete": [
+      "savedSideChatIds"
+    ],
+    "thread/fork": [
+      "attachToSource",
+      "beforeTurnId",
+      "deferGoalContinuation",
+      "experimentalDisablePredictionMcp",
+      "experimentalPredictionMode",
+      "path",
+      "permissions",
+      "runtimeWorkspaceRoots",
+      "useSearchMcp"
+    ],
+    "thread/list": [
+      "ancestorThreadId",
+      "attachedToThreadId",
+      "includeAttachedThreads",
+      "parentThreadId",
+      "projectId"
+    ],
+    "thread/metadata/update": [
+      "daybreakEnabled",
+      "projectId"
+    ],
+    "thread/resume": [
+      "history",
+      "initialTurnsPage",
+      "path",
+      "permissions",
+      "runtimeWorkspaceRoots",
+      "useSearchMcp"
+    ],
+    "thread/start": [
+      "allowProviderModelFallback",
+      "daybreakEnabled",
+      "daybreakProgramPropagationEnrolled",
+      "dynamicTools",
+      "environments",
+      "experimentalRawEvents",
+      "historyMode",
+      "mockExperimentalField",
+      "multiAgentMode",
+      "permissions",
+      "projectId",
+      "runtimeWorkspaceRoots",
+      "selectedCapabilityRoots",
+      "useSearchMcp"
+    ],
+    "turn/start": [
+      "additionalContext",
+      "collaborationMode",
+      "cyberAccessProgram",
+      "environments",
+      "multiAgentMode",
+      "permissions",
+      "responsesapiClientMetadata",
+      "responsesapiClientMetadataPatch",
+      "runtimeWorkspaceRoots"
+    ],
+    "turn/steer": [
+      "additionalContext",
+      "responsesapiClientMetadata",
+      "responsesapiClientMetadataPatch"
+    ]
+  },
+  "counts": {
+    "claude": {
+      "Callback": 4,
+      "Duplex": 1,
+      "Event": 41,
+      "Request": 35,
+      "Unknown": 1
+    },
+    "codex": {
+      "Callback": 10,
+      "Event": 90,
+      "Notification": 1,
+      "Request": 197
+    }
+  },
+  "sha256": {
+    "bridge.mjs": "0eb68cc7855210e05b2cbe42e96d8a59d77bd2fbbaab11a95ce546ad714a0b4a",
+    "claude-probe.json": "9a4b1627b55ef9505ef9c48839d8779116a0f200881f231681a255c85d483e96",
+    "codex-client.json": "d86c401603f06e6634cdc40cd40843b6efb4f56bc516ee4e20aa6e9806244d32",
+    "core.mjs": "781883f61fe3f105c4fa94df37ffdc30cb6d599387cfb451dc0e48efa7cb30c3",
+    "matrix.json": "00260c9137360d8fc217ddb57a41f9265ad9fcfa48c181763798745e9d284e8f",
+    "package.json": "8e588f293fb251934716d4198a8fcfa7006d2355d5300a22e1c79106da51493f",
+    "schemas.json": "e3f44185ad4dccdf9c7161d4015d47bc5de9a602dc5a33befb1f3a43e66e5421",
+    "sdk.mjs": "84c267985bd9867b74ca89ccf915675b32e3e0e94f3856f93cf58b47156124c8",
+    "typescript.json": "d11521bd78a07137f9c140b410a222a23d9c0b94012fe7bb3a3417932e424349",
+    "version.txt": "56fe8f26fd0655b7e2f916dab6a8ea75a3b85f5d5b2a195cb09adb53643364cb"
+  },
+  "versions": {
+    "claude": "Claude Code 2.1.352 \u00b7 Agent SDK 0.3.352",
+    "codex": "Codex Channels 0.177.2"
+  }
+}

@@ -1,4 +1,8 @@
 [workspace]
+members = [
+    "core", "providers", "daemon", "client", "terminal",
+    "gui", "plugins", "harness/wire", "harness/codex", "harness/claude",
+]
 
 [package]
 name = "roost"
@@ -6,12 +10,26 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[workspace.dependencies]
+roost-core = { path = "core" }
+roost-providers = { path = "providers" }
+roost-daemon = { path = "daemon" }
+roost-client = { path = "client" }
+roost-terminal = { path = "terminal" }
+roost-markup = { path = "markup" }
+harness-claude = { path = "harness/claude" }
+harness-codex = { path = "harness/codex" }
+harness-wire = { path = "harness/wire" }
+lodestone-json = { path = "../lodestone/crates/lodestone-json" }
+lodestone-search = { path = "../lodestone/crates/lodestone-search" }
+qat-view = { path = "../crates/qat-view" }
+qat-terminal = { path = "../crates/qat-terminal" }
+
 [dependencies]
-roost-markup = {path = "markup"}
-lodestone-search = {path = "../lodestone/crates/lodestone-search"}
-qat-terminal = {path = "../crates/qat-terminal"}
-qat-view = {path = "../crates/qat-view"}
-lodestone-json = {path = "../lodestone/crates/lodestone-json"}
+roost-core.workspace = true
+roost-daemon.workspace = true
+roost-client.workspace = true
+roost-terminal.workspace = true
 
 [profile.release]
 lto = "fat"

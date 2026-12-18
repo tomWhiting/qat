@@ -54,7 +54,12 @@ final class Dictation {
         }
         task = recognizer.recognitionTask(with: request) { result, error in
             DispatchQueue.main.async {
-                if let result { self.last = result.bestTranscription.formattedString }
+                if let result {
+                    self.last = result.bestTranscription.formattedString
+                    if !result.isFinal, ProcessInfo.processInfo.environment["ROOST_STT_STREAM"] == "1" {
+                        FileHandle.standardOutput.write(Data((self.last.replacingOccurrences(of: "\0", with: " ") + "\0").utf8))
+                    }
+                }
                 if result?.isFinal == true || error != nil { self.returnDraft() }
             }
         }

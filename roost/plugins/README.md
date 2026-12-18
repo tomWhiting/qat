@@ -6,6 +6,163 @@ directory. Helpers inherit your environment and can see the text sent to them.
 Choose them accordingly. The examples use Python 3.11+, the shell or Swift.
 None is required to run the native Codex client.
 
+## Optional Rust adapters
+
+From the Roost package directory, build the optional executables. Each uses
+only the standard library and the local Lodestone JSON reader.
+
+```sh
+cargo build --release --locked --offline -p roost -p roost-plugins
+bin="$PWD/target/release"
+```
+
+### Lyx
+
+Run the following from a directory set aside for these views, with the
+release executables together and `roost` on PATH. Substitute local agent names.
+
+```sh
+roost lyx reviewer --headless
+roost lyx writer --headless
+roost list
+roost attach 1
+# From another terminal in the same directory
+roost gui 1
+```
+
+The adapter reads the latest local announcement in
+`$LYX_HOME/sessions` (default `~/.lyx/sessions`) and pins the agent and
+session ID. It prefers the Lyx Codex or Claude stream and otherwise uses
+the announcement's local JSONL transcript. Only use a trusted Lyx home.
+A repeated open shares the slot. If Lyx publishes a different session,
+the old view ends with its messages intact. Run the command again to open
+the new ID. Replacement or detectable truncation of a record also ends
+the view. To reopen a stopped view of the same ID, restart the observer host.
+
+**Following** means watching the file, even if the agent is offline. One
+reader checks all open records, draining available data in 256 KiB slices.
+It waits up to one second between checks when quiet. Startup reads the last
+2 MiB plus a boundary byte and, for a transcript, up to 64 KiB to identify
+a Codex rollout. Only complete lines count. Malformed JSON is ignored,
+lines over 1 MiB are skipped with a notice, and ordinary Roost retention
+applies (512 entries or 256 KiB of text per slot). Search and export
+cover the retained view. This is unsuitable for archival recovery.
+
+Codex streams show completed user and assistant messages, commands and
+tool names. Raw rollouts use message events. Claude streams and transcripts
+show top-level text and tool names. Reasoning, tool results and token deltas
+are omitted. Timestamps use Codex event times when available and otherwise
+show observation time. The host refuses sends, queues, approvals and
+interrupts. Lyx inbox delivery addresses an agent across sessions, so it
+cannot guarantee delivery to the conversation shown here.
+
+### Claude Code
+
+Run `roost browse claude` to start or join the native Claude host in
+this directory. The release needs `roost-claude` beside `roost`. You can
+also start with `ROOST_PROVIDER="$bin/roost-claude" roost`. Other terminals
+and `roost gui` can join. An existing Codex host stays in place. Use
+`roost --provider claude capabilities` to address the Claude host directly.
+In Commands choose **New Claude session** without leaving the terminal.
+
+Browse local Claude records under `$CLAUDE_CONFIG_DIR/projects` or
+`~/.claude/projects`. The adapter samples the first and last 64 KiB of
+each candidate, with up to 256 candidates per page request. Large lines,
+unusual paths or missing metadata can hide a record. Follow the next
+cursor even after an empty page. Browsing leaves workers alone. Selecting
+a saved ID or using `roost open SESSION_ID` prepares a slot. The first
+send resumes that ID in the host's working directory. Old turns stay
+with Claude. Use a history reader for earlier content.
+
+The adapter launches `ROOST_CLAUDE` or `claude` directly. Each active
+slot keeps its process by default, even after a reply, a switch or a
+detach. This uses memory while the CLI is running. A later send resumes
+by ID if that process exited. Roost queues new turns and never retries
+a prompt after a broken connection. Interrupting a turn requests
+cancellation, closes input and reaps the worker. Normal host shutdown refuses
+reported background activity. A forced stop ends the workers. Even an
+ordinary stop can end work Claude has yet to report.
+
+To opt into expiry, set `ROOST_CLAUDE_IDLE_SECS` before host startup. Zero
+releases a worker as soon as it qualifies. Active turns, including those
+awaiting permission, and pending control calls keep the worker open.
+Task activity or an uncertain background report suspends expiry until
+Claude reports an empty background list for that session. Older CLIs may
+omit this signal. Leave expiry unset if tasks could go unreported or
+be reported late.
+
+The CLI's own login, settings, permissions and billing apply. This path
+does not start a Lyx identity, supply its inbox or attach to an existing
+Lyx session. Keep a single writer per conversation. Text blocks, tool
+calls, text results and usage are shown. Nested streams stay out of the
+main answer. Steering, provider commands and forks remain unavailable.
+
+The adapter asks the session worker for `list_models`. If there is no
+worker yet, it uses a short-lived process with `--no-session-persistence`
+and sends no prompt. On a change, the next send waits up to ten seconds
+for the matching `set_model` acknowledgement. Refusal or timeout fails
+that turn and leaves the worker available for another selection.
+
+Claude Code routes tool permission requests through stdio. Review the full
+request before choosing `/allow N` or `/deny N`. Approval applies to that
+invocation once. It leaves the original input and persistent rules alone.
+A pending request expires after two minutes and is denied. A cancelled
+request cannot be answered. The adapter refuses concurrent asks, requests
+over 20 KiB, tools requiring their own interaction and unsupported callbacks.
+It never approves a tool on receipt.
+
+Inspect the local bindings without a running worker. Query the currently
+open Claude process with a slot number, even during a turn.
+
+```sh
+roost protocol claude get_context_usage
+roost call 1 get_context_usage
+roost call 1 get_task_output '{"task_id":"TASK_ID"}'
+```
+
+Calls never start a CLI or resume a session. Send a normal message first
+to open a worker. The running CLI determines availability. Some controls
+can change permissions, settings or running work. Check the method before
+calling it. Initialization and interruption are reserved for the adapter.
+Each worker accepts four concurrent calls, up to 128 KiB of parameters and
+1 MiB per result. After ten seconds the adapter stops waiting. A timeout
+does not undo an action or retry it.
+
+From the Roost package, exercise a simulated peer with
+`python3 -IB tests/claude_stream.py --check target/release/roost-claude`.
+Append `--timeout` to check the four-call limit and ten-second deadline.
+With a local Claude executable, run
+`python3 -IB tests/claude_loopback.py target/release/roost-claude /path/to/claude`.
+It uses a fresh home and project under `target`, dummy credentials and a
+local model stub. It checks a refused write, an explicitly allowed write
+and two context queries, then removes that test directory.
+
+### KKS Dictate
+
+In a terminal with the KKS Dictate app built, point at its helper.
+`app` below is the absolute path of that app bundle. Use the same
+settings with the Claude provider or a different provider.
+
+```sh
+ROOST_STT="$bin/roost-kks" \
+ROOST_KKS_WORKER="$app/Contents/Helpers/kks-recent" roost
+```
+
+**Ctrl-W d** starts or finishes a take. **Esc** cancels. This launches
+a separate capture with the KKS vocabulary. Leave the desktop shortcut
+alone during the take. The worker sends audio to the chosen Voicecore
+listener. The default is the local Mac listener (port 47444, configurable
+with `KKS_VOICE_PORT`). Explicitly set `ROOST_KKS_BACKEND=remote` to use
+the remote listener through a trusted loopback forward (default 47443,
+overridable with `KKS_VOICE_TUNNEL_PORT`). The adapter never opens a
+tunnel or switches services on failure. The terminal may need microphone
+access. The desktop app's menu selection is independent.
+
+Only corrected drafts and the final text reach the editor. The adapter
+requests text, removes voice enrolment references, starts a single take
+and rejects audio frames. It has no clipboard, synthetic keystroke or
+Accessibility path. The GUI currently has no dictation control.
+
 ## Status line
 
 Set `ROOST_STATUS` in the attaching terminal to an executable path. For
@@ -39,14 +196,24 @@ and reattaching while the host keeps working.
 | `ROOST_COPY` | Read UTF-8 text from stdin through EOF and place it on the clipboard. |
 | `ROOST_STT` | Start listening on launch. Return one UTF-8 draft on stdout and exit when ready. A newline then EOF on stdin requests completion. |
 
+For live dictation Roost sets `ROOST_STT_STREAM=1`. Optionally write each
+revision as the entire UTF-8 transcript so far followed by one NUL. Flush
+after each. Always finish with the complete UTF-8 result followed by EOF,
+without a trailing NUL. A helper that only writes the final result works
+unchanged. There is room for one pending update. Keep each snapshot and
+the final result within 128 KiB. Roost inserts speech into the original
+draft and leaves sending to the user.
+
 All three receive `ROOST_SLOT`, `ROOST_THREAD`, `ROOST_TURN` and `ROOST_ITEM`.
-Missing IDs are empty. Speech and copy use the displayed message body, including
-any clipping. Opening an older result by ID can retrieve more text. Dictation
+Missing IDs are empty. Speech and copy prefer the selected text. Otherwise they use
+the displayed message body, including any clipping. Opening an older result by ID can retrieve more text. Dictation
 strips trailing CR/LF, replaces unsafe controls and inserts up to the remaining
 128 KiB draft capacity. If the text would overflow, insertion fails. A nonzero
-exit fails the job. A short first diagnostic on stderr helps explain a dictation
+exit fails the job. A short first diagnostic on stderr helps explain a voice
 failure. Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
-the work. Reading has a 30 minute deadline. Other helpers have five minutes.
+the work. Reading has a 30 minute deadline. Dictation receives a
+finish request at 270 seconds and has another 30 seconds to exit. The status
+helper has two seconds.
 
 For example, a Mac speech wrapper can contain the following two lines.
 
@@ -58,6 +225,52 @@ exec /usr/bin/say -r 215
 [On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
 from the package directory. `target/release/roost-dictate --check` checks launch
 only. F3 starts microphone access. An empty helper setting disables that action.
+
+## VoiceCore on macOS
+
+Build `plugins/voicecore/build` in the Roost package. The optional executable
+uses Foundation and AVFoundation. Only the terminal launches it. Attaching
+another client or running a headless host starts no audio work.
+
+Set WebSocket origins in the attaching shell. The defaults are shown here.
+
+```sh
+export ROOST_MOUTH=ws://127.0.0.1:8088
+export ROOST_EARS=ws://127.0.0.1:8090
+roost voice voices
+roost voice check --shared
+roost voice verify --shared
+roost --voicecore-shared attach 1
+```
+
+Use a trusted origin without a path, credentials or query. Prefer `wss`
+outside a trusted tunnel. For Mac local networking, use the machine's
+resolvable host name if App Transport Security rejects a numeric address.
+`ROOST_VOICE_STYLE` chooses a listed voice. `ROOST_VOICE_SPEED` sets a positive
+speed. Unset variables use strings from `roost-voicecore.json` beside the
+helper, then built-in defaults. For example, a machine-local file can contain
+
+```json
+{"mouth":"ws://speech-host:8088","ears":"ws://speech-host:8090","speed":"1.1"}
+```
+
+The file is local to this build. A clean removes it. The optional `style`
+key takes a voice ID. Leave it out to use the server default.
+
+`check` gets the voice list and completes an empty recognition stream.
+`verify` synthesises “The blue boat arrives at seven.” in memory, converts
+it to 16 kHz mono and verifies the returned words, allowing the numeral 7.
+Neither opens the microphone or speakers. Both use private recognition by
+default. Add `--shared` only to use the ordinary listener. Run
+`plugins/voicecore/check` for offline tests against a localhost fixture.
+
+Speech uses one `say` request on the mouth's `/v1/stream` and queues at most
+twenty 100 ms buffers. Recognition sends mono f32le in 20 ms packets and
+drains the last partial packet before `finish`. While listening it publishes the completed
+phrases plus the current partial. After `done` it returns completed phrases. The private ears route `/v1/private/stream` must acknowledge
+`"private":true` as a Boolean. The ordinary `/v1/stream` can expose speech to
+observers and server logs. Cancellation stops further input. It cannot
+recall data already sent. No recording is written by the bundled helper.
 
 ## History
 
@@ -149,12 +362,53 @@ a greeting within six seconds, including newline within 4096 bytes.
 ```
 
 Use a unique name of 1–64 ASCII letters, digits, underscores or dashes.
-Names `demo` and `codex` are reserved. Send is implicit. Advertise only the
-optional operations you implement. The greeting can also supply commands
+Names `demo` and `codex` are reserved. Send is implicit for writable adapters.
+
+For saved sessions advertise `recent` alongside `resume`. Answer with
+a private control reply matching the request ID. Echo the provider,
+scope and query. Return at most 30 records and 1 MiB per page, Unix
+seconds for update time, and an empty next cursor at the end. An error
+string can replace the result. Browsing must leave active work alone.
+
+```jsonl
+{"op":"sessions","run":"c42-1","all":false,"cursor":"","query":"plan"}
+{"event":"control","run":"c42-1","result":{"provider":"example","all":false,"query":"plan","next":"","rows":[{"id":"abc-1","source":"example","cwd":"/work","name":"plan","preview":"Notes","updated":1780000000}]}}
+```
+
+With `background`, emit activity changes even between turns. A true hold
+prevents ordinary host shutdown and still permits new turns. Send false
+when the session has no remaining background activity.
+
+```jsonl
+{"event":"background","thread":"abc-1","hold":true}
+```
+
+For a read-only source, advertise `"capabilities":["observe"]`. This excludes
+all write capabilities. Opening an ID starts a subscription immediately.
+
+```jsonl
+{"op":"observe","slot":1,"run":"r42-1","thread":"reader@session"}
+```
+
+Echo both `run` and `thread` on every event. Mismatched and late events
+are ignored. An optional `session` event sets `agent`, `title` and `partial`
+(earlier history omitted). Items may also use kind `you`, a source `turn`
+and Unix seconds in `at`. Either `done` or `error` ends observation.
+Stopping the host closes the subscriptions.
+
+For writable adapters, advertise only the optional operations you implement. The greeting can also supply commands
 for `/skills` and models for `/model`.
 
 ```json
 {"version":1,"provider":"example","commands":[{"name":"review","description":"Review changes"}],"models":[{"id":"large","description":"Large model"}]}
+```
+
+For a live list, advertise `"models"` in `capabilities` and omit the
+static array. Reply with the same run ID. A model can use `id` or `value`.
+
+```json
+{"op":"models","run":"c1","thread":""}
+{"event":"control","run":"c1","result":{"models":[{"value":"large","displayName":"Large","description":"Long context"}]}}
 ```
 
 Use unique IDs and command names of 1–128 UTF-8 bytes without whitespace
@@ -187,3 +441,31 @@ at most 128 bytes. Keep the thread stable and unique across open slots.
 for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
 serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
+
+### Native controls and approvals
+
+Version 1 adapters can opt into either extension in their greeting.
+An observer cannot grant itself either capability.
+
+With `control`, handle the following request independently of a message
+turn. Check the slot and session, echo the opaque control run, and
+return exactly one JSON result or an error string. Replies may arrive out
+of order. Commands are provider-specific. No tool or process may treat
+parameters as shell text.
+
+```jsonl
+{"op":"control","slot":3,"thread":"session-5","run":"c402-4","method":"get_context_usage","params":{}}
+{"event":"control","run":"c402-4","result":{"tokens":123}}
+```
+
+With `approval`, use the original active turn run and a distinct request ID.
+Only one approval can be pending per slot. Display the exact operation
+under consideration. The host issues a local request number for the user.
+Accept a decision only for that exact slot, run and ID. Expire abandoned
+requests and refuse unsupported interactions. A withdrawal uses
+`{"event":"cancelled","run":"r402-1","id":"p7"}`.
+
+```jsonl
+{"event":"approval","run":"r402-1","id":"p7","text":"Read README.md once?"}
+{"op":"answer","slot":3,"run":"r402-1","id":"p7","allow":false}
+```

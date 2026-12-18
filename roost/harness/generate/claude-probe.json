@@ -1,0 +1,17 @@
+{
+  "binaryHashes": [
+    "366bea1a9845844a54b928f99fb746a1c1924c3eaceac684b9f601e7a65d5148",
+    "c9b7e901c9bac72684925bff4564aa1d6f0e2f60c638163c939e2b55c702b11b"
+  ],
+  "results": {
+    "file_suggestions": "accepted",
+    "get_binary_version": "accepted",
+    "get_session_cost": "accepted",
+    "list_models": "accepted",
+    "mcp_call": "recognized_invalid_tool",
+    "register_repo_root": "accepted",
+    "set_color": "unsupported",
+    "set_has_subscribers": "accepted"
+  },
+  "version": "2.1.352"
+}

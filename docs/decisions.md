@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D67 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D73 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1107,3 +1107,88 @@ library can refuse a transfer without changing either side.
 [R71](research/runtime.md#experiment-r71) checks the two endpoints.
 Reopen if small files spanning several views cause repeated reads or
 allocations, or an active search needs to retain an evicted page.
+
+## 2026-12-18 · D68 · Keep harness protocols outside the reader
+
+Use independent [Codex and Claude crates](../roost/harness/README.md) with
+a shared JSON transport vocabulary and bounded reply correlation. The
+host owns scheduling and permissions. A single combined operation list
+would drop provider-specific controls. Generating both tables offline
+keeps SDKs and generators out of the build. The Claude CLI probe rejected
+one declared control. Preserve that distinction when refreshing the map.
+Revisit on a changed [wire contract](../roost/harness/generate/README.md)
+or a consumer needing a different transport. Guard the dependency
+direction in [the workspace check](../tests/boundaries.py).
+
+## 2026-12-18 · D69 · Keep action search separate from the draft
+
+A [terminal palette](../roost/COMMANDS.md) can reuse existing actions and
+provider catalogues without writing commands into an unfinished message.
+The former toolbar had to stash that message to make room. Compose the
+palette with the cached frame, buffering one row while open. Only named
+reads can run directly from the native catalogue. New methods enter review.
+The [terminal cases](../roost/tests/palette.py) cover draft retention,
+private results and a split resized to the minimum dimensions. Revisit if
+a provider changes a read's effects or needs a richer argument editor.
+
+## 2026-12-18 · D70 · Browse sessions without taking ownership of work
+
+Share one page of metadata between the terminal, GUI and command line.
+Codex lists threads through its app server. Claude samples local records.
+Starting every saved CLI to obtain titles would turn a search into a
+collection of running processes. An open pane shares its slot and owns
+its draft. Branching requires a separate action.
+
+A Claude turn can finish while a task continues. Keep its worker by
+default. The [terminal check](../roost/tests/sessions.py) reproduced a
+normal shutdown during reported background activity. Refuse it until
+the worker reports a matching empty task list or exits. An explicit
+force stop can still terminate work. [Loopback](../roost/research/claude_loopback.py)
+checks a cold resume from another directory with prior context. Revisit
+the file reader if Claude offers a native session index, or worker
+expiry if the protocol can guarantee quiescence.
+
+## 2026-12-18 · D71 · Address a conversation by host generation and slot
+
+Leave the primary socket intact. Start the requested provider independently
+when needed. Replacing a host to change providers would terminate running
+work. An explicit device lookup reads private per-user registrations and
+queries live rosters on demand. No transcript index or permanent polling
+process is needed. An older host remains accessible from its project.
+
+[Terminal cases](../roost/tests/device.py) exercise same-number slots,
+a deep directory, drafts, shutdown and replacement. The original terminal
+exited when one host closed. A closed pane now keeps its visible draft.
+[GUI cases](../roost/gui/tests/integration.mjs) exercise destination identity
+and the read-only boundary. Revisit the registry when measurements show
+the discovery bounds exclude expected hosts or socket paths remain too long.
+
+## 2026-12-18 · D72 · Ask Claude for the available models
+
+The terminal required an advertised model list. Claude supplied native
+controls and the adapter omitted the list, so a click failed. Ask Claude
+on demand to reflect the installed version and account. Before the first
+message, a non-persisting process answers the query without starting a
+conversation. A live session keeps its worker. Hold the next prompt until
+Claude acknowledges the requested change. Falling back silently could
+send it to a different model.
+
+[Terminal cases](../roost/tests/palette.py) cover clicks, drafts, refusal
+and recovery on one worker. [Protocol cases](../roost/tests/protocol.py)
+check the model on outgoing requests to a local server. Revisit if Claude
+offers model selection on individual messages.
+
+## 2026-12-18 · D73 · Enforce Roost dependency direction at build time
+
+A single binary crate let terminal code reach host and adapter internals.
+Separate the conversation contract, providers, daemon, client and terminal
+into local libraries. Keep one executable and the existing provider
+processes. The [architecture](../roost/ARCHITECTURE.md) owns the rules.
+The [dependency check](../tests/boundaries.py) rejects reverse edges and
+the root check now exercises the release clients.
+
+The GUI previously guessed the project socket independently. It now asks
+the CLI for the selected address and verifies its generation and PID.
+[GUI cases](../roost/gui/tests/integration.mjs) cover a retired primary
+with a live secondary. Revisit address selection when moving from D71
+to a user daemon. Keep old hosts usable during that migration.

@@ -1,6 +1,7 @@
 """Run a real, isolated Codex app server against a loopback-only Responses fixture.
 No account or live model. Hold streams open to prove concurrency. Optional
 --tool requests a single read-only printf in an existing conversation.
+--dictate holds a local speech double across typing and a slot change.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -29,7 +30,7 @@ config.mkdir(mode=0o700)
 work=home/"project"
 work.mkdir()
 env=dict(PATH=os.environ["PATH"],HOME=str(home),CODEX_HOME=str(config),ROOST_CODEX=codex,
-         TMPDIR=str(work),LANG="en_US.UTF-8",RUST_LOG="error",NO_PROXY="127.0.0.1")
+         LANG="en_US.UTF-8",RUST_LOG="error",NO_PROXY="127.0.0.1")
 tickets=set()
 release=threading.Event()
 burst=threading.Event()
@@ -157,11 +158,24 @@ try:
     assert len(ids)==total
     print(total,"concurrent streams, launched in",round(time.monotonic()-start_time,3),"s. RSS KiB",before,"->",rss(p.pid),flush=True)
     wait_text(1,"Live roost-test-1")
+    # Control calls share the live stream, without appending their response.
+    for slot in {1,total}:
+        scope = json.loads(cli("call",str(slot),"thread/read"))["thread"]
+        assert ids[scope["id"]]==slot, scope["id"]
+        assert scope["id"] not in cli("show",str(slot)).partition("\n\n")[2]
+    print("Live thread/read calls bound to their own slots",flush=True)
     sys.path.insert(0,str(app/"tests"))
     import smoke
     smoke.directory,smoke.env,smoke.binary=work,{**env,"TERM":"xterm-256color"},exe
+    dictate="--dictate" in sys.argv
+    if dictate:
+        (home/"stt").symlink_to(app/"tests/helper.py")
+        smoke.env["ROOST_STT"]=str(home/"stt")
     tty=smoke.Terminal("attach","1")
     tty.expect(b"Live roost-test-1")
+    if dictate:
+        tty.send(b"\x17d")
+        tty.expect(b"Dictating")
     burst.set()
     tty.expect(b"Tick 003")
     samples=[]
@@ -178,6 +192,12 @@ try:
     sizes=visible_rss(p.pid,tty.p.pid)
     sizes["app_server"]=sizes.pop("provider")
     print("Streaming RSS KiB",sizes,flush=True)
+    if dictate:
+        tty.send(b"\x17d")
+        tty.expect(b"second line")
+        assert "second line" not in cli("show","1")
+        tty.send(b"\x15")
+        print("Dictation returned to the original draft while streaming OK",flush=True)
     tty.expect(b"Tick 025")
     tty.send(b"\x1b[5~")
     tty.expect(b"Reading history")
@@ -223,6 +243,11 @@ try:
     recent=[row.split()[0] for row in cli("recent").splitlines()[1:]]
     assert recent and set(recent)<=ids.keys() and len(recent)<=30
     tid=next((t for t in recent if t!=tested),recent[0])
+    for scope in ([],["--all"]):
+        page=json.loads(cli("sessions",*scope))
+        assert page["all"]==bool(scope) and tid in {r["id"] for r in page["rows"]},page
+        assert all(r["cwd"]==str(work) and r["updated"] for r in page["rows"])
+    print("App-server sessions listed with project and time in both scopes",flush=True)
     assert cli("resume",tid)=="1"
     wait_text(1,f"Done roost-test-{ids[tid]}")
     print("New host resumed saved thread",flush=True)
