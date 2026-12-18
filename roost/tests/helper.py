@@ -21,7 +21,13 @@ elif op == "stream":
     sys.stdout.buffer.write("green café\0".encode())
     sys.stdout.buffer.flush()
     assert sys.stdin.readline()=="\n"
-    print("Green café on Tuesday")
+    if Path("hold-final").exists():
+        import time
+        while Path("hold-final").exists(): time.sleep(.005)
+    if Path("fail-final").exists():
+        print("Final recognition failed",file=sys.stderr)
+        sys.exit(1)
+    print(Path("final").read_text() if Path("final").exists() else "Green café on Tuesday")
 elif op == "stt":
     if os.environ["ROOST_SLOT"]=="2":
         print("No microphone available",file=sys.stderr)

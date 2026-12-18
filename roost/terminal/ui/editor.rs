@@ -4,6 +4,14 @@ use bindings::BACKSPACE_WORD;
 
 const MAX_STASH: usize = 32;
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum AfterSpeech {
+    #[default]
+    Review,
+    Send,
+    Queue,
+}
+
 /// Only the recogniser-owned suffix may be replaced. Once the user edits
 /// it the visible words belong to them, including intentional deletions.
 #[derive(Default)]
@@ -12,6 +20,7 @@ const MAX_STASH: usize = 32;
     reason = "current and last edited recognition snapshots, each at most 128 KiB"
 )]
 struct Take {
+    after: AfterSpeech,
     end: usize,
     tail: usize,
     previous: String,
@@ -22,6 +31,8 @@ struct Take {
 
 impl Take {
     fn edit(&mut self, from: usize, to: usize, inserted: usize) {
+        // A keystroke after Send changes the draft the user approved.
+        self.after = AfterSpeech::Review;
         self.touched = true;
         if from > self.end {
             return;
@@ -122,6 +133,14 @@ pub(super) struct Draft {
 impl Draft {
     pub(super) fn listening(&self) -> bool {
         self.take.is_some()
+    }
+    pub(super) fn after_speech(&self) -> AfterSpeech {
+        self.take.as_ref().map_or(AfterSpeech::Review, |t| t.after)
+    }
+    pub(super) fn set_after_speech(&mut self, after: AfterSpeech) {
+        if let Some(take) = &mut self.take {
+            take.after = after;
+        }
     }
     pub(super) fn listen(&mut self) {
         self.take = Some(Take {

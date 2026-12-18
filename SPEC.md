@@ -122,7 +122,10 @@ Where no candidate dominates, keep the trade-off visible in the
   an empty prompt. Keep a literal leading colon and pasted text available.
   Give Help more room than Commands when the terminal allows. Keep the
   terminal background throughout a palette. Choose dictation independently
-  of reading and confirm shared microphone capture. Separate
+  of reading and require an explicit choice for shared microphone capture.
+  Enter accepts the highlighted menu item. During dictation, Send waits
+  for the final words and never submits a failed or cancelled recording.
+  Separate
   the draft from status and history on taller panes. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.

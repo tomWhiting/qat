@@ -301,15 +301,17 @@ impl View {
                     } else {
                         self.apply_words(job.slot, &data)
                     };
-                    self.drafts
-                        .get_mut(&job.slot)
-                        .unwrap()
-                        .stop_listening(false);
-                    self.notice = match applied {
-                        Ok(()) => {
-                            format!("Dictated into slot {} · review before sending", job.slot)
-                        }
-                        Err(reason) => reason.into(),
+                    let draft = self.drafts.get_mut(&job.slot).unwrap();
+                    let after = draft.after_speech();
+                    draft.stop_listening(false);
+                    if let Err(reason) = applied {
+                        self.notice = reason.into();
+                    } else if job.slot != self.slot || matches!(after, editor::AfterSpeech::Review)
+                    {
+                        self.notice =
+                            format!("Dictated into slot {} · review before sending", job.slot);
+                    } else if !self.send_message_only(matches!(after, editor::AfterSpeech::Queue)) {
+                        self.notice = "Check dictation · draft not sent".into();
                     }
                 }
                 Task::Get => {

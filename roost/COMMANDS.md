@@ -24,7 +24,7 @@ and a single-line argument accepts 4096 bytes.
 The host advertises which actions it offers. Try `saved session` or
 `rate limits` with Codex, or `context usage` with Claude. Search also
 finds native method names. **Read** opens a private result. Other native
-methods show their parameter names and wait for **Ctrl-Y** to confirm.
+methods open an argument field. Press **Enter** there to run the request.
 Enter a JSON object if needed. An empty field sends `{}`. The provider
 can still reject a request. Use [native requests](README.md#native-requests)
 for larger inputs or to supply options to a quick read.
@@ -39,7 +39,7 @@ open saved history. **Open saved session by ID** uses the current host.
 
 The palette exposes all callable protocol routes advertised by this host
 and common local actions. **Send current draft** and **Queue current draft**
-require **Ctrl-Y**. Editor keystrokes and actions specific to an open
+apply to the current draft immediately on **Enter** or a click. Editor keystrokes and actions specific to an open
 dialog remain in that context.
 
 The session browser shows age from the saved transcript modification time
@@ -52,9 +52,9 @@ entry streams.
 
 Type `/` at the start of a message to see commands above the draft. Keep
 typing to narrow the list. Move with **↑** and **↓**, or jump five
-choices with **Page Up/Down**. **Tab** or a click
-fills the highlighted choice. **Enter** completes a partial name or runs
-a complete command. **Esc** hides the list and leaves the text editable.
+choices with **Page Up/Down**. **Enter** or a click runs the highlighted
+choice. If an argument is required you can enter it in the draft.
+**Tab** fills the choice without running it. **Esc** hides the list and leaves the text editable.
 **Ctrl-U** clears the draft.
 
 For example, type `/na`, press **Tab**, type `Rowan` and press **Enter**.
@@ -76,7 +76,7 @@ The agent in this conversation now appears as **Rowan**.
 | `/find TEXT` | Search this conversation's history. |
 | `/fork`, `/fork TURN` | Branch from the end or through the specified turn. |
 | `/save`, `/restore` | Save the workspace or reopen saved conversations. |
-| `/voice`, `/voice MODE` | Choose [speech and dictation](README.md#speak-and-listen) independently in this pane. Use `/voice status` to show both. Shared capture requires confirmation. |
+| `/voice`, `/voice MODE` | Choose [speech and dictation](README.md#speak-and-listen) independently in this pane. Use `/voice status` to show both. Choosing shared permits service logging. |
 | `/record` | Start or stop timing capture for this pane. **Ctrl-K** also toggles capture. |
 | `/queue TEXT` | Send a message when the slot is ready. **Ctrl-Q** queues an ordinary draft. |
 | `/dequeue`, `/unqueue` | Resume a paused queue or discard waiting messages. |
@@ -91,8 +91,8 @@ to use it for the next message. This works in Codex and Claude Code.
 
 Type `/skills` or `/model` and press **Enter** to ask the active provider
 what it offers in this slot. Type part of a name to filter the results.
-**Enter** or **Tab** copies the choice into the draft. Review it, then
-press **Enter** again.
+**Enter** or a click applies the model or runs the skill.
+Use **Tab** to fill the draft when adding arguments.
 
 - `/skill NAME` runs the selected skill. Add instructions after the name,
   for example `/skill review Check the last change` if the provider lists
@@ -106,8 +106,10 @@ before running it. Provider commands use the same `/skill NAME` form,
 even when a provider offers a command called `save`. The local `/save`
 always saves the workspace.
 
-When a provider offers effort by model, the palette can ask for both
-together. A header arrow points from the reported value to a pending choice.
+In the command palette, press **→** at the end of the query to add
+instructions to a skill or choose effort alongside a supported model.
+Use `/effort` to change just the effort. A header arrow points from the
+reported value to a pending choice.
 Use `roost settings N` to inspect both. For headless use, `roost catalog N`
 lists choices, `roost model N ID [LEVEL]` selects a model and
 `roost effort N LEVEL` changes effort.
@@ -127,7 +129,8 @@ finish a pending user message.
 ## Permissions and approvals
 
 Use **Permissions** or `/permissions` to see the active slot and its reported
-settings. Select a policy, review its scope and press **Ctrl-Y** to confirm.
+settings. Press **Enter** on a policy or click it to apply it to the
+selected conversation. Pending tool requests stay open.
 For Codex the sandbox and profile are shown separately and stay unchanged.
 For Claude, Roost makes `bypassPermissions` selectable by default. Selecting
 it lets Claude run tools without normal permission prompts. To hide this

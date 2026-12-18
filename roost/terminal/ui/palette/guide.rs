@@ -50,7 +50,10 @@ pub(in crate::ui) const GUIDE: &[(&str, &str)] = &[
     ("page-down", "Scroll towards newer messages"),
     ("follow", "Return to the latest reply and follow new output"),
     ("read", "Speak selected text or a reply, or stop playback"),
-    ("dictate", "Start or finish speech input into this draft"),
+    (
+        "dictate",
+        "Start dictation or finish for review. Send waits for final words",
+    ),
     ("auto-read", "Toggle automatic speech for new replies"),
     ("fold", "Expand or collapse tool output"),
     ("split", "Cycle through pane layouts"),

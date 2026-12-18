@@ -349,6 +349,7 @@ impl View {
     fn select(&mut self, n: usize) {
         if let Some(old) = self.drafts.get_mut(&self.slot) {
             if self.slot != n {
+                old.set_after_speech(editor::AfterSpeech::Review);
                 self.previous = Some(self.slot);
             }
             old.selection = self.selected;

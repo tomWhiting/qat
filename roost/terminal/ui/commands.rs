@@ -1,5 +1,5 @@
 //! A leading slash is reserved for typed commands. Only this table can
-//! dispatch actions. Provider results fill an editable, namespaced command.
+//! dispatch actions. Tab fills the draft. Enter runs the same validated command.
 use super::*;
 
 use Arg::{Bare, Optional, Required};
@@ -349,7 +349,7 @@ impl Menu {
 
     fn matches(&self, d: &Draft) -> Matches<'_> {
         let mut list = Matches::default();
-        if self.dismissed || d.pasted || d.overflow {
+        if self.dismissed || d.pasted || d.overflow || d.listening() {
             return list;
         }
         let Some(body) = d
@@ -474,21 +474,20 @@ impl Menu {
                 self.index = (list.index + 5).min(len.saturating_sub(1))
             }
             Input::Key(Key::Down, _) => self.index = (list.index + 1) % len.max(1),
-            Input::Byte(10 | 13)
-                if list.topic == Topic::Commands
-                    && list.choices.get(list.index).is_none_or(|item| {
-                        d.text.get(1..) == Some(item.name.as_bytes())
-                            && !matches!(item.args, Required(_))
-                    }) =>
-            {
-                return false;
-            }
             Input::Byte(9 | 10 | 13) => {
+                let Some(choice) = list.choices.get(list.index) else {
+                    // An unknown slash command should still get the parser's
+                    // diagnostic. An empty provider search must never run.
+                    return input == Input::Byte(9) || list.topic != Topic::Commands;
+                };
+                let submit = input != Input::Byte(9) && !matches!(choice.args, Required(_));
                 if list.complete(d) {
                     *self = Menu {
                         shortcuts: std::mem::take(&mut self.shortcuts),
                         ..Menu::default()
                     };
+                    // Let the original Enter reach View::send exactly once.
+                    return !submit;
                 }
             }
             _ => return false,
@@ -509,7 +508,7 @@ impl Menu {
             return None;
         }
         self.index = list.start(height) + row - top;
-        Some(Input::Byte(9))
+        Some(Input::Byte(13))
     }
 }
 
@@ -549,10 +548,12 @@ impl View {
             .key(self.drafts.get_mut(&self.slot).unwrap(), input)
     }
 
-    // A palette confirmation must never execute a slash command in the draft.
+    // A palette send must never execute a slash command in the draft.
     pub(super) fn send_message_only(&mut self, queue: bool) -> bool {
         let expected = if queue { "queue" } else { "send" };
-        if parse(&self.drafts[&self.slot], queue).is_ok_and(|(op, _)| op == expected) {
+        if self.drafts[&self.slot].listening()
+            || parse(&self.drafts[&self.slot], queue).is_ok_and(|(op, _)| op == expected)
+        {
             self.send(queue);
             true
         } else {
@@ -566,7 +567,21 @@ impl View {
     pub(super) fn send(&mut self, queue: bool) {
         let slot = self.slot;
         if self.drafts[&slot].listening() {
-            self.notice = "Finish dictation before sending".into();
+            if let Some(job) = self
+                .jobs
+                .iter_mut()
+                .find(|j| j.task == Task::Dictate && j.slot == slot)
+            {
+                self.drafts
+                    .get_mut(&slot)
+                    .unwrap()
+                    .set_after_speech(if queue {
+                        editor::AfterSpeech::Queue
+                    } else {
+                        editor::AfterSpeech::Send
+                    });
+                job.finish();
+            }
             return;
         }
         let (op, value) = match parse(&self.drafts[&slot], queue) {
@@ -810,16 +825,21 @@ mod tests {
     }
 
     #[test]
-    fn arrows_and_completion_do_not_run_a_partial_action() {
+    fn enter_dispatches_the_selected_command_and_tab_only_fills() {
         let mut menu = Menu::default();
         let mut d = typed("/re");
         assert!(menu.key(&mut d, Input::Key(Key::Down, Mods::NONE)));
-        assert!(menu.key(&mut d, Input::Byte(13)));
-        assert_eq!(d.text, b"/record");
         assert!(!menu.key(&mut d, Input::Byte(13)));
+        assert_eq!(d.text, b"/record");
         assert_eq!(parse(&d, false), Ok(("record", "")));
-        let mut d = typed("/na");
+        let mut d = typed("/mo");
+        assert!(!menu.key(&mut d, Input::Byte(13)));
+        assert_eq!(parse(&d, false), Ok(("model", "")));
+        let mut d = typed("/mo");
         assert!(menu.key(&mut d, Input::Byte(9)));
+        assert_eq!(d.text, b"/model ");
+        let mut d = typed("/na");
+        assert!(menu.key(&mut d, Input::Byte(13)));
         assert_eq!(d.text, b"/name ");
         let mut d = typed("/m");
         assert!(menu.key(&mut d, Input::Key(Key::Escape, Mods::NONE)));
@@ -840,11 +860,11 @@ mod tests {
         assert_eq!(menu.click(&d, 3, 5), None);
         assert_eq!(menu.visible(&d, true).height(2), 2);
         assert_eq!(menu.click(&d, 2, 5), None);
-        assert_eq!(menu.click(&d, 3, 5), Some(Input::Byte(9)));
+        assert_eq!(menu.click(&d, 3, 5), Some(Input::Byte(13)));
         assert_eq!(menu.index, 7);
         assert_eq!(menu.click(&d, 4, 5), None);
         assert_eq!(menu.visible(&d, true).height(20), 6);
-        assert_eq!(menu.click(&d, 17, 23), Some(Input::Byte(9)));
+        assert_eq!(menu.click(&d, 17, 23), Some(Input::Byte(13)));
         assert_eq!(menu.index, 3);
     }
 

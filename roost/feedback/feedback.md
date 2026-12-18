@@ -256,7 +256,8 @@ this could be clearer.
 
 - [x] A macOS speech authorization abort in Rex led to [on-device recognition](../plugins/dictate/Analyzer.swift) on macOS 26. The [local check](../plugins/dictate/check) verifies generated speech. Shared VoiceCore returned the test sentence. Private recognition failed before sending audio. Choose a route via `/voice` or search `:voicecore dictation`. Live microphone retries remain open below.
 - [x] Show the active microphone and playback routes in the picker, including overrides. Mark the current selection. Verified in the Roost worktree with default and custom helpers.
-- [x] Choose microphone and playback independently. Require confirmation before shared capture. [Scripted retries](../tests/voice_routes.py) exercise silent failures and retain the unsent draft.
+- [x] Choose microphone and playback independently. Selecting shared explicitly permits shared capture. [Scripted retries](../tests/voice_routes.py) exercise silent failures and retain the unsent draft.
+- [x] Finish and send on Enter, or queue on Ctrl-Q. Keep Ctrl-W d for review. Check late words, repeated Enter, cancellation, failure, edits and switching slots in the [terminal test](../tests/interactions.py).
 - [x] Verify editable partials, final reconciliation and cancellation across panes with [scripted input](../tests/interactions.py).
 - [ ] Retry after a real microphone or service failure on each route. Check that the draft survives exactly once and remains unsent.
 
@@ -309,9 +310,10 @@ Lastly, I think we should change the default key binding for the command palette
 **Tasks**
 
 - [x] Give the command palette a rounded border and show the current shortcut.
-- [x] Fit search, category and count on one row. Keep the terminal background throughout and mark selection without a filled row. Drop the persistent navigation bars and keep confirmations and refusal reasons visible. The [terminal fixture](../tests/palette.py) checks the outline, widths and inline category. Very narrow views shorten the category or omit the count.
+- [x] Fit search, category and count on one row. Keep the terminal background throughout and mark selection without a filled row. Drop the persistent navigation bars and keep refusal reasons visible. The [terminal fixture](../tests/palette.py) checks the outline, widths and inline category. Very narrow views shorten the category or omit the count.
 - [ ] Share the picker layout and navigation with help, model selection, search and sessions. Test mouse and keyboard use on narrow terminals.
 - [x] Switch categories with Tab and Shift-Tab.
+- [x] Apply the chosen item directly with Enter or a click in slash menus and Commands. Use Tab for editable slash completion and → for optional skill arguments or model effort in Commands. Verify [slash selection](../tests/discovery.py) and [palette choices](../tests/palette.py).
 - [x] Open Commands with `:` on an empty prompt or `Ctrl+:` while composing. Use `::` for a literal colon. Verify bracketed paste, editable drafts, remapping and supported [key reports](../terminal/ui/bindings.rs).
 - [ ] **Explore** optional frequency ranking while keeping exact command matches predictable.
 
@@ -444,7 +446,7 @@ A Claude request to survey Roost buried the important detail in a screen of JSON
 
 **Tasks**
 
-- [x] Add `/permissions` and **Permissions** to review the selected slot, provider and reported settings. Confirm changes with Ctrl-Y.
+- [x] Add `/permissions` and **Permissions** to review the selected slot, provider and reported settings. Apply a listed policy with Enter or a click. Keep unavailable modes inert.
 - [ ] Review descriptions and scope against the live Claude mode list.
   - Claude reports no list. Descriptions are generated from its published schema, and the build fails if a mode lacks one. The listing separates declared `modes`, available `permissions` and `unavailable` ones with reasons. The [review test](../tests/catalog_ui.py) shows the launch requirement and blocks confirmation of an unavailable mode. A comparison with a live mode list remains unavailable.
 - [x] Keep approvals attached to the requesting run. The [terminal case](../tests/background_ui.py) allows a provider follow-up, then checks that the waiting user prompt continues and a duplicate answer is refused. The [adapter fixture](../tests/claude_stream.py) also checks ambiguous requests and wrong-run replies.

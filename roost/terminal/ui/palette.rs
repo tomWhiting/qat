@@ -122,9 +122,9 @@ impl Palette {
                 Shortcut("recent") => has("recent"),
                 Prompt("resume") => has("resume") && !has("observe"),
                 Shortcut("reply") => has("approval") || has("approvals") || has("questions"),
-                Prompt("interrupt") => has("interrupt"),
-                Prompt("me") => true,
-                Prompt(_) | Shortcut("new") => !has("observe"),
+                Run("interrupt") => has("interrupt"),
+                Run("keys" | "reload") | Prompt("me") => true,
+                Run(_) | Prompt(_) | Shortcut("new") => !has("observe"),
                 _ => true,
             };
             if !available {
@@ -636,7 +636,25 @@ impl Palette {
             Input::Key(Key::Down, _) | Input::Byte(9) if !self.prompt => self.move_by(1),
             Input::Key(Key::PageUp, _) if !self.prompt => self.move_by(-(area.count as isize)),
             Input::Key(Key::PageDown, _) if !self.prompt => self.move_by(area.count as isize),
-            Input::Byte(13 | 10 | 25) => accept = true,
+            Input::Byte(13 | 10) => accept = true,
+            Input::Key(Key::Right, Mods::NONE)
+                if !self.prompt
+                    && self.editor.caret == self.editor.text.len()
+                    && !self.editor.overflow =>
+            {
+                // Optional arguments never stand between a choice and Enter.
+                match self.entry().map(|e| e.action) {
+                    Some(Skill) => {
+                        self.prompt = true;
+                        self.editor = Draft::default();
+                    }
+                    Some(Model) if v.provider.split_whitespace().any(|c| c == "stage-effort") => {
+                        let id = self.entry().unwrap().title.clone();
+                        self.efforts(&id, true);
+                    }
+                    _ => {}
+                }
+            }
             Input::Byte(15)
                 if self
                     .entry()
@@ -671,14 +689,13 @@ impl Palette {
             && !self.editor.overflow
             && let Some(entry) = self.entry()
         {
-            let confirm = input == Input::Byte(25);
             let beside = input == Input::Byte(15);
             match entry.action {
-                Link(open) if !confirm && !beside => {
+                Link(open) if !beside => {
                     self.follow_link(v, open);
                     return None;
                 }
-                Live(i, n) if !confirm => {
+                Live(i, n) => {
                     v.jump = Some(Jump {
                         host: self.hosts[i].clone(),
                         goal: Goal::Live(n),
@@ -686,7 +703,7 @@ impl Palette {
                     });
                     return None;
                 }
-                Start(provider, goal, path) if !confirm => {
+                Start(provider, goal, path) => {
                     if path && !self.prompt {
                         self.prompt = true;
                         self.editor = Draft::default();
@@ -710,10 +727,6 @@ impl Palette {
                     return None;
                 };
                 let value = text.trim();
-                if confirm && matches!(entry.action, Skill | Prompt("name" | "me" | "protocol")) {
-                    v.palette = Some(self);
-                    return None;
-                }
                 let (op, arg) = match entry.action {
                     Prompt(op @ ("name" | "me")) if !value.is_empty() => (op, String::from(value)),
                     Prompt("name" | "me") => {
@@ -734,22 +747,11 @@ impl Palette {
                         }
                     }
                     Prompt("protocol") => ("protocol", String::from(value)),
-                    Prompt(op @ ("send" | "queue")) if confirm => {
-                        if !v.send_message_only(op == "queue") {
-                            self.error = "Type a message in the draft first";
-                        } else {
-                            return None;
-                        }
-                        ("", "".into())
-                    }
-                    Prompt(op) if confirm => (op, String::new()),
-                    Permission if confirm => ("permission", entry.title.clone()),
-                    Voice("mic shared") if confirm => ("voice", "mic shared confirm".into()),
                     Skill => (
                         "skill",
                         format!("{} {value}", entry.title.trim_start_matches('/')),
                     ),
-                    Native(m) if confirm => {
+                    Native(m) => {
                         let json = if value.is_empty() { "{}" } else { value };
                         if lodestone_json::Value::parse(json.as_bytes())
                             .is_ok_and(|v| v.raw()[0] == b'{')
@@ -766,7 +768,7 @@ impl Palette {
                     v.execute(op, &arg);
                     return None;
                 }
-            } else if !confirm {
+            } else {
                 match entry.action {
                     Attention => {
                         v.picker = Some(Picker::live(v.slot, &v.provider));
@@ -778,6 +780,12 @@ impl Palette {
                         if !self.browse(topic, v) {
                             return None;
                         }
+                    }
+                    Run(op @ ("send" | "queue")) => {
+                        if !v.send_message_only(op == "queue") {
+                            v.notice = "Type a message in the draft first".into();
+                        }
+                        return None;
                     }
                     Run(op) => {
                         v.execute(op, "");
@@ -793,25 +801,26 @@ impl Palette {
                         return None;
                     }
                     Model => {
-                        let id = entry.title.clone();
-                        if !v.provider.split_whitespace().any(|c| c == "stage-effort")
-                            || !self.efforts(&id, true)
-                        {
-                            if protocol::legacy_models(&v.provider) {
-                                v.execute("model", &id);
-                            } else {
-                                v.command("model", &id);
-                            }
-                            return None;
+                        if protocol::legacy_models(&v.provider) {
+                            v.execute("model", &entry.title);
+                        } else {
+                            // Apply before returning to the draft so the next
+                            // Enter can send it with the selected model.
+                            v.command("model", &entry.title);
                         }
+                        return None;
                     }
-                    Voice("mic shared")
-                        if v.voice
-                            .parse("mic shared")
-                            .is_some_and(|mode| v.voice.starts_shared(mode)) =>
-                    {
-                        self.prompt = true;
-                        self.editor = Draft::default();
+                    Permission => {
+                        v.execute("permission", &entry.title);
+                        return None;
+                    }
+                    Skill => {
+                        v.execute("skill", entry.title.trim_start_matches('/'));
+                        return None;
+                    }
+                    Voice("mic shared") => {
+                        v.execute("voice", "mic shared confirm");
+                        return None;
                     }
                     Voice(id) => {
                         v.execute("voice", id);

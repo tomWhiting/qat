@@ -60,7 +60,7 @@ def test():
         assert json.loads(cli("settings", "1"))["permission"] == "default"
         t.send(b"\x17cbrowse skills\r")
         t.expect(b"Agent definition", plain=True)
-        t.send(b"review-work\r")
+        t.send(b"review-work\x1b[C")
         t.expect(b"Optional instructions")
         t.send(b"check\r")
         t.expect(b"State /review-work check", plain=True)

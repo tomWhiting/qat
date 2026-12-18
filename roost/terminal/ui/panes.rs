@@ -131,7 +131,12 @@ impl Panes {
         let layout = self.layout(size);
         let mic = self.audio(Task::Dictate).map(|(v, i)| {
             let j = &self.views[v].jobs[i];
-            (j.slot, j.label())
+            let label = match self.views[v].drafts[&j.slot].after_speech() {
+                editor::AfterSpeech::Review => j.label(),
+                editor::AfterSpeech::Send => "Transcribing to send · Esc cancel",
+                editor::AfterSpeech::Queue => "Transcribing to queue · Esc cancel",
+            };
+            (j.slot, label)
         });
         let mut allow_read = mic.is_none() && self.audio(Task::Read).is_none();
         for (i, v) in self.views.iter_mut().enumerate() {

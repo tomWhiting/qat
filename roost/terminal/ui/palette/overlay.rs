@@ -203,7 +203,7 @@ impl Palette {
                     Prompt("protocol") => "Enter  Inspect",
                     Prompt("resume") => "Enter  Open",
                     Skill => "Enter  Run skill",
-                    _ => "Ctrl-Y  Confirm",
+                    _ => "Enter  Run request",
                 }
             } else {
                 "Type to filter · /keys to edit · /reload to apply"
@@ -213,11 +213,6 @@ impl Palette {
         if self.prompt {
             let entry = current.unwrap();
             let text = match (entry.action, i - 1) {
-                (Permission, 2) => self.options.target.clone(),
-                (Permission, 3) => entry.hint.clone(),
-                (Permission, 4) => "This conversation · pending requests stay open".into(),
-                (Voice("mic shared"), 2) => "Shared VoiceCore can log microphone audio".into(),
-                (Voice("mic shared"), 3) => "Use this route for dictation in this pane?".into(),
                 (Native(_), 2) => "JSON object · may change provider state".into(),
                 (Native(m), 3) if m.fields.contains(&"threadId") => {
                     let required = m
@@ -240,14 +235,10 @@ impl Palette {
                 }
                 (Prompt("name" | "me"), 2) => "Enter a new name".into(),
                 (Prompt("resume"), 2) => "Paste or type the saved session ID".into(),
-                (Prompt("send" | "queue"), 2) => {
-                    "Applies to the conversation draft below the palette".into()
-                }
                 (Prompt("protocol"), 2) => "Optional filter · leave empty for all methods".into(),
                 (Start(..), 2) => "Enter or paste the absolute project directory".into(),
                 (Skill, 2) => "Optional instructions for this skill".into(),
                 (Skill, 3) => entry.hint.clone(),
-                (Prompt(_), 2) => "Confirm this action or press Esc to cancel".into(),
                 _ => String::new(),
             };
             return label(normal, &text, "");

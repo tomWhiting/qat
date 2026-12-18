@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D78 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D79 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1288,6 +1288,7 @@ Even an inset fill leaves a rectangle inside a rounded border. Keep the
 default background throughout, with a bold marker for [selection](../roost/tests/palette.py).
 Offer microphone and reading choices in both Commands and the voice picker.
 Keep shared capture explicit when a private handshake fails.
+[D79](#2026-12-19--d79--accept-a-choice-once) records the selection gesture.
 
 On macOS 26 the terminal can lack the speech usage string required by the
 legacy helper, causing an abort before recording. Use the installed on-device
@@ -1295,3 +1296,17 @@ legacy helper, causing an abort before recording. Use the installed on-device
 and resampling with VoiceCore. Keep the legacy path for older systems.
 Revisit if [offline verification](../roost/plugins/dictate/check) loses
 partial results or a supported locale cannot run locally.
+
+## 2026-12-19 · D79 · Accept a choice once
+
+A second acceptance step made it hard to tell whether a setting had
+applied. Enter or a click accepts the highlighted item in [slash menus](../roost/terminal/ui/commands.rs)
+and the [palette](../roost/terminal/ui/palette.rs). Tab fills a slash
+command for editing. Right opens optional skill instructions or effort.
+Keep argument entry for native requests and leave pending approvals separate.
+
+An explicit Send during dictation belongs to that recording. Wait for
+the final words. Edits after Send withdraw the request and the result
+stays in its original draft when the conversation changes. Revisit if
+[terminal tests](../roost/tests/interactions.py) show a partial, duplicate
+or misdirected submission.

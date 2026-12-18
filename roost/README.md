@@ -242,9 +242,12 @@ Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
 is ready. Both bundled helpers can update the draft as you speak. Edit
 the words as they arrive. Once you edit recognised text, Roost keeps your
 version and appends new speech. Check the join if recognition changes the
-word count. Repeat **Ctrl-W d** to finish. **Esc** cancels and removes
-untouched provisional speech. Your edits stay in the original draft even
-if you switch slots. Review before sending. Dictation cannot approve a request.
+word count. **Enter** finishes dictation and sends the final text. **Ctrl-Q**
+finishes and queues it. These follow your Send and Queue bindings.
+Repeat **Ctrl-W d** to finish and review the draft instead. **Esc** cancels
+and removes untouched provisional speech. Editing after Send, switching
+slots before the result arrives or a transcription failure keeps the draft
+unsent. Dictation cannot approve a request.
 At 4½ minutes the client asks for final words, with a hard stop at five minutes.
 
 **Ctrl-W r** reads a drag selection (including an unsent draft), a selected
@@ -255,13 +258,13 @@ dictation and automatic reading respectively.
 
 Type `/voice` to choose reading and dictation in this pane. Checkmarks show
 the current routes. Use `/voice status` to see them without opening the picker.
-Search for `:voicecore dictation` from an empty draft. Select **shared** and
-confirm with **Ctrl-Y** only if the service may receive and log audio.
+Search for `:voicecore dictation` from an empty draft. Press **Enter** on
+**shared** only if the service may receive and log audio.
 The **private** route requires an explicit acknowledgement from the server.
 Use a launch flag before `attach` to choose a route on entry. A new split inherits the setting. Change one direction
 with `/voice read local`, `/voice read voicecore`, `/voice mic local`,
-`/voice mic private` or `/voice mic shared confirm`. The palette marks both
-active routes and asks for confirmation before enabling shared capture.
+`/voice mic private` or `/voice mic shared confirm`. Selecting a route applies it
+immediately. Capture starts only when you begin dictation.
 
 | Inside Roost | Launch flag | Read aloud | Dictation |
 | --- | --- | --- | --- |
