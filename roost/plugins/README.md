@@ -631,7 +631,8 @@ The note `["result","fields"]` says the output is named values that the
 adapter derived from a structured result, so a view shows it as given.
 
 Leave a second copy of a result out of the output only when it is shown
-to say nothing more than the first. State only what the provider
+to say nothing more than the first. Give that check a fixed cost and keep
+both copies when it runs out. State only what the provider
 establishes. Give a section its type because
 the tool's own definition says what the member is, never because of the
 member's name. List the arguments of any other tool as `fields`. Show a

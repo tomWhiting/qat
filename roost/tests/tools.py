@@ -232,7 +232,7 @@ CASES = dict(
                 "wc: stdin: read: Bad file descriptor", "failed · exit 2"]),
         edit=("Edit  src/lib.rs", ["src/lib.rs", "@@ -7,1 +7,2 @@", "-let a = 1;", "+let a = 2;", "+let b = 3;"]),
         data=("docs / search  query: fold", ["query: fold", "filters.kind[0]: guide", "hits[0].title: Fold", "hits[0].score: 3",
-                                             "", "[also in text]", "cached: true"],
+                                             "", "[also in text]", "hits[0].title: Fold", "hits[0].score: 3", "cached: true"],
               '{"content": [{"type": "text"', "readOnlyHint: true"),
         later="8 tools", call="sh-a", raw=None, big="Shell  seq 1 20000",
     ),
@@ -284,14 +284,15 @@ def records(name, case):
         assert patch.startswith("files  Edit  src/lib.rs\n\tstatus completed\tcall patch\tpart path 1\tpart diff 4\n"), patch
         assert patch.endswith("src/lib.rs\n@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;")
         mcp = record("mcp")
-        # The server's structured answer is listed once. What its text repeats is not shown again,
-        # what its text adds is, and the result as returned and the rest of the item are kept
-        # for inspection.
+        # The server's structured answer comes first. Its text says something more, so that is
+        # listed after it. The result as returned and the rest of the item, with what the
+        # result carried beside its content, are kept for inspection.
         assert mcp.startswith("tool  docs / search  query: fold\n\tstatus completed\tcall mcp\tresult fields\tms 40"
-                              "\tpart fields 2\tpart raw 1\tpart raw-result 1\tpart raw-detail 1\n"), mcp
+                              "\tpart fields 2\tpart raw 1\tpart raw-result 1\tpart raw-detail 2\n"), mcp
         assert mcp.endswith('"structuredContent": {"hits": [{"title": "Fold", "score": 3}]}, "_meta": {"took": 4}}\n'
-                            "readOnlyHint: true\n"
-                            "hits[0].title: Fold\nhits[0].score: 3\n\n[also in text]\ncached: true"), mcp
+                            "readOnlyHint: true\nresult._meta.took: 4\n"
+                            "hits[0].title: Fold\nhits[0].score: 3\n\n"
+                            "[also in text]\nhits[0].title: Fold\nhits[0].score: 3\ncached: true"), mcp
         assert "\tstatus no-result\tcall sh-lost\t" in record("sh-lost")
         big = record("sh-big")
     else:
@@ -323,7 +324,7 @@ def records(name, case):
     # A large result is kept to the item limit and says it was cut.
     assert 30_000 < len(big) < 33_000 and big.endswith("\n… [item clipped]") and "\n1\n2\n3\n" in big, len(big)
     # No call or result is recorded twice, and none under a made-up key.
-    assert history.count("Summarise size") <= 2 and "result." not in history
+    assert history.count("Summarise size") <= 2 and "call result." not in history
     return history
 
 
@@ -581,10 +582,16 @@ def large():
         # Push the group's first calls out of the host's window of 512 items.
         items = [line for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         (directory / "flood").write_text(str(512 - len(items) + 8))
+        # Its details stay open while the calls above it leave.
+        view.press(DETAILS)
+        assert "Item     p20" in view.until("Message details")
         history = check(1, "Many done")
         held = [int(n) for n in re.findall(r"\tcall p(\d+)\t", history)]
         first = held[0]
         assert 5 < first < 20 and held == list(range(first, 46)), held
+        still = view.until("Item     p20")
+        assert "finding 20 arrived late" in still and "Item evicted" not in still, still
+        view.press(ESC)
         # The reader's place and the chosen call are as they were, nearer the heading by the rows lost.
         after = view.until("finding 20 arrived late")
         assert after.split("\n")[1:4] == grown.split("\n")[1:4], (grown, after)
@@ -656,17 +663,20 @@ def single():
         (directory / "finish").write_text("go")
         check(1, "completed · Lone · solo")
 
-        # A group of two, open, with its second call chosen and closed.
+        # A group of two, open, with its first call chosen and both closed.
         cli("send", "1", "pair")
         view.until("2 tools · 2 Probe")
         view.press(ESC, UP, FOLD)
         view.until("▸ Probe  edge two")
-        view.press(DOWN, DOWN)
-        view.until("› ▸ Probe  edge two")
+        view.press(DOWN)
+        view.until("› ▸ Probe  edge one")
         # Read from further up, so the pane stays with the oldest rows as newer ones arrive.
         view.resize(12, 80)
         view.press(b"\x1b[5~")
         view.until("Reading history")
+        # Inspect the first call and leave its details open.
+        view.press(DETAILS)
+        assert "Item     e1" in view.until("Message details")
         # The host's window moves past the first call.
         items = [json.loads(line) for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         keep = next(n for n, item in enumerate(items) if item["id"] == "e2")
@@ -675,7 +685,11 @@ def single():
         while "\tcall e1\t" in (history := cli("show", "1")):
             assert time.monotonic() < deadline, "first call still held"
         assert "\tcall e2\t" in history
-        # What remains is one row, still chosen and still closed. The key opens it.
+        # The inspected call has gone. The view says so and shows no other call in its place.
+        gone = view.until("Item evicted")
+        assert "Item     e" not in gone and "edge" not in gone, gone
+        view.press(ESC)
+        # What remains is one row, chosen as the group and still closed. The key opens it.
         left = view.until("Probe  edge two")
         assert re.search(r"› ▸ ↳ Lone  \d\d:\d\d  Probe  edge two", left) and "edge finding two" not in left, left
         view.press(FOLD)

@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D81 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D82 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1393,6 +1393,8 @@ answer by value, whatever the member order or spacing. Members the answer
 already [covers](../roost/harness/wire/src/json.rs) are left out. The rest
 are listed by name under `[also in text]`. Other text is kept as written.
 `1` and `1.0` count as different, so a doubt is shown.
+[D82](#2026-12-19--d82--a-repeat-is-told-by-one-bounded-pass-or-not-at-all)
+replaces the comparison by value with a bounded one.
 
 **Display and retention.** The record keeps up to 32 KiB. An open call
 shows the first 40 lines or 4 KiB and the last 20 lines or 2 KiB of its
@@ -1427,3 +1429,35 @@ Evidence is in the [unit cases](../roost/core/data/activity.rs), the
 Revisit if a provider numbers its events or sends an input schema with a
 call, if a reader needs an original that only the Claude session file
 holds, or if the excerpt hides something that mattered.
+
+## 2026-12-19 · D82 · A repeat is told by one bounded pass, or not at all
+
+[D81](#2026-12-19--d81--tool-records-keep-what-is-established-and-adapters-state-only-what-a-provider-defines)
+compared text with a structured answer member by member. Each member was
+looked up by name in the other value, so the work grew with the square of
+the member count while the provider host's lock was held. The names of
+covered members were collected without limit. A name given twice in the
+text was compared once, so `{"status":"passed","status":"failed"}` beside
+`{"status":"passed"}` could be left out as a repeat.
+
+Options were a budget on the member comparison, sorted or hashed member
+names, or a comparison that needs no lookups. The first two keep the
+machinery and its duplicate-name cases. Choose the third.
+[Two values are the same](../roost/harness/wire/src/json.rs) when their
+tokens match in order apart from spacing: one pass, nothing held, work at
+most their combined length. Another member order, a subset, an escape
+spelled differently or a repeated name reads as different, and then both
+are kept. Each result has 64 KiB of answer and text to read for this.
+Past it nothing more is parsed or compared and a block that looks like
+JSON is kept as written. Everything shown beside one answer shares 8 KiB
+and ends with `…` where it was cut. Once that is full, later blocks are
+not read. The flattener holds no more of a value than it can show.
+
+A serializer that orders members differently in the two copies now shows
+both. That costs rows, not information. Evidence is in the
+[projection cases](../roost/providers/codex/routing.rs): the cost of one
+comparison is asserted to the byte, and seven repeats of a 10 KiB answer
+are read three times and no more. Revisit if a common server is seen to
+order the two copies differently, or if 8 KiB beside an answer hides
+something that mattered.
+

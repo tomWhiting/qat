@@ -506,6 +506,8 @@ fn structured_results_are_listed_and_what_an_item_carried_is_kept() {
              "result":{"content":[{"type":"text","text":"{\"hits\":[{\"title\":\"Fold\"}]}"}],"structuredContent":{"hits":[{"title":"Fold","score":3}]},"_meta":{"took":4}}},
             {"type":"mcpToolCall","id":"prose","server":"docs","tool":"search","status":"completed","arguments":{},
              "result":{"content":[{"type":"text","text":"One hit."}],"structuredContent":{"count":1}}},
+            {"type":"mcpToolCall","id":"meta","server":"docs","tool":"search","status":"completed","arguments":{},
+             "result":{"content":[{"type":"text","text":"**One** hit."}],"isError":false,"_meta":{"took":4,"cache":"warm"}}},
             {"type":"mcpToolCall","id":"text","server":"docs","tool":"list","status":"completed","arguments":{},
              "result":{"content":[{"type":"text","text":"[{\"id\":7}]"}]}},
             {"type":"mcpToolCall","id":"plain","server":"docs","tool":"read","status":"completed","arguments":{},
@@ -531,32 +533,49 @@ fn structured_results_are_listed_and_what_an_item_carried_is_kept() {
             .find(|(k, _)| *k == kind)
             .map_or("", |(_, text)| text)
     };
-    // Structured content is the answer. Its JSON repeat is left out and
-    // the result as returned stays for inspection.
+    // Structured content is the answer. Text that says something else is
+    // listed after it, and the result as returned stays for inspection.
     assert_eq!(held[0].get("result"), Some("fields"));
-    assert_eq!(held[0].output(), "hits[0].title: Fold\nhits[0].score: 3");
+    assert_eq!(
+        held[0].output(),
+        "hits[0].title: Fold\nhits[0].score: 3\n\n[also in text]\nhits[0].title: Fold"
+    );
     assert!(part(0, "raw-result").starts_with(r#"{"content":[{"type":"text""#));
     assert!(part(0, "raw-result").contains(r#""_meta":{"took":4}"#));
     assert_eq!(held[1].output(), "One hit.\n\ncount: 1");
-    assert_eq!(held[2].output(), "[0].id: 7");
-    assert_eq!(part(2, "raw-result"), r#"[{"id":7}]"#);
+    // A plain answer stays the server's words. What came with it is kept
+    // for inspection and stays out of the transcript.
+    assert_eq!(
+        (held[2].get("result"), held[2].output()),
+        (None, "**One** hit.")
+    );
+    assert_eq!(
+        part(2, "raw-detail"),
+        "result.isError: false\nresult._meta.took: 4\nresult._meta.cache: warm"
+    );
+    assert_eq!(part(2, "raw-result"), "");
+    assert_eq!(held[3].output(), "[0].id: 7");
+    assert_eq!(part(3, "raw-result"), r#"[{"id":7}]"#);
     // Text that is not one JSON value is the server's own wording.
-    assert_eq!(held[3].get("result"), None);
-    assert_eq!(held[3].output(), "| a | b |\n[non-text content]");
-    assert_eq!(held[4].output(), "ok: true");
+    assert_eq!(held[4].get("result"), None);
+    assert_eq!(held[4].output(), "| a | b |\n[non-text content]");
+    assert_eq!(held[5].output(), "ok: true");
     // A command's output is never reinterpreted, whatever it parses as.
     assert_eq!(
-        (held[5].label, held[5].get("result"), held[5].output()),
+        (held[6].label, held[6].get("result"), held[6].output()),
         ("read x.json", None, r#"{"hits":[]}"#)
     );
     // What else an item carried is kept beside the result as returned.
-    assert_eq!(part(0, "raw-detail"), "readOnlyHint: true");
     assert_eq!(
-        part(5, "raw-detail"),
+        part(0, "raw-detail"),
+        "readOnlyHint: true\nresult._meta.took: 4"
+    );
+    assert_eq!(
+        part(6, "raw-detail"),
         "processId: 412\nsource: agent\ncommandActions[0].type: read\ncommandActions[0].command: cat x.json\ncommandActions[0].name: x.json\ncommandActions[0].path: /w/x.json"
     );
     // One action Codex could not classify: no summary is better than half.
-    assert_eq!(held[6].label, "make");
+    assert_eq!(held[7].label, "make");
 }
 
 #[test]
@@ -568,31 +587,48 @@ fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
         )
     };
     let text = |json: &str| format!(r#"{{"type":"text","text":{}}}"#, crate::json::quote(json));
-    let turns = format!(
-        r#"[{{"id":"t","status":"completed","items":[{},{},{},{},{},{},{},{}]}}]"#,
-        // The same value with its members in another order and other spacing.
-        item("same", &text(r#"{ "b": 2, "a": {"y": [1, 2], "x": 1} }"#)),
-        // Less than the structured answer says, and nothing else.
-        item("less", &text(r#"{"a":{"x":1}}"#)),
-        // One member agrees, one differs and one is new.
-        item(
+    let cases = [
+        // The same value, spaced another way, is shown once.
+        (
+            "same",
+            text("{ \"a\": {\"x\": 1, \"y\": [1, 2]},\n  \"b\": 2 }"),
+            "",
+        ),
+        // Anything else is kept beside the answer: another order, less,
+        // a member that differs, a name given twice or nothing in common.
+        (
+            "order",
+            text(r#"{"b":2,"a":{"x":1,"y":[1,2]}}"#),
+            "b: 2\na.x: 1\na.y[0]: 1\na.y[1]: 2",
+        ),
+        ("less", text(r#"{"a":{"x":1}}"#), "a.x: 1"),
+        (
             "part",
-            &text(r#"{"a":{"x":1,"y":[1,2]},"b":3,"note":"kept"}"#)
+            text(r#"{"a":{"x":1,"y":[1,2]},"b":3,"note":"kept"}"#),
+            "a.x: 1\na.y[0]: 1\na.y[1]: 2\nb: 3\nnote: kept",
         ),
-        // Nothing in common.
-        item("other", &text(r#"{"error":"quota","retry":30}"#)),
-        // An addition after a member that is covered, spaced as a serializer would.
-        item(
-            "after",
-            &text(r#"{"a": {"x": 1, "y": [1, 2]}, "b": 2, "cached": true}"#)
+        (
+            "twice",
+            text(r#"{"a":{"x":1,"y":[1,2]},"b":2,"b":9}"#),
+            "a.x: 1\na.y[0]: 1\na.y[1]: 2\nb: 2\nb: 9",
         ),
-        // A list of another length, a number and prose are not repeats.
-        item("list", &text(r#"[{"x":1}]"#)),
-        item("number", &text("2")),
-        item(
-            "mixed",
-            &format!("{},{}", text("Two found."), text(r#"{"b":2,"seen":true}"#))
+        (
+            "other",
+            text(r#"{"error":"quota","retry":30}"#),
+            "error: quota\nretry: 30",
         ),
+        ("list", text(r#"[{"x":1}]"#), "[0].x: 1"),
+    ];
+    let mut items: Vec<String> = cases.iter().map(|(id, text, _)| item(id, text)).collect();
+    // A number and prose are the server's words and come first.
+    items.push(item("number", &text("2")));
+    items.push(item(
+        "mixed",
+        &format!("{},{}", text("Two found."), text(r#"{"seen":true}"#)),
+    ));
+    let turns = format!(
+        r#"[{{"id":"t","status":"completed","items":[{}]}}]"#,
+        items.join(",")
     );
     projection::restore_turns(&mut r, Value::parse(turns.as_bytes()).unwrap(), false);
     let held: Vec<_> = r
@@ -601,29 +637,76 @@ fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
         .map(|m| Record::parse(&m.body).unwrap())
         .collect();
     let answer = "a.x: 1\na.y[0]: 1\na.y[1]: 2\nb: 2";
-    let shown = |text: &str| text.replace("ANSWER", answer);
-    for (n, expected) in [
-        "ANSWER",
-        "ANSWER",
-        "ANSWER\n\n[also in text]\nb: 3\nnote: kept",
-        "ANSWER\n\n[also in text]\nerror: quota\nretry: 30",
-        "ANSWER\n\n[also in text]\ncached: true",
-        "ANSWER\n\n[also in text]\n[0].x: 1",
-        "2\n\nANSWER",
-        "Two found.\n\nANSWER\n\n[also in text]\nseen: true",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(
-            held[n].output(),
-            shown(expected),
-            "{}",
-            held[n].get("call").unwrap()
-        );
+    for (n, (id, _, also)) in cases.iter().enumerate() {
+        let expected = if also.is_empty() {
+            answer.to_owned()
+        } else {
+            format!("{answer}\n\n[also in text]\n{also}")
+        };
+        assert_eq!(held[n].output(), expected, "{id}");
         assert_eq!(held[n].get("result"), Some("fields"));
-        assert!(!held[n].output().contains('{'));
     }
+    assert_eq!(held[7].output(), format!("2\n\n{answer}"));
+    assert_eq!(
+        held[8].output(),
+        format!("Two found.\n\n{answer}\n\n[also in text]\nseen: true")
+    );
+    assert!(held.iter().all(|record| !record.output().contains('{')));
+}
+
+#[test]
+fn telling_a_repeat_has_a_fixed_cost_and_text_beside_an_answer_a_fixed_size() {
+    use projection::{ALSO, COMPARE, beside};
+    let json = format!(r#"{{"v":"{}"}}"#, "z".repeat(10_000));
+    let answer = Value::parse(json.as_bytes()).unwrap();
+    let spaced = format!("  {}  ", json.replace(':', " : "));
+    // A repeat costs the bytes of both and nothing is added for it.
+    let (mut work, mut extra) = (COMPARE, String::new());
+    assert!(beside(answer, &spaced, &mut work, &mut extra));
+    assert_eq!(
+        (work, extra.as_str()),
+        (COMPARE - spaced.len() - json.len(), "")
+    );
+    // With the allowance one byte short, the same repeat is not read. It
+    // is kept as written, within the shared size, and says it was cut.
+    let mut work = spaced.len() + json.len() - 1;
+    assert!(beside(answer, &spaced, &mut work, &mut extra));
+    assert_eq!(work, spaced.len() + json.len() - 1);
+    assert_eq!(extra.len(), ALSO + "\n…".len());
+    assert!(extra.starts_with(r#"  {"v" : "zzz"#) && extra.ends_with("z\n…"));
+    // Later blocks add nothing and are neither parsed nor compared.
+    let before = (work, extra.clone());
+    assert!(beside(answer, &json, &mut work, &mut extra));
+    assert!(beside(answer, r#"{"other":1}"#, &mut work, &mut extra));
+    assert_eq!((work, extra), before);
+    // Prose is never taken from where the server put it.
+    assert!(!beside(
+        answer,
+        "No change.",
+        &mut COMPARE.clone(),
+        &mut String::new()
+    ));
+    assert!(!beside(
+        answer,
+        "{not json",
+        &mut COMPARE.clone(),
+        &mut String::new()
+    ));
+
+    // Seven repeats of a 10 KiB answer: three are read and left out, the
+    // fourth is past the allowance and the rest find no room.
+    let mut r = room("a");
+    let block = format!(r#"{{"type":"text","text":{}}}"#, crate::json::quote(&json));
+    let turns = format!(
+        r#"[{{"id":"t","status":"completed","items":[{{"type":"mcpToolCall","id":"big","server":"s","tool":"t","status":"completed","arguments":{{}},"result":{{"content":[{}],"structuredContent":{json}}}}}]}}]"#,
+        [block.as_str(); 7].join(",")
+    );
+    projection::restore_turns(&mut r, Value::parse(turns.as_bytes()).unwrap(), false);
+    let record = Record::parse(&r.entries[0].body).unwrap();
+    let (listed, also) = record.output().split_once("\n\n[also in text]\n").unwrap();
+    assert_eq!(listed.len(), "v: ".len() + 10_000);
+    assert_eq!(also.len(), ALSO + "\n…".len());
+    assert!(also.starts_with(r#"{"v":"zzz"#) && also.ends_with("z\n…"));
 }
 
 #[test]

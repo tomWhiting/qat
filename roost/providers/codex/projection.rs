@@ -97,7 +97,8 @@ const SHOWN: &[&str] = &[
     "tool",
     "namespace",
     "arguments",
-    "result",
+    "result.content",
+    "result.structuredContent",
     "error",
     "contentItems",
     "success",
@@ -121,7 +122,7 @@ fn said(
         } else {
             "[non-text content]".into()
         };
-        if elsewhere(&words) {
+        if block.text("type") == text_type && elsewhere(&words) {
             continue;
         }
         if !text.is_empty() {
@@ -132,37 +133,58 @@ fn said(
     text
 }
 
-/// Whether a text block is JSON sent beside a structured answer. MCP has a
-/// server repeat its answer as text for older clients, and nothing makes
-/// the two agree. Members the answer already covers are left out. The rest
-/// are added to `extra` by name, so only a true repeat goes unshown.
-#[expect(
-    clippy::disallowed_types,
-    reason = "member names of one bounded result"
-)]
-fn repeats(answer: Value<'_>, block: &str, extra: &mut String) -> bool {
-    let Ok(value) = Value::parse(block.as_bytes()) else {
-        return false;
-    };
-    if !matches!(value.raw().first(), Some(b'{' | b'[')) {
+/// Bytes of a structured answer and its text read to tell whether the
+/// text repeats the answer. Past this, both are kept without comparing.
+pub(super) const COMPARE: usize = 64 * 1024;
+/// All the text shown beside one structured answer.
+pub(super) const ALSO: usize = SECTION;
+
+/// Deal with a text block that looks like JSON sent beside a structured
+/// answer. MCP has a server repeat its answer as text for older clients,
+/// and nothing makes the two agree. A block written the same as the answer
+/// is left out. Any other is listed by name in `extra`, or kept there as
+/// written once `work` is spent, so only a true repeat goes unshown. Every
+/// block shares the size of `extra`, which says where it was cut. Returns
+/// false for prose, which stays where the server put it.
+#[expect(clippy::disallowed_types, reason = "text within the shared budget")]
+pub(super) fn beside(answer: Value<'_>, block: &str, work: &mut usize, extra: &mut String) -> bool {
+    if !block.trim_start().starts_with(['{', '[']) {
         return false;
     }
-    if crate::json::covers(answer, value) {
+    // With no room left, nothing a block holds could be shown. It is not
+    // read, and the mark says something was left out.
+    let room = ALSO.saturating_sub(extra.len());
+    if room == 0 {
+        if !extra.ends_with('…') {
+            extra.push_str("\n…");
+        }
         return true;
     }
-    let covered: Vec<String> = value
-        .children()
-        .filter_map(|member| {
-            let name = crate::json::decode(member.key?);
-            let held = answer.get(&name)?;
-            crate::json::covers(held, member.value).then_some(name)
-        })
-        .collect();
-    let skip: Vec<&str> = covered.iter().map(String::as_str).collect();
+    let cost = block.len() + answer.raw().len();
+    let mut value = None;
+    if cost <= *work {
+        *work -= cost;
+        let Ok(parsed) = Value::parse(block.as_bytes()) else {
+            return false;
+        };
+        if crate::json::same(answer, parsed) {
+            return true;
+        }
+        value = Some(parsed);
+    }
     if !extra.is_empty() {
         extra.push('\n');
     }
-    crate::json::fields(extra, value, &skip, data::activity::OUTPUT);
+    match value {
+        Some(value) => crate::json::fields(extra, value, &[], room),
+        None => {
+            let keep = block.floor_char_boundary(block.len().min(room));
+            extra.push_str(&block[..keep]);
+            if keep < block.len() {
+                extra.push_str("\n…");
+            }
+        }
+    }
     true
 }
 
@@ -245,9 +267,9 @@ impl Call {
                 let data = result
                     .and_then(|r| r.get("structuredContent"))
                     .filter(|d| d.raw() != b"null");
-                let mut extra = String::new();
+                let (mut work, mut extra) = (COMPARE, String::new());
                 let mut text = said(content, "text", |block| {
-                    data.is_some_and(|data| repeats(data, block, &mut extra))
+                    data.is_some_and(|data| beside(data, block, &mut work, &mut extra))
                 });
                 if let Some(data) = data {
                     if !text.is_empty() {

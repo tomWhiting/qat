@@ -62,41 +62,58 @@ pub fn decode(value: Value<'_>) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-/// Whether `whole` already states everything `part` does: each member of
-/// an object in `part` is in `whole` with a value it covers, lists agree
-/// item for item and anything else is the same text or the same token.
-/// Member order and spacing do not matter. `1` and `1.0` are not the same
-/// token, and nesting past 32 levels is not followed, so a doubt reads as
-/// something more to show.
-pub fn covers(whole: Value<'_>, part: Value<'_>) -> bool {
-    fn at(whole: Value<'_>, part: Value<'_>, depth: usize) -> bool {
-        let (a, b) = (whole.raw(), part.raw());
-        match (a.first(), b.first()) {
-            (Some(b'{'), Some(b'{')) if depth < 32 => part.children().all(|member| {
-                member.key.is_some_and(|key| {
-                    whole
-                        .get(&decode(key))
-                        .is_some_and(|held| at(held, member.value, depth + 1))
-                })
-            }),
-            (Some(b'['), Some(b'[')) if depth < 32 => {
-                let mut rest = whole.children();
-                part.children()
-                    .all(|p| rest.next().is_some_and(|w| at(w.value, p.value, depth + 1)))
-                    && rest.next().is_none()
+/// Whether two JSON values are written the same way apart from the spacing
+/// between tokens. One pass over both, no lookups and nothing held, so the
+/// work is at most their combined length. Members in another order, an
+/// escape spelled differently or a repeated name make them differ, and a
+/// caller in doubt keeps both.
+pub fn same(a: Value<'_>, b: Value<'_>) -> bool {
+    // Valid JSON has spacing only between tokens, never inside a string
+    // unless it is part of the text.
+    fn tokens(raw: &[u8]) -> impl Iterator<Item = u8> + '_ {
+        let (mut text, mut escaped) = (false, false);
+        raw.iter().copied().filter(move |&byte| {
+            if text {
+                (text, escaped) = (escaped || byte != b'"', !escaped && byte == b'\\');
+                return true;
             }
-            (Some(b'"'), Some(b'"')) => decode(whole) == decode(part),
-            (Some(b'{' | b'[' | b'"'), _) | (_, Some(b'{' | b'[' | b'"')) => false,
-            _ => a == b,
-        }
+            text = byte == b'"';
+            !matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+        })
     }
-    at(whole, part, 0)
+    tokens(a.raw()).eq(tokens(b.raw()))
+}
+
+/// A string's text up to `limit` bytes with its full decoded length, or
+/// that much of any other value as written. Nothing past the limit is held.
+#[expect(
+    clippy::disallowed_types,
+    reason = "scratch for one value, bounded by the caller's limit"
+)]
+fn within(value: Value<'_>, limit: usize) -> (String, usize) {
+    let raw = value.raw();
+    let mut bytes = Vec::new();
+    let mut size = 0;
+    let mut take = |piece: &[u8]| {
+        size += piece.len();
+        let room = limit.saturating_sub(bytes.len());
+        bytes.extend_from_slice(&piece[..piece.len().min(room)]);
+    };
+    if raw.first() == Some(&b'"') {
+        let _ = value.decode(|_, piece| take(piece));
+    } else {
+        take(raw);
+    }
+    // A cut can fall inside a character.
+    let valid = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
+    bytes.truncate(valid);
+    (String::from_utf8(bytes).unwrap_or_default(), size)
 }
 
 /// Readable `name: value` lines for any JSON value, for showing a tool's
 /// arguments or structured result without its envelope. Nested members are
-/// named by path. A multi-line string follows its name, indented. Top-level
-/// members named in `skip` are left out for a caller that shows them itself.
+/// named by path. A multi-line string follows its name, indented. Members
+/// whose path is in `skip` are left out for a caller that shows them itself.
 /// Stops with a final `…` line at `limit` bytes.
 #[expect(
     clippy::disallowed_types,
@@ -141,10 +158,7 @@ fn walk(
             if list {
                 let _ = write!(path, "[{n}]");
             } else {
-                let name = child.key.map(decode).unwrap_or_default();
-                if depth == 0 && skip.contains(&name.as_str()) {
-                    continue;
-                }
+                let name = child.key.map_or_else(String::new, |key| within(key, 256).0);
                 if mark > 0 {
                     path.push('.');
                 }
@@ -153,6 +167,10 @@ fn walk(
                         .take(64)
                         .map(|c| if c.is_control() { ' ' } else { c }),
                 );
+                if skip.contains(&path.as_str()) {
+                    path.truncate(mark);
+                    continue;
+                }
             }
             let more = walk(out, child.value, path, skip, (end, each), depth + 1);
             path.truncate(mark);
@@ -165,17 +183,15 @@ fn walk(
     if out.len() >= end {
         return false;
     }
-    let mut text = if raw.first() == Some(&b'"') {
-        decode(value)
-    } else {
-        String::from_utf8_lossy(raw).into_owned()
-    };
-    if text.len() > each {
-        let size = text.len();
+    // Hold no more of a value than can be shown: its allowance, or one
+    // byte past the room left, which is enough to know it did not fit.
+    let room = end - out.len();
+    let (mut text, size) = within(value, each.min(room.saturating_add(1)));
+    let whole = size == text.len() || size > each;
+    if size > each {
         text.truncate(text.floor_char_boundary(each));
         let _ = write!(text, "… ({size} bytes)");
     }
-    let room = end - out.len();
     let keep = &text[..text.floor_char_boundary(text.len().min(room))];
     if path.is_empty() {
         out.push_str(keep);
@@ -192,12 +208,59 @@ fn walk(
         out.push_str(keep);
     }
     out.push('\n');
-    keep.len() == text.len()
+    whole && keep.len() == text.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_value_is_told_by_its_tokens_alone() {
+        let whole = r#"{"a":{"x":1,"y":[1,{"k":"v w"}]},"b":"two","c":null}"#;
+        for (other, expected) in [
+            (whole, true),
+            (
+                "{ \"a\" : {\"x\":1, \"y\": [ 1,\n{\"k\":\t\"v w\"} ] },\r\n \"b\":\"two\", \"c\":null }",
+                true,
+            ),
+            // Spacing inside a string is part of the text.
+            (
+                r#"{"a":{"x":1,"y":[1,{"k":"vw"}]},"b":"two","c":null}"#,
+                false,
+            ),
+            (
+                r#"{"a":{"x":1,"y":[1,{"k":"v  w"}]},"b":"two","c":null}"#,
+                false,
+            ),
+            // Another order, less, more or a repeated name is not the same.
+            (
+                r#"{"b":"two","a":{"x":1,"y":[1,{"k":"v w"}]},"c":null}"#,
+                false,
+            ),
+            (r#"{"a":{"x":1,"y":[1,{"k":"v w"}]},"b":"two"}"#, false),
+            (
+                r#"{"a":{"x":1,"y":[1,{"k":"v w"}]},"b":"two","c":null,"c":1}"#,
+                false,
+            ),
+            (
+                r#"{"a":{"x":1.0,"y":[1,{"k":"v w"}]},"b":"two","c":null}"#,
+                false,
+            ),
+        ] {
+            let (a, b) = (whole.as_bytes(), other.as_bytes());
+            assert_eq!(
+                same(Value::parse(a).unwrap(), Value::parse(b).unwrap()),
+                expected,
+                "{other}"
+            );
+        }
+        // A quote after an escaped backslash ends the string.
+        let (a, b) = (br#"["a\\", "b c"]"#, br#"["a\\","b c" ]"#);
+        assert!(same(Value::parse(a).unwrap(), Value::parse(b).unwrap()));
+        let (a, b) = (br#"["a\" ,b"]"#, br#"["a\",b"]"#);
+        assert!(!same(Value::parse(a).unwrap(), Value::parse(b).unwrap()));
+    }
 
     #[test]
     #[expect(clippy::disallowed_types, reason = "one small rendered fixture")]
@@ -229,32 +292,25 @@ mod tests {
             fields(&mut out, Value::parse(raw.as_bytes()).unwrap(), &[], 64);
             assert_eq!(out, text);
         }
-        // One value covers another that says no more than it does.
-        let whole = r#"{"a":{"x":1,"y":[1,{"k":"v\u0041"}]},"b":"two","c":null}"#;
-        for (part, covered) in [
-            (
-                r#"{ "c" : null, "a" : { "y" : [1, {"k": "vA"}], "x" : 1 }, "b":"two" }"#,
-                true,
-            ),
-            (r#"{"a":{"x":1}}"#, true),
-            ("{}", true),
-            (r#"{"a":{"x":1,"z":0}}"#, false),
-            (r#"{"a":{"y":[1]}}"#, false),
-            (r#"{"a":{"y":[1,{"k":"vA"},2]}}"#, false),
-            (r#"{"b":2}"#, false),
-            (r#"{"a":{"x":1.0}}"#, false),
-            (r#"{"a":{"x":"1"}}"#, false),
-            (r#"{"c":"null"}"#, false),
-            (r#"["a"]"#, false),
-            ("null", false),
-        ] {
-            let (w, p) = (whole.as_bytes(), part.as_bytes());
-            assert_eq!(
-                covers(Value::parse(w).unwrap(), Value::parse(p).unwrap()),
-                covered,
-                "{part}"
-            );
-        }
+        // A path names a nested member to leave out.
+        let mut out = String::new();
+        let skip = ["deep.list", "note", "list"];
+        fields(&mut out, Value::parse(raw).unwrap(), &skip, 4096);
+        assert_eq!(
+            out,
+            "command: ls\ntimeout: 5\nflag: true\nnone: null\ndeep.empty: {}\ntab key: x"
+        );
+        // A long value costs what is shown of it, whatever its size.
+        let big = format!(r#"{{"a":"{}","b":1}}"#, "é".repeat(50_000));
+        let value = Value::parse(big.as_bytes()).unwrap();
+        let (held, size) = within(value.get("a").unwrap(), 9);
+        assert_eq!((held.as_str(), size), ("éééé", 100_000));
+        let mut out = String::new();
+        outline(&mut out, value, &[], 64, 9);
+        assert_eq!(out, "a: éééé… (100000 bytes)\nb: 1");
+        let mut out = String::new();
+        fields(&mut out, value, &[], 9);
+        assert_eq!(out, "a: éééé\n…");
         // Past the depth bound a member is shown as it was written.
         let deep = br#"{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}"#;
         let mut out = String::new();

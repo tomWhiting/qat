@@ -223,6 +223,9 @@ impl View {
             .filter(|k| self.messages.contains_key(k))
             .or_else(|| self.messages.keys().next_back().copied())
         {
+            // Hold the call itself, not its place in a group, so the view
+            // cannot come to show another call.
+            let id = self.messages[&id].subject().map_or(id, |call| call.id);
             self.details = Some((id, 0));
         } else {
             self.notice = "No messages yet".into()
@@ -249,11 +252,19 @@ impl View {
                 meta.recipient(&self.default_agent)
             ),
         )?;
-        let Some(msg) = self.messages.get(&id) else {
+        // The message with this ID, or the group that holds the call with
+        // it. A call that has gone is reported, never replaced by another.
+        let held = self
+            .messages
+            .range(..=id)
+            .next_back()
+            .and_then(|(&at, msg)| {
+                let call = msg.calls.iter().find(|call| call.id == id);
+                (call.is_some() || (at == id && msg.calls.is_empty())).then_some((msg, call))
+            });
+        let Some((msg, call)) = held else {
             return field(rows, 1, w, DIM, "Item evicted · Esc back");
         };
-        // A group speaks for the call last chosen in it, or its first.
-        let call = msg.subject();
         let at = call.map_or(msg.observed, |c| c.observed);
         let time = if let Some((year, month, day)) = date(at, self.offset).filter(|_| at != 0) {
             let z = self.offset.abs() / 60;

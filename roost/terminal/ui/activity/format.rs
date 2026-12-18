@@ -105,28 +105,29 @@ const TAIL: (usize, usize) = (20, 2048);
 /// The start of `text`, and when it runs past the display budget the
 /// number of lines left out and the end.
 fn excerpt(text: &str) -> (&str, Option<(usize, &str)>) {
-    let whole = text.len() <= HEAD.1 + TAIL.1 && text.split('\n').nth(HEAD.0 + TAIL.0).is_none();
+    // A final line break ends the last line. It is not a line of its own.
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let whole = body.len() <= HEAD.1 + TAIL.1 && body.split('\n').nth(HEAD.0 + TAIL.0).is_none();
     if whole {
         return (text, None);
     }
-    let mut head = text
+    let head = body
         .match_indices('\n')
         .nth(HEAD.0 - 1)
-        .map_or(text.len(), |(at, _)| at)
+        .map_or(body.len(), |(at, _)| at)
         .min(HEAD.1);
-    head = text.floor_char_boundary(head);
-    let rest = &text[head..];
-    let mut tail = rest
+    let head = body.floor_char_boundary(head);
+    let rest = &body[head..];
+    let tail = rest
         .rmatch_indices('\n')
         .nth(TAIL.0 - 1)
         .map_or(0, |(at, _)| at + 1)
         .max(rest.len().saturating_sub(TAIL.1));
-    tail = rest.ceil_char_boundary(tail);
+    let tail = rest.ceil_char_boundary(tail);
     // The break that ends the last line shown is not a line left out.
     let between = &rest[..tail];
     let hidden = between.matches('\n').count() - usize::from(between.starts_with('\n'));
-    let hidden = hidden.max(1);
-    (&text[..head], Some((hidden, &rest[tail..])))
+    (&body[..head], Some((hidden.max(1), &rest[tail..])))
 }
 
 /// A result within the display budget. What a command or a file printed,
@@ -295,13 +296,27 @@ mod tests {
     #[test]
     fn an_excerpt_keeps_both_ends_and_counts_what_lies_between() {
         assert_eq!(excerpt("short\ntext"), ("short\ntext", None));
-        let lines: String = (1..=100).map(|n| format!("{n}\n")).collect();
-        let (head, more) = excerpt(&lines);
-        let (hidden, tail) = more.unwrap();
-        assert!(head.starts_with("1\n2\n") && head.ends_with("\n40"));
+        let numbered = |last: usize| -> String { (1..=last).map(|n| format!("{n}\n")).collect() };
+        // A hundred lines show the first forty and the last twenty, with
+        // or without a final line break, and count the forty between.
+        for text in [numbered(100), numbered(100).trim_end().to_owned()] {
+            let (head, more) = excerpt(&text);
+            let (hidden, tail) = more.unwrap();
+            let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+            let range =
+                |from: usize, to: usize| (from..=to).map(|n| n.to_string()).collect::<Vec<_>>();
+            assert_eq!(lines(head), range(1, 40));
+            assert_eq!(hidden, 40);
+            assert_eq!(lines(tail), range(81, 100));
+        }
+        // Sixty lines fit. One more leaves one out.
+        assert_eq!(excerpt(&numbered(60)), (numbered(60).as_str(), None));
+        let text = numbered(61);
+        let (head, more) = excerpt(&text);
+        assert!(head.ends_with("\n40"));
         assert_eq!(
-            (hidden, tail.lines().next(), tail.lines().last()),
-            (41, Some("82"), Some("100"))
+            more,
+            Some((1, numbered(61).trim_end().split_once("41\n").unwrap().1))
         );
         // One very long line is bounded by size, on character boundaries.
         let wide = "é".repeat(20_000);

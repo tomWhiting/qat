@@ -102,9 +102,6 @@ impl View {
             }
         };
         self.selected.iter_mut().for_each(moved);
-        if let Some((id, _)) = &mut self.details {
-            moved(id);
-        }
         if let Some((id, _)) = &mut self.keep {
             moved(id);
         }
