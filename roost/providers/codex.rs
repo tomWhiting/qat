@@ -926,6 +926,7 @@ impl Provider for Codex {
                         return Ok(Change::None);
                     }
                     r.turn.clear();
+                    r.settle(&t.text("id"));
                     if let Some(n) = r.question.take() {
                         self.questions.remove(&n);
                     }
@@ -963,14 +964,23 @@ impl Provider for Codex {
             | names::ITEM_COMMAND_EXECUTION_OUTPUT_DELTA => {
                 let key = p.text("itemId");
                 if !key.is_empty() && key.len() <= 256 {
-                    let kind = if method == names::ITEM_AGENT_MESSAGE_DELTA {
-                        "agent"
-                    } else if method == names::ITEM_PLAN_DELTA {
-                        "plan"
+                    let turn = p.text("turnId");
+                    let delta = p.text("delta");
+                    if method == names::ITEM_COMMAND_EXECUTION_OUTPUT_DELTA {
+                        // Output joins the command that produced it.
+                        r.activity_output(&turn, &key, "command", &delta);
+                    } else if method == names::ITEM_AGENT_MESSAGE_DELTA {
+                        r.put_at(&turn, &key, "agent", &delta, true);
                     } else {
-                        "command"
-                    };
-                    r.put_at(&p.text("turnId"), &key, kind, &p.text("delta"), true);
+                        r.put_at(&turn, &key, "plan", &delta, true);
+                    }
+                }
+                return Ok(Change::Slot(slot));
+            }
+            names::ITEM_FILE_CHANGE_PATCH_UPDATED => {
+                let key = p.text("itemId");
+                if !key.is_empty() && key.len() <= 256 {
+                    projection::Call::revised(&key, p.get("changes")).record(r, &p.text("turnId"));
                 }
                 return Ok(Change::Slot(slot));
             }

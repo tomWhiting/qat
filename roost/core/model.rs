@@ -258,23 +258,36 @@ impl Room {
         {
             return;
         }
-        self.rev += 1;
-        let i = found.unwrap_or_else(|| {
-            self.entries.push_back(Entry {
-                id: self.rev,
-                observed: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs(),
-                rev: self.rev,
-                key: key.to_string(),
-                turn: turn.into(),
-                kind,
-                body: String::new(),
-                clipped: false,
-            });
-            self.entries.len() - 1
+        let i = found.unwrap_or_else(|| self.entry(turn, key, kind));
+        self.store(i, kind, body, append, at, false);
+    }
+    pub(crate) fn entry(&mut self, turn: &str, key: &str, kind: &'static str) -> usize {
+        self.entries.push_back(Entry {
+            id: self.rev + 1,
+            observed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            rev: self.rev + 1,
+            key: key.to_string(),
+            turn: turn.into(),
+            kind,
+            body: String::new(),
+            clipped: false,
         });
+        self.entries.len() - 1
+    }
+    /// `record` is true only for a body composed by [`Room::activity`].
+    pub(crate) fn store(
+        &mut self,
+        i: usize,
+        kind: &'static str,
+        body: &str,
+        append: bool,
+        at: Option<u64>,
+        record: bool,
+    ) {
+        self.rev += 1;
         let msg = &mut self.entries[i];
         let limit = if kind == "you" { PROMPT } else { ITEM };
         self.bytes -= msg.body.len();
@@ -291,11 +304,23 @@ impl Room {
             }
             msg.clipped = false;
         }
-        let n = body.floor_char_boundary(body.len().min(limit.saturating_sub(msg.body.len())));
+        let before = msg.body.len();
+        let n = body.floor_char_boundary(body.len().min(limit.saturating_sub(before)));
         msg.body.push_str(&body[..n]);
         if n < body.len() {
             msg.body.push_str("\n… [item clipped]");
             msg.clipped = true
+        }
+        // Text from elsewhere must not read as a call record. Only a tab
+        // that this write placed is replaced, so output appended to a real
+        // record leaves its header alone. Both bytes are one wide.
+        if !record
+            && crate::data::activity::kind(kind)
+            && let Some(at) = msg.body.find('\n')
+            && at + 1 >= before
+            && msg.body.as_bytes().get(at + 1) == Some(&b'\t')
+        {
+            msg.body.replace_range(at + 1..at + 2, " ");
         }
         self.bytes += msg.body.len();
         while self.entries.len() > 512 || self.bytes > HISTORY {

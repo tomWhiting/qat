@@ -1,6 +1,7 @@
 //! External provider protocol. Run IDs disambiguate late output from a
 //! previous turn in the same slot. An adapter never chooses another slot.
 mod activity;
+mod tools;
 use crate::{
     data::catalog::{Choices, Kind, Listing},
     json::{Json, quote},
@@ -590,12 +591,39 @@ impl Provider for Bridge {
                     return Ok(Change::Slot(slot));
                 }
             }
+            // A call and its result share the provider's call ID.
+            "tool" => {
+                let turn = v.text("turn");
+                let at = v
+                    .get("at")
+                    .and_then(|x| x.raw_id().parse::<u64>().ok())
+                    .filter(|t| observed && *t > 0);
+                let scope = if !observed {
+                    run.as_str()
+                } else if valid(&turn) {
+                    turn.as_str()
+                } else {
+                    ""
+                };
+                if !tools::record(r, scope, v, at, ("", "")) {
+                    return Err("provider tool event needs an id".into());
+                }
+                if !new {
+                    return Ok(Change::Slot(slot));
+                }
+            }
             "usage" => r.usage = wire::label(&v.text("text")),
             "error" => {
+                if !observed {
+                    r.settle(&run);
+                }
                 r.error(&v.text("text"));
                 r.turn.clear();
             }
             "done" => {
+                if !observed {
+                    r.settle(&run);
+                }
                 r.turn.clear();
                 if v.text("status") == "interrupted" {
                     r.pause();

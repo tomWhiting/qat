@@ -12,6 +12,7 @@ The original reports are preserved below. Terminal checks use isolated providers
 | [Commands](#4-skills-and-slash-commands) and [permissions](#15-permission-modes-and-tool-approvals) | [Entry origins and unavailable choices](../tests/catalog_ui.py). | Check additional grant scopes with each provider. |
 | [Context controls](#16-context-controls) | Both installed CLIs against local endpoints. | Verify subscription behaviour separately. |
 | [Dictation](#6-voice) and [session switching](#10-session-explorer) | See cases below. | Check a real device and simultaneous live work on both providers. |
+| [Tool activity](#17-tool-activity-in-the-transcript) | [Grouped calls on both providers and a plain adapter](../tests/tools.py): pairing by call ID, attribution, patches, limits, pointer and keys. | Check the installed CLIs, a real nested agent and the graphical view. |
 
 The [external adapter fixture](../tests/adapter.py) exercises the [bridge](../providers/bridge.rs) with per-session commands, invalidation, settings and refusals. The [Claude adapter](../plugins/claude.rs) and [controls](../plugins/claude_control.rs) translate native messages. The shared client owns presentation and shortcuts. Keep generated tables and provider-specific parsing out of the views. See [architecture](../ARCHITECTURE.md).
 
@@ -473,3 +474,87 @@ Keep the ordinary provider defaults. Allow a smaller starting context and explic
 - [ ] Verify minimal Claude with subscription authentication. Keep bare mode explicit.
 - [ ] Check whether the remaining Codex tools can be removed per thread without changing shared model definitions.
 - [ ] Compare model quality, request cost and latency on the same tasks before recommending a profile.
+
+## 17. Tool activity in the transcript
+
+A user asked for four read-only calls. Three Bash calls and one Read produced
+eight rows between the user message and the reply. Each row said `folded`.
+The calls appeared to belong to the user. Expanding Bash exposed a JSON
+object, including a useful description missing from the summary.
+
+For the call `git diff --stat | tail -5`, Claude supplied the description
+“Summarise size of uncommitted changes”. Keep that as the readable label.
+An example of the same activity at three levels of detail follows. Use the
+actual speaker and counts. The group is a view of the original records.
+
+```text
+▸ agent  23:58  4 tools · 3 Bash, 1 Read
+
+▾ agent  23:58  4 tools · 3 Bash, 1 Read
+  ▸ Bash  Summarise size of uncommitted changes
+  …
+
+▾ agent  23:58  4 tools · 3 Bash, 1 Read
+  ▾ Bash  Summarise size of uncommitted changes
+    $ git diff --stat | tail -5
+    lorien/docs/design.md  | 14 ++-
+    …
+```
+
+### Tasks
+
+- [x] Show the responsible agent’s display name and time from the first tool event, even before any prose. Keep known subagent attribution distinct. Use the disclosure marker alone for fold state. Keep failures and running work visible when collapsed.
+  - Done. A group's heading reads `▸ agent  23:58  4 tools · 3 Bash, 1 Read` with the conversation's agent name and the time of its first call. No prose is needed first. A child's calls sit under `↳ Critic`, named from the event's `by`, and never join the parent's row. `▸` and `▾` alone show the state. `· 1 failed`, `· 1 declined`, `· 1 no result` and `· 2 running` stay in the closed heading, which turns gold when something went wrong. The [terminal case](../tests/tools.py) checks the heading with a regular expression on all three providers and that `folded` never appears.
+- [x] Pair calls with their results by provider identity within the correct conversation, turn and caller. Keep invocation order as parallel results arrive. Handle streaming revisions, retries, duplicate events and orphan results without guessing by proximity or tool name.
+  - Done. One [record](../core/data/activity.rs) per call, keyed by the provider's call ID within its turn. The Claude adapter sends `tool` events carrying `tool_use_id`. Codex items keep their item ID. A child's calls are scoped to its task. Order is the order calls were first named, so a result arriving first changes nothing. A call named when its block starts is revised by the finished message. A repeated call event never reopens a finished call. A result for an unknown ID is kept as `Result` with `result without a recorded call`. A result naming no ID is refused. Nothing matches by position or name. A turn that ends, a finished child or a lost provider marks what is still waiting `no result`. Covered by [five unit cases](../core/data/activity.rs), the [Codex projection cases](../providers/codex/routing.rs) and the [adapter fixture](../tests/claude_stream.py) with four results in reverse order.
+- [x] Group consecutive activity from the same turn and caller into one expandable row. A single call can open directly. Expanding a group reveals one row per call. Expanding a call reveals inputs, output and status together. Preserve boundaries around messages, approvals and other speakers. Keep group and individual expansion independent through updates, resizing and slot changes.
+  - Done. Consecutive described calls of one turn and caller form one row. A message, approval, other speaker, other turn or text from an adapter that describes calls in its own words ends the group. A single call opens straight to its details. An open group lists `▸ Bash  label` rows. An open call shows command, fields, patch, output and state together. Each call remembers its own state. Updates, resizing, eviction of earlier calls and a change of slot keep it. Opening a long result while following holds its first row on screen. [Unit cases](../terminal/ui/activity.rs) cover boundaries, updates and widths. The [terminal case](../tests/tools.py) covers pointer, keys, 44 columns and a slot change. It found and now guards two defects: a click two rows down opened the call above, and a long result opened by pointer scrolled away.
+- [x] Render structured arguments and results as readable fields using available schemas and a generic fallback. Prefer descriptions, commands, paths, ranges, exit codes and useful errors. Handle unknown tools, nested data and MCP results without dumping serialized envelopes into the default transcript.
+  - Done. Arguments are read by member name, never by tool. `description` is the label, `command` a command, a path member the file, `offset` and `limit` a line range, `old_string` and `new_string` or `content` a patch. Everything else becomes `name: value` lines through a bounded [flattener](../harness/wire/src/json.rs) with dotted and indexed paths. Codex commands show `$ command`, `cwd` and a non-zero exit code. Duration is listed in the details. `mcp__server__tool` and Codex MCP items read `server / tool`. Structured MCP results are flattened the same way and text results keep Markdown tables. An unknown tool gets the generic fields. The original arguments stay in a `raw` section shown only on request. The terminal case asserts no `{"`, `status ` or section marker in the default view.
+- [x] Show edits as readable diffs with file paths, hunks, additions, removals and language-aware syntax highlighting when possible. Distinguish proposed edits from completed or failed ones. Preserve whitespace and line breaks. Keep ordinary output recognisable.
+  - Done. A patch shows its path, `@@` hunks, removals in red and additions in teal, with the language's highlighting inside each line when the path names a known language. Claude's `structuredPatch` replaces the proposal with the applied hunks and real line numbers. Codex `fileChange` items list up to eight files, each with its path, a note for an add, delete or move, and its patch. Further files are counted. An edit awaiting its result reads `proposed`, then `completed`, `failed` or `declined`. Whitespace, tabs and line breaks pass through unchanged. Command and file output is shown as it came. Styles from tool text never reach the screen. See `edits_show_a_patch_and_content_never_styles_the_screen`.
+- [x] Audit which fields survive live capture, restoration, the bridge and display clipping. Keep original data, identifiers and timestamps accessible through explicit inspection, copy, search and export where supplied. Preserve existing privacy, size and escape-sequence safeguards. Identify missing or truncated data honestly.
+  - Done, with these limits stated in the display. **Kept:** call ID, name, label, status, caller and parent, exit code, duration where the provider supplies one, time of the first event, arguments and result text. **Bounds:** the Claude adapter cuts a section at 8 KiB, raw arguments at 4 KiB and a result at 33 KiB. The room allows 12 KiB of sections and 32 KiB per record. Each cut ends in `… [clipped]` or `… [item clipped]` and the record names the cut section. **Dropped at capture:** images and other non-text result blocks, Claude's `tool_use_result` apart from its patch, Codex `commandActions`, process IDs and result metadata. A result has no time of its own. **Restoration:** Codex replays saved turns through the same projection with the turn's start time, and a finished turn's unanswered call reads `no result`. Claude does not replay a resumed transcript into the view, so earlier calls are found through search only. **Inspection:** Ctrl-L lists every fact and section including raw arguments, Ctrl-Y copies the record as held, a search hit inside a closed group opens that call, and `roost show` prints whole records. Control characters are replaced before display and text stored outside the record path cannot pose as a record. The graphical view still shows a record's stored header line when a call is opened.
+- [x] Verify Claude and Codex with isolated provider fixtures and real terminal input. Include the four-call example with reversed completion order, two calls with the same name, a failure, a missing result, streamed output, narrow panes, pointer and keyboard expansion, a large result and a code edit. Check that the default view has no redundant fold labels or raw protocol JSON and that original data remains retrievable.
+  - Done with scripted providers only. The [terminal case](../tests/tools.py) runs the real host and a real terminal against the [Codex](../tests/fake_codex.py) and [Claude](../tests/claude_stream.py) doubles and a plain adapter. It covers four calls answered last first, same-name calls, a failure, a call without a result, a result without a call, output streamed before completion, a 20,000-line result, a patch proposed, revised and applied, a child's calls, 44 and 96 columns, pointer and keyboard expansion, details, copy, a search jump and a slot change. It reads the records back through `roost show` before and after. Breaking the content guard, settlement, reopening or child attribution each fails a named case. No live provider was run. The installed CLIs and a real nested agent remain to be checked.
+
+### Where it lives
+
+The [record format](../core/data/activity.rs) belongs to core. An adapter
+states what it knows in a [`tool` event](../plugins/README.md#tool-calls).
+The [Claude adapter](../plugins/claude_tools.rs) and the
+[Codex projection](../providers/codex/projection.rs) both produce it. The
+[terminal](../terminal/ui/activity.rs) groups, formats and opens calls
+without knowing a provider or tool name. Closed calls are not formatted.
+New keys are in the [README](../README.md#use). The reasoning is in
+[D80](../../docs/decisions.md#2026-12-19--d80--one-record-per-tool-call-keyed-by-the-providers-call-id).
+
+## 18. Future ideas for discussion
+
+**Check with the user before starting any of this work.** Agree on scope
+and usage first, especially before live provider calls, parallel agents or
+load tests. The session counts below are a possible experiment only.
+
+- **Continuity.** Close a terminal mid-draft and reopen from another directory.
+  Find the same conversation, agent, running work and reading position.
+  Explore opt-in recovery of drafts, stashes and dictated text without
+  sending anything automatically. Plan how to upgrade the
+  [daemon and adapters](#14-one-roost-daemon-across-projects-and-providers)
+  while work is running.
+- **Finding the thread.** [Search message text](#7b-search) across projects
+  and providers, jump to the source and return to the previous spot.
+  Follow [forks, side conversations and subagents](#8-history-navigation-forking-and-pairing)
+  in both directions. Let a side view close while its conversation stays available.
+- **Provider coverage.** Check which skills, permissions, model choices,
+  [context controls](#16-context-controls) and background tasks survive
+  resume on each provider. Explore a handoff that lets the user review
+  exactly what would cross from one provider to another.
+- **Performance at scale.** Separate the cost of displaying a long history
+  from the cost of running agents. Start with local replay. A possible
+  follow-up is 30–60 concurrent sessions, measuring idle CPU, memory,
+  switching time, typing latency and scrolling with each cost reported
+  separately.
+- **Shared conversations across clients.** Give conversations and messages
+  stable identities so a terminal, desktop or web view can open the same
+  message and address the right agent. Leave layout and navigation to each
+  client.

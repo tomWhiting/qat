@@ -61,3 +61,127 @@ pub fn decode(value: Value<'_>) -> String {
     let _ = value.decode(|_, piece| bytes.extend_from_slice(piece));
     String::from_utf8(bytes).unwrap_or_default()
 }
+
+/// Readable `name: value` lines for any JSON value, for showing a tool's
+/// arguments or structured result without its envelope. Nested members are
+/// named by path. A multi-line string follows its name, indented. Top-level
+/// members named in `skip` are left out for a caller that shows them itself.
+/// Stops with a final `…` line at `limit` bytes.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one bounded display section and the path of the member being written"
+)]
+pub fn fields(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize) {
+    let start = out.len();
+    let mut path = String::new();
+    if !walk(out, value, &mut path, skip, start + limit, 0) {
+        if out.len() > start && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('…');
+    }
+    if out.ends_with('\n') {
+        out.pop();
+    }
+}
+
+#[expect(clippy::disallowed_types, reason = "see `fields`")]
+fn walk(
+    out: &mut String,
+    value: Value<'_>,
+    path: &mut String,
+    skip: &[&str],
+    end: usize,
+    depth: usize,
+) -> bool {
+    let raw = value.raw();
+    let nested = matches!(raw.first(), Some(b'{' | b'['));
+    if nested && depth < 6 && value.children().next().is_some() {
+        let list = raw[0] == b'[';
+        for (n, child) in value.children().enumerate() {
+            let mark = path.len();
+            if list {
+                let _ = write!(path, "[{n}]");
+            } else {
+                let name = child.key.map(decode).unwrap_or_default();
+                if depth == 0 && skip.contains(&name.as_str()) {
+                    continue;
+                }
+                if mark > 0 {
+                    path.push('.');
+                }
+                path.extend(
+                    name.chars()
+                        .take(64)
+                        .map(|c| if c.is_control() { ' ' } else { c }),
+                );
+            }
+            let more = walk(out, child.value, path, skip, end, depth + 1);
+            path.truncate(mark);
+            if !more {
+                return false;
+            }
+        }
+        return true;
+    }
+    if out.len() >= end {
+        return false;
+    }
+    let text = if raw.first() == Some(&b'"') {
+        decode(value)
+    } else {
+        String::from_utf8_lossy(raw).into_owned()
+    };
+    let room = end - out.len();
+    let keep = &text[..text.floor_char_boundary(text.len().min(room))];
+    if path.is_empty() {
+        out.push_str(keep);
+    } else if keep.contains('\n') {
+        out.push_str(path);
+        out.push(':');
+        for line in keep.split('\n') {
+            out.push_str("\n  ");
+            out.push_str(line);
+        }
+    } else {
+        out.push_str(path);
+        out.push_str(": ");
+        out.push_str(keep);
+    }
+    out.push('\n');
+    keep.len() == text.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "one small rendered fixture")]
+    fn fields_name_nested_members_and_state_their_limit() {
+        let raw = br#"{"command":"ls","timeout":5,"flag":true,"none":null,"note":"a\nb","deep":{"list":[1,{"k":"v"}],"empty":{}},"tab\tkey":"x"}"#;
+        let mut out = String::new();
+        fields(&mut out, Value::parse(raw).unwrap(), &["command"], 4096);
+        assert_eq!(
+            out,
+            "timeout: 5\nflag: true\nnone: null\nnote:\n  a\n  b\ndeep.list[0]: 1\ndeep.list[1].k: v\ndeep.empty: {}\ntab key: x"
+        );
+        let mut out = String::new();
+        fields(&mut out, Value::parse(raw).unwrap(), &[], 20);
+        assert_eq!(out, "command: ls\ntimeout: 5\n…");
+        for (raw, text) in [
+            ("\"plain\\ntext\"", "plain\ntext"),
+            ("[]", "[]"),
+            ("7", "7"),
+        ] {
+            let mut out = String::new();
+            fields(&mut out, Value::parse(raw.as_bytes()).unwrap(), &[], 64);
+            assert_eq!(out, text);
+        }
+        // Past the depth bound a member is shown as it was written.
+        let deep = br#"{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}"#;
+        let mut out = String::new();
+        fields(&mut out, Value::parse(deep).unwrap(), &[], 64);
+        assert_eq!(out, r#"a.b.c.d.e.f: {"g":1}"#);
+    }
+}

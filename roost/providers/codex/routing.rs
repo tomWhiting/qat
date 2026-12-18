@@ -410,3 +410,127 @@ fn unrelated_settings_cannot_consume_another_models_staged_effort() {
     );
     assert!(r.next_effort.is_none() && r.selected.is_none());
 }
+
+fn records(r: &Room) -> Vec<(String, &str, String)> {
+    r.entries
+        .iter()
+        .map(|m| (m.key.clone(), m.kind, m.body.clone()))
+        .collect()
+}
+
+#[test]
+fn calls_keep_their_id_order_and_last_stated_result() {
+    let mut rooms = [room("a"), room("b")];
+    let (tx, _rx) = sync_channel(1);
+    let mut provider = new(tx);
+    let shell = |stage: &str, id: &str, rest: &str| {
+        format!(
+            r#"{{"method":"item/{stage}","params":{{"threadId":"a","turnId":"t","item":{{"type":"commandExecution","id":"{id}","command":"run {id}","cwd":"/w"{rest}}}}}}}"#
+        )
+    };
+    let patch = |method: &str, body: &str| {
+        format!(r#"{{"method":"{method}","params":{{"threadId":"a","turnId":"t",{body}}}}}"#)
+    };
+    let change = |diff: &str| {
+        format!(
+            r#"[{{"path":"src/a.rs","kind":{{"type":"update","move_path":null}},"diff":"{diff}"}}]"#
+        )
+    };
+    let lines = [
+        shell("started", "one", r#","status":"inProgress""#),
+        shell("started", "two", r#","status":"inProgress""#),
+        shell("started", "lost", r#","status":"inProgress""#),
+        // Output for the second arrives in pieces before either call finishes.
+        r#"{"method":"item/commandExecution/outputDelta","params":{"threadId":"a","turnId":"t","itemId":"two","delta":"par"}}"#.into(),
+        r#"{"method":"item/commandExecution/outputDelta","params":{"threadId":"a","turnId":"t","itemId":"two","delta":"tial"}}"#.into(),
+        shell("completed", "two", r#","status":"failed","exitCode":3,"aggregatedOutput":"partial\nwhole","durationMs":9"#),
+        shell("completed", "one", r#","status":"completed","exitCode":0,"aggregatedOutput":"first""#),
+        // A late copy of the start must not reopen a finished call.
+        shell("started", "one", r#","status":"inProgress""#),
+        patch("item/started", &format!(r#""item":{{"type":"fileChange","id":"p","status":"inProgress","changes":{}}}"#, change("-a\\n+b"))),
+        patch("item/fileChange/patchUpdated", &format!(r#""itemId":"p","changes":{}"#, change("-a\\n+c"))),
+        // The same call ID in the other conversation is another call.
+        r#"{"method":"item/started","params":{"threadId":"b","turnId":"t","item":{"type":"commandExecution","id":"one","command":"elsewhere","status":"inProgress"}}}"#.into(),
+    ];
+    for line in &lines {
+        provider.event(&mut rooms, line).unwrap();
+    }
+    let held = records(&rooms[0]);
+    assert_eq!(
+        held.iter()
+            .map(|(key, ..)| key.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two", "lost", "p"]
+    );
+    assert_eq!(
+        held[0].2,
+        "Shell  run one\n\tstatus completed\tcall one\texit 0\tpart command 1\tpart fields 1\nrun one\ncwd: /w\nfirst"
+    );
+    assert_eq!(
+        held[1].2,
+        "Shell  run two\n\tstatus failed\tcall two\texit 3\tms 9\tpart command 1\tpart fields 1\nrun two\ncwd: /w\npartial\nwhole"
+    );
+    assert!(held[2].2.contains("\tstatus running\t"));
+    // A patch awaiting its outcome is a proposal, shown as last revised.
+    assert_eq!(held[3].1, "files");
+    assert_eq!(
+        held[3].2,
+        "Edit  src/a.rs\n\tstatus proposed\tcall p\tpart path 1\tpart diff 2\nsrc/a.rs\n-a\n+c\n"
+    );
+    assert_eq!(records(&rooms[1]).len(), 1);
+    provider
+        .event(
+            &mut rooms,
+            r#"{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}}"#,
+        )
+        .unwrap();
+    let held = records(&rooms[0]);
+    assert!(held[2].2.contains("\tstatus no-result\tcall lost\t"));
+    assert!(held[3].2.contains("\tstatus no-result\tcall p\t"));
+    assert!(held[0].2.contains("\tstatus completed\t"));
+    // The other conversation's call is still its own and still waiting.
+    assert!(
+        records(&rooms[1])[0]
+            .2
+            .contains("\tstatus running\tcall one\t")
+    );
+}
+
+#[test]
+fn restored_calls_keep_their_turn_time_and_say_what_never_finished() {
+    let mut r = room("a");
+    let turns = Value::parse(
+        br#"[{"id":"old","status":"completed","startedAt":1735689600,"items":[
+            {"type":"commandExecution","id":"c","command":"ls","cwd":"/w","status":"completed","exitCode":0,"aggregatedOutput":"a.rs"},
+            {"type":"mcpToolCall","id":"m","server":"docs","tool":"search","status":"inProgress","arguments":{"q":"fold"}},
+            {"type":"agentMessage","id":"said","text":"Done"}]},
+          {"id":"live","status":"inProgress","startedAt":1735689700,"items":[
+            {"type":"commandExecution","id":"c","command":"sleep 9","status":"inProgress"}]}]"#,
+    )
+    .unwrap();
+    projection::restore_turns(&mut r, turns, false);
+    let held = records(&r);
+    assert_eq!(held.len(), 4);
+    assert_eq!(
+        held[0].2,
+        "Shell  ls\n\tstatus completed\tcall c\texit 0\tpart command 1\tpart fields 1\nls\ncwd: /w\na.rs"
+    );
+    assert!(
+        held[1]
+            .2
+            .starts_with("docs / search  q: fold\n\tstatus no-result\tcall m\t"),
+        "{}",
+        held[1].2
+    );
+    assert!(held[1].2.contains(r#"{"q":"fold"}"#));
+    // The same ID in the turn still running is its own call, still waiting.
+    assert!(
+        held[3]
+            .2
+            .starts_with("Shell  sleep 9\n\tstatus running\tcall c\t")
+    );
+    assert_eq!(r.entries[0].observed, 1735689600);
+    assert_eq!(r.entries[1].observed, 1735689600);
+    assert_eq!(r.entries[3].observed, 1735689700);
+    assert_eq!(r.turn, "live");
+}

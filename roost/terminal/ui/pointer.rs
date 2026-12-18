@@ -183,6 +183,24 @@ impl View {
             .iter()
             .find(|(a, b, _, _)| (*a..=*b).contains(&row))?;
         let heading = skip == 0 && first == row;
+        // A click on a call's own row inside an open group chooses that call.
+        let call = self
+            .messages
+            .get(&id)
+            .filter(|m| !heading && !m.folded)
+            .and_then(|m| {
+                let body = first + usize::from(skip == 0);
+                let y = skip.saturating_sub(1) + row.checked_sub(body)?;
+                (y < m.height).then(|| m.call_at(y))?
+            });
+        if self.messages.get(&id)?.tool() && (heading || call.is_some()) {
+            self.focus(id, call);
+            if right {
+                return Some(Input::Byte(12));
+            }
+            self.toggle(id, call);
+            return None;
+        }
         if left
             && !heading
             && col >= 3
@@ -192,14 +210,8 @@ impl View {
         }
         let msg = self.messages.get_mut(&id)?;
         self.selected = Some(id);
-        if right || (heading && !msg.tool()) {
+        if right || heading {
             return Some(Input::Byte(12));
-        }
-        if heading && msg.tool() {
-            if msg.folded && self.drafts[&self.slot].anchor.is_none() {
-                self.drafts.get_mut(&self.slot)?.anchor = Some((id, 0));
-            }
-            msg.toggle();
         }
         self.notice = format!("{}  ·  ^L info  ^Y copy  F2 read  ^B fork", msg.key);
         None

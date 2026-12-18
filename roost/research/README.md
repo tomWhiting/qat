@@ -213,6 +213,40 @@ and `child` events were verified at the adapter only. Kept choices restored
 to a replacement process, held work and approvals owned by a run are
 covered by the fixture and not yet by the installed CLI.
 
+## Tool activity · 2026-12-19
+
+Does grouping calls into one record per call ID keep a closed transcript
+cheap, and which fields do the providers actually supply?
+
+**Fields.** Claude's tool inputs and `tool_use_result.structuredPatch` were
+read from the retained [SDK reference](../feedback/claude-agent-typescript-reference.md).
+Codex item shapes came from the installed CLI with no session started:
+`codex app-server generate-json-schema --out target/codex-schema` on
+codex-cli 0.177.2. It gives `commandExecution` with `command`, `cwd`,
+`status`, `exitCode`, `durationMs` and `aggregatedOutput`, `fileChange`
+with `changes[].path`, `kind` and `diff`, `mcpToolCall` with `server`,
+`tool`, `arguments`, `result.content`, `result.structuredContent` and
+`error`, and the `item/fileChange/patchUpdated` notice. The generated
+schema is not retained. Neither provider was run against a model.
+
+**Switching.** `python3 -IB research/tool_switch.py` on a working tree
+based on `9ddcf1a`, Apple M5 Pro, macOS 26.6.2, Rust 1.100.1 release,
+load averages 4.3–4.8. Sixty slots each hold eight commands with 30,000
+bytes of output. Four runs of two laps gave per-lap median switch times
+of 0.454–0.577 ms and maxima of 0.545–0.888 ms after the first lap of the
+first run (3.315 ms). Host RSS was 19,216–19,936 KiB and the renderer
+3,008–3,616 KiB. No frame drew closed output. The driver now accepts the
+single grouped row as well as the per-call labels of earlier releases.
+
+**Limits.** No release of `9ddcf1a` was built for an alternating
+comparison, because builds were confined to this checkout's one output
+directory. The closest earlier figure is 0.420–0.459 ms for the then
+current release on [2026-12-17](#input-during-long-conversations--2026-12-17)
+under different load, so a cost of up to about 0.1 ms per switch is not
+excluded. The preserved `target/roost-pre-record` (`dd2bfd3bfa38`) measured
+9.424–9.474 ms in the same session. Formatting cost with many calls open
+was not measured. Behaviour is covered by the [terminal case](../tests/tools.py).
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

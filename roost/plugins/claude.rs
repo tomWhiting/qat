@@ -11,6 +11,8 @@ mod context;
 mod control;
 #[path = "claude_tasks.rs"]
 mod tasks;
+#[path = "claude_tools.rs"]
+mod tools;
 use catalog::{Catalog, Listing};
 use lodestone_json::Value;
 use roost_plugins::{
@@ -508,33 +510,14 @@ fn failure(run: &str, reason: &str) {
     );
 }
 
-/// The transcript kind and text of one content block, if it has a display form.
+/// The text of one content block Claude wrote. Tool calls and results are
+/// reported apart, keyed by their call.
 #[expect(
     clippy::disallowed_types,
-    clippy::disallowed_macros,
     reason = "one block within the display budget"
 )]
-fn block_text(
-    assistant: bool,
-    block: Value<'_>,
-) -> Result<Option<(&'static str, String)>, &'static str> {
-    Ok(match (assistant, block.text("type").as_str()) {
-        (true, "text") => Some(("agent", block.text("text"))),
-        (true, "tool_use") => {
-            let input = block.get("input").map(raw_prefix).unwrap_or_default();
-            Some(("tool", format!("{}\n{input}", block.text("name"))))
-        }
-        (false, "tool_result") => {
-            let text = tool_text(block.get("content"))?;
-            let label = if block.get("is_error").is_some_and(|v| v.raw() == b"true") {
-                "Failed"
-            } else {
-                "Result"
-            };
-            Some(("tool", format!("{label} · {text}")))
-        }
-        _ => None,
-    })
+fn block_text(assistant: bool, block: Value<'_>) -> Option<(&'static str, String)> {
+    (assistant && block.text("type") == "text").then(|| ("agent", block.text("text")))
 }
 
 #[expect(
@@ -551,6 +534,9 @@ impl Turn {
             quote(clipped)
         );
     }
+    fn tool(&self, members: &str) {
+        println!(r#"{{"run":{},"event":"tool",{members}}}"#, self.run);
+    }
     fn calls(&mut self, block: Value<'_>) {
         let id = block.text("id");
         if block.text("type") == "tool_use" && check_id(&id).is_ok() && !self.tools.contains(&id) {
@@ -566,8 +552,15 @@ impl Turn {
                 let event = row.get("event").ok_or("Invalid Claude stream event")?;
                 match event.text("type").as_str() {
                     "content_block_start" => {
+                        // Name a call as soon as Claude begins it. Its
+                        // arguments follow in the finished message.
                         if let Some(block) = event.get("content_block") {
                             self.calls(block);
+                            if block.text("type") == "tool_use"
+                                && let Some(members) = tools::call(block)
+                            {
+                                self.tool(&members);
+                            }
                         }
                     }
                     "message_start" => {
@@ -605,15 +598,14 @@ impl Turn {
                 if assistant {
                     check_id(&id)?;
                 }
+                let detail = (!assistant).then(|| tools::detail(row, parts)).flatten();
                 for child in parts.children() {
                     let block = child.value;
                     if !assistant {
-                        if block.text("type") == "tool_result" {
-                            let key = block.text("tool_use_id");
-                            check_id(&key)?;
-                            if let Some((kind, text)) = block_text(false, block)? {
-                                self.item("item", kind, &format!("result.{key}"), &text);
-                            }
+                        if block.text("type") == "tool_result"
+                            && let Some(members) = tools::result(block, detail)?
+                        {
+                            self.tool(&members);
                         }
                         continue;
                     }
@@ -625,7 +617,11 @@ impl Turn {
                     let key = format!("{id}.{index}");
                     *index += 1;
                     self.calls(block);
-                    if let Some((kind, text)) = block_text(true, block)? {
+                    if block.text("type") == "tool_use" {
+                        if let Some(members) = tools::call(block) {
+                            self.tool(&members);
+                        }
+                    } else if let Some((kind, text)) = block_text(true, block) {
                         self.item("item", kind, &key, &text);
                         self.answered |= kind == "agent";
                     }

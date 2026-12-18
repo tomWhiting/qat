@@ -133,6 +133,7 @@ impl View {
         } else {
             None
         };
+        let held;
         let (turn, id, text) = if let Some(text) = selection.as_deref() {
             ("", "", text)
         } else if matches!(task, Task::Read | Task::Copy | Task::Get) {
@@ -143,7 +144,9 @@ impl View {
                 .and_then(|id| self.messages.get(&id))
                 .or_else(|| self.messages.values().rev().find(|m| m.kind == "agent"))
             {
-                (m.turn.as_str(), m.key.as_str(), m.body.as_str())
+                held = m.text();
+                let key = m.subject().map_or(m.key.as_str(), |c| c.key.as_str());
+                (m.turn.as_str(), key, &*held)
             } else {
                 self.notice = "No reply to read or copy yet".into();
                 return false;
@@ -422,17 +425,33 @@ impl View {
                 Input::Byte(10 | 13) if self.hits[self.hit].private => self.hits.clear(),
                 Input::Byte(10 | 13) => {
                     let hit = &self.hits[self.hit];
-                    if let Some((&id, _)) = self.messages.iter().find(|(_, m)| {
-                        !hit.item.is_empty()
-                            && m.key == hit.item
-                            && m.turn == hit.turn
-                            && !m.body.ends_with("[item clipped]")
-                            && m.body.contains(&self.query)
-                    }) {
-                        if let Some(message) = self.messages.get_mut(&id)
-                            && message.folded
-                        {
-                            message.toggle();
+                    let holds = |key: &str, body: &str| {
+                        key == hit.item
+                            && !body.ends_with("[item clipped]")
+                            && body.contains(&self.query)
+                    };
+                    let found = self.messages.iter().find_map(|(&id, m)| {
+                        if hit.item.is_empty() || m.turn != hit.turn {
+                            None
+                        } else if let Some(call) = m.calls.iter().find(|c| holds(&c.key, &c.body)) {
+                            Some((id, Some(call.id)))
+                        } else {
+                            holds(&m.key, &m.body).then_some((id, None))
+                        }
+                    });
+                    if let Some((id, call)) = found {
+                        if let Some(message) = self.messages.get_mut(&id) {
+                            // Show the matching call, not just its group.
+                            message.focus = call;
+                            if message.folded {
+                                message.toggle();
+                            }
+                            if let Some(target) =
+                                message.calls.iter_mut().find(|c| Some(c.id) == call)
+                            {
+                                target.open = true;
+                                message.cols = 0;
+                            }
                         }
                         self.selected = Some(id);
                         self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, 0));

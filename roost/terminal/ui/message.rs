@@ -19,69 +19,26 @@ impl Write for Limited<'_> {
         Ok(())
     }
 }
-fn diff(text: &str, mut out: impl Write) -> io::Result<()> {
-    for line in text.split_inclusive('\n') {
-        let style = if line.starts_with("@@") {
-            BLUE
-        } else if line.starts_with('+') {
-            TEAL
-        } else if line.starts_with('-') {
-            "\x1b[0;38;5;203m"
-        } else {
-            RESET
-        };
-        write!(out, "{style}{}{RESET}", line.trim_end_matches('\n'))?;
-        if line.ends_with('\n') {
-            writeln!(out)?
-        }
-    }
-    Ok(())
-}
-
 impl Message {
     pub(super) fn span(&self) -> usize {
         if self.folded { 1 } else { self.height + 2 }
-    }
-    pub(super) fn tool(&self) -> bool {
-        matches!(self.kind.as_str(), "tool" | "command" | "files" | "web")
     }
     pub(super) fn prepare(&mut self, cols: usize, rich: bool) {
         if self.cols == cols {
             return;
         }
         self.cols = cols;
+        if self.tool() {
+            return self.arrange(cols, rich);
+        }
         self.styled.clear();
         if self.kind == "request" {
             if let Some(summary) = reply::Review::compact(&self.body) {
                 self.styled.extend_from_slice(summary.as_bytes());
             }
         } else if rich && !self.folded && !self.body.contains('\x1b') {
-            let mut writer = Limited(&mut self.styled, 8 * self.body.len() + 2048);
-            let result = match self.kind.as_str() {
-                "command" => {
-                    let (cmd, body) = self
-                        .body
-                        .split_at(self.body.find('\n').map_or(self.body.len(), |i| i + 1));
-                    code(cmd, &roost_markup::lang::SHELL, &mut writer).and_then(|()| {
-                        if let Some((state, output)) = body.split_once('\n')
-                            && matches!(state, "completed" | "failed" | "declined")
-                        {
-                            writeln!(writer, "{DIM}{state}{RESET}")?;
-                            render(output, cols, writer)
-                        } else {
-                            render(body, cols, writer)
-                        }
-                    })
-                }
-                "tool" if self.body.contains('\n') => {
-                    let (title, body) = self.body.split_once('\n').unwrap();
-                    writeln!(writer, "{DIM}{title}{RESET}")
-                        .and_then(|()| render(body, cols, writer))
-                }
-                "files" => diff(&self.body, writer),
-                _ => render(&self.body, cols, writer),
-            };
-            if result.is_err() {
+            let writer = Limited(&mut self.styled, 8 * self.body.len() + 2048);
+            if render(&self.body, cols, writer).is_err() {
                 self.styled.clear()
             }
         }
@@ -90,7 +47,7 @@ impl Message {
     pub(super) fn line(&self) -> Line<'_> {
         if self.folded {
             plain(self.body.lines().next().unwrap_or(""), self.cols)
-        } else if self.styled.is_empty() {
+        } else if self.styled.is_empty() && !self.tool() {
             plain(&self.body, self.cols)
         } else {
             Line::new(&self.styled, self.cols, Label::Off).with_breaks()
@@ -119,7 +76,7 @@ pub(super) fn code(
     out.flush()
 }
 
-fn render(text: &str, cols: usize, out: impl Write) -> io::Result<()> {
+pub(super) fn render(text: &str, cols: usize, out: impl Write) -> io::Result<()> {
     if text.is_empty() {
         return Ok(());
     }

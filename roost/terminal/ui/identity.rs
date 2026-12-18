@@ -252,7 +252,9 @@ impl View {
         let Some(msg) = self.messages.get(&id) else {
             return field(rows, 1, w, DIM, "Item evicted · Esc back");
         };
-        let at = msg.observed;
+        // A group speaks for the call last chosen in it, or its first.
+        let call = msg.subject();
+        let at = call.map_or(msg.observed, |c| c.observed);
         let time = if let Some((year, month, day)) = date(at, self.offset).filter(|_| at != 0) {
             let z = self.offset.abs() / 60;
             format!(
@@ -265,18 +267,38 @@ impl View {
         } else {
             "unavailable".into()
         };
-        let text = format!(
+        let body = call.map_or(msg.body.as_str(), |c| c.body.as_str());
+        let mut text = format!(
             "Kind     {}\nTime     {}\nThread   {}\nTurn     {}\nItem     {}\nModel    {}\nDisplay  {} bytes · {} lines\n{}",
             msg.kind,
             time,
             meta.thread,
             msg.turn,
-            msg.key,
+            call.map_or(msg.key.as_str(), |c| c.key.as_str()),
             meta.model,
-            msg.body.len(),
-            msg.body.lines().count(),
+            body.len(),
+            body.lines().count(),
             meta.usage
         );
+        // Everything the host holds for a call, with the provider's own
+        // identifiers and the arguments as they were sent.
+        if let Some(call) = call {
+            use std::fmt::Write as _;
+            if let Some(record) = roost_core::data::activity::Record::parse(&call.body) {
+                let _ = write!(text, "\n\nTool     {}", record.name);
+                if !record.label.is_empty() {
+                    let _ = write!(text, "\nLabel    {}", record.label);
+                }
+                for (key, value) in record.facts() {
+                    let _ = write!(text, "\n{key:<8} {value}");
+                }
+                for (part, section) in record.parts() {
+                    let _ = write!(text, "\n\n── {part} ──\n{section}");
+                }
+            } else {
+                let _ = write!(text, "\n\n── text ──\n{}", call.body);
+            }
+        }
         let line = plain(&text, w - 2);
         let offset = offset.min(line.count().saturating_sub(h - 2));
         self.details = Some((id, offset));

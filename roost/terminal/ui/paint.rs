@@ -137,7 +137,17 @@ impl View {
             } else {
                 let mut page =
                     window::Page::new(&mut self.messages, w - 2, self.rich, &mut self.trace);
-                let (first, offset, following) = page.locate(anchor, self.scroll, visible);
+                let (mut first, mut offset, mut following) =
+                    page.locate(anchor, self.scroll, visible);
+                // Following would push a row that was just opened off the
+                // top when its text is longer than the pane. Start there.
+                if let Some((group, call)) = self.keep.take()
+                    && following
+                    && let Some(row) = page.row(group, call)
+                    && (group, row) < (first, offset)
+                {
+                    (first, offset, following) = page.locate(Some((group, row)), 0, visible);
+                }
                 anchor = (!following).then_some((first, offset));
                 {
                     let mut row = 1;
@@ -149,9 +159,10 @@ impl View {
                                 "you" => BLUE,
                                 "agent" => accent,
                                 "error" | "request" => GOLD,
+                                _ if msg.alert => GOLD,
                                 _ => DIM,
                             };
-                            let marker = if self.selected == Some(id) {
+                            let marker = if self.selected == Some(id) && msg.focus.is_none() {
                                 "›"
                             } else {
                                 " "
@@ -162,14 +173,19 @@ impl View {
                                 _ => &msg.kind,
                             };
                             let clock = identity::clock(msg.observed, self.offset);
-                            let heading = if msg.folded {
-                                format!(
-                                    "{marker} ▸ {speaker}  {clock}  folded  {}",
-                                    msg.body.lines().next().unwrap_or("")
-                                )
+                            // The marker alone says open or closed. Calls are
+                            // the agent's, or the named child's that made them.
+                            let heading = if msg.tool() {
+                                let glyph = if msg.folded { "▸" } else { "▾" };
+                                let by = msg.caller();
+                                let (link, who) = if by.is_empty() {
+                                    ("", agent)
+                                } else {
+                                    ("↳ ", by)
+                                };
+                                format!("{marker} {glyph} {link}{who}  {clock}  {}", msg.summary)
                             } else {
-                                let icon = if msg.tool() { " ▾" } else { "" };
-                                format!("{marker} {speaker}{icon}  {clock}")
+                                format!("{marker} {speaker}  {clock}")
                             };
                             field(&mut rows, row, w, style, &heading)?;
                             row += 1;

@@ -289,17 +289,7 @@ mod tests {
     use super::*;
 
     fn message(body: &str) -> Message {
-        let mut m = Message {
-            observed: 0,
-            kind: "agent".into(),
-            turn: String::new(),
-            key: String::new(),
-            body: body.into(),
-            cols: 0,
-            height: 0,
-            styled: Vec::new(),
-            folded: false,
-        };
+        let mut m = Message::said(0, "agent".into(), String::new(), String::new(), body.into());
         m.prepare(6, false);
         m
     }

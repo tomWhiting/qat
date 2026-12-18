@@ -123,6 +123,9 @@ Where no candidate dominates, keep the trade-off visible in the
   Give Help more room than Commands when the terminal allows. Keep the
   terminal background throughout a palette. Choose dictation independently
   of reading and require an explicit choice for shared microphone capture.
+  Read the tool calls of a turn as one line under the agent that made
+  them. Open a call to its inputs, result and state together. Pair results
+  by the provider's call ID and reach the original record on request.
   Enter accepts the highlighted menu item. During dictation, Send waits
   for the final words and never submits a failed or cancelled recording.
   Separate

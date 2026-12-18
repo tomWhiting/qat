@@ -1,5 +1,6 @@
 //! A disposable view. Drafts, scroll anchors and paint policy belong here.
 mod actions;
+mod activity;
 pub(crate) mod bindings;
 mod blocks;
 mod chrome;
@@ -111,6 +112,32 @@ struct Message {
     height: usize,
     styled: Vec<u8>,
     folded: bool,
+    /// Tool calls shown under this heading. Empty for anything else.
+    calls: Vec<activity::Call>,
+    summary: String,
+    alert: bool,
+    /// The call the keyboard or pointer last chose within this group.
+    focus: Option<u64>,
+}
+#[expect(clippy::disallowed_types, reason = "one host item as received")]
+impl Message {
+    fn said(observed: u64, kind: String, key: String, turn: String, body: String) -> Self {
+        Self {
+            observed,
+            kind,
+            key,
+            turn,
+            body,
+            cols: 0,
+            height: 0,
+            styled: Vec::new(),
+            folded: false,
+            calls: Vec::new(),
+            summary: String::new(),
+            alert: false,
+            focus: None,
+        }
+    }
 }
 #[expect(
     clippy::disallowed_types,
@@ -150,6 +177,8 @@ struct View {
     selected: Option<u64>,
     query: String,
     targets: Vec<(usize, usize, u64, usize)>,
+    /// A row just opened, kept on screen by the next paint.
+    keep: Option<(u64, Option<u64>)>,
     selection: selection::Selection,
     catalog: Option<(Instant, String)>,
     menu: commands::Menu,
@@ -262,20 +291,14 @@ impl View {
             let alias = &self.drafts[&self.slot].legacy_name;
             self.meta[self.slot - 1].agent.clone_from(alias);
         }
-        while self
-            .messages
-            .first_key_value()
-            .is_some_and(|(&id, _)| id < first)
-        {
-            self.messages.pop_first();
-        }
+        activity::evict(&mut self.messages, first);
         self.selection.retain_from(first);
         if let Some(reply) = &mut self.reply
             && reply.token.is_empty()
         {
             reply.token.clone_from(&self.question);
         }
-        let parked = &mut self.drafts.get_mut(&self.slot).unwrap().fold_exceptions;
+        let draft = self.drafts.get_mut(&self.slot).unwrap();
         for row in parts.filter(|x| !x.is_empty()) {
             let mut fields = row.splitn(if self.timed { 6 } else { 5 }, '\t');
             let observed = if self.timed {
@@ -292,31 +315,32 @@ impl View {
             let turn = fields.next().unwrap_or("").to_owned();
             let key = fields.next().unwrap_or("").to_owned();
             let body = fields.next().unwrap_or("").to_owned();
-            let folded = self.messages.get(&id).map_or_else(
-                || {
-                    matches!(kind.as_str(), "tool" | "command" | "files" | "web")
-                        && (self.fold ^ parked.binary_search(&id).is_ok())
-                },
-                |m| m.folded,
-            );
-            self.selection.invalidate(id);
             self.trace.source(self.slot, id, &kind, &body);
-            self.messages.insert(
-                id,
-                Message {
-                    observed,
-                    kind,
-                    key,
-                    turn,
-                    body,
-                    cols: 0,
-                    height: 0,
-                    styled: Vec::new(),
-                    folded,
-                },
-            );
+            // Calls gather under the group they belong to. An update to one
+            // call leaves its neighbours and what is open as they were.
+            let shown = if activity::is_tool(&kind) {
+                activity::place(
+                    &mut self.messages,
+                    self.fold,
+                    (&draft.fold_exceptions, &draft.open_calls),
+                    activity::Row {
+                        id,
+                        observed,
+                        kind,
+                        turn,
+                        key,
+                        body,
+                    },
+                )
+            } else {
+                self.messages
+                    .insert(id, Message::said(observed, kind, key, turn, body));
+                id
+            };
+            self.selection.invalidate(shown);
         }
-        parked.clear();
+        draft.fold_exceptions.clear();
+        draft.open_calls.clear();
         if self.meta[self.slot - 1].reply_complete() {
             if allow_read
                 && !self.refresh_on_switch
@@ -353,14 +377,8 @@ impl View {
                 self.previous = Some(self.slot);
             }
             old.selection = self.selected;
-            old.fold_exceptions.clear();
-            old.fold_exceptions.extend(
-                self.messages
-                    .iter()
-                    .filter(|(_, m)| m.tool() && m.folded != self.fold)
-                    .map(|(&id, _)| id),
-            );
         }
+        self.park();
         self.scroll = 0;
         self.catalog = None;
         self.menu = Default::default();
@@ -501,17 +519,9 @@ impl View {
             return;
         }
         match input {
-            Input::Key(Key::F(5), _) => {
-                self.fold = !self.fold;
-                for d in self.drafts.values_mut() {
-                    d.fold_exceptions.clear();
-                }
-                for m in self.messages.values_mut() {
-                    if m.tool() && m.folded != self.fold {
-                        m.toggle();
-                    }
-                }
-            }
+            Input::Key(Key::F(5), _) => self.fold_key(),
+            Input::Key(Key::Up, Mods::ALT) => self.step(true),
+            Input::Key(Key::Down, Mods::ALT) => self.step(false),
             Input::Key(Key::F(9), _) => {
                 self.rich = !self.rich;
                 for m in self.messages.values_mut() {
@@ -548,9 +558,7 @@ impl View {
                     self.command("fork", &turn);
                 }
             }
-            Input::Key(Key::Escape, _) => {
-                self.selected = None;
-            }
+            Input::Key(Key::Escape, _) => self.unfocus(),
             Input::Byte(6) => self.begin_search(),
             Input::Key(Key::F(10), _) => {
                 self.start_job(Task::Recent, "");
@@ -691,6 +699,7 @@ fn new_view(
         selected: None,
         query: String::new(),
         targets: Vec::new(),
+        keep: None,
         selection: Default::default(),
         catalog: None,
         menu: Default::default(),

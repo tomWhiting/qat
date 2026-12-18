@@ -547,7 +547,7 @@ def check_routing(binary):
         a.send("send","r-queued",thread=thread,text="queued approval")
         own=a.read("turn")
         assert (lambda e: (e["run"],e["text"]))(a.read("item"))==(own["run"],"Own work")
-        assert (lambda e: (e["run"],e["kind"]))(a.read("item"))==(own["run"],"tool")
+        assert (lambda e: (e["run"],e["id"],e["name"]))(a.read("tool"))==(own["run"],"own-tool","Read")
         ask=a.read("approval")
         assert ask["run"]==own["run"]!="r-queued",ask
         a.send("answer","r-queued",id=ask["id"],allow=True)
@@ -563,7 +563,7 @@ def check_routing(binary):
         a.send("send","r-both",thread=thread,text="merged approval")
         own=a.read("turn")
         assert a.read("item")["run"]==own["run"]
-        assert (lambda e: (e["run"],e["kind"]))(a.read("item"))==("r-both","tool")
+        assert (lambda e: (e["run"],e["status"]))(a.read("tool"))==("r-both","running")
         ask=a.read("approval")
         assert ask["run"]=="r-both",ask
         a.send("answer",own["run"],id=ask["id"],allow=True)
@@ -589,13 +589,19 @@ def check_routing(binary):
         # A child's output and status are reported apart from its parent's turn.
         a.skipped.clear()
         a.send("send","r-spawn",thread=thread,text="spawn")
-        assert a.read("item")["kind"]=="tool"
+        assert (lambda e: (e["id"],e["name"]))(a.read("tool"))==("agent-call","Agent")
         assert a.read("background")==dict(event="background",thread=thread,hold=True)
         started=a.read("task")
         assert started==dict(event="task",thread=thread,id="child-1",parent="agent-call",agent="Explore",title="look around",
                              kind="local_agent",status="running",text="",depth=1,background=True),started
         child=a.read("child")
         assert child==dict(event="child",thread=thread,task="child-1",parent="agent-call",kind="agent",id="child-frame.0",text="Child finding")
+        # A child's call is named for the child and keyed by its own call ID.
+        call,done=a.read("child"),a.read("child")
+        scope=dict(event="child",thread=thread,task="child-1",parent="agent-call",by="Explore",id="child-tool",kind="tool")
+        assert call==dict(scope,name="Grep",status="running",
+                          parts=[["fields","pattern: fold"],["path","roost"],["raw",'{"pattern": "fold", "path": "roost"}']]),call
+        assert done==dict(scope,status="completed",parts=[],output="roost/README.md"),done
         assert (lambda e: (e["run"],e["text"]))(a.read("item"))==("r-spawn","Started a helper")
         assert a.read("done")["run"]=="r-spawn"
         assert a.read("task")["status"]=="completed"
@@ -612,6 +618,46 @@ def check_routing(binary):
         assert a.turn("r-after","echo",thread=thread)=="Echoed"
     print("Claude replies and approvals matched to their run, unrelated completions, merged and deferred inputs, child output and unprompted turns OK")
 
+def check_tools(binary):
+    with Adapter(binary) as a:
+        a.send("send","r-tools",text="tools")
+        events=[]
+        while not events or events[-1]["event"] not in ("done","error"):
+            event=a.read()
+            if event.get("event") not in QUIET and event["event"]!="session":
+                events.append(event)
+        assert events[-1]["event"]=="done" and all(e["run"]=="r-tools" for e in events),events[-1]
+        # A call or result is never a bare transcript item, and no key is made up for it.
+        assert all(e["event"]=="tool" or e.get("kind")=="agent" for e in events[:-1]),[e["event"] for e in events]
+        tools=[e for e in events if e["event"]=="tool"]
+        brief=lambda e: (e["id"],e.get("name"),e["status"])
+        # Each call is named in order as Claude begins it, before its arguments exist.
+        assert [(brief(e),e["parts"]) for e in tools[:4]]==[((i,n,"running"),[]) for i,n in
+            (("call-a","Bash"),("call-b","Bash"),("call-c","Bash"),("call-d","Read"))],tools[:4]
+        first,read=tools[4],tools[7]
+        assert first["label"]=="Summarise size of uncommitted changes" and first["parts"][0]==["command","git diff --stat | tail -5"]
+        assert json.loads(dict(first["parts"])["raw"])==dict(command="git diff --stat | tail -5",description=first["label"])
+        assert read["label"]=="roost/README.md · lines 1–20" and read["parts"][0]==["path","roost/README.md"],read
+        # Results arrive last call first. Each names its own call and nothing else.
+        assert [brief(e) for e in tools[8:12]]==[("call-d",None,"completed"),("call-c",None,"failed"),
+                                                 ("call-b",None,"completed"),("call-a",None,"completed")]
+        assert tools[11]["output"]==" lorien/docs/design.md  | 14 ++-\n 5 files changed" and "name" not in tools[11]
+        assert tools[9]["output"].startswith("Exit code 1")
+        assert brief(tools[12])==("call-a","Bash","running")
+        edit,applied,big,done,mcp,stray=tools[13:19]
+        assert brief(edit)==("call-e","Edit","proposed") and edit["parts"][:2]==[
+            ["path","src/lib.rs"],["diff","-let a = 1;\n+let a = 2;\n+let b = 3;\n"]],edit
+        assert brief(applied)==("call-e",None,"completed") and applied["parts"]==[
+            ["diff","@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n"]],applied
+        assert applied["output"]=="The file src/lib.rs has been updated."
+        # A large result is cut to the display allowance, never dropped or split mid-character.
+        assert brief(done)==("call-f",None,"completed") and len(done["output"])==33*1024 and done["output"].startswith("1\n2\n")
+        assert brief(mcp)==("call-g","docs / search","running") and mcp["parts"][0]==[
+            "fields","query: fold\nfilters.kind[0]: guide\nfilters.limit: 3"],mcp
+        assert brief(stray)==("call-zzz",None,"completed") and stray["output"]=="stray"
+        assert len(tools)==19 and big["parts"][0]==["command","seq 1 20000"]
+    print("Claude tool calls named at start, keyed by call, with labels, fields, patches, limits and reversed results OK")
+
 def check_plugin(binary):
     binary=Path(binary).resolve(strict=True)
     work=binary.parent.parent/"claude-stream-check"
@@ -622,7 +668,7 @@ def check_plugin(binary):
     # Name sections after the binary to run only those.
     sections=dict(controls=lambda: check_controls(binary),startup=lambda: check_startup(binary,work),
                   discovery=lambda: check_discovery(binary,work),settings=lambda: check_settings(binary),
-                  routing=lambda: check_routing(binary))
+                  routing=lambda: check_routing(binary),tools=lambda: check_tools(binary))
     chosen=[name for name in args[2:] if not name.startswith("--")]
     assert set(chosen) <= set(sections),chosen
     try:
@@ -822,6 +868,38 @@ def ask(tool,ident=None,**echo):
         body=item["response"]
         return body["response"]["behavior"] if body["subtype"]=="success" else "refused"
 
+def tools():
+    """Four parallel read-only calls answered last first, then an edit, a large result, a call
+    left unanswered and a result for a call never made."""
+    use=lambda ident,call,name,inputs: send("assistant",message=dict(id=ident,content=[dict(type="tool_use",id=call,name=name,input=inputs)]))
+    result=lambda call,content,**extra: send("user",message=dict(content=[dict(type="tool_result",tool_use_id=call,content=content,**extra)]))
+    calls=[("call-a","Bash",dict(command="git diff --stat | tail -5",description="Summarise size of uncommitted changes")),
+           ("call-b","Bash",dict(command="git log --oneline | head -3",description="Show recent commits")),
+           ("call-c","Bash",dict(command="git status --short | wc -l",description="Count changed files")),
+           ("call-d","Read",dict(file_path="roost/README.md",offset=1,limit=20))]
+    outputs={"call-a":" lorien/docs/design.md  | 14 ++-\n 5 files changed","call-b":"9ddcf1a Apply Roost menu choices on Enter",
+             "call-c":"Exit code 1\nwc: stdin: read: Bad file descriptor","call-d":"     1→# Roost\n     2→"}
+    send("stream_event",event=dict(type="message_start",message=dict(id="msg-tools")))
+    for index,(call,name,_) in enumerate(calls):
+        send("stream_event",event=dict(type="content_block_start",index=index,content_block=dict(type="tool_use",id=call,name=name,input={})))
+    for call,name,inputs in calls:
+        use("msg-tools",call,name,inputs)
+    for call in ("call-d","call-c","call-b","call-a"):
+        result(call,outputs[call],is_error=call=="call-c")
+    # A repeated copy of a finished call must not reopen it.
+    use("msg-tools",*calls[0])
+    say("Four checks done","msg-said")
+    use("msg-edit","call-e","Edit",dict(file_path="src/lib.rs",old_string="let a = 1;",new_string="let a = 2;\nlet b = 3;"))
+    send("user",tool_use_result=dict(filePath="src/lib.rs",structuredPatch=[
+            dict(oldStart=7,oldLines=1,newStart=7,newLines=2,lines=["-let a = 1;","+let a = 2;","+let b = 3;"])]),
+         message=dict(content=[dict(type="tool_result",tool_use_id="call-e",content="The file src/lib.rs has been updated.")]))
+    use("msg-big","call-f","Bash",dict(command="seq 1 20000"))
+    result("call-f","\n".join(str(n) for n in range(1,20001)))
+    use("msg-mcp","call-g","mcp__docs__search",dict(query="fold",filters=dict(kind=["guide"],limit=3)))
+    result("call-zzz","stray")
+    say("All done","msg-end")
+    send("result",subtype="success",is_error=False,result="done")
+
 def correlated(text,key):
     """Frames as a current CLI writes them: inputs are named on what they produce."""
     life=lambda state: send("command_lifecycle",command_uuid=key,state=state)
@@ -947,6 +1025,10 @@ def turn(text,key=None):
              subagent_type="Explore",description="look around",is_backgrounded=True,spawn_depth=1)
         send("assistant",parent_tool_use_id="agent-call",agent_id="child-1",uuid="child-frame",
              message=dict(id="msg-child",content=[dict(type="text",text="Child finding")]))
+        send("assistant",parent_tool_use_id="agent-call",agent_id="child-1",uuid="child-call",
+             message=dict(id="msg-child-2",content=[dict(type="tool_use",id="child-tool",name="Grep",input=dict(pattern="fold",path="roost"))]))
+        send("user",parent_tool_use_id="agent-call",agent_id="child-1",uuid="child-result",
+             message=dict(content=[dict(type="tool_result",tool_use_id="child-tool",content="roost/README.md")]))
         say("Started a helper","msg-parent")
         send("result",subtype="success",is_error=False,result="started")
         send("system",subtype="task_updated",task_id="child-1",patch=dict(status="completed"))
@@ -956,6 +1038,8 @@ def turn(text,key=None):
         say("Follow-up without a prompt","msg-follow")
         send("result",subtype="success",is_error=False,result="follow-up",origin=dict(kind="task-notification"))
         return
+    if text=="tools":
+        return tools()
     print(json.dumps(dict(type="result",session_id="nested",parent_tool_use_id="nested-call",result="wrong slot")),flush=True)
     message="msg-one"
     send("stream_event",event=dict(type="message_start",message=dict(id=message)))

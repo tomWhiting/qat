@@ -91,6 +91,12 @@ same discovery data and stay independent of provider names. Preserve native
 operations with their own validation and approval rules. If a provider
 cannot perform a requested action, explain that at the point of use.
 
+Core owns the [tool call record](core/data/activity.rs). An adapter or
+projection states a call's name, label, status and typed sections under the
+provider's call ID. Views group and format records without knowing which
+tool or provider made them. Add a section type or fact in core before
+teaching a view to show it.
+
 A renderer can use the local protocol without importing daemon or provider
 state. Share the meaning of actions across views. Leave layout, keyboard,
 pointer and accessibility choices to each view. Keep platform helpers

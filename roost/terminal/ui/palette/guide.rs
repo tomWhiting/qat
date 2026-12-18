@@ -55,7 +55,12 @@ pub(in crate::ui) const GUIDE: &[(&str, &str)] = &[
         "Start dictation or finish for review. Send waits for final words",
     ),
     ("auto-read", "Toggle automatic speech for new replies"),
-    ("fold", "Expand or collapse tool output"),
+    (
+        "fold",
+        "Open or close the selected tool row, or every one when none is selected",
+    ),
+    ("tool-previous", "Select the tool row above"),
+    ("tool-next", "Select the tool row below"),
     ("split", "Cycle through pane layouts"),
     ("focus", "Switch focus when a second pane is open"),
     (

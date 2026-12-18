@@ -1,7 +1,7 @@
 //! Work Claude starts beside a conversation: subagents, shells and anything
 //! later releases add. Status and child output are reported apart from the
 //! parent's transcript, keyed by conversation, task and the starting tool call.
-use super::{DISPLAY, Json, Value, block_text, check_id, quote};
+use super::{DISPLAY, Json, Value, block_text, check_id, quote, tools};
 use std::fmt::Write as _;
 
 const LIMIT: usize = 64; // tasks remembered per worker
@@ -189,9 +189,33 @@ impl Tasks {
             quote(task),
             quote(&parent)
         );
+        // A child's calls are attributed to the agent that made them.
+        let by = index
+            .map(|i| &self.rows[i])
+            .map(|t| {
+                if t.agent.is_empty() {
+                    &t.title
+                } else {
+                    &t.agent
+                }
+            })
+            .filter(|name| !name.is_empty())
+            .map_or_else(String::new, |name| format!(r#","by":{}"#, quote(name)));
+        let detail = (kind == "user")
+            .then(|| tools::detail(row, parts))
+            .flatten();
         let mut latest = None;
         for (n, block) in parts.children().take(64).enumerate() {
-            let Some((label, text)) = block_text(kind == "assistant", block.value)? else {
+            let tool = match block.value.text("type").as_str() {
+                "tool_use" if kind == "assistant" => tools::call(block.value),
+                "tool_result" if kind == "user" => tools::result(block.value, detail)?,
+                _ => None,
+            };
+            if let Some(members) = tool {
+                println!("{head}{by},{members}}}");
+                continue;
+            }
+            let Some((label, text)) = block_text(kind == "assistant", block.value) else {
                 continue;
             };
             let clipped = &text[..text.floor_char_boundary(text.len().min(DISPLAY))];

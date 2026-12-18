@@ -539,6 +539,8 @@ pub fn serve_with<R>(
                 if let Some(run) = &mut r.observer {
                     run.clear();
                 }
+                // Nothing remains to answer a call that was still waiting.
+                r.abandon();
                 r.error(&reason);
             }
             h.offline = Some(reason);

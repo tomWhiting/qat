@@ -97,10 +97,23 @@ impl Bridge {
             }
             if event == "task" {
                 r.put_at("task", &id, "tool", &description(v), false);
+                // Finished work answers no more of its calls.
+                if !matches!(v.text("status").as_str(), "" | "running") {
+                    r.settle(&format!("child-{id}"));
+                }
             } else {
                 let task = v.text("task");
                 if !valid(&task) {
                     return Some(Change::None);
+                }
+                // A child's call is its own record, attributed to the child
+                // and scoped to its task. It never joins the parent's calls.
+                if v.get("status").is_some() {
+                    let by = v.text("by");
+                    let caller = wire::label(if by.is_empty() { &task } else { &by });
+                    let parent = wire::label(&v.text("parent"));
+                    tools::record(r, &format!("child-{task}"), v, None, (&caller, &parent));
+                    return Some(Change::Slot(slot));
                 }
                 let text = format!(
                     "Child · {task} · {}\n{}",
@@ -122,6 +135,10 @@ impl Bridge {
             return Some(Change::None);
         }
         match event.as_str() {
+            "tool" => {
+                tools::record(r, run, v, None, ("", ""));
+                Some(Change::Slot(slot))
+            }
             "delta" | "item" => {
                 let id = v.text("id");
                 if !valid(&id) {
@@ -139,6 +156,7 @@ impl Bridge {
             }
             "done" | "error" => {
                 self.close_question(slot, r, run);
+                r.settle(run);
                 r.follow_up = None;
                 if event == "error" {
                     r.put_at(

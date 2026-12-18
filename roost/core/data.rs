@@ -30,6 +30,7 @@ pub fn row(out: &mut String, thread: &str, turn: &str, id: &str, kind: &str, tex
         quote(text)
     );
 }
+pub mod activity;
 pub mod catalog;
 
 pub mod sessions;

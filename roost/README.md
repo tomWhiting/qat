@@ -195,10 +195,19 @@ and `ROOST_AGENT` for defaults on attach. These labels only affect display.
 With an older running host, `/name` also sets a view-local recipient. Shared
 recipient labels and message times need the new host.
 
-Tool calls start as one line. Click to unfold a result. While following
-output, a long result opens at its beginning. **End** resumes following.
-**F5** sets all tools in the pane to the same state and resets individual
-choices. Set `ROOST_TOOLS=open` to start expanded.
+The tool calls of one turn start as one line with the agent, the time and
+what ran, such as `▸ agent  23:58  4 tools · 3 Bash, 1 Read`. Failed,
+declined, unanswered and running calls stay visible in that line. A
+subagent's calls get their own line under its name. Click the line, or
+select it and press **F5**, to list the calls. Open a call to see its
+command, fields, patch, output and state together. **Option-Up** and
+**Option-Down**, or **Ctrl-W k** and **Ctrl-W j**, move between tool rows
+and **Esc** leaves them. **Ctrl-L** shows the selected call's identifiers,
+every stored section and its original arguments. **Ctrl-Y** copies the
+record. While following output, a long result opens at its beginning.
+**End** resumes following. With no tool row selected, **F5** sets all tools
+in the pane to the same state and resets individual choices. Set
+`ROOST_TOOLS=open` to start expanded.
 
 ### Reading formatted messages and tool results
 
@@ -369,6 +378,7 @@ capture. Some terminals reserve right-click for their own menu.
 | F6, F7 | Cycle columns, rows, single view. Change focus. Small windows fall back to one view |
 | Page Up/Down, End | Scroll, return to live output |
 | F5, F8, F9 | Fold tools, switch mouse capture for native selection, toggle rich text |
+| Option-Up/Down, Ctrl-W k/j | Previous or next tool row. F5 opens or closes the selected one |
 | Shift-arrows, Ctrl-W e | Extend selection, select the whole draft. Type or paste to replace it |
 | Ctrl-Y | Copy selection, selected message, search result or latest reply |
 | Enter, Ctrl-Q or Ctrl-Enter | Send or steer now, or queue a new turn |

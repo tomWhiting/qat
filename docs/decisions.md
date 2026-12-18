@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D79 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D80 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1310,3 +1310,38 @@ the final words. Edits after Send withdraw the request and the result
 stays in its original draft when the conversation changes. Revisit if
 [terminal tests](../roost/tests/interactions.py) show a partial, duplicate
 or misdirected submission.
+
+## 2026-12-19 · D80 · One record per tool call, keyed by the provider's call ID
+
+Four read-only calls produced eight transcript rows, each labelled
+`folded` and each apparently the user's. A call was keyed by its message
+and block, its result by `result.<id>`, so nothing joined them. Opening a
+call showed serialized arguments and hid the description the model had
+written for it.
+
+Options were to pair rows in the terminal by position or name, to add a
+call type to the local wire format, or to keep one record per call in the
+room under the existing kinds. Pairing in the view guesses when results
+arrive out of order or two calls share a name. A wire change would break
+attached older views and the graphical client. Choose the record. Its body
+is readable text: a title line, a tab-led line of facts and section sizes,
+the sections, then output, so streamed output is a plain append. Only the
+[record path](../roost/core/data/activity.rs) writes that second line, so
+other text cannot pose as a record.
+
+Key the record by the provider's call ID within its turn. Keep the order
+calls were first named. A repeated call cannot reopen a finished one. A
+result for an unknown ID is kept and marked. One without an ID is refused.
+A turn that ends, a finished child or a lost provider marks waiting calls
+as having no result. Adapters describe arguments by member name through
+typed sections and a bounded generic fallback, so an unknown tool or
+provider needs no terminal change. The terminal groups consecutive calls
+of one turn and caller and formats only what is open.
+
+On the [switching workload](../roost/research/README.md#tool-activity--2026-12-19)
+the grouped view measured 0.454–0.577 ms per switch with no release of the
+previous revision to compare. See the [terminal case](../roost/tests/tools.py),
+[adapter fixture](../roost/tests/claude_stream.py) and
+[event contract](../roost/plugins/README.md#tool-calls). Revisit if a
+provider reuses a call ID within a turn, a view needs sections as separate
+wire fields, or switching cost on that workload rises with history.

@@ -221,11 +221,13 @@ def protocol():
         check(n,"## Heading")
         t=Terminal("attach",n)
         frame=t.expect(b"Heading")
-        assert b"## Heading" not in frame and b"removed" not in frame and b"folded" in frame
+        closed="▸ agent".encode()
+        assert b"## Heading" not in frame and b"removed" not in frame and closed in frame
+        assert b"Edit  note" in frame and b"folded" not in frame
         t.send(b"\x1b[15~")
         t.expect(b"removed")
         t.send(b"\x1b[15~")
-        t.expect(b"folded")
+        t.expect(closed)
         t.send(b"\x1b[20~")
         t.expect(b"## Heading")
         t.detach()
@@ -589,7 +591,7 @@ def identity():
         t=Terminal("attach","1")
         frame=t.expect(b"Custom 1 Han Solo Sam")
         assert b"Message Han Solo" in frame and b"Plum" not in frame
-        assert b"catalogue / list" in frame and b"folded" in frame
+        assert b"catalogue / list" in frame and "▸ Han Solo".encode() in frame and b"folded" not in frame
         assert frame.count(b"\x1b[2J")==1 and b"hidden second line" not in frame
         import re
         assert re.search(rb"Sam  \d\d:\d\d",frame) and re.search(rb"Han Solo  \d\d:\d\d",frame),frame
@@ -606,7 +608,7 @@ def identity():
         t.send(b"\x0c")
         t.expect(b"Message Han Solo")
         t.send(b"\x1b[<0;4;5M")
-        t.expect(b"folded")
+        t.expect("▸ Han Solo".encode())
         t.send(b"/me Alex\r")
         t.expect(b"Custom 1 Han Solo Alex")
         t.send(b"precious draft")

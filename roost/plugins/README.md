@@ -240,7 +240,9 @@ request no open run can be shown to own is refused without asking.
 ```
 
 `task` follows a child from start to finish. `child` carries its output
-with the parent tool call, and never enters the parent's items. `tasks`
+with the parent tool call, and never enters the parent's items. A child's
+own [tool calls](#tool-calls) arrive as `child` events with `by` set to
+its agent name. `tasks`
 returns up to 64 children for the conversation with their latest text.
 `dropped` counts those that did not fit. Set `ROOST_CLAUDE_SUBAGENT_TEXT=1`
 to ask Claude to forward the text of foreground children as well.
@@ -602,6 +604,35 @@ at most 128 bytes. Keep the thread stable and unique across open slots.
 for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
 serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
+
+### Tool calls
+
+Report a call and its result as `tool` events that share the provider's
+own call ID. The host keeps one record per ID within the run, in the order
+calls were first named.
+
+```jsonl
+{"run":"r402-1","event":"tool","id":"toolu_7","kind":"tool","name":"Bash","label":"Summarise size of uncommitted changes","status":"running","parts":[["command","git diff --stat | tail -5"],["raw","{\"command\":\"git diff --stat | tail -5\"}"]]}
+{"run":"r402-1","event":"tool","id":"toolu_7","status":"completed","notes":[["exit","0"]],"parts":[],"output":" docs/design.md | 14 ++-"}
+```
+
+An event with a `name` describes or revises the call. One without is its
+result. `kind` is `tool`, `command`, `files` or `web`. `status` is `running`,
+`proposed` for a change awaiting its outcome, `completed`, `failed` or
+`declined`. `parts` are typed sections in display order: `command`, `path`,
+`diff` as unified patch lines, `fields` as `name: value` lines and `raw`
+for the original arguments, which are shown only on request. An unknown type
+is shown as text. A later event replaces only the section types it names.
+`output` replaces what was streamed. `notes` add short facts such as
+`exit` and `ms`. They cannot restate `status`, `call`, `by` or `parent`.
+
+A repeated call never reopens a finished one. A result for an ID that was
+never described is kept and marked as unpaired. An event without an ID is
+refused. When the run ends, calls still waiting read `no result`. Send a
+child's calls as `child` events with the same members and `by` for its
+display name. They are scoped to that task. Sections share 12 KiB and a
+record 32 KiB. A cut is marked where it happens. Text sent as an `item` of
+a tool kind stays plain text. It is shown alone and never joins a group.
 
 ### Native controls and approvals
 

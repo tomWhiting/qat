@@ -154,6 +154,34 @@ for raw in sys.stdin:
                 command="show trace",status="completed",
                 aggregatedOutput="\n".join(f"trace row {i:03d}" for i in range(240))))
             text="End of trace"
+        if a=="tools":
+            # Four commands started in order and finished last first, a patch
+            # proposed, revised and applied, an MCP call, and one never finished.
+            shells=[("sh-a","git diff --stat | tail -5"," lorien/docs/design.md  | 14 ++-\n 5 files changed"),
+                    ("sh-b","git log --oneline | head -3","9ddcf1a Apply Roost menu choices on Enter"),
+                    ("sh-c","git status --short | wc -l","wc: stdin: read: Bad file descriptor"),
+                    ("sh-d","cat roost/README.md","# Roost")]
+            shell=lambda i,c,**more: dict(type="commandExecution",id=i,command=c,cwd="/project",commandActions=[],**more)
+            for ident,command,_ in shells:
+                notice("item/started",thread,turnId=turn,item=shell(ident,command,status="inProgress"))
+            notice("item/commandExecution/outputDelta",thread,turnId=turn,itemId="sh-b",delta="9ddcf1a Apply ")
+            for ident,command,output in reversed(shells):
+                failed=ident=="sh-c"
+                notice("item/completed",thread,turnId=turn,item=shell(ident,command,aggregatedOutput=output,durationMs=12,
+                       status="failed" if failed else "completed",exitCode=2 if failed else 0))
+            change=dict(path="src/lib.rs",kind=dict(type="update",move_path=None),diff="@@ -7,1 +7,1 @@\n-let a = 1;\n+let a = 2;")
+            notice("item/started",thread,turnId=turn,item=dict(type="fileChange",id="patch",status="inProgress",changes=[change]))
+            change["diff"]="@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;"
+            notice("item/fileChange/patchUpdated",thread,turnId=turn,itemId="patch",changes=[change])
+            notice("item/completed",thread,turnId=turn,item=dict(type="fileChange",id="patch",status="completed",changes=[change]))
+            call=dict(type="mcpToolCall",id="mcp",server="docs",tool="search",arguments=dict(query="fold",filters=dict(kind=["guide"])))
+            notice("item/started",thread,turnId=turn,item=dict(call,status="inProgress"))
+            notice("item/completed",thread,turnId=turn,item=dict(call,status="completed",durationMs=40,
+                   result=dict(content=[],structuredContent=dict(hits=[dict(title="Fold",score=3)]))))
+            notice("item/completed",thread,turnId=turn,item=shell("sh-big","seq 1 20000",status="completed",exitCode=0,
+                   aggregatedOutput="\n".join(str(n) for n in range(1,20001))))
+            notice("item/started",thread,turnId=turn,item=shell("sh-lost","sleep 600",status="inProgress"))
+            text="All done"
         if a=="tables":
             notice("item/completed",thread,turnId=turn,item=dict(type="mcpToolCall",id="lookup",
                  server="catalogue",tool="list",status="completed",

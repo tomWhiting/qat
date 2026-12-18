@@ -252,17 +252,7 @@ mod tests {
     use super::*;
 
     fn clicked(body: &str, needle: &str, rich: bool) -> Option<String> {
-        let mut msg = Message {
-            observed: 0,
-            kind: "agent".into(),
-            turn: String::new(),
-            key: String::new(),
-            body: body.into(),
-            cols: 0,
-            height: 0,
-            styled: Vec::new(),
-            folded: false,
-        };
+        let mut msg = Message::said(0, "agent".into(), String::new(), String::new(), body.into());
         msg.prepare(44, rich);
         let data = std::str::from_utf8(selection::bytes(&msg)).unwrap();
         let at = data.find(needle).unwrap();

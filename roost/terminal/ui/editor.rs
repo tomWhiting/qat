@@ -127,6 +127,8 @@ pub(super) struct Draft {
     pub(super) legacy_name: String,
     // Local IDs only. Never keep inactive transcript bodies or styles.
     pub(super) fold_exceptions: Vec<u64>,
+    /// Calls opened or closed against the pane's setting, by local ID.
+    pub(super) open_calls: Vec<u64>,
     pub(super) selection: Option<u64>,
     take: Option<Take>,
 }

@@ -36,10 +36,18 @@ impl<'a> Page<'a> {
     fn span(&mut self, id: u64) -> usize {
         let m = self.messages.get_mut(&id).unwrap();
         if m.cols != self.cols {
-            self.trace.wrap(id, m.body.len());
+            self.trace.wrap(id, m.bytes());
             m.prepare(self.cols, self.rich);
         }
         m.span()
+    }
+
+    /// The row a call's own line holds within its group at this width.
+    pub(super) fn row(&mut self, id: u64, call: Option<u64>) -> Option<usize> {
+        self.messages.contains_key(&id).then(|| {
+            self.span(id);
+            call.map_or(0, |call| self.messages[&id].row_of(call))
+        })
     }
 
     // Count back from an exclusive boundary. A short page starts at row zero.
@@ -123,15 +131,15 @@ mod tests {
 
     fn item(n: usize) -> Message {
         Message {
-            observed: 0,
-            kind: "tool".into(),
-            key: String::new(),
-            turn: String::new(),
             body: "row\n".repeat(n),
-            cols: 0,
-            height: 0,
-            styled: vec![],
             folded: n == 0,
+            ..Message::said(
+                0,
+                "tool".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
         }
     }
     #[test]
