@@ -56,7 +56,6 @@ impl Panes {
         let v = &self.views[self.focus];
         !self.discard
             && v.palette.is_none()
-            && !v.help
             && v.reply.is_none()
             && v.details.is_none()
             && v.find.is_none()
@@ -149,7 +148,10 @@ impl Panes {
         let h = size.rows;
         let mut rows = screen.begin_region(&mut *out, h, 0..0)?.into_rows()?;
         let panel = self.views[self.focus].palette.take();
-        if let Some(ref p) = panel {
+        if let Some(ref p) = panel
+            && size.cols >= 20
+            && size.rows >= 6
+        {
             let mut overlay = p.overlay(&mut rows, size);
             self.draw(Offset(&mut overlay, 0), layout, size)?;
             overlay.finish()?;
@@ -158,8 +160,12 @@ impl Panes {
         }
         rows.finish()?;
         if let Some(p) = panel {
-            let (row, col) = p.cursor(size);
-            write!(out, "\x1b[{row};{col}H\x1b[?25h")?;
+            if size.cols >= 20 && size.rows >= 6 {
+                let (row, col) = p.cursor(size);
+                write!(out, "\x1b[{row};{col}H\x1b[?25h")?;
+            } else {
+                out.write_all(b"\x1b[?25l")?;
+            }
             self.views[self.focus].palette = Some(p);
         } else if let Some((mut row, mut col)) = self.views[self.focus].cursor {
             if self.focus == 1 {
@@ -265,7 +271,6 @@ impl Panes {
             || !current.jobs.is_empty()
             || current.details.is_some()
             || !current.hits.is_empty()
-            || current.help
         {
             return Err(io::Error::other(
                 "Finish the active dialog or helper in that pane first",
@@ -377,7 +382,6 @@ impl Panes {
                 || v.reply.is_some()
                 || v.find.is_some()
                 || v.details.is_some()
-                || v.help
                 || !v.hits.is_empty()
                 || v.jobs.iter().any(|j| {
                     matches!(
@@ -456,7 +460,6 @@ impl Panes {
                     }))
             {
                 let v = &mut self.views[self.focus];
-                v.help = false;
                 v.picker = None;
                 v.find = None;
                 v.hits.clear();

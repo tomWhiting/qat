@@ -118,7 +118,10 @@ Where no candidate dominates, keep the trade-off visible in the
   methods offline and send a native request to an open session. Keep its
   reply separate from the conversation. Find actions by name in the
   terminal without replacing a draft. Search help by action and see
-  its current composer binding after reload. Review native changes before
+  its current composer binding after reload. Open Commands with a colon on
+  an empty prompt. Keep a literal leading colon and pasted text available.
+  Give Help more room than Commands when the terminal allows. Separate
+  the draft from status and history on taller panes. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.
   Allow opt-in preparation of new conversations. Browsing saved sessions

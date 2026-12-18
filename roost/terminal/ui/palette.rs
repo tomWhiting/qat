@@ -208,7 +208,7 @@ impl Palette {
         }
         p
     }
-    pub(super) fn help(v: &View, first: Option<u8>) -> Self {
+    pub(super) fn help(v: &View) -> Self {
         let mut p = Self::empty();
         p.heading = "Help";
         for &(name, description) in guide::GUIDE {
@@ -226,13 +226,10 @@ impl Palette {
                 Binding(name),
             );
         }
-        for &line in &HELP[1..] {
+        for &line in HELP {
             p.add(v.keymap.help(line), "", "", Info);
         }
         commands::help_entries(|name, doc| p.add(format!("/{name}   {doc}"), "", "", Info));
-        if let Some(c) = first {
-            p.editor.edit(Input::Byte(c));
-        }
         p.filter();
         p
     }
@@ -564,8 +561,9 @@ impl Palette {
         let area = self.area(size);
         let mut accept = false;
         match input {
-            Input::Byte(b'?')
-                if self.heading == "Help"
+            Input::Key(Key::F(1), _) if self.heading == "Help" => return None,
+            Input::Byte(ch @ (b'?' | b':'))
+                if ((ch == b'?' && self.heading == "Help") || (ch == b':' && self.grouped()))
                     && self.editor.text.is_empty()
                     && v.drafts[&v.slot].text.is_empty() =>
             {
@@ -583,8 +581,8 @@ impl Palette {
                     usize::from(m.col).saturating_sub(1),
                     usize::from(m.row).saturating_sub(1),
                 );
-                if (area.x..area.x + area.width).contains(&x)
-                    && (area.y + 2..area.y + area.height - 1).contains(&y)
+                if (area.x + 1..area.x + area.width - 1).contains(&x)
+                    && (area.y + 2..area.y + 2 + area.count).contains(&y)
                 {
                     let index = area.start + y - area.y - 2;
                     if index < self.results.len() {
@@ -602,7 +600,11 @@ impl Palette {
                     {
                         return None;
                     }
-                    if !self.prompt && (area.y + 2..area.y + area.height - 1).contains(&y) {
+                    if !self.prompt
+                        && x > area.x
+                        && x + 1 < area.x + area.width
+                        && (area.y + 2..area.y + 2 + area.count).contains(&y)
+                    {
                         let index = area.start + y - area.y - 2;
                         if index < self.results.len() {
                             self.selected = index;
@@ -619,12 +621,8 @@ impl Palette {
             }
             Input::Key(Key::Up | Key::BackTab, _) if !self.prompt => self.move_by(-1),
             Input::Key(Key::Down, _) | Input::Byte(9) if !self.prompt => self.move_by(1),
-            Input::Key(Key::PageUp, _) if !self.prompt => {
-                self.move_by(-((area.height - 3) as isize))
-            }
-            Input::Key(Key::PageDown, _) if !self.prompt => {
-                self.move_by((area.height - 3) as isize)
-            }
+            Input::Key(Key::PageUp, _) if !self.prompt => self.move_by(-(area.count as isize)),
+            Input::Key(Key::PageDown, _) if !self.prompt => self.move_by(area.count as isize),
             Input::Byte(13 | 10 | 25) => accept = true,
             Input::Byte(15)
                 if self

@@ -9,7 +9,7 @@ function-key actions in the composer.
 
 | Letter | Action name | Other key | Result |
 | --- | --- | --- | --- |
-| c | `palette` | Ctrl-/ or F11 | Find and run [commands](COMMANDS.md) |
+| c | `palette` | Ctrl+:, Ctrl-/ or F11 | Find and run [commands](COMMANDS.md) |
 | h | `help` | F1 | Show keys |
 | r | `read` | F2 | Read a selection or reply, or stop reading |
 | d | `dictate` | F3 | Start or finish dictation across panes. Esc cancels |
@@ -42,6 +42,12 @@ text. **Ctrl-R** resets the search and **Ctrl-P** returns to live slots.
 Use arrows and **Enter** to open a result, or click it. **Ctrl-O** in
 either list opens the selection beside your current conversation.
 **Ctrl-W f** swaps focus. **Esc** closes the picker.
+
+On an empty draft, **:** opens Commands and **?** opens Help. Double the
+character to start a message with it. Bracketed paste always inserts text.
+**Ctrl+:** is a separate binding. It requires a terminal that reports the
+modified key, for example through CSI u or xterm modifyOtherKeys. To
+reassign it, use a line such as `Ctrl-: = stash`.
 
 ## Change the keys for one terminal
 

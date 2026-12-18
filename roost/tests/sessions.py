@@ -138,7 +138,7 @@ def test():
     t.send(b"finish codex\r")
     t.expect(b"Completed finish codex")
     t.send(b"\x17f")
-    t.expect(b"\x1b[21;12H")
+    t.expect(b"\x1b[20;12H")
     # A third host in a different directory also owns slot 1. Tab broadens
     # discovery without launching a second provider there.
     sibling=directory/"sibling"
@@ -182,11 +182,13 @@ def test():
     t.send(b"\x17l")
     t.expect(b"Archive 32")
     t.send(ids[-1].encode()+b"\x0f")
-    t.expect("#3 · claude".encode())
+    beside = t.expect(b"3/3")
+    if b"claude" not in beside:
+        t.expect(b"claude")
     assert json.loads(cli("list","--json"))["slots"][2]["thread"]==ids[-1]
     assert int(starts.read_text())==pid
     t.send(b"\x17f")
-    t.expect(b"\x1b[21;12H")
+    t.expect(b"\x1b[20;12H")
     t.send(b"\x15")
     t.detach()
     cli("stop",ok=False)

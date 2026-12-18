@@ -10,7 +10,16 @@ const WIDE: &[&str] = &[
 ];
 const COMPACT: &[&str] = &["pick", "detach", "commands", "focus", "help"];
 const COUNTS: &[&str] = &["active", "waiting", "queued", "failed", "new"];
-const EXTRA: &[&str] = &["user", "usage", "status", "keys", "permissions"];
+const EXTRA: &[&str] = &[
+    "directory",
+    "provider",
+    "shortcuts",
+    "user",
+    "usage",
+    "status",
+    "keys",
+    "permissions",
+];
 
 #[expect(
     clippy::disallowed_types,
@@ -68,9 +77,9 @@ impl Layout {
         } else if let Some(fields) = self.bottom.as_deref() {
             fields
         } else if has_status && !head.contains(&"status") {
-            &["status"]
+            &["status", "provider", "directory"]
         } else {
-            &["keys"]
+            &["provider", "directory", "shortcuts", "usage"]
         }
     }
 }
@@ -170,6 +179,9 @@ pub(super) struct Bars<'a> {
     pub agent: &'a str,
     pub who: &'a str,
     pub status: &'a str,
+    pub directory: &'a str,
+    pub provider: &'a str,
+    pub empty: bool,
     pub demo: bool,
     pub auto: bool,
     pub voice: crate::voice::Voice,
@@ -297,6 +309,23 @@ impl Bars<'_> {
                 "title" if m.title != self.agent => bar.put(&m.title, None)?,
                 "usage" => bar.put(&m.usage, None)?,
                 "status" => bar.put(self.status, None)?,
+                "directory" => bar.put(self.directory, None)?,
+                "provider" => bar.put(self.provider, None)?,
+                "shortcuts" if self.empty && self.focus => {
+                    if bar.width.saturating_sub(bar.used) < 9 {
+                        continue;
+                    }
+                    bar.put(
+                        "? help",
+                        Some(Action::Key(Input::Key(Key::F(1), Mods::NONE))),
+                    )?;
+                    if bar.width.saturating_sub(bar.used) >= 13 {
+                        bar.put(
+                            ": commands",
+                            Some(Action::Key(Input::Key(Key::F(11), Mods::NONE))),
+                        )?;
+                    }
+                }
                 "activity" => self.paint_fields(COUNTS, bar)?,
                 "active" | "waiting" | "queued" | "new" | "failed" => {
                     let n = match field {
@@ -313,7 +342,7 @@ impl Bars<'_> {
                         }
                         _ => 0,
                     };
-                    if n != 0 || matches!(field, "active" | "waiting") {
+                    if n != 0 {
                         bar.put(&format!("{n} {field}"), pick)?;
                     }
                 }
@@ -362,11 +391,20 @@ mod tests {
             layout.fields(true, true),
             ["slot", "name", "model", "status"]
         );
-        assert_eq!(layout.fields(false, true), ["keys"]);
+        assert_eq!(
+            layout.fields(false, true),
+            ["provider", "directory", "shortcuts", "usage"]
+        );
         layout.top = parse("model model");
         assert_eq!(layout.fields(true, true), TOP);
-        assert_eq!(layout.fields(false, true), ["status"]);
-        assert_eq!(layout.fields(false, false), ["keys"]);
+        assert_eq!(
+            layout.fields(false, true),
+            ["status", "provider", "directory"]
+        );
+        assert_eq!(
+            layout.fields(false, false),
+            ["provider", "directory", "shortcuts", "usage"]
+        );
         layout.bottom = parse("off");
         assert!(layout.fields(false, true).is_empty());
         assert!(parse(&" ".repeat(257)).is_none());
@@ -424,6 +462,9 @@ mod tests {
             agent: &meta[0].agent,
             who: "you",
             status: "^D detach",
+            directory: "project",
+            provider: "test",
+            empty: true,
             demo: false,
             auto: false,
             voice: Default::default(),

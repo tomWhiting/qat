@@ -51,7 +51,7 @@ def test():
             t.send(b"\r\x19\x15zzzzzz")
             t.expect(b"No matches")
             t.send(b"\x1b")
-            t.expect(b"\x1b[21;14H")
+            t.expect(b"\x1b[20;14H")
 
         blocked(b"color", b"Runs only in the Claude Code terminal")
         blocked(b"local-only", b"Found locally but not loaded")

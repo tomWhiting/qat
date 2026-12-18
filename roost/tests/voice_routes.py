@@ -85,7 +85,7 @@ def run():
         frame = t.expect("✓ dictation off".encode(), plain=True)
         assert b"speech off" in frame and b"private mic" not in frame, frame
         t.send(b"\x1b")
-        t.expect(b"\x1b[21;4H")
+        t.expect(b"\x1b[20;4H")
         t.send(b"\x17d")
         t.expect(b"Dictation disabled")
         t.detach()

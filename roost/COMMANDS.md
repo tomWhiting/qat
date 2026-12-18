@@ -2,8 +2,12 @@
 
 ## Find an action
 
-Click **Commands** or press **Ctrl-W**, release it and press **c**.
-**Ctrl-/** also works when your terminal sends it. Type a few words in
+Press **:** on an empty prompt or click **: commands**. Type **::** for a
+literal leading colon. Colons inside a draft or a bracketed paste stay literal.
+To search while writing, press **Ctrl+:**. If the terminal cannot distinguish
+that chord, press **Ctrl-W**, release it and press **c**. **Ctrl-/** and
+**F11** also work. Search, category and result count share one row when
+space allows. Type a few words in
 any order. For example, search for `rename`, press **Enter**, type
 `Rowan` and press **Enter** again. The agent's name changes and your
 unfinished message stays where you left it.
@@ -11,7 +15,8 @@ unfinished message stays where you left it.
 Use the arrows, **Page Up/Down** or the wheel. **Tab** and **Shift-Tab**
 cycle through all commands, actions, skills and provider calls. Inside a
 picker they move by one row. To search help, press **?** on an empty draft.
-Press **?** again to type a literal question mark.
+Press **?** again to type a literal question mark. **Ctrl-W h**, **F1** and
+`/help` open the same larger search window with an existing draft.
 Press **Enter** or click a result. **Esc** or a click outside dismisses
 the palette. **Ctrl-U** clears just its input. Search accepts 128 bytes
 and a single-line argument accepts 4096 bytes.

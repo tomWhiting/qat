@@ -15,7 +15,7 @@ view](gui/README.md). Use `roost gui` for a Mac window or `roost gui --web`
 for the browser. Both attach to the same project host. The terminal and
 headless host run independently of these assets.
 
-In the terminal, click **Commands** or press **Ctrl-W** then **c** to
+In the terminal, press **:** at an empty prompt, **Ctrl+:** or **Ctrl-W c** to
 [search actions and skills](COMMANDS.md) while keeping your draft in place.
 Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 [custom keys and chords](KEYS.md) or [move and hide bar fields](APPEARANCE.md).
@@ -232,8 +232,9 @@ times use the first observation by the host. Restored messages share the
 provider's turn start if available. Times use the terminal’s UTC offset at
 attach, including for earlier dates. Missing times remain blank.
 
-Use [a status helper](plugins/README.md#status-line) to replace the bottom
-shortcut hints. **F1** still opens help.
+The [bottom row](APPEARANCE.md) shows the provider, folder and usage.
+An empty prompt offers **?** for Help and **:** for Commands. A
+[status helper](plugins/README.md#status-line) can take priority there.
 
 ## Speak and listen
 

@@ -264,10 +264,10 @@ impl View {
             let f = &self.pointer;
             let draft = &self.drafts[&self.slot];
             let line = Line::plain(&draft.text, f.w - 3, Label::Off).with_breaks();
-            let y = f.skip + row.clamp(f.first, f.h - 1) - f.first;
+            let y = f.skip + row.clamp(f.first, f.h - 1 - f.gap) - f.first;
             let x = if row < f.first {
                 0
-            } else if row >= f.h {
+            } else if row >= f.h - f.gap {
                 f.w
             } else {
                 col.saturating_sub(4)

@@ -58,37 +58,13 @@ const BLUE: &str = "\x1b[0;1;38;5;111m";
 const DIM: &str = "\x1b[0;38;5;245m";
 const RESET: &str = "\x1b[0m";
 const HELP: &[&str] = &[
-    "Roost    /    keys      Type to search",
-    "{send}  send or steer      {newline}  newline",
-    "{stash} stash/recover draft    {queue} queue    {palette} Commands",
-    "{record} record timings     {help} help     Drag then {copy} copy",
-    "{new}    new draft              {picker}    conversations",
-    "{next}       next                   {previous}   previous",
-    "{page-up}/{page-down}   scroll       {follow}   follow again",
-    "{start}/{end}  draft start/end   {clear}    clear draft",
-    "{word-left}/{word-right} move by word   {backspace-word} delete word",
-    "{select-left}/{select-right} select · {select-all} select entire draft",
-    "{interrupt}    interrupt turn         {detach}    detach",
-    "{older}/{newer}  older/newer prompt     Esc       close panel",
-    "/go N     jump to slot N         {back}    switch back",
-    "{reply}    reply to waiting request   Esc cancel reply",
-    "{recent} saved threads  {picker} live  then Ctrl-G device",
-    "{read} read/stop · {dictate} dictate/finish · {auto-read} auto-read",
-    "{copy} copy      {search} search history",
-    "{fold} tool folds    {split} split layout    {focus} focus pane",
-    "{mouse} native mouse  {rich} plain/rich      {fork} fork selection",
-    "{edit} edit earlier prompt on a new branch",
-    "/me NAME   /name AGENT   {details} message details",
-    "Commands → Edit keybindings or Reload keybindings",
-    "/resume THREAD_ID     open a saved conversation",
-    "/allow N    /deny N   answer request N once",
-    "/answer N TEXT        separate answers with |",
-    "//text                send a literal leading slash",
-    "Click slot to pick, name to rename, model for choices",
-    "Right-click message for details. /voice selects helpers",
-    "/find TEXT      /fork [TURN_ID]",
-    "/save           /restore        {cancel} cancel helper",
-    "Esc   close help",
+    "?? or ::   Start a message with a literal ? or :",
+    "//text     Send a literal slash at the start",
+    "Drag to select text, then {copy} to copy",
+    "Click the model to change it, or the name to rename",
+    "Right-click a message for details",
+    "Tab changes category in Commands",
+    "Esc closes this window",
 ];
 
 mod editor;
@@ -157,7 +133,6 @@ struct View {
     drafts: BTreeMap<usize, Draft>,
     picker: Option<Picker>,
     find: Option<search::Live>,
-    help: bool,
     notice: String,
     offline: String,
     closed: bool,
@@ -392,7 +367,6 @@ impl View {
         self.targets.clear();
         self.pointer = Default::default();
         self.picker = None;
-        self.help = false;
         self.selected = self.drafts.entry(n).or_default().selection;
         self.details = None;
         self.find = None;
@@ -451,8 +425,7 @@ impl View {
             self.search_key(input);
             return;
         }
-        if !self.help
-            && self.details.is_none()
+        if self.details.is_none()
             && self.reply.is_none()
             && self.find.is_none()
             && self.picker.is_none()
@@ -478,19 +451,8 @@ impl View {
         let count = self.meta.len();
         self.notice.clear();
         if matches!(input, Input::Key(Key::F(1), _)) {
-            self.help = !self.help;
             self.picker = None;
-            return;
-        }
-        if self.help {
-            if let Input::Byte(c @ 32..=126) = input {
-                self.help = false;
-                self.palette = Some(palette::Palette::help(self, Some(c)));
-                return;
-            }
-            if matches!(input, Input::Key(Key::Escape, _) | Input::Byte(10 | 13)) {
-                self.help = false
-            }
+            self.palette = Some(palette::Palette::help(self));
             return;
         }
         if self.reply.is_some() && self.reply_key(input) {
@@ -521,13 +483,17 @@ impl View {
         if self.picker_key(input) {
             return;
         }
-        if input == Input::Byte(b'?')
+        if matches!(input, Input::Byte(b'?' | b':'))
             && self.drafts[&self.slot].text.is_empty()
             && self.hits.is_empty()
             && self.reply.is_none()
             && !self.drafts[&self.slot].listening()
         {
-            self.palette = Some(palette::Palette::help(self, None));
+            self.palette = Some(if input == Input::Byte(b':') {
+                palette::Palette::open(self)
+            } else {
+                palette::Palette::help(self)
+            });
             return;
         }
         if self.tool_key(input) || self.command_key(input) {
@@ -707,7 +673,6 @@ fn new_view(
         drafts: BTreeMap::new(),
         picker: None,
         find: None,
-        help: false,
         notice: String::new(),
         offline: String::new(),
         closed: false,

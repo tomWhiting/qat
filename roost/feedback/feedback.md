@@ -309,10 +309,10 @@ Lastly, I think we should change the default key binding for the command palette
 **Tasks**
 
 - [x] Give the command palette a rounded border and show the current shortcut.
-- [ ] Fit search, category and count on one row while keeping narrow views readable.
+- [x] Fit search, category and count on one row. Use the terminal background behind the outline. Drop the persistent navigation bars and keep confirmations and refusal reasons visible. The [terminal fixture](../tests/palette.py) checks the outline, widths and inline category. Very narrow views shorten the category or omit the count.
 - [ ] Share the picker layout and navigation with help, model selection, search and sessions. Test mouse and keyboard use on narrow terminals.
 - [x] Switch categories with Tab and Shift-Tab.
-- [ ] **Explore** colon shortcuts on an empty prompt. Preserve literal typing and paste.
+- [x] Open Commands with `:` on an empty prompt or `Ctrl+:` while composing. Use `::` for a literal colon. Verify bracketed paste, editable drafts, remapping and supported [key reports](../terminal/ui/bindings.rs).
 - [ ] **Explore** optional frequency ranking while keeping exact command matches predictable.
 
 ## 7b. Search
@@ -353,7 +353,7 @@ The help menu is just not very nice and not super easy to navigate. It would be 
 
 **Tasks**
 
-- [x] Search help by action, description and current shortcut using the shared picker.
+- [x] Search help by action, description and current shortcut using the shared picker. `?`, `/help`, Ctrl-W h and F1 all open the larger Help window. The [terminal test](../tests/palette.py) compares its size with Commands.
 - [x] Explain what each composer action does, including when a selection, provider feature or second pane is needed. The [guide](../terminal/ui/palette/guide.rs) is checked against every default binding. Search shows the effective shortcut and how to change it in the [terminal test](../tests/bindings.py).
 
 ## 10. Session explorer
@@ -378,7 +378,7 @@ I think, I also think it's really important to have visual feedback when mousing
 
 **Tasks**
 
-- [ ] Give the composer breathing room and move directory and status information below it. Check narrow and short terminals.
+- [x] Leave one blank row on either side of the draft in panes at least ten rows tall. Move directory, provider and usage below the draft and replace the default key strip with empty-prompt hints. Keep the full strip available via `ROOST_BOTTOM=keys`. Check clicks, drag selection, split panes and short screens in the [terminal tests](../tests/smoke.py).
 - [x] Press `?` on an empty draft to search help. Press it twice to type a literal question mark.
 - [x] Underline clickable toolbar actions and highlight the hovered action. Verify pointer movement in the [terminal fixture](../tests/discovery.py).
 

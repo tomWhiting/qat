@@ -16,11 +16,11 @@ def codex():
         cli("ask", "review")
         first, second = [check(i, "/deny ").split("/deny ")[1].split()[0] for i in (1, 2)]
         t = Terminal("attach", "1")
-        page = t.expect(b"^W c Commands")
+        page = t.expect(b": commands")
         assert b'"threadId"' not in page and b"echo example" in page, page
         t.send(b"draft")
         t.expect(b"draft")
-        t.mouse(7, 20)
+        t.mouse(7, 18)
         review = t.expect(b"A Allow once")
         assert b"echo example" in review and b"/example" in review
         t.send(b"\x19")

@@ -622,7 +622,7 @@ impl View {
     pub(super) fn execute(&mut self, op: &'static str, value: &str) -> bool {
         match op {
             "help" => {
-                self.help = true;
+                self.palette = Some(palette::Palette::help(self));
                 true
             }
             "reload" => {

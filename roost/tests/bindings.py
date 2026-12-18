@@ -16,7 +16,7 @@ def test():
     editor = directory / "fixture editor"
     editor.write_text('#!/bin/sh\n[ "$#" = 1 ] && printf "%s" "$1" > "$HOME/opened"\n')
     editor.chmod(0o700)
-    env.update(HOME=str(home), ROOST_KEYS_EDITOR=str(editor))
+    env.update(ROOST_BOTTOM="keys", HOME=str(home), ROOST_KEYS_EDITOR=str(editor))
     cli("start")
     try:
         t = Terminal("attach")
@@ -40,11 +40,11 @@ def test():
         t.send(b"\x15send")
         t.expect(b"Ctrl-Q = send",plain=True)
         t.send(b"\x1b")
-        t.expect(b"\x1b[21;8H\x1b[?25h")
+        t.expect(b"\x1b[20;8H\x1b[?25h")
         t.send(b"\x17ckeyboard shortcuts")
         t.expect(b"Ctrl-W z", plain=True)
         t.send(b"\x1b")
-        t.expect(b"\x1b[21;8H\x1b[?25h")
+        t.expect(b"\x1b[20;8H\x1b[?25h")
         for invalid, message in (
             ("Enter = send\nCtrl-M = clear", b"duplicate or overlapping chord"),
             ("x" * 65537, b"exceeds 64 KiB"),
@@ -53,7 +53,9 @@ def test():
             t.send(b"\x17creload keybindings\r")
             t.expect(message, plain=True)
             t.send(b"\x17z")
-            t.expect(b"Ctrl-Q  send or steer", plain=True)
+            t.expect(b"Send a draft or steer",plain=True)
+            t.send(b"send")
+            t.expect(b"Ctrl-Q = send",plain=True)
             t.send(b"\x1b")
             t.expect("café".encode(), plain=True)
         path.unlink()

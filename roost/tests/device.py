@@ -188,7 +188,7 @@ def test():
     t.send(b"Jackdaw\x0f")
     t.expect("│".encode())
     t.send(b"\x17f")
-    t.expect(b"\x1b[21;17H")
+    t.expect(b"\x1b[20;17H")
     t.send(b"\x15")
     # A project too long for an absolute Unix-domain address still has
     # a short relative address from this terminal.

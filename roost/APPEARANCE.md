@@ -31,7 +31,9 @@ picker. A clipped field loses its underline and its action.
 | `title`, `usage` | Conversation title when different from the name, and provider usage when available |
 | `activity` | The group `active waiting queued failed new`. You can also place each count separately. |
 | `status` | Plain text from the [status helper](plugins/README.md#status-line) |
-| `keys` | The usual shortcuts, shortened below 83 columns |
+| `directory`, `provider` | Current folder name and provider |
+| `shortcuts` | Clickable `? help` and, if space permits, `: commands` on an empty draft |
+| `keys` | Extended shortcut strip, shortened below 83 columns |
 | `pick`, `find`, `read`, `dictate`, `split`, `focus`, `detach`, `commands`, `help` | Individual shortcuts |
 
 `queued` counts prompts for this conversation. The other counts cover
@@ -39,17 +41,21 @@ all conversations. Zero counts for `queued`, `failed` and `new` disappear.
 `ROOST_ACTIVITY=off` hides `failed` and `new`.
 
 The default top row is `app slot voice name state activity model effort title`.
-The default bottom row shows `keys` until a status helper returns text.
-If you move `status` to the top, the bottom keeps its shortcuts. To show
-both on one row, choose the order explicitly.
+The default bottom row shows `provider directory shortcuts usage`. While
+a status helper has output, it shows `status provider directory` instead,
+unless the top row already contains `status`. Use `ROOST_BOTTOM=keys`
+for the extended strip. Empty activity counts disappear.
+
+The editor leaves a blank row above and below the draft in panes at
+least ten rows tall. Smaller panes reclaim that space for the conversation.
+Choose an explicit order to place shortcuts alongside helper output.
 
 ```sh
 ROOST_STATUS="$HOME/bin/roost-status" ROOST_BOTTOM='pick help status' roost attach 1
 ```
 
 Roost skips the helper if neither row uses `status`. Helper output is
-display-only, even if it looks like a shortcut. Search, replies and
-inactive panes have their own bottom hints. The recipient and notices
+display-only, even if it looks like a shortcut. Search and replies have their own bottom hints. The recipient and notices
 above your draft remain visible independently of either bar.
 
 Separate names with spaces or commas. Each variable accepts up to 16

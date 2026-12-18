@@ -9,6 +9,7 @@ use std::process::Command;
 
 const LIMIT: usize = 64 * 1024;
 const DEFAULTS: &str = "
+Ctrl-: = palette
 Ctrl-W c = palette
 Ctrl-/ = palette
 Ctrl-W h = help
@@ -162,6 +163,7 @@ pub(super) fn action(name: &str) -> Option<Input> {
 enum Stroke {
     Plain(Input),
     ModifiedEnter(Mods),
+    CtrlColon,
 }
 
 impl Stroke {
@@ -203,6 +205,7 @@ impl Stroke {
             "backspace" if mods == Mods::ALT => return Some(Self::Plain(BACKSPACE_WORD)),
             "backspace" if mods.is_empty() => return Some(Self::Plain(Input::Byte(127))),
             "space" if mods.is_empty() => return Some(Self::Plain(Input::Byte(32))),
+            ":" if mods == Mods::CTRL => return Some(Self::CtrlColon),
             "/" if mods == Mods::CTRL => return Some(Self::Plain(Input::Byte(31))),
             "space" if mods == Mods::CTRL => return Some(Self::Plain(Input::Byte(0))),
             "esc" | "escape" if mods.is_empty() => Key::Escape,
@@ -505,12 +508,14 @@ impl Map {
         let original = match key {
             Stroke::Plain(input) => input,
             Stroke::ModifiedEnter(Mods::ALT | Mods::SHIFT) => Input::Byte(15),
-            Stroke::ModifiedEnter(_) => Input::Unrecognised,
+            Stroke::ModifiedEnter(_) | Stroke::CtrlColon => Input::Unrecognised,
         };
         let bindable = composer
             && matches!(
                 key,
-                Stroke::Plain(Input::Key(..) | Input::Byte(_)) | Stroke::ModifiedEnter(_)
+                Stroke::Plain(Input::Key(..) | Input::Byte(_))
+                    | Stroke::ModifiedEnter(_)
+                    | Stroke::CtrlColon
             );
         let active = self.at != 0;
         let at = std::mem::take(&mut self.at);
@@ -645,6 +650,9 @@ fn report(bytes: &[u8]) -> Option<Stroke> {
             .split_once(';')?;
         (code, mods)
     };
+    // Some terminals report the shifted character, others the base
+    // semicolon plus Shift, optionally followed by the shifted code point.
+    let code = if code == "59:58" { "59" } else { code };
     if !code
         .bytes()
         .chain(modifiers.bytes())
@@ -655,6 +663,7 @@ fn report(bytes: &[u8]) -> Option<Stroke> {
     let code = code.parse::<u8>().ok()?;
     let mask = modifiers.parse::<u8>().ok()?.checked_sub(1)? & 0x3f;
     Some(match (code, mask) {
+        (b':', 4 | 5) | (b';', 5) => Stroke::CtrlColon,
         (13, 1..=7) => {
             let mut held = Mods::NONE;
             for (bit, flag) in [(1, Mods::SHIFT), (2, Mods::ALT), (4, Mods::CTRL)] {
@@ -691,6 +700,30 @@ mod tests {
             out.extend(keys.feed(byte, composer));
         }
         out
+    }
+
+    #[test]
+    fn colon_reports_are_remappable_and_paste_stays_literal() {
+        let mut keys = Keys::parse("").unwrap();
+        for bytes in [
+            b"\x1b[58;5u".as_slice(),
+            b"\x1b[59;6u",
+            b"\x1b[59:58;6u",
+            b"\x1b[58;6:1u",
+            b"\x1b[27;5;58~",
+            b"\x1b[27;6;59~",
+        ] {
+            assert_eq!(typed(&mut keys, bytes, true), [action("palette").unwrap()]);
+        }
+        for report in [b"\x1b[59;5u".as_slice(), b"\x1b[58;5:3u"] {
+            assert_eq!(typed(&mut keys, report, true), [Input::Unrecognised]);
+        }
+        let mut keys = Keys::parse("Ctrl-: = stash").unwrap();
+        assert_eq!(typed(&mut keys, b"\x1b[59;6u", true), [Input::Byte(19)]);
+        assert_eq!(
+            typed(&mut keys, b"\x1b[200~:\x1b[201~", true),
+            [Input::PasteStart, Input::Pasted(b':'), Input::PasteEnd]
+        );
     }
 
     #[test]

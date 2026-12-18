@@ -6,6 +6,7 @@ pub(super) struct Frame {
     pub w: usize,
     pub h: usize,
     pub first: usize,
+    pub gap: usize,
     pub skip: usize,
     pub bar: &'static str,
     pub chrome: chrome::Hits,
@@ -92,9 +93,6 @@ impl View {
             Button::Left | Button::Right => 0,
             _ => return None,
         };
-        if self.help {
-            return (left || right).then(|| key(Key::Escape));
-        }
         if let Some((_, offset)) = &mut self.details {
             *offset = offset.saturating_add_signed(wheel);
             return (right || (left && row == frame.h)).then(|| key(Key::Escape));
@@ -134,6 +132,9 @@ impl View {
         if left || right {
             self.selection = Default::default();
         }
+        if frame.gap > 0 && (row >= frame.h - frame.gap || row + frame.gap == frame.first) {
+            return None;
+        }
         if row >= frame.first {
             if left {
                 let d = if let Some(reply) = self.reply.as_mut() {
@@ -154,10 +155,14 @@ impl View {
         if row == 1 && left {
             return self.chrome_click(row, col);
         }
-        if left && let Some(key) = self.menu.click(&self.drafts[&self.slot], row, frame.first) {
+        if left
+            && let Some(key) =
+                self.menu
+                    .click(&self.drafts[&self.slot], row, frame.first - frame.gap)
+        {
             return Some(key);
         }
-        if row + 1 == frame.first && left {
+        if row + 1 + frame.gap == frame.first && left {
             let d = self.drafts.get_mut(&self.slot)?;
             if d.anchor.take().is_some() {
                 self.scroll = 0;
@@ -212,6 +217,7 @@ mod tests {
             w: 15,
             h: 8,
             first: 5,
+            gap: 0,
             skip: 1,
             bar: "",
             chrome: Default::default(),
