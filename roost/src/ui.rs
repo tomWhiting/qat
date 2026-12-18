@@ -618,6 +618,7 @@ impl View {
             }
             let m = &self.meta[self.slot - 1];
             let agent = m.recipient(&self.default_agent);
+            let observing = matches!(m.state.as_str(), "following" | "ended");
             let accent = identity::accent(self.slot);
             let bars = chrome::Bars {
                 meta: &self.meta,
@@ -682,7 +683,11 @@ impl View {
                     2.min(visible),
                     w,
                     DIM,
-                    "   Write a message to begin.  F1 for keys.",
+                    if observing {
+                        "   Read only · waiting for recorded messages"
+                    } else {
+                        "   Write a message to begin.  F1 for keys."
+                    },
                 )?;
             } else {
                 let mut page =
@@ -808,14 +813,16 @@ impl View {
                 &if finding {
                     format!("  Find  ─  {status}")
                 } else {
-                    let target = if replying {
+                    let target = if observing {
+                        format!("  Read only · {agent}")
+                    } else if replying {
                         format!("  Reply #{0} {agent}", self.slot)
                     } else if w < 45 {
                         format!(" #{} {agent}", self.slot)
                     } else {
                         format!("  Message {agent}  · #{}", self.slot)
                     };
-                    let target = if !status.is_empty() && target.len() > w / 2 {
+                    let target = if !observing && !status.is_empty() && target.len() > w / 2 {
                         let mut label = Vec::new();
                         cell(
                             &mut label,

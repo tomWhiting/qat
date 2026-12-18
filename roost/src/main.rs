@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 const HELP: &str = "roost    ·    a terminal for headless Codex threads
 
   roost                         start if needed and attach
+  roost lyx AGENT [--headless|--gui|--web]  follow a local Lyx session
   roost gui [N] [--web|--url]  open the optional graphical client
   roost --voicecore [attach N]  VoiceCore speech and local dictation
   roost --voicecore-shared      VoiceCore speech and shared dictation
@@ -168,6 +169,22 @@ fn main() -> io::Result<()> {
         }
         return timings::run(args.next());
     }
+    if op == "lyx" {
+        if demo || args.len() == 0 {
+            return Err(io::Error::other(
+                "expected lyx AGENT [--headless|--gui|--web]",
+            ));
+        }
+        let adapter = env::current_exe()?
+            .canonicalize()?
+            .with_file_name("roost-lyx");
+        if !adapter.is_file() {
+            return Err(io::Error::other(
+                "build the optional roost-plugins package alongside roost",
+            ));
+        }
+        return Err(Command::new(adapter).args(args).exec());
+    }
     if op == "gui" {
         // GUI assets live beside the executable. No browser or audio
         // dependencies enter the headless host or the terminal.
@@ -212,6 +229,7 @@ fn main() -> io::Result<()> {
             | "attach"
             | "ask"
             | "sessions"
+            | "observe"
             | "open"
             | "recent"
             | "resume"
@@ -241,9 +259,20 @@ fn main() -> io::Result<()> {
     ) {
         return Err(io::Error::other(HELP));
     }
+    if op == "observe" && (demo || env::var_os("ROOST_PROVIDER").is_none()) {
+        return Err(io::Error::other("use a read-only provider launcher"));
+    }
     let mut conn = if matches!(
         op.as_str(),
-        "" | "demo" | "start" | "ask" | "open" | "sessions" | "recent" | "resume" | "restore"
+        "" | "demo"
+            | "start"
+            | "ask"
+            | "open"
+            | "observe"
+            | "sessions"
+            | "recent"
+            | "resume"
+            | "restore"
     ) {
         start(&path, demo, &count)?
     } else {

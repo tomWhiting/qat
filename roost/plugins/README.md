@@ -8,13 +8,53 @@ None is required to run the native Codex client.
 
 ## Optional Rust adapters
 
-From the Roost package directory, build the two executables. Each uses
+From the Roost package directory, build the optional executables. Each uses
 only the standard library and the local Lodestone JSON reader.
 
 ```sh
-cargo build --release --locked --offline -p roost-plugins
+cargo build --release --locked --offline -p roost -p roost-plugins
 bin="$PWD/target/release"
 ```
+
+### Lyx
+
+Run the following from a directory set aside for these views, with the
+release executables together and `roost` on PATH. Substitute local agent names.
+
+```sh
+roost lyx reviewer --headless
+roost lyx writer --headless
+roost list
+roost attach 1
+# From another terminal in the same directory
+roost gui 1
+```
+
+The adapter reads the latest local announcement in
+`$LYX_HOME/sessions` (default `~/.lyx/sessions`) and pins the agent and
+session ID. It prefers the Lyx Codex or Claude stream and otherwise uses
+the announcement's local JSONL transcript. Only use a trusted Lyx home.
+A repeated open shares the slot. If Lyx publishes a different session,
+the old view ends with its messages intact. Run the command again to open
+the new ID. Replacement or detectable truncation of a record also ends
+the view. To reopen a stopped view of the same ID, restart the observer host.
+
+**Following** means watching the file, even if the agent is offline. One
+reader checks all open records, draining available data in 256 KiB slices.
+It waits up to one second between checks when quiet. Startup reads the last
+2 MiB plus a boundary byte and, for a transcript, up to 64 KiB to identify
+a Codex rollout. Only complete lines count. Malformed JSON is ignored,
+lines over 1 MiB are skipped with a notice, and ordinary Roost retention
+applies (512 entries or 256 KiB of text per slot). Search and export
+cover the retained view. This is unsuitable for archival recovery.
+
+Codex streams show completed user and assistant messages, commands and
+tool names. Raw rollouts use message events. Claude streams and transcripts
+show top-level text and tool names. Reasoning, tool results and token deltas
+are omitted. Timestamps use Codex event times when available and otherwise
+show observation time. The host refuses sends, queues, approvals and
+interrupts. Lyx inbox delivery addresses an agent across sessions, so it
+cannot guarantee delivery to the conversation shown here.
 
 ### Claude Code
 
@@ -272,8 +312,22 @@ a greeting within six seconds, including newline within 4096 bytes.
 ```
 
 Use a unique name of 1–64 ASCII letters, digits, underscores or dashes.
-Names `demo` and `codex` are reserved. Send is implicit. Advertise only the
-optional operations you implement. The greeting can also supply commands
+Names `demo` and `codex` are reserved. Send is implicit for writable adapters.
+
+For a read-only source, advertise `"capabilities":["observe"]`. This excludes
+all write capabilities. Opening an ID starts a subscription immediately.
+
+```jsonl
+{"op":"observe","slot":1,"run":"r42-1","thread":"reader@session"}
+```
+
+Echo both `run` and `thread` on every event. Mismatched and late events
+are ignored. An optional `session` event sets `agent`, `title` and `partial`
+(earlier history omitted). Items may also use kind `you`, a source `turn`
+and Unix seconds in `at`. Either `done` or `error` ends observation.
+Stopping the host closes the subscriptions.
+
+For writable adapters, advertise only the optional operations you implement. The greeting can also supply commands
 for `/skills` and models for `/model`.
 
 ```json

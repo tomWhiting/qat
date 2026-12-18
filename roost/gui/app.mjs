@@ -16,7 +16,7 @@ await view.ready
 let context, active=0, current, roster=[], online=false, watch, scheduled=0, follow=true
 const rooms=new Map(), drafts=new Map(), records=new Map(), positions=new Map(), sending=new Set()
 const labels={you:'You',agent:'Agent',command:'Command',web:'Web',files:'Files',tool:'Tool',system:'System',error:'Error'}
-const states={working:'Working',input:'Needs input',draft:'Draft',sending:'Sending',ready:'Ready',paused:'Paused',error:'Error'}
+const states={following:'Read only · following',ended:'Read only · ended',working:'Working',input:'Needs input',draft:'Draft',sending:'Sending',ready:'Ready',paused:'Paused',error:'Error'}
 const tools=new Set(['tool','command','files','web'])
 const title=r=>r.title||r.agent||'Conversation '+r.slot
 const agent=r=>r?.agent||'Agent'
@@ -38,17 +38,19 @@ function setOnline(value) {
 }
 function controls() {
   const busy=current?.state==='working', locked=sending.has(active)
-  draft.disabled=!active
+  const observing=['following','ended'].includes(current?.state)
+  draft.disabled=!active||observing
+  if(observing) draft.placeholder='Read only · message in the original session'
   $('roomLink').disabled=!current
-  $('send').disabled=!online||locked||!draft.value.trim()||current?.state==='input'
+  $('send').disabled=observing||!online||locked||!draft.value.trim()||current?.state==='input'
   $('send').setAttribute('aria-label',busy?'Steer turn':'Send message')
   $('send').title=busy?'Steer turn':'Send message'
   $('queue').hidden=!busy
   $('queue').disabled=$('send').disabled
   $('stop').hidden=!busy
   $('stop').disabled=!online||locked
-  $('new').disabled=!online
-  $('resume').disabled=!online
+  $('new').disabled=observing||!online
+  $('resume').disabled=observing||!online
 }
 function resize() {
   draft.rows=1

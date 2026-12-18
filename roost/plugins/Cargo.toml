@@ -17,3 +17,7 @@ path = "claude.rs"
 [[bin]]
 name = "roost-kks"
 path = "kks.rs"
+
+[[bin]]
+name = "roost-lyx"
+path = "lyx.rs"

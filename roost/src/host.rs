@@ -143,10 +143,22 @@ impl Host {
         if self.stopping.is_some() {
             return Err("host shutting down".into());
         }
+        let observing = self.provider.capabilities() == "observe";
+        let arg = if op == "observe" {
+            let (provider, id) = arg.split_once(' ').ok_or("expected provider and ID")?;
+            if !observing || self.provider.key() != provider {
+                return Err(
+                    "another provider owns this directory · use a separate directory".into(),
+                );
+            }
+            id
+        } else {
+            arg
+        };
         let op = match op {
             // Resolve against the live roster under the same lock as slot
             // allocation. Two clients opening one saved ID share the slot.
-            "open" => {
+            "open" | "observe" => {
                 if !arg.is_empty()
                     && let Some(index) = self.rooms.iter().position(|r| r.thread == arg)
                 {
@@ -158,6 +170,14 @@ impl Host {
             "ensure" => return Ok("1".into()),
             op => op,
         };
+        if observing
+            && !matches!(
+                op,
+                "capabilities" | "start" | "list" | "thread" | "show" | "view" | "stop" | "resume"
+            )
+        {
+            return Err("read-only observer · send and approve in the original session".into());
+        }
         match op {
             "capabilities" => {
                 return Ok(format!(
@@ -723,6 +743,9 @@ pub fn serve(path: &Path, count: usize) -> io::Result<()> {
                 r.turn.clear();
                 r.question = None;
                 r.dispatching = false;
+                if let Some(run) = &mut r.observer {
+                    run.clear();
+                }
                 r.error(&reason);
             }
             h.offline = Some(reason);
@@ -837,6 +860,44 @@ mod tests {
             stopping: None,
             offline: None,
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "short provider fixture with the issued run ID"
+    )]
+    fn observer_requires_both_ids_and_rejects_late_events() {
+        let (tx, rx) = sync_channel(2);
+        let mut h=host(crate::bridge::hello(tx,&b"{\"version\":1,\"provider\":\"reader\",\"capabilities\":[\"resume\",\"send\",\"observe\"]}\n"[..]).unwrap());
+        h.rooms.clear();
+        assert_eq!(h.command("observe", 0, "reader pinned").unwrap(), "1");
+        let request = rx.recv().unwrap();
+        let v = Value::parse(request.as_bytes()).unwrap();
+        assert_eq!(v.text("op"), "observe");
+        let run = v.text("run");
+        let item = |run: &str, id: &str| {
+            format!(
+                r#"{{"event":"item","run":"{run}","thread":"{id}","text":"bound","kind":"you","id":"k","turn":"t","at":42}}"#
+            )
+        };
+        h.event(&item("other", "pinned")).unwrap();
+        h.event(&item(&run, "other")).unwrap();
+        h.event(&item(&run, "")).unwrap();
+        assert!(h.rooms[0].entries.is_empty());
+        h.event(&item(&run, "pinned")).unwrap();
+        let m = &h.rooms[0].entries[0];
+        assert_eq!((m.kind, m.observed, m.turn.as_str()), ("you", 42, "t"));
+        h.event(&format!(
+            r#"{{"event":"done","run":"{run}","thread":"pinned"}}"#
+        ))
+        .unwrap();
+        let rev = h.rooms[0].rev;
+        h.event(&item(&run, "pinned")).unwrap();
+        assert_eq!(h.rooms[0].rev, rev);
+        assert_eq!(h.rooms[0].status(), "ended");
+        assert!(h.command("send", 1, "no").is_err());
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

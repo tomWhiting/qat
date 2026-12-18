@@ -6,6 +6,39 @@ question, require independent replies and a surviving host across detach.
 For the second, require the exact late ID, the cross-buffer Unicode match
 and no published hit from a malformed record. Timing is descriptive.
 
+## Observing Lyx records · 2026-12-18
+
+Can two clients inspect a session without starting a second writer? Does
+following many sessions require one reader process per agent?
+
+```sh
+cargo build --locked --offline --release -p roost -p roost-plugins
+python3 -IB tests/lyx.py
+python3 -IB research/lyx_follow.py
+gui/check
+```
+
+On macOS 26.6.2 arm64, release based on `0a678d5`, one host and one reader
+followed 60 small synthetic transcripts. After opening all slots each
+process showed 2,496 KiB RSS. Both CPU times read 0.01 s before and after
+five seconds quiet at the resolution of `ps`. One append per file and CLI
+checks of all 60 slots took 474 ms together. The single timer backs off to
+one wake per second across all slots and blocks indefinitely with none.
+Revisit the polling choice if that idle interval hinders live use.
+
+A separate sample on a local 870,118,262-byte Codex stream took 32 ms
+through `roost lyx AGENT --headless` in a new directory. The first
+`roost show SLOT` returned messages at 37 ms from launch. A sample about
+half a second later showed 3,664 KiB RSS for the host and 2,816 KiB for
+the adapter. Only the recent window was requested. These are single
+observations, with unknown file cache state and potentially shared pages.
+They exclude any UI or agent process. Concurrent opens, split writes,
+foreign messages, a changed session, terminal write refusals and the web
+controls use fixtures. The Claude loopback below also runs an independent
+observer against the installed CLI's own transcript through the third turn,
+including the restart. The Lyx announcement there is synthetic. A live
+Claude launch under Lyx remains unverified.
+
 ## Claude Code and KKS Dictate · 2026-12-18
 
 Can the user edit recognition in the terminal and send only the corrected

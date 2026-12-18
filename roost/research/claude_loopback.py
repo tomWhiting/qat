@@ -82,6 +82,24 @@ try:
     print(subprocess.check_output([claude,"--version"],text=True,env=env,cwd=work).strip(),flush=True)
     slot=call("ask","First controlled prompt")
     session=finished(slot,1)
+    # Mimic only Lyx's announcement. Read the live transcript Claude actually writes.
+    observer=home/"observer"
+    observer.mkdir()
+    (home/"sessions").mkdir()
+    record,=(home/".claude"/"projects").glob(f"*/{session}.jsonl")
+    (home/"sessions/reader.json").write_text(json.dumps(dict(session=session,record=str(record))))
+    def watch(*args):
+        return subprocess.check_output([binary,*args],text=True,cwd=observer,
+                                       env=dict(env,LYX_HOME=str(home)),timeout=12).strip()
+    def observed(*phrases):
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            snapshot=watch("show","1")
+            if all(snapshot.count(word)==1 for word in phrases):return
+            time.sleep(.05)
+        raise AssertionError(snapshot)
+    assert watch("lyx","reader","--headless")=="1"
+    observed("First controlled prompt","Left 1","Right 1")
     # A private terminal in the same project, a scripted KKS worker and the
     # installed Claude CLI. Never inherit a microphone or clipboard helper.
     sys.path.insert(0,str(app/"tests"))
@@ -106,6 +124,8 @@ try:
     assert "blue café on Tuesday" in json.dumps(history[1],ensure_ascii=False)
     assert all(text not in json.dumps(history[1],ensure_ascii=False) for text in ["green café","Green café","unsubstituted"])
     print("Edited KKS take reached Claude only after Enter",flush=True)
+    observed("blue café on Tuesday","Left 2","Right 2")
+    print("Observer read the installed CLI transcript across both turns",flush=True)
     assert len((home/"pids").read_text().splitlines())==1
     pid=int((home/"pids").read_text())
     sizes={}
@@ -123,9 +143,13 @@ try:
     for phrase in ("First controlled prompt","blue café on Tuesday","Left 1","Right 2"):
         assert phrase in json.dumps(history[2],ensure_ascii=False),phrase
     print("New host and new CLI resumed same ID. Prior prompts and responses reached the local server.")
+    observed("Third controlled prompt","Left 3","Right 3")
+    watch("stop")
     ok=True
 finally:
     subprocess.run([binary,"stop","--force"],cwd=work,env=env,capture_output=True,timeout=8)
+    if (home/"observer/.roost/host.sock").exists():
+        subprocess.run([binary,"stop"],cwd=home/"observer",env=env,capture_output=True,timeout=8)
     server.shutdown()
     if ok:shutil.rmtree(home)
     else:print("Fixture retained",home)

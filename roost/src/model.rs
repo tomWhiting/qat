@@ -100,6 +100,8 @@ pub struct Entry {
 pub struct Room {
     pub thread: String,
     pub turn: String,
+    /// A subscription is independent of turns and never holds up shutdown.
+    pub observer: Option<String>,
     pub title: String,
     pub agent: String,
     pub usage: String,
@@ -141,7 +143,9 @@ impl Room {
         }
     }
     pub fn status(&self) -> &'static str {
-        if self.question.is_some() {
+        if let Some(run) = &self.observer {
+            if run.is_empty() { "ended" } else { "following" }
+        } else if self.question.is_some() {
             "input"
         } else if self.pending {
             "sending"
@@ -172,6 +176,17 @@ impl Room {
         self.put_at("", key, kind, body, append);
     }
     pub fn put_at(&mut self, turn: &str, key: &str, kind: &'static str, body: &str, append: bool) {
+        self.record_at(turn, key, kind, body, append, None)
+    }
+    pub fn record_at(
+        &mut self,
+        turn: &str,
+        key: &str,
+        kind: &'static str,
+        body: &str,
+        append: bool,
+        at: Option<u64>,
+    ) {
         if key.len() > 256 || turn.len() > 256 {
             return;
         }
@@ -208,6 +223,9 @@ impl Room {
         let msg = &mut self.entries[i];
         let limit = if kind == "you" { PROMPT } else { ITEM };
         self.bytes -= msg.body.len();
+        if let Some(seconds) = at {
+            msg.observed = seconds;
+        }
         msg.kind = kind;
         msg.rev = self.rev;
         if !append {

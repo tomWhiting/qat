@@ -1,7 +1,7 @@
 import {embeds,pressure} from './embed.mjs'
 import {browser} from './browser.mjs'
 import {spawn,execFileSync} from 'node:child_process'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync,appendFileSync,renameSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {createInterface} from 'node:readline'
 import {once} from 'node:events'
@@ -205,6 +205,35 @@ try {
   console.log('Standalone offline module bundle OK')
   await b.size(900,720)
   await pressure(b)
+
+  // A different project can have a read-only provider while the first stays writable.
+  const local=cwd+'/follow'
+  mkdirSync(local+'/sessions',{recursive:true})
+  const observer=(...args)=>execFileSync(exe,args,{cwd:local,env:{...env,LYX_HOME:local},encoding:'utf8',timeout:10000}).trim()
+  const record=local+'/fixture.jsonl', announcement=local+'/sessions/reader.json'
+  const append=text=>appendFileSync(record,JSON.stringify({sessionId:'a',type:'assistant',message:{content:text}})+'\n')
+  writeFileSync(announcement,JSON.stringify({session:'a',record}))
+  append('before attach')
+  assert.equal(observer('lyx','reader','--headless'),'1')
+  const follow=spawn(exe,['gui','1','--url'],{cwd:local,env,stdio:['ignore','pipe','inherit']})
+  try {
+    const [link]=await once(createInterface({input:follow.stdout}),'line',{signal:AbortSignal.timeout(10000)})
+    await b.load(link)
+    await wait('document.querySelector("#messages")?.shadowRoot?.textContent.includes("before attach")')
+    await js('window.q=s=>document.querySelector(s);true')
+    await wait('q("#status").textContent.includes("Read only")')
+    assert.equal(await js('["draft","send","queue","new","resume"].every(id=>q("#"+id).disabled)'),true)
+    append('while attached')
+    await wait('q("#messages").shadowRoot.textContent.includes("while attached")')
+    writeFileSync(announcement+'.next',JSON.stringify({session:'b',record}))
+    renameSync(announcement+'.next',announcement)
+    await wait('q("#status").textContent.includes("ended")')
+    assert.equal(await js('q("#draft").disabled && q("#send").disabled'),true)
+    console.log('Lyx observer history, live update, read-only controls and session change OK')
+  } finally {
+    follow.kill()
+    observer('stop')
+  }
   assert.deepEqual(b.exceptions,[])
   ok=true
 } catch(e) {

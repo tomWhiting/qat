@@ -58,6 +58,18 @@ The [native Claude Code and KKS Dictate adapters](plugins/README.md#optional-rus
 can run together or independently. Each lives outside the terminal, GUI
 and host. The default provider and speech helpers stay the same.
 
+## Follow an existing Lyx session
+
+Build `cargo build --release --locked --offline -p roost -p roost-plugins`.
+In a directory without another Roost host, run `roost lyx AGENT` for the
+terminal, add `--gui` for a Mac window or `--web` for a browser. Use
+`roost lyx AGENT --headless` to print the slot number and attach later.
+Repeat for more agents in the same directory. **Ctrl-P** switches slots.
+
+This is a [read-only view of recent records](plugins/README.md#lyx).
+Keep sending and approving in the original session. Roost starts no
+agent process. **Ctrl-D** detaches and `roost stop` ends the observer host.
+
 ## Continue a conversation
 
 Run `roost open THREAD_ID` in the project directory. The terminal and

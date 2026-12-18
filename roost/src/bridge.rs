@@ -70,6 +70,12 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
     };
     let commands = choices("commands", Kind::Skill, "name", " skills");
     let models = choices("models", Kind::Model, "id", " models");
+    // Observation is exclusive. An adapter cannot advertise writes alongside it.
+    if v.get("capabilities")
+        .is_some_and(|caps| caps.children().any(|c| c.value.equals_str("observe")))
+    {
+        capabilities = "observe".into();
+    }
     Ok(Bridge {
         tx,
         name,
@@ -105,6 +111,29 @@ impl Provider for Bridge {
     fn act(&mut self, rooms: &mut [Room], slot: usize, action: Action<'_>) -> Result<(), String> {
         let r = &mut rooms[slot];
         let supports = |op| self.capabilities.split_whitespace().any(|c| c == op);
+        if supports("observe") {
+            let Action::Resume(id) = action else {
+                return Err("read-only observer".into());
+            };
+            if !valid(id) {
+                return Err("invalid observation ID".into());
+            }
+            self.serial += 1;
+            let run = format!("r{}-{}", std::process::id(), self.serial);
+            self.tx
+                .try_send(format!(
+                    r#"{{"op":"observe","slot":{},"run":{},"thread":{}}}"#,
+                    slot + 1,
+                    quote(&run),
+                    quote(id)
+                ))
+                .map_err(|_| "provider writer full or closed")?;
+            r.observer = Some(run);
+            r.thread = id.into();
+            r.title = wire::label(id);
+            r.model = self.name.clone();
+            return Ok(());
+        }
         let mut fields = String::new();
         let mut display = String::new();
         let (op, text) = match action {
@@ -164,10 +193,17 @@ impl Provider for Bridge {
     fn event(&mut self, rooms: &mut [Room], line: &str) -> Result<Change, String> {
         let v = Value::parse(line.as_bytes()).map_err(|_| "invalid provider JSON")?;
         let run = v.text("run");
-        let Some(slot) = rooms.iter().position(|r| !run.is_empty() && r.turn == run) else {
+        let Some(slot) = rooms
+            .iter()
+            .position(|r| !run.is_empty() && (r.turn == run || r.observer.as_ref() == Some(&run)))
+        else {
             return Ok(Change::None);
         };
         let thread = v.text("thread");
+        let observed = rooms[slot].observer.is_some();
+        if observed && rooms[slot].thread != thread {
+            return Ok(Change::None);
+        }
         if !thread.is_empty()
             && (!valid(&thread)
                 || rooms
@@ -187,10 +223,19 @@ impl Provider for Bridge {
             r.thread = thread;
         }
         let event = v.text("event");
+        if observed && matches!(event.as_str(), "done" | "error") {
+            r.observer = Some(String::new());
+        }
         match event.as_str() {
+            "session" if observed => {
+                r.agent = wire::label(&v.text("agent"));
+                r.title = wire::label(&v.text("title"));
+                r.dropped |= v.get("partial").is_some_and(|x| x.raw() == b"true");
+            }
             "session" => {}
             "delta" | "item" => {
                 let kind = match v.text("kind").as_str() {
+                    "you" if observed => "you",
                     "command" => "command",
                     "files" => "files",
                     "plan" => "plan",
@@ -202,7 +247,23 @@ impl Provider for Bridge {
                 if !valid(&id) {
                     return Err("provider item needs an id".into());
                 }
-                r.put_at(&run, &id, kind, &v.text("text"), event == "delta");
+                if observed {
+                    let turn = v.text("turn");
+                    let at = v
+                        .get("at")
+                        .and_then(|x| x.raw_id().parse::<u64>().ok())
+                        .filter(|t| *t > 0);
+                    r.record_at(
+                        if valid(&turn) { &turn } else { "" },
+                        &id,
+                        kind,
+                        &v.text("text"),
+                        event == "delta",
+                        at,
+                    );
+                } else {
+                    r.put_at(&run, &id, kind, &v.text("text"), event == "delta");
+                }
                 if !new {
                     return Ok(Change::Slot(slot));
                 }
