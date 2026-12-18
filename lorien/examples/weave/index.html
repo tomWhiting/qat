@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weave · Lorien</title>
+<style>
+:root{color-scheme:dark;--paper:#0c1420;--ink:#e7eff4;--quiet:#a9bccb;--blue:#799fee;--gold:#f4bb79;--rose:#ed8b87;--sea:#52cdc1}
+@media(prefers-color-scheme:light){
+ :root{color-scheme:light;--paper:#f8f6f0;--ink:#1b2b39;--quiet:#445566;--blue:#385eaf;--gold:#ae6120;--rose:#bb4356;--sea:#027873}
+}
+@media(forced-colors:active){:root{--paper:Canvas;--ink:CanvasText;--quiet:CanvasText;--blue:CanvasText;--gold:CanvasText;--rose:CanvasText;--sea:CanvasText}}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:normal 15px/1.45 system-ui,sans-serif;user-select:none}
+main{height:100dvh;min-height:320px;display:grid;grid-template-rows:1fr auto;gap:18px;padding:clamp(30px,6vmin,90px) clamp(24px,6vmin,90px) 12px}
+section{position:relative}
+canvas{width:100%;height:100%;position:absolute}
+footer{display:flex;align-items:center;gap:1em;color:var(--quiet)}
+span{flex:1;font-variant-numeric:tabular-nums;font-size:.93em}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;min-height:44px;padding:0 4px}
+button:hover{color:var(--ink)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[role=slider]{position:absolute;top:-22px;left:-22px;width:44px;height:44px;display:grid;place-items:center;touch-action:none;cursor:grab;border-radius:50%}
+[role=slider]::before,[role=slider]::after{content:"";grid-area:1/1;border-radius:100%;transition:transform .18s ease}
+[role=slider]::before{background:var(--paper);width:24px;height:24px;border:2px solid var(--ink);box-shadow:0 0 0 4px var(--paper)}
+[role=slider]::after{width:9px;height:9px;background:var(--ink)}
+[role=slider]:is(:hover,:focus-visible,:active)::after{transform:scaleX(1.8) scaleY(.5);border-radius:6px}
+[aria-orientation=vertical]:is(:hover,:focus-visible,:active)::after{transform:scaleX(.5) scaleY(1.8)}
+[role=slider]:active{cursor:grabbing}
+@media(max-width:400px) and (max-height:580px){
+ [role=slider]::before{width:18px;height:18px;box-shadow:0 0 0 2px var(--paper)}
+}
+@media(prefers-reduced-motion:reduce){*::before,*::after{transition:none!important}}
+@media(forced-colors:active){[role=slider]::after{forced-color-adjust:none}}
+</style>
+<main aria-label="Weave">
+<section aria-label="Four regions sharing three boundaries">
+<canvas aria-hidden="true"></canvas>
+<div role="slider" id="bend" aria-label="Bend the main line" tabindex="0" aria-valuemin="32" aria-valuemax="78"></div>
+<div role="slider" id="branch" aria-label="Move the branch down the main line" aria-orientation="vertical" tabindex="0" aria-valuemin="20" aria-valuemax="83"></div>
+<div role="slider" id="fork" aria-label="Move the fork across the branch" tabindex="0" aria-valuemin="23" aria-valuemax="71"></div>
+</section>
+<footer><span>Drag a point</span><button>Reset</button></footer>
+</main>
+<script type="module">/* host */</script>
+</html>

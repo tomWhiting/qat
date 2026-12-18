@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night line · V12</title>
+<style>
+/* fonts */
+:root{color-scheme:dark;font:16px/1.45 "DM Sans",system-ui,sans-serif;background:#0e1118;color:#eef3fa;--quiet:#a8b6c9;--mono:"JetBrains Mono",ui-monospace,monospace;--air:clamp(14px,4vw,64px)}
+body{margin:0;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#151b27,transparent 74%);overscroll-behavior:none;user-select:none}
+canvas,main,body{position:fixed;inset:0;width:100%;height:100%}
+canvas{pointer-events:none}
+main{touch-action:manipulation}
+main>*{position:absolute;top:0;left:0;transform-origin:center;white-space:nowrap}
+button, input, textarea{font:inherit;color:inherit;background:none;border:none;padding:0}
+button{cursor:pointer;min-height:44px;min-width:44px}
+:focus-visible{outline:1px solid #a3c8ed;outline-offset:3px;border-radius:5px}
+main:focus{outline:none}
+main button{display:grid;place-content:center;text-align:center;line-height:1.4;font-weight:550;letter-spacing:-.018em}
+main button b{font-weight:inherit;color:var(--ink,#edf2fb);transition:color .14s}
+main button:hover b,main button:focus-visible b{color:var(--accent)}
+main button small{font:400 13px/1.45 "DM Sans",system-ui;color:var(--quiet);letter-spacing:0;margin-top:3px}
+main .title{font-size:clamp(24px,3vw,37px);font-weight:550;letter-spacing:-.042em;text-align:center;white-space:normal;text-wrap:balance;width:92%}
+main .caption{color:var(--quiet);font-size:14px;letter-spacing:.005em}
+main .item{justify-items:start;text-align:left;justify-content:start;padding-left:35px}
+main .value{font:14px var(--mono);font-variant-numeric:tabular-nums;color:var(--quiet)}
+main .row{display:flex;align-items:center;justify-content:space-between;text-align:left;padding-left:26px}
+main .row small{margin:0;font:13px var(--mono)}
+main .row[data-active=true] small{color:var(--accent)}
+main .knot{font-size:18px}
+main .choice{font-size:15px}
+header,footer{position:fixed;left:var(--air);right:var(--air);display:flex;align-items:center;gap:8px;font-size:14px;color:var(--quiet);pointer-events:none}
+header{top:clamp(8px,2.8vh,32px)}
+footer{bottom:clamp(6px,2vh,24px);justify-content:space-between;font-size:13px}
+header button,footer button{pointer-events:auto}
+header button:hover,footer button:hover{color:white}
+#return{margin-left:-12px}
+#return:disabled{cursor:default;opacity:1}
+svg{display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+nav{display:flex;align-items:center;white-space:nowrap;overflow:auto;scrollbar-width:none;flex:1;pointer-events:auto}
+nav button{flex:none;padding:0 10px;position:relative;display:flex;align-items:center;gap:9px}
+nav button::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--ink)}
+nav button+button:after{content:'';position:absolute;left:-6px;height:1px;width:11px;background:#48586c}
+nav button:last-child{color:#edf3fa}
+nav button:last-child:before{animation:join .18s ease-out}
+@keyframes join{from{transform:scaleX(.1)}to{transform:none}}
+article button.match{min-height:26px;font-size:14px}
+article button.match:disabled{cursor:default;color:var(--quiet);text-decoration:none}
+#pin{margin-right:-10px;color:#b8c6d9}
+#pin[aria-pressed=true]{color:#ffcf80}
+#kept{max-width:29vw;overflow:hidden;text-overflow:ellipsis;text-align:left;color:#ffcf80}
+[hidden]{display:none!important}
+#hint{text-align:right;margin-left:auto}
+#sample{color:#92a5bd}
+article{display:grid;gap:12px;align-content:safe center;white-space:normal;user-select:text;line-height:1.5}
+article h2,article p,article pre{margin:0}
+article p{font-size:clamp(17px,2vw,23px);text-wrap:pretty;letter-spacing:-.02em}
+article h2{font-size:14px;color:var(--ink);font-weight:520}
+article button{text-align:left;display:flex;align-items:center;justify-content:start;width:max-content;color:var(--ink);gap:10px}
+article button:hover{text-decoration:underline;text-underline-offset:4px}
+textarea,input{outline:none;min-width:0;box-sizing:border-box;width:100%;caret-color:var(--ink);resize:none;line-height:1.55}
+textarea{border-bottom:1px solid #445266;padding:6px 0}
+textarea:focus-visible,input:focus-visible{outline:0;border-bottom:1px solid var(--ink);border-radius:0}
+input::placeholder,textarea::placeholder{color:#95a6bc}
+article small{font-size:13px;color:var(--quiet)}
+article code,article pre,article label{font:14px/1.8 var(--mono)}
+article pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dceb}
+article label{display:flex;gap:12px;color:var(--ink);align-items:center;border-top:1px solid #39465a;padding-top:6px}
+article label input{height:40px;color:#edf4ff}
+article .status{color:var(--ink)}
+@media(max-width:620px){
+  main .title{font-size:24px}main .knot{font-size:16px}main button small,main .value,main .row small{font-size:12px}
+  main .choice{font-size:14px}header{font-size:13px;gap:1px}footer{font-size:11px}
+  article code,article pre,article label{font-size:12px}
+  article{gap:8px}main .caption{font-size:13px}#kept{max-width:34vw}
+}
+@media(max-height:660px){
+  article{gap:5px}article label input{height:32px}article h2{font-size:13px}
+  main .row{font-size:13px}main .choice{font-size:13px}
+}
+@media(max-height:550px){header{top:2px}footer{bottom:2px}article{gap:4px;overflow:auto;align-content:start}article p{font-size:16px}main .title{font-size:21px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<canvas aria-hidden="true"></canvas>
+<main tabindex="-1" aria-label="Explore Night line"></main>
+<header>
+<button id="return" aria-label="Go back" title="Go back · Escape"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M20 12H5l7-7M5 12l7 7"/></svg></button>
+<nav aria-label="Your route"></nav>
+<button id="kept" hidden></button>
+<button id="pin" aria-label="Bookmark this place" aria-pressed="false" title="Bookmark this place"><svg width="21" height="21" viewBox="0 0 24 24"><path d="M6 20V6q0-2 2-2h8q2 0 2 2v14l-6-4Z"/></svg></button>
+</header>
+<footer><span id="sample">Local example</span><span id="hint"></span></footer>
+<script type="module">
+/* painter */
+/* night */
+</script>
+</html>

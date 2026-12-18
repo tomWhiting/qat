@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V11 · Sound and time</title>
+<style>
+/* fonts */
+:root{color-scheme:dark;background:#101014;color:#edf5ff;font:14px/1.4 "DM Sans",system-ui,sans-serif}
+body{margin:0;overflow:hidden;overscroll-behavior:none}
+canvas,main{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+main:focus-visible{outline:1px solid #b5d3ee;outline-offset:-3px}
+output,small{position:absolute;pointer-events:none;white-space:nowrap;font:14px "JetBrains Mono",monospace;letter-spacing:-.02em;transform-origin:center top}
+small{color:#acb7c9;font-size:12px}
+nav{position:fixed;bottom:clamp(10px,5vh,64px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px}
+button{border:none;background:transparent;color:#9da8ba;font:inherit;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;transition:color .22s}
+button:focus-visible{outline:1px solid #b5d3ee;outline-offset:-3px;border-radius:8px}
+button:hover{color:white}
+button[aria-pressed]{width:86px}
+#wave[aria-pressed=true]{color:#66deca}
+#time[aria-pressed=true]{color:#ffb487}
+nav:after{content:"";position:absolute;bottom:0;left:calc(50% - 46px);height:2px;width:16px;transform:translateX(-50%);background:#66deca;border-radius:2px;transition:left .46s cubic-bezier(.4,0,.2,1),background .46s}
+nav:has(#time[aria-pressed=true]):after{left:calc(50% + 46px);background:#ffb487}
+svg{stroke:currentColor;stroke-width:1.55;fill:none;stroke-linecap:round;stroke-linejoin:round;width:21px;height:21px}
+p{position:fixed;bottom:calc(clamp(10px,5vh,64px) + 56px);margin:0;width:100%;text-align:center;font-size:13px;color:#a4afc1;pointer-events:none}
+@media(max-height:420px){p{display:none}nav{bottom:4px}}
+@media(prefers-reduced-motion:reduce){nav:after, button{transition:none}}
+</style>
+<canvas aria-hidden="true"></canvas>
+<main tabindex="0" role="application" aria-label="Sample sound and time. Plus and minus zoom. Left and right inspect a reading. Escape folds it back.">
+  <output></output>
+  <small></small><small></small><small></small>
+</main>
+<p>Scroll to zoom</p>
+<nav aria-label="Study">
+  <button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+  <button id="wave" aria-pressed="true"><svg viewBox="-5.5 0 24 24" aria-hidden="true"><path d="M2 10v4m3-11v18m3-15v12m3-9v6"/></svg>Sound</button>
+  <button id="time" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3.94a9 9 0 1 0 8 0M12 2.5v2M12 7v5l4 2.5"/></svg>Time</button>
+  <button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+</nav>
+<script type="module">
+/* painter */
+/* small */
+</script>
+</html>

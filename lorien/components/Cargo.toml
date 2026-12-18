@@ -1,0 +1,23 @@
+[package]
+name = "lorien-components"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+lorien = { path = ".." }
+
+[dev-dependencies]
+one-path = { path = "../one-path" }
+
+[[example]]
+name = "margin-samples"
+path = "../research/margin.rs"
+
+[[example]]
+name = "margin-bridge"
+path = "../bridge/margin.rs"
+crate-type = ["staticlib"]

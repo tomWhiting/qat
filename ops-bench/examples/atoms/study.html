@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; frame-src 'self'; script-src 'unsafe-inline' data:">
+<title>Soundcheck · Particle, atom, space · Offline study</title>
+<style>
+/* glyphs */
+:root {
+  color-scheme: dark;
+  --sky:#0e141c; --ink:#e9f2f7; --quiet:#9baebf; --trace:#344553;
+  --a:#68dfcd; --b:#ffae77; --dot:#bddeff; --ease:cubic-bezier(.25,.75,.22,1);
+  --soft:210ms var(--ease); --travel:700ms var(--ease);
+}
+* {box-sizing:border-box}
+body {margin:0; background:radial-gradient(ellipse at 50% 40%,#141f2a,var(--sky) 76%); color:var(--ink); font:15px/1.4 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; height:100dvh; min-height:542px; display:grid;
+  grid-template-rows:auto 1fr auto; overflow-x:hidden}
+button,input {font:inherit; color:inherit; border:0; padding:0; background:none; min-width:0}
+button {cursor:pointer; display:inline-flex; align-items:center; justify-content:center;
+  min-height:44px; gap:8px; transition:color var(--soft)}
+button:focus-visible, input:focus-visible {outline:1px solid var(--dot); outline-offset:2px; border-radius:5px}
+button:hover,button[aria-pressed=true] {color:var(--ink)}
+nav {position:relative; margin:clamp(8px,3.6vh,42px) auto 0; display:grid;
+  grid-template-columns:repeat(3,1fr); color:var(--quiet); font-size:14px}
+nav button {width:clamp(94px,23vw,110px); position:relative}
+nav::after {content:""; position:absolute; width:20%; left:6.6667%; height:2px;
+  background:var(--dot); bottom:0; border-radius:2px;
+  transform:translateX(calc(var(--at,0) * 166.66667%)); transition:transform var(--travel)}
+nav svg {width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.5px}
+#field {position:relative; --tint:var(--a); min-height:0}
+#sky {position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ink,.halo,.touch,.line {fill:none;stroke-linecap:round; stroke-linejoin:round}
+.touch {stroke:transparent;stroke-width:34;pointer-events:stroke}
+.item {cursor:pointer;outline:none;user-select:none}
+[data-view=crew] .item {cursor:grab;touch-action:none}
+[data-view=crew] .held {cursor:grabbing}
+.held .ink {stroke:var(--ink)}
+.held text {opacity:0!important}
+.hub .node {transition:transform var(--soft);transform-origin:center;transform-box:fill-box}
+.hub.offered .node {transform:scale(1.18)}
+.ink {stroke:currentColor;transition:opacity var(--soft)}
+.halo {stroke:currentColor;opacity:0;transition:opacity var(--soft)}
+.item[aria-pressed=true] .halo {opacity:.13}
+.item:is(:hover,:focus-visible) .halo {opacity:.26}
+.item:focus-visible .halo {stroke:var(--ink);stroke-dasharray:1 5;opacity:.65}
+.item text {paint-order:stroke; stroke:var(--sky);stroke-width:3;stroke-linejoin:round; fill:var(--quiet); font-size:13px; transition:fill var(--soft)}
+[data-moving=true] .item,[data-moving=true] .touch {pointer-events:none}
+[data-moving=true] .item:not([aria-pressed=true]) text {stroke-opacity:0}
+.item:is(:hover,:focus-visible) text {fill:var(--ink)}
+.item[aria-pressed=true] text {fill:currentColor;font-weight:600}
+.line {stroke:var(--trace);stroke-width:1}
+.tick {fill:var(--quiet);font-size:12px;letter-spacing:.02em}
+.node {font-size:clamp(19px,2.3vw,31px);font-weight:500;letter-spacing:-.035em}
+.total {font-size:13px; fill:var(--quiet)}
+.pin {fill:var(--sky);stroke:currentColor;stroke-width:2;transition:r var(--soft)}
+.item[aria-pressed=true] .pin {fill:var(--ink);r:5px}
+#seed {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  flex-direction:column; white-space:nowrap; gap:0; padding:0 20px; min-height:90px}
+#seed::after {content:""; width:16px;height:16px;border-radius:50%;background:var(--dot);
+  box-shadow:0 0 25px 3px #87bfff40; transition:transform var(--soft)}
+#seed:hover::after {transform:scale(1.4)}
+#seed span {position:absolute;top:85%;color:var(--quiet);font-size:14px}
+[hidden]{display:none!important}
+footer {display:flex;align-items:center;justify-content:center; flex-wrap:wrap;gap:6px 25px;
+  margin:0 auto clamp(13px,5vh,55px);width:min(96%,720px);transition:opacity var(--soft)}
+footer[inert] {opacity:0}
+#details {display:flex; flex-direction:column; font-size:13px; color:var(--quiet);min-width:104px}
+#where {color:var(--tint);font-size:14px;font-weight:550;transition:color var(--soft)}
+input {font-size:18px; width:min(33vw,250px); height:44px; border-bottom:1px solid var(--trace);
+  transition:border-color var(--soft)}
+input:is(:focus,:hover) {border-color:var(--tint)}
+input:focus-visible {outline:none;box-shadow:0 1px var(--tint);border-radius:0}
+#handoff {color:var(--other);min-width:150px;font-size:14px}
+#handoff .ob-glyph {transition:transform var(--soft)}
+#handoff:hover .ob-glyph {transform:translateX(4px)}
+#handoff:hover .ob-glyph:first-child {transform:translateX(-4px)}
+@media(max-width:575px) {
+  footer {display:grid;grid-template-columns:auto 1fr;gap:8px 14px;width:calc(100% - 40px);margin-bottom:10px}
+  input {width:100%;font-size:16px} #handoff {grid-column:1/-1;justify-self:center}
+  nav {margin-top:8px}
+  .item text {font-size:12px}
+}
+@media(max-height:560px){footer,nav{margin-block:0}}
+@media(prefers-reduced-motion:reduce){*,*::after{transition:none!important}}
+@media(forced-colors:active) {
+  .ink,.pin,.line {stroke:CanvasText}
+  .item[aria-pressed=true] .ink,.item:focus-visible .halo {stroke:Highlight}
+  .item[aria-pressed=true] .ink {stroke-dasharray:6 5}
+  text,.tick,.total,.node,.item text {paint-order:stroke; stroke:var(--sky);stroke-width:3;stroke-linejoin:round; fill:CanvasText}
+  #seed::after,nav::after {background:ButtonText}
+}
+#editions {position:absolute;right:clamp(8px,3vw,48px);top:clamp(8px,3.6vh,42px);display:flex;gap:2px;color:var(--quiet);font-size:13px}
+#editions button {width:44px}
+#editions [aria-pressed=true] {color:var(--dot);font-weight:650}
+#editions button::before {content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:0;transition:opacity var(--soft)}
+#editions button[aria-pressed=true]::before {opacity:1}
+#editions button {gap:5px}
+@media(max-width:575px) {
+  nav {margin-left:5px}
+  nav button {width:min(23vw,88px);gap:4px}
+  #editions {top:8px;right:4px;gap:0}
+  #editions button {width:clamp(40px,11vw,44px);gap:2px}
+}
+@media(max-height:560px){#editions {top:0}}
+.hub {outline:none}
+.hub .grip {fill:transparent;stroke:currentColor;stroke-opacity:0;transition:stroke-opacity var(--soft)}
+[data-view=crew]:is([data-version="2"],[data-version="3"],[data-version="4"],[data-version="5"]) .hub {cursor:grab;touch-action:none;user-select:none}
+[data-view=crew]:is([data-version="2"],[data-version="3"],[data-version="4"],[data-version="5"]) .hub:is(:hover,:focus-visible) .grip {stroke-opacity:.48;stroke-dasharray:1 5}
+[data-view=crew]:is([data-version="2"],[data-version="3"],[data-version="4"],[data-version="5"]) .hub.moving {cursor:grabbing}
+.hub.moving .grip,.hub:focus-visible .grip {stroke-opacity:.85}
+[data-view=crew]:is([data-version="2"],[data-version="3"],[data-version="4"],[data-version="5"]) .hub.offered .node {transform:none}
+:is([data-version="2"],[data-version="3"],[data-version="4"],[data-version="5"]) .hub.offered .grip {stroke-opacity:.42}
+
+@media(max-width:375px){
+  nav button{width:calc((100vw - 134px)/3);font-size:13px}
+  nav button svg{width:15px}
+}
+@media(min-width:376px) and (max-width:575px){nav button{width:min(20vw,88px)}}
+#field[data-version="3"] .hub:not(.moving):hover .node {transform:scale(1.08)}
+#field[data-level=inside] .hub,#field[data-level=inside] .item {cursor:zoom-in}
+#field[data-level=inside] .hub.home {cursor:zoom-in}
+#field[data-level=inside] .home .node {font-size:clamp(24px,4vw,42px)}
+#field[data-level=inside] .home .total {font-size:14px}
+#field .hub.mini .node {font-size:13px}
+#field .hub.mini .total {opacity:0}
+#field .hub.mini {cursor:pointer}
+#field .mini .grip {stroke:none}
+#field .pocket,#field .pocket * {pointer-events:none}
+#field .pocket text,#field .pocket .halo,#field .pocket .pin {opacity:0!important}
+#field .pocket .ink {stroke-width:2.5}
+#field[data-level=cue] .item,#field[data-level=cue] .touch {pointer-events:none}
+#field[data-level=cue] .item .pin,#field[data-level=cue] .item .halo {opacity:0!important}
+#field[data-level=cue] .item text {opacity:0!important}
+#field .mini .node,#field .total,.item text {transition:opacity var(--soft),fill var(--soft)}
+#field .part {pointer-events:none;stroke-linecap:round;fill:none;transition:stroke var(--soft)}
+#field .part.done {stroke:var(--ink)}
+#field .item.completed .pin {fill:currentColor;stroke:var(--ink)}
+#trail {position:absolute;left:clamp(10px,3vw,42px);top:14px;color:var(--quiet);
+  transition:opacity var(--soft),transform var(--soft);padding-inline:5px;z-index:1}
+#trail:hover{color:var(--ink)}
+#trail[inert]{opacity:0;transform:translateX(14px);pointer-events:none}
+.page {position:absolute;left:50%;top:var(--middle);width:var(--page);transform:translate(-50%,-50%);pointer-events:none}
+.page>* {pointer-events:auto}
+.page[inert],.page[inert] * {pointer-events:none}
+.page h1 {position:absolute;bottom:100%;left:0;right:0;margin:0 0 .25em;font-weight:500;
+  font-size:clamp(22px,3.2vw,36px);letter-spacing:-.035em;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.phase {display:flex;align-items:center;gap:12px;height:var(--row);padding-bottom:6px}
+.phase time {font-size:13px;min-width:44px;color:var(--quiet)}
+.phase input {width:auto;flex:1;font-size:clamp(15px,1.65vw,20px);border:0}
+.phase input:focus-visible {box-shadow:none;color:var(--tint)}
+.phase button {width:44px;min-width:44px;position:relative;color:var(--tint)}
+.phase button::before {position:absolute;content:"";border-radius:50%;width:23px;height:23px;
+ border:1px solid currentColor;transition:transform var(--soft)}
+.phase button:hover::before{transform:scale(1.12)}
+.phase button svg {width:16px;opacity:0;transform:scale(.6);transition:transform var(--soft),opacity var(--soft)}
+.phase button[aria-pressed=true] svg{opacity:1;transform:none}
+.neighbours {position:absolute;top:calc(100% + 9px);width:100%;display:flex;justify-content:space-between;gap:10px}
+.neighbours button {font-size:13px;color:var(--quiet);max-width:48%}
+.neighbours span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.neighbours button:hover{color:var(--ink)}
+.neighbours button[disabled]{visibility:hidden}
+@media(max-width:575px){#trail{font-size:13px}.phase{gap:5px}.phase time{font-size:12px;min-width:38px}}
+@media(forced-colors:active){#field .part{stroke:CanvasText} .phase input:focus-visible{outline:1px solid Highlight}}
+
+.hub .node {translate:0 calc(var(--lift,0px) + var(--legend-offset,0px));transition:translate var(--travel),font-size var(--travel),transform var(--soft)}
+.hub .total {translate:0 var(--lift,0px);transition:translate var(--travel),opacity var(--soft)}
+#field[data-level=inside] .home .total {font-size:13px}
+@media(max-height:680px){#field[data-level=inside] .home .total {opacity:0}}
+#field[data-level=inside] .home .node {font-size:clamp(20px,3vw,32px)}
+.page[inert] .phase button,.page[inert] .neighbours {opacity:0}
+.neighbours,.phase button {transition:opacity var(--soft)}
+#field[data-level=inside] .page h1 {color:var(--tint)}
+.page h1 {transition:color var(--soft)}
+#field[data-level=inside] .page .phase {border-bottom:1px solid var(--trace)}
+#field[data-level=inside] .page .phase:has([aria-pressed=true]) {border-color:var(--tint)}
+#field[data-level=inside] .page .phase input {color:var(--ink)}
+#field[data-level=inside] .page {cursor:zoom-in}
+#field[data-level=inside] .hub.home .grip {stroke:none}
+@media(max-width:679px) {
+  #field[data-level=inside] .home .total {opacity:0}
+  #field[data-level=inside] .home .node {translate:0 calc(var(--lift,0px) - 4px)}
+  #field[data-level=inside] .page h1 {font-size:24px}
+  #field[data-level=inside] .page .phase input {font-size:21px}
+  #field[data-level=inside] .page time {font-size:16px;min-width:51px}
+  #field[data-level=inside] .page .phase button {display:none}
+  #field[data-level=inside] .page time {font-size:17px}
+}
+@media(max-width:700px){
+  nav{margin-left:4px}
+  nav button{width:min(21vw,88px)}
+  #editions{right:4px;gap:0}
+  #editions button{width:clamp(34px,8.5vw,44px);gap:2px}
+}
+@media(max-width:410px){
+  nav button{width:calc((100vw - 148px)/3);font-size:13px;gap:2px}
+  nav button svg{width:15px}
+}
+@media(max-width:359px){nav button svg{display:none}}
+/* In the fourth arrangement each line carries its own controls. */
+#field:is([data-version="4"],[data-version="5"]) .page {position:absolute;left:0;top:0;transform:none;width:var(--page);pointer-events:none}
+#field:is([data-version="4"],[data-version="5"]) .page .phase {position:absolute;left:0;top:0;width:100%;border:none;transform-origin:50% 100%}
+#field:is([data-version="4"],[data-version="5"]) .page h1 {top:0;bottom:auto;margin:0;transform-origin:50% 100%}
+#field:is([data-version="4"],[data-version="5"]) .page .neighbours {top:0;transform-origin:50% 0}
+#field:is([data-version="4"],[data-version="5"]) .page .phase button,#field:is([data-version="4"],[data-version="5"]) .page .neighbours {display:flex;opacity:1;transition:none}
+#field:is([data-version="4"],[data-version="5"]) .phase button svg {opacity:1;transform:scale(0);transition:transform var(--soft)}
+#field:is([data-version="4"],[data-version="5"]) .phase button[aria-pressed=true] svg {transform:scale(1)}
+#field:is([data-version="4"],[data-version="5"]) .page[inert] * {pointer-events:none}
+#field:is([data-version="4"],[data-version="5"]) .page .phase {gap:clamp(5px,1.5vw,12px)}
+#field:is([data-version="4"],[data-version="5"]) #trail {transition:color var(--soft);opacity:1;transform-origin:left center}
+#field:is([data-version="4"],[data-version="5"]) .item text,#field:is([data-version="4"],[data-version="5"]) .item .pin,#field:is([data-version="4"],[data-version="5"]) .hub .total {opacity:1!important}
+#field:is([data-version="4"],[data-version="5"]) .item.held .part {stroke:var(--ink)}
+#field:is([data-version="4"],[data-version="5"]) .hub .total {transition:none;translate:none}
+#field:is([data-version="4"],[data-version="5"]) .hub .node {translate:none;transition:color var(--soft)}
+#field:is([data-version="4"],[data-version="5"]) .hub .grip {stroke:none}
+#field:is([data-version="4"],[data-version="5"]) .hub:focus-visible .grip {stroke:currentColor;stroke-dasharray:1 5}
+#field:is([data-version="4"],[data-version="5"]) .item .halo {opacity:1!important;transition:none}
+#field:is([data-version="4"],[data-version="5"]) .item .pin {transition:none}
+#field:is([data-version="4"],[data-version="5"]) + footer {opacity:1;transition:none}
+#field:is([data-version="4"],[data-version="5"]) #seed::after {content:none}
+#field:is([data-version="4"],[data-version="5"]) #seed {min-width:54px;transform-origin:50% 50%}
+@media(max-width:679px){
+  #field:is([data-version="4"],[data-version="5"]) .page .phase time {min-width:39px;font-size:13px}
+  #field:is([data-version="4"],[data-version="5"]) .page .phase input {font-size:16px}
+  #field:is([data-version="4"],[data-version="5"]) .page h1 {font-size:22px}
+}
+.lane,.words {display:contents}
+#field[data-version="5"] .lane {position:relative;display:block;flex:1;min-width:0;overflow:clip}
+#field[data-version="5"] .words {display:flex;align-items:center;width:100%;gap:inherit}
+#field[data-version="5"] .lane {gap:inherit}
+#field[data-version="5"] .words input {min-width:0;width:0}
+#field[data-version="5"] h1 span {display:block;overflow:hidden;text-overflow:ellipsis}
+#field[data-version="5"] .leaving {position:absolute;inset:0;pointer-events:none}
+#field[data-version="5"][data-level=cue] .item:not(.pocket) {pointer-events:auto;cursor:pointer;touch-action:manipulation}
+#field[data-version="5"][data-level=cue] .item:not(.pocket) .touch {pointer-events:stroke}
+#field[data-version="5"][data-level=cue] .home .grip {pointer-events:none}
+#field[data-version="5"][data-level=cue] .home {cursor:zoom-out}
+#field[data-version="5"] .home .node {font-size:clamp(17px,2vw,26px)}
+#field[data-version="5"] .home .total {font-size:12px}
+#field[data-version="5"] .phase button {width:38px;min-width:38px}
+#field[data-version="5"] .neighbours {padding-inline:4%}
+#field[data-version="5"] .neighbours button {min-width:0;gap:4px}
+#field[data-version="5"] .neighbours svg {flex-shrink:0}
+#field[data-version="5"] .item:focus-visible .pin {stroke:var(--ink);stroke-width:3px!important}
+@media(max-width:759px) {
+  #field[data-version="5"] .page .phase {gap:4px}
+  #field[data-version="5"] .page .phase input {font-size:15px}
+  #field[data-version="5"] .page .phase time {font-size:12px;min-width:35px}
+  #field[data-version="5"] .page h1 {font-size:21px}
+  #field[data-version="5"] .neighbours {padding-inline:7%}
+  #field[data-version="5"] .neighbours button {font-size:12px}
+  #field[data-version="5"] .item text {font-size:11px}
+}
+@media(max-width:830px){
+  #editions{right:4px;gap:0}
+  #editions button{width:clamp(30px,8vw,42px);gap:2px}
+  nav {margin-left:4px}
+  nav button{width:min(21vw,88px)}
+}
+@media(max-width:500px){
+  nav button{width:calc((100vw - max(150px,40vw) - 12px)/3);font-size:13px;gap:2px}
+}
+@media(max-width:368px){nav button svg,#editions button::before{display:none}}
+#field[data-version="5"]:is([data-level=inside],[data-level=cue]) .item:not(.pocket){touch-action:none;cursor:grab}
+#field[data-version="5"]:is([data-level=inside],[data-level=cue]) .item:active {cursor:grabbing}
+#field[data-version="5"] .page h1 {padding-inline:7%;font-size:clamp(21px,2.4vw,29px)}
+#field[data-version="5"] .page .neighbours {padding-inline:9%}
+#field[data-version="5"] .page .neighbours button {max-width:48%}
+@media(min-width:931px) and (max-width:1860px){body:has(#v9:not([hidden])) nav{margin-left:2vw}}
+@media(min-width:931px) and (max-width:1100px){#editions button,#v6{width:38px}}
+#unfold,#spaces,#through{position:fixed;inset:0;width:100%;height:100%;border:0;background:#0f0f14;z-index:2}
+#editions{z-index:3}
+#v6{width:54px}
+body.context #editions{position:fixed;top:6px;right:10px}
+body.context :is(main,nav,footer){visibility:hidden}
+body.context #editions button:not(#v5){display:none}
+body.context #editions #v5:before{display:none}
+body.context #editions #v5{width:50px}
+body.context #editions #v5:after{content:"↩";font-size:15px}
+@media(max-width:930px){
+  #editions{right:4px;gap:0}
+  #editions button,#v6{width:clamp(24px,4.11vw,40px);gap:2px}
+  nav {margin-left:4px}
+  nav button{width:min(19vw,88px)}
+}
+@media(max-width:610px){
+  body:has(#v8:not([hidden])):not(.context) #editions button{width:clamp(24px,4.45vw,32px)}
+  nav button{width:calc((100vw - max(260px,58vw) - 12px)/3);font-size:13px;gap:2px}
+  #editions button:before,nav button svg{display:none}
+}
+@media(max-width:550px){body:not(.context) #editions{top:48px;right:50%;transform:translateX(50%)}body:not(.context) nav{margin:4px auto 40px}nav button{width:68px}}
+@media(max-width:1150px){body:has(#v14:not([hidden])) #editions button{width:clamp(26px,3.6vw,42px);gap:0}}
+@media(max-width:710px){body:has(#v14:not([hidden])):not(.context) #editions{top:48px;right:50%;transform:translateX(50%);gap:0}body:has(#v14:not([hidden])):not(.context) #editions button{width:clamp(21px,6.6vw,36px);font-size:12px}body:has(#v14:not([hidden])) #editions button:before{display:none}body:has(#v14:not([hidden])):not(.context) nav{margin:4px auto 40px}}
+</style>
+<nav aria-label="Arrange cues">
+  <button id="fold" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.7" fill="currentColor"/></svg>Dot</button>
+  <button id="crew" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="6"/><circle cx="16" cy="12" r="6"/></svg>Crew</button>
+  <button id="time" aria-pressed="false">Time</button>
+</nav>
+<div id="editions" role="group" aria-label="Study version">
+  <button id="v1" aria-label="V1 · Fixed rings" aria-pressed="false">V1</button>
+  <button id="v2" aria-label="V2 · Movable rings" aria-pressed="false">V2</button>
+  <button id="v3" aria-label="V3 · Unfold" aria-pressed="false">V3</button>
+  <button id="v4" aria-label="V4 · Split and gather" aria-pressed="false">V4</button>
+  <button id="v5" aria-label="V5 · Turn within the ring" aria-pressed="true">V5</button>
+  <button id="v6" hidden aria-label="V6 · Liminal, follow a reading" aria-pressed="false">V6</button>
+  <button id="v7" hidden aria-label="V7 · Liminal, follow a message" aria-pressed="false">V7</button>
+  <button id="v8" hidden aria-label="V8 · Liminal, open a conversation" aria-pressed="false">V8</button>
+  <button id="v9" hidden aria-label="V9 · Liminal, enter through a mark" aria-pressed="false">V9</button>
+  <button id="v10" hidden aria-label="V10 · Continuous zoom" aria-pressed="false">V10</button>
+  <button id="v11" hidden aria-label="V11 · Sound and time" aria-pressed="false">V11</button>
+  <button id="v12" hidden aria-label="V12 · Night line" aria-pressed="false">V12</button>
+  <button id="v13" hidden aria-label="V13 · Field notes" aria-pressed="false">V13</button>
+  <button id="v14" hidden aria-label="V14 · One path" aria-pressed="false">V14</button>
+  <button id="v15" hidden aria-label="V15 · Bend" aria-pressed="false">V15</button>
+</div>
+<main id="field"  aria-label="Soundcheck · simulated cues">
+  <button id="trail" inert><span></span></button>
+  <svg id="sky" role="group" aria-label="Cues in running order"></svg>
+  <section id="sheet" class="page" inert aria-labelledby="heading" style="opacity:0">
+    <h1 id="heading"><span></span></h1>
+    <div id="parts"></div>
+    <div id="along" class="neighbours"><button id="before"><span></span></button><button id="next"><span></span></button></div>
+  </section>
+  <button id="seed" aria-label="Unfold soundcheck"><span>Soundcheck · 12 cues</span></button>
+</main>
+<footer inert>
+  <div id="details" role="status"><span id="where"></span><span id="when"></span></div>
+  <input id="caption" aria-label="Cue name" maxlength="42" autocomplete="off" spellcheck="false">
+  <button id="handoff"><span></span></button>
+</footer>
+<script type="module">/* study */</script>
+<script>
+const context=/* context */
+const space=/* space */
+const entry=/* through */
+if(context){
+  const openStudy=document.getElementById('v6'),previousStudy=document.getElementById('v5')
+  const unfold=document.createElement('iframe')
+  unfold.title='Liminal · Unfold · Simulated readings'
+  unfold.id='unfold'
+  unfold.setAttribute('sandbox','allow-scripts')
+  unfold.hidden=true
+  document.body.append(unfold)
+  openStudy.hidden=false
+  const transit=document.getElementById('v7')
+  transit.hidden=false
+  const rings=document.getElementById('v8'),spaces=unfold.cloneNode()
+  spaces.id='spaces'
+  spaces.title='Liminal · Conversations · Simulated'
+  document.body.append(spaces)
+  rings.hidden=false
+  const v9=document.getElementById('v9'),through=unfold.cloneNode()
+  through.id='through'
+  through.title='Liminal · Through · Simulated'
+  document.body.append(through)
+  v9.hidden=false
+  const v10=document.getElementById('v10')
+  v10.hidden=false
+  v10.onclick=()=>location.assign('zoom.html')
+  const v11=document.getElementById('v11')
+  v11.hidden=false
+  v11.onclick=()=>location.assign('small.html')
+  const v12=document.getElementById('v12')
+  v12.hidden=false
+  v12.onclick=()=>location.assign('night.html')
+  const v13=document.getElementById('v13')
+  v13.hidden=false
+  v13.onclick=()=>location.assign('field.html')
+  const v14=document.getElementById('v14')
+  v14.hidden=false
+  v14.onclick=()=>location.assign('path.html')
+  const v15=document.getElementById('v15')
+  v15.hidden=false
+  v15.onclick=()=>location.assign('bend.html')
+  let mode
+  let camera
+  const show=(visible,next=mode)=>{
+    document.title=visible?(next==='metro'?'Liminal · Message replay · Simulated':'Liminal · Simulated readings · Unfold'):'Soundcheck · Particle, atom, space · Offline study'
+    for(const el of document.querySelectorAll('nav,main,footer'))el.inert=visible||(el.tagName==='FOOTER'&&document.getElementById('field').dataset.view==='fold')
+    document.body.classList.toggle('context',visible)
+    unfold.hidden=!visible||next==='space'||next==='through'
+    through.hidden=!visible||next!=='through'
+    v9.ariaPressed=String(!through.hidden)
+    spaces.hidden=!visible||next!=='space'
+    openStudy.ariaPressed=String(visible&&next==='hour')
+    transit.ariaPressed=String(visible&&next==='metro')
+    rings.ariaPressed=String(visible&&next==='space')
+    if(visible){
+      if(next==='through'){
+        if(!through.srcdoc)through.srcdoc=entry
+        document.title=through.title
+      }else if(next==='space'){
+        if(!spaces.srcdoc)spaces.srcdoc=space
+        document.title=spaces.title
+      }else{
+      unfold.title=document.title
+      if(!unfold.srcdoc)unfold.srcdoc=next==='metro'?context.replace('<html lang','<html data-metro lang'):context
+      else if(next!==camera)unfold.contentWindow.postMessage(next,'*')
+      camera=next
+      }
+      mode=next
+      previousStudy.textContent='V'+(document.getElementById('field').dataset.version??'5')
+      previousStudy.ariaLabel='Return to Soundcheck'
+      if(next==='through')through.focus()
+      else if(next==='space')spaces.focus()
+      else unfold.focus()
+    }else{
+      previousStudy.textContent='V5'
+      previousStudy.ariaLabel='V5 · Turn within the ring'
+      ;(mode==='through'?v9:mode==='space'?rings:mode==='metro'?transit:openStudy).focus()
+    }
+  }
+  openStudy.onclick=()=>show(true,'hour')
+  transit.onclick=()=>show(true,'metro')
+  v9.onclick=()=>show(true,'through')
+  rings.onclick=()=>show(true,'space')
+  previousStudy.addEventListener('click',e=>{
+    if(!unfold.hidden||!spaces.hidden||!through.hidden){e.stopImmediatePropagation();show(false)}
+  },true)
+  if(['#liminal','#metro'].includes(location.hash))requestAnimationFrame(()=>show(true,location.hash==='#metro'?'metro':'hour'))
+  if(location.hash==='#through')requestAnimationFrame(()=>show(true,'through'))
+  if(location.hash==='#space')requestAnimationFrame(()=>show(true,'space'))
+}
+</script>
+
+</html>

@@ -1,6 +1,6 @@
 ---
 name: ops-bench-ui
-description: Design or review a graphical interface, icon family, live indicator or reusable UI element. Use for shared design principles, glyphs, component behaviour, design tokens, visualisation, motion, accessibility and navigation, including Ops Bench feedback tools. Excludes terminal pager work.
+description: Design or review a graphical interface, icon family, live indicator or reusable UI element. Use for shared design principles, glyphs, spatial navigation, unfolding a data mark into a working surface, motion, accessibility and Ops Bench feedback tools. Excludes terminal pager work.
 ---
 
 # Design an interface that keeps your place
@@ -52,6 +52,11 @@ list or spoken route. Compare what each can understand **and do**.
 See [the guiding light and a worked exercise](../../../ops-bench/WORKSPACE.md#let-the-person-choose-what-comes-close).
 
 ## How the parts fit together
+
+**Going closer gives you somewhere useful to go.** Follow the same
+record from a mark into a working surface. Let its parts become the
+next places a person can visit. For a glyph, graph or control that
+opens into a space, read [Unfolding a component](references/unfolding.md).
 
 **Icons carry information.** Borrow from strategy games. Use shape and
 position to show what is happening and what someone can do next. Give

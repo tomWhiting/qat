@@ -1,0 +1,61 @@
+[workspace]
+members = ["components", "one-path", "web"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+
+[package]
+name = "lorien"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(verus_only)"] }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[[bench]]
+name = "follow"
+path = "research/follow.rs"
+harness = false
+
+[[bench]]
+name = "batch"
+path = "research/batch.rs"
+harness = false
+
+[[example]]
+name = "dial"
+test = true
+
+[[example]]
+name = "weave"
+path = "examples/weave/main.rs"
+crate-type = ["cdylib"]
+test = true

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V10 · One continuous zoom</title>
+<style>
+/* fonts */
+:root{color-scheme:dark;background:#0f0f14;color:#e6ecf5;font:14px/1.38 "DM Sans",system-ui,sans-serif;--clock:"JetBrains Mono",monospace}
+body{margin:0;overflow:hidden;touch-action:none;overscroll-behavior:none}
+canvas,main{position:fixed;inset:0;width:100%;height:100%;outline:none}
+main{overflow:hidden}
+main>*{position:absolute;white-space:nowrap;transform:translate(-50%,-50%);pointer-events:none}
+strong{font-size:clamp(18px,2.35vw,32px);font-weight:600;letter-spacing:-.04em}
+time,small{font:12px var(--clock);color:#aab9cb}
+span{font-weight:500;color:#d0dce9}
+article{background:radial-gradient(ellipse,#0f0f14 42%,transparent 74%);text-shadow:0 0 4px #0f0f14,0 0 10px #0f0f14;white-space:normal;text-align:left;text-wrap:pretty;font-size:clamp(15px,1.35vw,20px);line-height:1.42}
+article:before{content:"";position:absolute;inset:-13px -18px;z-index:-1;background:#0f0f14;mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent),linear-gradient(transparent,#000 13px,#000 calc(100% - 13px),transparent);mask-composite:intersect}
+article b{font-size:14px;font-weight:550}
+article time{margin-right:12px}
+article div{margin-top:5px}
+#tip{transform-origin:left center;position:fixed;left:3%;top:20px;color:#b6c6d6;font-size:13px}
+#tip:before{display:inline-block;content:'';width:8px;height:8px;margin-right:11px;background:#b5d3ee;border-radius:50%}
+#status{position:fixed;bottom:12px;right:3%;font-size:11px;color:#959fac;pointer-events:none}
+#words{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+main:focus-visible{box-shadow:inset 0 0 0 1px #a2bed6}
+@media(max-width:760px){time,small{font-size:10px}span,#tip{font-size:12px}#tip{top:14px}#status{bottom:5px}}
+</style>
+<canvas aria-hidden="true"></canvas>
+<main tabindex="0" role="application" aria-label="Simulated messages. Move along the line. Left and right preview. Tab chooses a ring or line. Plus and minus zoom. Escape returns."></main>
+<div id="tip">Scroll to zoom</div>
+<div id="status">Simulated messages</div>
+<div id="words" role="status"></div>
+<script type="module">
+/* records */
+/* painter */
+/* zoom */
+</script>
+</html>

@@ -5,7 +5,7 @@
 use std::io;
 use std::ops::Range;
 
-use crate::document::{BlockId, Document, Kind};
+use crate::document::{Block, BlockId, Document, Kind, Markdown, Segmenter};
 use crate::json::Json;
 use crate::protocol::{Event, TagStream, tagged_source};
 use crate::rendition::PromptMode;
@@ -144,6 +144,63 @@ fn table_rows(text: &str) -> Option<Vec<(Range<usize>, String)>> {
     Some(rows)
 }
 
+/// Finer anchors for ephemeral condensed readings. Keep the original bytes
+/// and the normal block identities for saved documents and full readings.
+pub struct Passages;
+
+impl Segmenter for Passages {
+    fn name(&self) -> &'static str {
+        "markdown-passages/1"
+    }
+
+    fn limits(&self) -> &'static str {
+        "Markdown blocks with prose split on sentence boundaries and tables by row."
+    }
+
+    #[expect(
+        clippy::disallowed_types,
+        reason = "Segmenter returns owned ranges, at most one per input byte and no copied text"
+    )]
+    fn segment(&self, bytes: &[u8]) -> Vec<Block> {
+        let mut result = Vec::new();
+        for block in Markdown.segment(bytes) {
+            let raw = &bytes[block.span.clone()];
+            let Ok(text) = std::str::from_utf8(raw) else {
+                result.push(block);
+                continue;
+            };
+            if !matches!(block.kind, Kind::Paragraph | Kind::ListItem { .. }) {
+                result.push(block);
+                continue;
+            }
+            let mut start = block.span.start;
+            for line in text.split_inclusive('\n') {
+                let row = line.trim();
+                let piped = row.contains('|');
+                let rule = piped
+                    && row.contains("---")
+                    && row
+                        .bytes()
+                        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'));
+                if !rule {
+                    for span in pieces(line, piped) {
+                        result.push(Block {
+                            id: BlockId(0),
+                            kind: block.kind,
+                            span: start + span.start..start + span.end,
+                        });
+                    }
+                }
+                start += line.len();
+            }
+        }
+        for (i, block) in result.iter_mut().enumerate() {
+            block.id = BlockId(u32::try_from(i + 1).unwrap_or(u32::MAX));
+        }
+        result
+    }
+}
+
 /// Trimmed sentence or line ranges of `text`.
 fn pieces(text: &str, by_line: bool) -> Vec<Range<usize>> {
     let mut out = Vec::new();
@@ -187,20 +244,34 @@ pub struct Prompt {
     pub user: String,
 }
 
-const VOICE: &str = "You are a transform-only text filter in a live text-to-speech pipeline. \
-Output only the final spoken-word script. The first token of your response must be the \
-rewritten source content itself. Never acknowledge the task, introduce the result or mention \
+const ROLE: &str = "You are a transform-only text filter in a live text-to-speech pipeline. ";
+const OPEN: &str = "Output only the final spoken-word script. The first token of your response must be the \
+rewritten source content itself. ";
+const VOICE: &str = "Never acknowledge the task, introduce the result or mention \
 rewriting, speech, instructions or the user. Every word must be something a person would say \
 aloud in a warm, calm voice. Never reproduce code, JSON, configuration or structured data \
 verbatim: say what it does. Never read out punctuation, brackets or symbols. Split compound \
 identifiers into natural words, so MAX_RETRIES becomes max retries. Never include Markdown, \
 lists, headers, code fences or URLs. Write numbers as spoken words where natural.";
 
+const CONDENSE: &str = " Make a substantially shorter reading. First choose the essential \
+ideas. Drop incidental details and combine related facts before writing. The source IDs \
+are anchors for evidence, never a checklist to read through. Cite a heading only if \
+it contributes information to the sentence.";
+
 const CONTRACT: &str = " The source arrives as blocks: <b id=\"N\">text</b>, with &amp; &lt; \
 &gt; escaped. Wrap everything you say in <s id=\"N\">..</s>, where N is the block it comes \
 from, or <s refs=\"N M\">..</s> when one passage draws on several blocks. Use only ids that \
 appear in the source. Escape & as &amp; and < as &lt; inside your text. Output nothing \
 outside these tags.";
+
+const REFERENCES: &str = " The source arrives in numbered <b> blocks. Your first token must \
+open an <s> tag. Wrap each spoken sentence in its own <s id=\"N\">...</s> using the source \
+block that supports that sentence. Close it before starting the next sentence. If one \
+sentence genuinely needs several blocks, use <s refs=\"N M\">...</s> with only those IDs. \
+Never wrap several points in one tag or carry the whole document's IDs across sentences. \
+Use only IDs present in the source. Escape & as &amp; and < as &lt; inside the text. \
+Output nothing outside these tags.";
 
 #[must_use]
 pub const fn instruction(mode: PromptMode) -> &'static str {
@@ -211,11 +282,13 @@ pub const fn instruction(mode: PromptMode) -> &'static str {
         }
         PromptMode::Summary => {
             "Mode: summary. Condense the text below into a short spoken summary in flowing \
-             prose. One passage may draw on several blocks: list every block it uses."
+             prose. Aim for half the length or less. Keep the main conclusions and why they \
+             matter. Give each summary sentence its own precise source references."
         }
         PromptMode::KeyPoints => {
-            "Mode: key points. Say only the points a listener must keep, one short spoken \
-             sentence each, in source order. Leave out examples and repetition."
+            "Mode: key points. Pick only the most important takeaways. Give one short \
+             spoken sentence per takeaway in source order. Skip examples, background and \
+             supporting details. Cite only the blocks needed for that point."
         }
         PromptMode::Untagged => {
             "Mode: free rewrite. Rewrite the text below so it sounds completely natural when \
@@ -228,13 +301,24 @@ pub const fn instruction(mode: PromptMode) -> &'static str {
 #[must_use]
 pub fn prompt(doc: &Document, mode: PromptMode) -> Prompt {
     let (system, body) = if mode.tagged() {
-        (format!("{VOICE}{CONTRACT}"), tagged_source(doc))
+        let (opening, scope, tags) = match mode {
+            PromptMode::Summary | PromptMode::KeyPoints => (
+                "Start the spoken script immediately. ",
+                CONDENSE,
+                REFERENCES,
+            ),
+            _ => (OPEN, "", CONTRACT),
+        };
+        (
+            format!("{ROLE}{opening}{VOICE}{scope}{tags}"),
+            tagged_source(doc),
+        )
     } else {
         let mut raw = String::from_utf8_lossy(&doc.bytes).into_owned();
         if !raw.ends_with('\n') {
             raw.push('\n');
         }
-        (VOICE.to_owned(), raw)
+        (format!("{ROLE}{OPEN}{VOICE}"), raw)
     };
     Prompt {
         mode,
@@ -568,7 +652,6 @@ pub fn produce(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Markdown;
 
     #[test]
     fn direct_lines_point_at_exact_source_bytes() {
@@ -644,6 +727,11 @@ mod tests {
         let summary = prompt(&doc, PromptMode::Summary);
         let points = prompt(&doc, PromptMode::KeyPoints);
         assert!(full.user != summary.user && summary.user != points.user);
+        assert!(!full.system.contains(CONDENSE));
+        for reduced in [summary, points] {
+            assert!(reduced.system.contains(CONDENSE));
+            assert!(reduced.system.contains(REFERENCES));
+        }
         assert!(full.user.contains(
             "<b id=\"1\" kind=\"paragraph\">a &lt;s id=\"9\"&gt;x&lt;/s&gt; &amp; b</b>"
         ));

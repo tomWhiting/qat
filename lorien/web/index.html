@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:">
+<title>Duet · Lorien</title>
+<style>
+:root{color-scheme:dark;background:#080e18;color:#e7f1ff;font:15px/1.4 system-ui,sans-serif;
+--soft:#adbed4;--gap:clamp(12px,3.2vw,56px);--ice:#7dece6;--honey:#ffbd8f}
+*{box-sizing:border-box}
+body{margin:0;min-height:340px;height:100dvh;min-width:280px;position:relative;overflow-x:hidden}#work{height:100%;display:grid;position:relative;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(220px,1fr) auto;
+background:radial-gradient(ellipse at 50% 35%,#121e31,transparent 76%);user-select:none}
+header,footer,.bar,#play,nav{display:flex;align-items:center}
+header,footer{padding:0 var(--gap);gap:6px;z-index:2}
+header{padding-top:clamp(4px,2vh,24px)}
+footer{justify-content:center;padding-inline:clamp(12px,3.2vw,56px) max(68px,var(--gap));padding-bottom:clamp(6px,3vh,40px)}
+#storage{font-size:12px;line-height:1.15;color:var(--honey);max-width:18em}
+#storage:empty{display:none}
+h1{font-weight:530;font-size:18px;letter-spacing:-.035em;margin:0 auto 0 0}
+button,input{font:inherit;color:var(--soft);background:none;border:none;cursor:pointer;min-height:44px;min-width:44px;padding:0;display:grid;place-items:center;touch-action:manipulation}
+button{position:relative;transition:color .18s ease}
+button:hover,button:focus-visible{color:white}
+button:disabled{opacity:.28;cursor:default}
+button:focus-visible,input:focus-visible{outline:1.5px solid #bde6ff;outline-offset:1px;border-radius:6px}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+#back svg{transition:transform .32s ease}
+#back[data-dot=true] svg{transform:rotate(180deg)}
+#guide{position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden}
+#guide span,#guide i{position:absolute;transition:transform .25s cubic-bezier(.3,.8,.2,1);transform:scale(0)}
+#guide i{height:1px;background:#b6d7eea6;transform-origin:left center;transform:scaleX(0)}
+#guide span{z-index:1;padding:5px 9px;background:#0a1626f5;color:#bad3e7;border-radius:6px;
+font-size:13px;line-height:1.4;white-space:nowrap}
+#guide b{display:block;font-weight:560;color:#eff9ff}
+#guide[data-open=true] :is(i,span){transform:none}
+@starting-style{#guide[data-open=true] span{transform:scale(0)}#guide[data-open=true] i{transform:scaleX(0)}}
+@media(max-width:540px),(max-height:500px){#guide span{padding:4px 6px;font-size:12px}}
+main{position:relative;overflow:hidden;isolation:isolate;touch-action:pinch-zoom;cursor:default;outline:none}
+
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#paper{z-index:-1}
+#controls{position:absolute;inset:0;pointer-events:none}
+#controls button{position:absolute;left:0;top:0;transform-origin:center;pointer-events:auto;touch-action:none;will-change:transform}
+#controls [inert]{pointer-events:none}
+#controls button.slider{cursor:grab;width:44px;height:44px;border-radius:50%}
+.source-label{position:absolute;top:100%;pointer-events:none;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums;transform:scale(0);transform-origin:50% 0;background:#0d1726ba;border-radius:4px;padding:2px 4px}
+#controls button.slider:active{cursor:grabbing}
+#controls #middle[data-dot=true]{cursor:default}
+#controls .name{height:44px;display:flex;justify-content:center;gap:8px;padding:0 10px;font-size:16px;font-weight:540;letter-spacing:-.02em;cursor:default}
+.name span{font-size:13px;letter-spacing:0;color:var(--soft);font-variant-numeric:tabular-nums}
+#tide{color:var(--ice)}
+#ember{color:var(--honey)}
+#controls .name svg{width:16px;height:16px;transition:transform .24s ease;transform:rotate(-45deg)}
+#controls .name:is(:hover,:focus-visible) svg{transform:translate(2px,-2px) rotate(-45deg)}
+#controls .name[inert] svg{transform:scale(0)}
+.bar{width:min(430px,100%);justify-content:center;gap:clamp(12px,3vw,32px)}
+#play{gap:8px;min-width:72px;color:#e5f3ff}
+#play svg{width:23px;height:23px}
+nav{gap:8px;min-width:0;flex:1;max-width:275px}
+nav button{font-size:14px;min-width:39px}
+input{width:0;min-width:46px;margin:0;flex:1;appearance:none;touch-action:pan-y}
+input::-webkit-slider-runnable-track{height:2px;background:#556c87;border-radius:2px}
+input::-moz-range-track{height:2px;background:#556c87;border-radius:2px}
+input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;background:#d1eaff;border-radius:50%;margin-top:-5.5px}
+input::-moz-range-thumb{width:13px;height:13px;background:#d1eaff;border-radius:50%;border:0}
+output{position:absolute;pointer-events:none;background:#0d1929ee;color:#e9f6ff;white-space:nowrap;z-index:3;border-radius:6px;padding:4px 9px;font-size:13px;transform:translate(-50%,-50%) scale(0);transition:transform .17s ease}
+output[data-open=true]{transform:translate(-50%,-50%) scale(1)}
+@media(max-width:530px){#play{min-width:44px}#play span{display:none} .bar{gap:4px}nav{gap:3px}}
+@media(max-width:520px){#controls .name{font-size:14px;gap:6px}header{gap:2px}.bar{font-size:14px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(forced-colors:active){input{appearance:auto}button:focus-visible{outline-color:Highlight}#controls button.slider{background:ButtonFace;border:1px solid ButtonText}#guide span{border:1px solid ButtonText}#guide i{background:CanvasText}}
+/* margin styles */
+</style>
+<div id="work">
+<header>
+<button id="back" aria-label="Gather to a point"></button>
+<h1>Duet</h1>
+<span id="storage" role="status"></span>
+<button id="undo" aria-label="Undo last edit" disabled></button>
+<button id="help" aria-label="Show controls" aria-controls="guide" aria-expanded="false"></button>
+</header>
+<aside id="guide" aria-label="How to play Duet" inert></aside>
+<main aria-label="Duet" tabindex="-1">
+<canvas id="paper" aria-hidden="true"></canvas>
+<canvas id="ink" aria-hidden="true"></canvas>
+<div id="controls">
+<button id="tide" class="name">Tide<span></span></button>
+<button id="middle" class="slider" aria-label="Mix"></button>
+<button id="start" class="slider" aria-label="Bend both ends"></button>
+<button id="end" class="slider" aria-label="Bend both ends"></button>
+<button id="ember" class="name">Ember<span></span></button>
+</div>
+</main>
+<footer>
+<div class="bar">
+<button id="play" aria-label="Play"></button>
+<nav aria-label="Shape">
+<button id="flat">Line</button>
+<input type="range" id="curl" min="0" max="100" step="1" aria-label="Bend the two paths">
+<button id="round">Loop</button>
+</nav>
+</div>
+</footer>
+</div>
+<section id="margin" aria-label="Feedback">
+<div id="sheet" inert>
+<div id="writing">
+<div id="subject"><button id="target"></button><button id="push"></button><button id="tuck"></button></div>
+<form id="composer">
+<textarea aria-label="Comment" id="draft" maxlength="4096" placeholder="Comment…" rows="2"></textarea>
+<button id="keep" type="submit" aria-label="Keep in this tab"></button>
+</form>
+</div>
+<div id="kept" aria-label="Notes in this tab" inert></div>
+</div>
+<div id="branch" aria-label="Annotation tools">
+<button id="expand" aria-controls="sheet"></button>
+<button id="pick" aria-label="Mark a note or control"></button>
+<button id="write" aria-label="Write a comment" aria-controls="sheet"></button>
+<button id="launcher" aria-label="Open feedback tools"></button>
+</div>
+<button id="peek" aria-label="Restore feedback tools" inert></button>
+<div id="receipt" role="status"></div>
+</section>
+<output id="tip" aria-hidden="true"></output>
+<script type="module">
+/* script */
+</script>
+</html>

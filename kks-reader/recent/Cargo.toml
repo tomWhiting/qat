@@ -1,0 +1,22 @@
+cargo-features = ["profile-rustflags"]
+
+# Keep the device stack and Voicecore's toolchain out of the standalone reader.
+[workspace]
+
+[package]
+name = "kks-recent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+kks-reader = { path = ".." }
+qat-terminal = { path = "../../crates/qat-terminal" }
+qat-view = { path = "../../crates/qat-view" }
+voicecore = { path = "../../../../voice/voicecore", default-features = false, features = ["devices", "native-dictation", "realtime-client"] }
+
+[profile.dev.package.voicecore]
+rustflags = ["-Zpolonius"]
+
+[profile.release.package.voicecore]
+rustflags = ["-Zpolonius"]

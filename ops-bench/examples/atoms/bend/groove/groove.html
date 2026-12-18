@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; font-src data:">
+<title>Groove · Harbour</title>
+<style>
+:root{color-scheme:dark;background:#0a101a;color:#edf5ff;font:15px/1.4 system-ui,sans-serif;--soft:#a6bad3;--air:clamp(14px,4.4vw,76px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:400px;height:100dvh;display:grid;grid-template-rows:auto 1fr auto;background:radial-gradient(ellipse at 50% 43%,#16253a,transparent 72%)}
+header,nav,footer,#clips,.transport{display:flex;align-items:center}
+header{justify-content:space-between;padding:clamp(6px,3vh,34px) var(--air) 0}
+h1{font-size:19px;font-weight:540;letter-spacing:-.03em;margin:0}
+button{font:inherit;border:0;cursor:pointer;color:var(--soft);background:none;min-width:44px;min-height:44px;position:relative;padding:0;transition:color .18s}
+button:hover,button[aria-pressed=true]{color:white}
+:focus-visible{outline:1px solid #bde3ff;outline-offset:2px;border-radius:5px}
+nav{gap:clamp(4px,1.6vw,25px);font-size:14px}
+nav button:after{content:"";position:absolute;bottom:4px;height:2px;left:6px;right:6px;background:#bde3ff;border-radius:2px;transform:scaleX(0);transition:transform .24s}
+nav button[aria-pressed=true]:after{transform:scaleX(1)}
+main{min-height:0;min-width:0;position:relative;isolation:isolate;user-select:none;touch-action:none;cursor:crosshair}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+main:focus-visible{outline:none}
+main:focus-visible~footer #time{outline:1px solid #bde3ff;outline-offset:4px;border-radius:3px}
+#hint{position:absolute;left:50%;top:0;transform:translateX(-50%);font-size:14px;color:var(--soft);pointer-events:none;white-space:nowrap}
+footer{justify-self:center;width:min(760px,100%);padding:0 var(--air) clamp(14px,5vh,64px);gap:clamp(20px,4vw,48px)}
+#inspect{display:grid;place-items:center}
+#inspect:before{content:attr(aria-label);pointer-events:none;position:absolute;bottom:100%;right:0;font-size:12px;white-space:nowrap;opacity:0;transform:translateY(6px);transition:opacity .16s,transform .18s}
+@media(hover:hover) and (min-width:621px){#inspect:is(:hover,:focus-visible):before{opacity:1;transform:none}}
+#inspect svg{width:19px;height:19px}
+#inspect[aria-pressed=true]{color:#ffcf86}
+#time{width:115px;white-space:nowrap}
+#time small{display:block;font-size:12px;color:var(--soft)}
+.transport{gap:5px;font-variant-numeric:tabular-nums;font-size:14px}
+#play{display:grid;place-items:center;color:#e2efff}
+svg{width:24px;height:24px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#time span{color:var(--soft)}
+#clips{flex:1;gap:5px;align-items:stretch}
+#clips button{flex:var(--duration);text-align:center;display:grid;align-content:end;justify-items:center;padding-top:12px;font-size:14px}
+#clips button:before,#clips i{position:absolute;top:6px;left:0;height:2px;background:var(--c);border-radius:2px}
+#clips button:before{content:"";width:100%;opacity:.46}
+#clips i{width:var(--played)}
+#clips button[aria-pressed=true]{color:var(--c);font-weight:550}
+#clips button[aria-pressed=true]:before{opacity:1;box-shadow:0 0 9px var(--c)}
+#clips button[aria-current=true]:after{content:"";height:8px;width:8px;border-radius:50%;background:#fff;position:absolute;left:var(--played);top:7px;transform:translate(-50%,-50%)}
+@media(max-width:620px){footer{flex-direction:column-reverse;gap:7px;padding-bottom:10px}#clips{width:100%}h1{font-size:17px}}
+@media(max-height:480px){footer{padding-bottom:8px}header{padding-top:2px}}
+@media(prefers-reduced-motion:reduce){*,:before,:after{transition:none!important}}
+@media(forced-colors:active){button[aria-pressed=true]{text-decoration:underline}#clips button[aria-current=true]{outline:1px solid Highlight}}
+</style>
+<header><h1>Harbour</h1><nav aria-label="Waveform path">
+<button id="loop" aria-pressed="true">Loop</button>
+<button id="line" aria-pressed="false">Line</button>
+<button id="draw" aria-pressed="false">Draw</button>
+</nav></header>
+<main role="slider" aria-label="Seek in the recording" aria-keyshortcuts="ArrowLeft ArrowRight I Space" aria-valuemin="0" aria-valuemax="9.2" tabindex="0">
+<canvas></canvas><canvas id="cursor"></canvas><div id="hint" role="status"></div>
+</main>
+<footer>
+<div class="transport"><button id="play" aria-label="Play"></button><div id="time"></div><button id="inspect" aria-label="Inspect stereo samples" aria-keyshortcuts="I" aria-pressed="false"></button></div>
+<div id="clips" role="group" aria-label="Zoom into a sound"></div>
+</footer>
+<script type="module">
+/* script */
+</script>
+</html>

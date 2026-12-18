@@ -32,6 +32,11 @@ Apply these criteria to the [query library experiments](queries.md).
 
 ## Experiment index
 
+[One path](research/one-path.md) compares TypeScript, Wasm and native Rust for a bend.
+
+[Mac dictation](research/dictate.md) covers chip tracking, Swift storage
+and local transcription from generated speech.
+
 | Task | Evidence |
 |---|---|
 | Collaboration | [R36 independent handoff and challenge](research/collaboration.md#experiment-r36) · [R37 early notice of overlapping work](research/collaboration.md#experiment-r37) · Both open |

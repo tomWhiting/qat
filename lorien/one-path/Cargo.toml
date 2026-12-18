@@ -1,0 +1,24 @@
+[package]
+name = "one-path"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+
+[features]
+score-bridge = []
+
+[dependencies]
+lodestone-json = { path = "../../lodestone/crates/lodestone-json" }
+
+# Preserve the original curve crate lint baseline.
+[lints.clippy]
+all = "deny"
+
+# Exercise the same callers as the original score player.
+[[test]]
+name = "limits"
+path = "../../ops-bench/examples/atoms/bend/core/tests/limits.rs"
+
+[[test]]
+name = "stream"
+path = "../../ops-bench/examples/atoms/bend/core/tests/stream.rs"

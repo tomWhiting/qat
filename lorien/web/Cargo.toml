@@ -1,0 +1,16 @@
+[package]
+name = "lorien-web"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+lorien-components = { path = "../components" }
+lorien = { path = ".." }
+one-path = { path = "../one-path" }

@@ -2,10 +2,12 @@
 //! owner process has already taken the terminal, and stays single-threaded.
 //! Worker threads and child processes start here, after the fork.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -19,9 +21,15 @@ use kks_reader::rendition::{PromptMode, Rendition};
 use kks_reader::speech::SpeechEngine;
 use kks_reader::store::{self, DirStore, Saved, SessionStore};
 use kks_reader::transform::{Produced, Transformer, produce};
-use qat_terminal::input::{Button, Decoder, Input, Key, Mouse, MouseKind};
+use qat_terminal::input::{Button, Decoder, Input, Inputs, Key, Mouse, MouseKind};
 use qat_terminal::{Control, Event, Profile, Size, Watch};
-use qat_view::screen::Screen;
+use qat_view::screen::CachedScreen;
+
+use crate::history::{History, Turn};
+
+/// Bytes for one frame. Two texts side by side in a large window pass the
+/// 16 KiB default, which would repaint everything at every spoken word.
+const FRAME: usize = 48 * 1024;
 
 /// Worker threads started by this process image. Read before the terminal
 /// owner forks, to show it is still zero.
@@ -135,12 +143,12 @@ struct Keys {
 impl Keys {
     /// The reader never enables bracketed paste, so a paste start is a
     /// stray sequence. Forget it at once: the keys after it keep working.
-    fn feed(&mut self, byte: u8) -> impl Iterator<Item = Command> + '_ {
+    fn decode(&mut self, byte: u8) -> Inputs {
         let inputs = self.decoder.feed(byte);
         if self.decoder.in_paste() {
             self.decoder.reset();
         }
-        inputs.filter_map(move |input| self.command(input))
+        inputs
     }
 
     fn command(&mut self, input: Input) -> Option<Command> {
@@ -195,8 +203,8 @@ pub fn interact(
     }
     let (tx, rx) = mpsc::channel();
     let (mut wake, waker) = io::pipe()?;
-    // Held so the pipe never reads as closed once the worker is done.
-    let _open = waker.try_clone()?;
+    // Also keeps the pipe from reading as closed once the worker is done.
+    let spare = waker.try_clone()?;
     let mut producing = None;
     let mut worker = None;
     if let Some(mut job) = plan.job {
@@ -232,13 +240,16 @@ pub fn interact(
         );
     }
     reader.message = plan.note;
+    let history = History::new(&reader.doc);
     let mut events = Events {
         wake: &mut wake,
         rx: &rx,
         producing,
         session: plan.session,
+        waker: spare,
+        replies: mpsc::channel(),
     };
-    let ran = turn(control, &mut reader, &mut events, &mut log);
+    let ran = turn(control, &mut reader, history, &mut events, &mut log);
     // Silence first, then the programs still making audio, then the thread
     // that was waiting on them. Nothing this reader started is left behind,
     // whether it was playing, paused or still generating.
@@ -267,6 +278,46 @@ struct Events<'a> {
     rx: &'a mpsc::Receiver<Produced>,
     producing: Option<usize>,
     session: Option<PathBuf>,
+    waker: io::PipeWriter,
+    /// What became of each request for a reply pane.
+    replies: (mpsc::Sender<String>, mpsc::Receiver<String>),
+}
+
+impl Events<'_> {
+    /// Ask Rex from another thread. Audio must keep flowing to the player
+    /// however long Rex takes to answer.
+    fn reply(&self, path: PathBuf) -> io::Result<()> {
+        let tx = self.replies.0.clone();
+        let mut waker = self.waker.try_clone()?;
+        std::thread::spawn(move || {
+            if tx.send(reply(&path)).is_ok() {
+                drop(waker.write_all(&[1]));
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Open Recent on a saved message in a new pane. Its microphone starts off.
+fn reply(path: &Path) -> String {
+    let outside = format!(
+        "outside Rex, run kks-reader recent --messages {}",
+        path.display()
+    );
+    let args = [OsStr::new("--messages"), path.as_os_str()];
+    let ran = crate::recent_split(&outside, args)
+        .and_then(|mut rex| rex.stdin(Stdio::null()).output());
+    let reason = match ran {
+        Ok(out) if out.status.success() => {
+            return "reply pane open · pause here before you dictate".into();
+        }
+        Ok(out) => String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .next()
+            .map_or_else(|| out.status.to_string(), str::to_owned),
+        Err(error) => error.to_string(),
+    };
+    format!("no reply pane: {reason}").replace(char::is_control, " ")
 }
 
 /// Allocate once on the first explicit save. A fresh directory prevents
@@ -301,11 +352,14 @@ fn save(reader: &Reader, session: &mut Option<PathBuf>) -> io::Result<String> {
 fn turn(
     control: &mut Control<Host>,
     reader: &mut Reader,
+    mut history: History,
     events: &mut Events,
     log: &mut Option<File>,
 ) -> io::Result<()> {
     let mut reader = render::Display::new(reader, 8 * 1024 * 1024);
-    let mut screen = Screen::default();
+    let mut screen: CachedScreen<FRAME> = CachedScreen::default();
+    history.resize(reader.rows, reader.cols);
+    let mut stale = true;
     let mut keys = Keys::default();
     let mut frames = 0_u64;
     let mut watches = [Watch::CONTROL, Watch::read(events.wake.as_raw_fd())];
@@ -315,6 +369,9 @@ fn turn(
         // One SGR report can take a dozen bytes. A partial input changes
         // neither the view nor the absolute deadline of the next word.
         if redraw || deadline.is_some_and(|due| due <= Instant::now()) {
+            if std::mem::take(&mut stale) {
+                reader.beside(history.side()?);
+            }
             reader.tick();
             deadline = reader
                 .next_deadline_ms()
@@ -333,8 +390,31 @@ fn turn(
         match control.poll_many(&mut watches, timeout)? {
             Event::Key(byte) => {
                 redraw = false;
-                for pressed in keys.feed(byte) {
+                for input in keys.decode(byte) {
+                    let pressed = keys.command(input);
+                    let said = match history.input(input, pressed) {
+                        Ok(Turn::Pass) => None,
+                        Ok(Turn::Stay) => Some(String::new()),
+                        Ok(Turn::Reply(path)) => Some(match events.reply(path) {
+                            Ok(()) => "opening a reply pane".into(),
+                            Err(error) => format!("no reply pane: {error}"),
+                        }),
+                        Err(error) => Some(format!("saved messages: {error}")),
+                    };
+                    if let Some(said) = said {
+                        redraw = true;
+                        stale = true;
+                        if reader.message != said {
+                            reader.edit().message = said;
+                        }
+                        continue;
+                    }
+                    let Some(pressed) = pressed else {
+                        continue;
+                    };
                     redraw = true;
+                    // A press on the reading also takes the keys back.
+                    stale = true;
                     // Read the player first, so the trace compares like with like.
                     let before = log.as_ref().map(|_| {
                         reader.tick();
@@ -364,6 +444,8 @@ fn turn(
                     rows: size.rows,
                     cols: size.cols,
                 });
+                history.resize(size.rows, size.cols);
+                stale = true;
             }
             Event::Document | Event::Timeout => {}
         }
@@ -377,6 +459,9 @@ fn turn(
                 if let Some(index) = events.producing {
                     reader.ingest(index, produced);
                 }
+            }
+            for said in events.replies.1.try_iter() {
+                reader.edit().message = said;
             }
             trace(
                 log,
@@ -402,7 +487,10 @@ mod tests {
         let mut keys = Keys::default();
         bytes
             .iter()
-            .flat_map(|&b| keys.feed(b).collect::<Vec<_>>())
+            .flat_map(|&b| {
+                let inputs = keys.decode(b);
+                inputs.filter_map(|i| keys.command(i)).collect::<Vec<_>>()
+            })
             .collect()
     }
 

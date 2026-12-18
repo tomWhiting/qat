@@ -115,6 +115,16 @@ const FOLLOW: ViewState = ViewState {
 /// Rows moved by one notch of the wheel.
 pub const WHEEL_ROWS: i64 = 3;
 
+/// Columns at the left of the body lent to the host. The info and status
+/// rows keep the full width, so the scrub bar never moves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Side {
+    pub cols: usize,
+    /// One row per body row, each exactly `cols` cells of trusted text
+    /// with self-contained SGR styles.
+    pub rows: Vec<Vec<u8>>,
+}
+
 pub struct Reader {
     pub doc: Document,
     pub renditions: Vec<Rendition>,
@@ -124,6 +134,8 @@ pub struct Reader {
     pub views: [ViewState; 2],
     pub rows: usize,
     pub cols: usize,
+    /// Set it through `render::Display::beside` while a layout is cached.
+    pub side: Side,
     /// Last position the player reported.
     pub pos_ms: u64,
     /// Furthest position heard, per rendition.
@@ -158,6 +170,7 @@ impl Reader {
             views: [FOLLOW; 2],
             rows,
             cols,
+            side: Side::default(),
             pos_ms: 0,
             played_ms: Vec::new(),
             spoken: Default::default(),
@@ -168,6 +181,23 @@ impl Reader {
             failure: None,
             player_lost: false,
             fed: 0,
+        }
+    }
+
+    /// Whether the host has borrowed the whole body.
+    #[must_use]
+    pub const fn covered(&self) -> bool {
+        self.side.cols >= self.cols && self.side.cols > 0
+    }
+
+    /// Columns the text is laid out in. A covered body keeps its layout,
+    /// so uncovering it returns to the same rows.
+    #[must_use]
+    pub const fn body_cols(&self) -> usize {
+        if self.covered() {
+            self.cols
+        } else {
+            self.cols - self.side.cols
         }
     }
 
@@ -342,7 +372,8 @@ impl Reader {
         }
     }
 
-    fn seek(&mut self, ms: u64) {
+    /// Seek within the audio already generated for the active rendition.
+    pub fn seek(&mut self, ms: u64) {
         if self.player_lost {
             return;
         }

@@ -1,0 +1,61 @@
+#metro{position:fixed;inset:0;transform-origin:50% 50%;color:#e4eef7;background:radial-gradient(ellipse at 50% 40%,#1a2630,#10151b 84%);pointer-events:none}
+#metro[hidden]{display:none}
+#metro .rail{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#metro :is(button,input){pointer-events:auto;touch-action:manipulation}
+#metro button{min-width:44px;min-height:44px}
+#metro button:focus-visible,#metro input:focus-visible{outline:1px solid #c3e9ff;outline-offset:2px;border-radius:4px}
+#metro button:hover{color:white}
+#metro :is(.stop,.centre,.work,.car,.trip){position:absolute;transform:translate(-50%,-50%)}
+#metro .centre{display:grid;align-content:center;width:62px;height:62px;font-weight:600;font-size:15px;border-radius:50%;background:#131b22;line-height:1.25}
+#metro small,#metro time{font:500 12px/1.5 "JetBrains Mono",monospace;color:#9fb4c4}
+#metro .stop{width:max-content;min-width:72px;display:flex;justify-content:center;align-items:center;gap:8px;padding:24px 4px 4px;font-size:16px;font-weight:550;transform:translate(-50%,-12px);color:#c9d4dd;transition:color .24s}
+#metro .stop.active,#metro .stop[aria-pressed=true],#metro .stop:hover{color:var(--route)}
+#metro .stop[aria-pressed=true] span{text-decoration:underline;text-underline-offset:4px}
+#metro .stop small{color:var(--route)}
+#metro .work{display:flex;flex-direction:column;align-items:center;font-size:13px;color:#c4d3df;white-space:nowrap;gap:0}
+#metro .work button{min-height:32px;padding:0 7px}
+#metro .work:before{content:"";height:14px;border-left:1px dashed #91a6b6}
+#metro .work:empty{display:none}
+#metro .car{left:0;top:0;width:44px;height:44px;display:grid;place-items:center}
+#metro .car svg{width:35px;fill:#f6fcff;stroke:#0d141c;stroke-width:1.6;stroke-linejoin:round;filter:drop-shadow(0 0 5px var(--active))}
+#metro .car .windows{stroke-width:2.8;stroke-linecap:round;fill:none}
+#metro .trip{width:min(630px,86vw);transform:translate(-50%,0)}
+#metro .caption,#metro .dispatch{display:flex;align-items:center;gap:12px}
+#metro .caption{font-size:15px}
+#metro .caption small{margin-left:auto}
+#metro .caption span{color:var(--active);font-weight:550}
+#metro .caption time{font-size:14px;color:#d1ddea}
+#metro .play{margin-left:-12px}
+#metro .trip button svg{display:block;width:20px;height:20px;flex:none;stroke:#c2d6e6;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#metro .play svg{margin:auto}
+#metro .play svg path{stroke-width:2.4}
+#metro .strip{position:relative;height:44px}
+#metro .strip svg,#metro .strip input{position:absolute;inset:0;margin:0;width:100%;height:100%;overflow:visible}
+#metro .strip:before{content:"";position:absolute;inset:50% 0 auto;height:1px;background:#495c69}
+#metro .strip:after{content:"";position:absolute;top:1px;bottom:1px;left:var(--at);width:3px;background:var(--active);border-radius:3px;pointer-events:none}
+#metro .strip input{appearance:none;cursor:ew-resize;opacity:.001;touch-action:none}
+#metro .strip:has(:focus-visible){outline:1px solid #b5d3ee;outline-offset:4px;border-radius:3px}
+#metro .strip input::-webkit-slider-thumb{appearance:none;width:1px;height:40px}
+#metro .strip input::-moz-range-thumb{width:1px;border:none}
+#metro .dispatch{justify-content:space-between;width:100%;text-align:left;color:#dce9f3;font-size:clamp(15px,2.2vw,19px);margin-top:8px}
+#metro .dispatch svg{transition:transform .24s}
+#metro .dispatch:hover svg{transform:translateX(4px)}
+#path,#dock{z-index:1}
+@media(max-width:639px){
+ #metro .stop{font-size:14px;gap:4px}
+ #metro .centre{width:48px;height:48px;font-size:13px}
+ #metro .caption{font-size:13px;gap:7px}
+ #metro .caption small{font-size:11px}
+ #metro .car svg{width:28px}
+ #metro .work button{min-height:29px}
+}
+@media(prefers-reduced-motion:reduce){#metro *{transition:none!important}}
+
+#metro .stop:hover{color:#fff}
+#metro .dispatch{min-height:48px}
+#metro .work button:hover{text-decoration:underline;text-underline-offset:4px}
+#metro .work button:focus-visible{outline-offset:-1px}
+#metro .work button:before{content:"";display:inline-block;width:5px;height:5px;margin-right:7px;border:1px solid var(--active);transform:rotate(45deg);vertical-align:2px}
+@media(max-width:365px){
+ #metro .work button{max-width:125px;white-space:normal;line-height:1.1;padding:3px;font-size:12px}
+}

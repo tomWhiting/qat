@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One line</title>
+<style>
+  body {margin:0;background:#0f0f14;color:#b5d3ee}
+  svg {display:block;width:100vw;height:100dvh;touch-action:none}
+  path {fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round}
+  svg:focus {outline:none}
+  svg:focus-visible {color:#fff}
+  @media(forced-colors:active){body{color:CanvasText}}
+</style>
+<svg tabindex="0" role="application" aria-label="One line. Drag to split and move. Left or right starts with that half. Arrow keys move it. Space switches halves. Escape returns.">
+  <path/>
+</svg>
+<script>
+const surface = document.querySelector('svg')
+const line = surface.firstElementChild
+const quiet = matchMedia('(prefers-reduced-motion: reduce)')
+let left, right, y, cut, drag, active, frame
+let shift = [[0, 0], [0, 0]]
+const clamp = (n, a, b) => Math.max(a, Math.min(n, b))
+const ends = i => i ? [cut, right] : [left, cut]
+function draw() {
+  const part = (i) => {
+    const [a, b] = ends(i), [dx, dy] = shift[i]
+    return 'M' + (a + dx) + ' ' + (y + dy) + 'H' + (b + dx)
+  }
+  line.setAttribute('d', cut == null ? 'M' + left + ' ' + y + 'H' + right : part(0) + part(1))
+}
+function size() {
+  const width = Math.min(520, innerWidth * .62)
+  const fraction = cut == null ? null : (cut - left) / (right - left)
+  left = (innerWidth - width) / 2
+  right = left + width
+  y = innerHeight / 2
+  if (cut != null) cut = left + fraction * width
+  for (const i of [0, 1]) move(i, ...shift[i])
+  draw()
+}
+function move(i, dx, dy) {
+  if (cut == null) return
+  const [a, b] = ends(i)
+  shift[i] = [clamp(dx, 3 - a, innerWidth - b - 3), clamp(dy, 3 - y, y - 3)]
+}
+function hit(x, py) {
+  const distance = i => {
+    const [a, b] = ends(i), [dx, dy] = shift[i]
+    return Math.hypot(x - clamp(x, a + dx, b + dx), py - y - dy)
+  }
+  if (cut == null) return Math.hypot(x - clamp(x, left, right), py - y) <= 22 ? Number(x > innerWidth / 2) : null
+  const i = Number(distance(1) < distance(0))
+  return distance(i) <= 22 ? i : null
+}
+surface.onpointerdown = e => {
+  if (drag || e.button !== 0) return
+  const x = e.clientX, py = e.clientY
+  const i = hit(x, py)
+  if (i == null) return
+  cancelAnimationFrame(frame)
+  surface.setPointerCapture(e.pointerId)
+  drag = { id:e.pointerId, i, x, py, before:cut, origin:shift[i] }
+  surface.style.cursor = 'grabbing'
+}
+surface.onpointermove = e => {
+  const x = e.clientX, py = e.clientY
+  if (!drag) {
+    surface.style.cursor = hit(x, py) == null ? '' : 'grab'
+    return
+  }
+  if (drag.id !== e.pointerId) return
+  const dx = x - drag.x, dy = py - drag.py
+  if (cut == null && Math.hypot(dx, dy) < 2) return
+  cut ??= clamp(drag.x, left + 2, right - 2)
+  active = drag.i
+  move(active, drag.origin[0] + dx, drag.origin[1] + dy)
+  draw()
+}
+function finish(cancel) {
+  if (!drag) return
+  const {id, i, before, origin} = drag
+  drag = null
+  if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id)
+  surface.style.cursor = ''
+  if (cancel) {
+    cut = before
+    shift[i] = origin
+    draw()
+  }
+}
+surface.onpointerup = e => { if (drag?.id === e.pointerId) finish(false) }
+surface.onpointercancel = surface.onlostpointercapture = e => {
+  if (drag?.id === e.pointerId) finish(true)
+}
+function back() {
+  if (drag) return finish(true)
+  if (cut == null) return
+  cancelAnimationFrame(frame)
+  const start = performance.now(), from = shift.slice()
+  function step(now) {
+    const t = quiet.matches ? 1 : clamp((now - start) / 340, 0, 1)
+    const scale = 1 - t * t * (3 - 2 * t)
+    shift = from.map(pair => pair.map(v => v * scale))
+    if (t === 1) cut = active = undefined
+    else frame = requestAnimationFrame(step)
+    draw()
+  }
+  step(start)
+}
+surface.onkeydown = e => {
+  if (e.key === 'Escape' && !e.repeat) return back()
+  if (drag) return
+  if (e.key === ' ' && cut != null) {
+    e.preventDefault()
+    active = 1 - active
+    return
+  }
+  const delta = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key]
+  if (!delta) return
+  e.preventDefault()
+  cancelAnimationFrame(frame)
+  if (cut == null) {
+    cut = innerWidth / 2
+    active = Number(e.key === 'ArrowRight')
+  }
+  const [x, py] = shift[active]
+  move(active, x + delta[0] * 8, py + delta[1] * 8)
+  draw()
+}
+addEventListener('blur', () => finish(true))
+addEventListener('resize', () => { finish(true); size() })
+size()
+</script>
+</html>

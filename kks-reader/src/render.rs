@@ -520,7 +520,7 @@ fn note(text: &str, cols: usize) -> Item {
 // Layout a single independently wrapped unit. Playback changes can
 // replace its marks without touching the rest of the document.
 fn original(reader: &Reader, block: &Block, now: &Now) -> (Item, usize) {
-    let (left, right) = geometry(reader.cols);
+    let (left, right) = geometry(reader.body_cols());
     let word = source_word(reader, now);
     let said = reader
         .rendition()
@@ -623,7 +623,7 @@ fn original(reader: &Reader, block: &Block, now: &Now) -> (Item, usize) {
 }
 
 fn spoken(reader: &Reader, i: usize, now: &Now) -> Item {
-    let (left, right) = geometry(reader.cols);
+    let (left, right) = geometry(reader.body_cols());
     let sentences = reader.rendition().map_or(&[][..], |r| &r.sentences[..]);
 
     let mut j = i + 1;
@@ -694,7 +694,7 @@ impl Layout {
             self.push(item, 0);
         }
         if self.items.is_empty() {
-            self.push(note("Waiting for the first sentence.", reader.cols), 0);
+            self.push(note("Waiting for the first sentence.", reader.body_cols()), 0);
         }
     }
 }
@@ -712,7 +712,7 @@ pub fn layout(reader: &Reader, view: View, now: &Now) -> Layout {
         View::Original if !reader.doc.available => image.push(
             note(
                 "Original unavailable: this session kept only the spoken script.",
-                reader.cols,
+                reader.body_cols(),
             ),
             0,
         ),
@@ -922,7 +922,7 @@ fn info(reader: &Reader) -> String {
     parts.join(" · ")
 }
 
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "Space   pause or resume",
     "t       switch between the original and the spoken text",
     "i       toggle word emphasis within the current section",
@@ -932,6 +932,7 @@ const HELP: [&str; 10] = [
     "g  G    top, bottom                  f  follow the voice again",
     "click   the bar, or a word that has been spoken, to jump there",
     "n       next rendition               w  save",
+    "Tab     saved messages, also a press on the left edge",
     "?       close this help              q  quit",
 ];
 
@@ -945,18 +946,57 @@ fn clip(text: &str, cols: usize) -> String {
 /// # Errors
 /// Propagates write failures.
 pub fn frame(reader: &Reader, out: &mut impl Write) -> io::Result<()> {
-    frame_with(reader, &mut Addressed(out), &mut Cache::default())
+    frame_rows(reader, &mut Addressed(out))
+}
+
+/// As [`frame`], into typed rows.
+///
+/// # Errors
+/// Propagates row and write failures.
+pub fn frame_rows(reader: &Reader, out: &mut impl RowSink) -> io::Result<()> {
+    frame_with(reader, out, &mut Cache::default())
+}
+
+/// Put the host's side rows before the body. Rows the body skips still
+/// show their side, and all of them are written before the info row.
+struct Beside<'a, S> {
+    out: &'a mut S,
+    rows: &'a [Vec<u8>],
+    next: usize,
+}
+
+impl<S: RowSink> RowSink for Beside<'_, S> {
+    fn writer(&mut self, index: usize) -> io::Result<impl Write + '_> {
+        while self.next < index.min(self.rows.len()) {
+            let at = self.next;
+            self.out.writer(at)?.write_all(&self.rows[at])?;
+            self.next += 1;
+        }
+        self.next = index + 1;
+        let mut row = self.out.writer(index)?;
+        if let Some(side) = self.rows.get(index) {
+            row.write_all(side)?;
+        }
+        Ok(row)
+    }
 }
 
 fn frame_with(reader: &Reader, out: &mut impl RowSink, cache: &mut Cache) -> io::Result<()> {
+    let out = &mut Beside {
+        out,
+        rows: &reader.side.rows,
+        next: 0,
+    };
     let now = reader.now();
     let body = body_rows(reader.rows);
-    if reader.help {
+    if reader.covered() {
+        // The side rows fill the body.
+    } else if reader.help {
         for (i, line) in HELP.iter().enumerate().take(body) {
             write!(
                 out.writer(i)?,
                 "  {}",
-                clip(line, reader.cols.saturating_sub(2))
+                clip(line, reader.body_cols().saturating_sub(2))
             )?;
         }
     } else {
@@ -982,7 +1022,7 @@ fn frame_with(reader: &Reader, out: &mut impl RowSink, cache: &mut Cache) -> io:
                 } else {
                     None
                 };
-                let mut line = Line::new(&item.bytes, reader.cols, Label::Off).with_breaks();
+                let mut line = Line::new(&item.bytes, reader.body_cols(), Label::Off).with_breaks();
                 let limit = match next {
                     Some((r, select)) if *r == row => {
                         line.select(select.clone());
@@ -1068,6 +1108,10 @@ pub(crate) fn hit_with(reader: &Reader, row: usize, col: usize, cache: &mut Cach
     if reader.help || row == 0 || row > body_rows(reader.rows) {
         return None;
     }
+    if reader.covered() {
+        return None;
+    }
+    let col = col.checked_sub(reader.side.cols)?;
     let lay = cache.get(reader, &now);
     let flat = top(reader, reader.view, lay) + row - 1;
     let (index, local) = lay.viewport().locate(flat)?;

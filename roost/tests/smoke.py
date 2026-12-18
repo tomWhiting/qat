@@ -546,7 +546,7 @@ def helpers():
 
 def identity():
     (directory/"status").symlink_to(root/"tests/helper.py")
-    env.update(ROOST_USER="Tom",ROOST_STATUS=str(directory/"status"))
+    env.update(ROOST_USER="Sam",ROOST_STATUS=str(directory/"status"))
     cli("start")
     try:
         for i,name in enumerate(["Han Solo","Chewie"],1):
@@ -554,12 +554,12 @@ def identity():
             check(i,"Done with catalogue")
             cli("name",str(i),name)
         t=Terminal("attach","1")
-        frame=t.expect(b"Custom 1 Han Solo Tom")
+        frame=t.expect(b"Custom 1 Han Solo Sam")
         assert b"Message Han Solo" in frame and b"Plum" not in frame
         assert b"catalogue / list" in frame and b"folded" in frame
         assert frame.count(b"\x1b[2J")==1 and b"hidden second line" not in frame
         import re
-        assert re.search(rb"Tom  \d\d:\d\d",frame) and re.search(rb"Han Solo  \d\d:\d\d",frame),frame
+        assert re.search(rb"Sam  \d\d:\d\d",frame) and re.search(rb"Han Solo  \d\d:\d\d",frame),frame
         t.send(b"\x0c")
         details=t.expect(b"Esc back")
         assert b"Thread   room-" in details and b"Item     a" in details
@@ -607,7 +607,7 @@ def identity():
         t.send(b"	")
         t.expect(b"Message Chewie")
         (directory/"release").touch()
-        switched=t.expect(b"Custom 2 Chewie Tom")
+        switched=t.expect(b"Custom 2 Chewie Sam")
         assert b"Custom 1" not in switched
         t.detach()
         env.pop("ROOST_HOLD_FIRST")

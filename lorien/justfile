@@ -1,0 +1,68 @@
+# Run without network access. The release pack is local and serves no requests.
+default: check
+
+check: lint test pack weave
+    node --test tests/host.mjs
+    node tests/portable.mjs
+    node research/coast.mjs
+    node research/fit.mjs
+    node research/grips.mjs
+    node research/weave.mjs
+
+lint:
+    cargo fmt --all --check
+    cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+    cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien-web --lib -- -D warnings
+    cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien --example weave -- -D warnings
+    deno fmt --no-config --check --no-semicolons --single-quote --line-width 100 web/*.mjs research/*.mjs tests/*.mjs examples/weave/pack.mjs
+    deno lint --no-config web/*.mjs research/*.mjs tests/*.mjs examples/weave/pack.mjs
+
+test:
+    cargo test --locked --offline --workspace
+
+pack:
+    cargo build --locked --offline --release --target wasm32-unknown-unknown -p lorien-web
+    node web/pack.mjs
+
+# A fresh, bounded browser per journey. Each uses the same local file.
+[positional-arguments]
+browser chromium: pack
+    for journey in navigate keys touch reverse interrupt resume precision follow seam widths crowded overview pitch glide labels division approach smallWheel continuousWheel through sources balance coast coastQuiet wheel detail zoom margin phone selection reload blocked audio; do node tests/browser.mjs "$1" "$journey" || exit 1; done
+
+# This additional check needs an actual WebGPU adapter.
+[positional-arguments]
+recovery chromium: pack
+    node tests/browser.mjs "$1" recovery
+
+bench: pack
+    cargo bench --locked --offline --bench follow --bench batch
+    node research/frame.mjs
+
+# Check the existing Rust, JS and Wasm clients after moving or changing One Path.
+legacy:
+    cd ../ops-bench/examples/atoms/bend/core && cargo test --locked --offline && cargo build --locked --offline --release --bins && cargo build --locked --offline --release --lib --target wasm32-unknown-unknown
+    cd ../ops-bench/examples/atoms/bend && node parity.mjs && node stream-check.mjs
+
+gaps:
+    @awk -F'|' '$2 ~ /^ L[0-9]+ / && $3 !~ /Guard/ { print $2 " · " $3 " · " $4 }' docs/design.md
+
+dial:
+    mkdir -p target
+    cargo run --offline --locked -p lorien --example dial >target/dial.svg
+
+# macOS only. Link the exact margin bridge used by the Wasm caller.
+native-build:
+    cargo build --offline --locked --release -p lorien-components --example margin-bridge
+    clang -fobjc-arc -Wall -Wextra -Werror tests/macos/return.m target/release/examples/libmargin_bridge.a -framework AppKit -o target/return-macos
+
+native: native-build
+    ./target/return-macos
+
+# A separate caller. Leave the packed instrument in place.
+weave:
+    cargo build --offline --locked --release --target wasm32-unknown-unknown -p lorien --example weave
+    node examples/weave/pack.mjs
+
+[positional-arguments]
+weave-browser chromium: weave
+    node tests/weave.mjs "$1"

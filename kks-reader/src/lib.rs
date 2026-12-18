@@ -3,7 +3,8 @@
 //! writes its prompt concurrently with the reply. Hosts supply the model, the
 //! voice, the player and the clipboard through the traits below. The reader
 //! itself uses [`native::Kokoro`] and [`native::Queue`]. The synthetic
-//! engine and the hand-driven clocks exist for checks only.
+//! engine and the hand-driven clocks exist for checks. A saved message shown
+//! beside the reading has no audio and uses one of those clocks too.
 //!
 //! | Interface | Trait | Supplied here |
 //! |---|---|---|
@@ -21,6 +22,7 @@ pub mod check;
 pub mod clock;
 pub mod document;
 pub mod json;
+pub mod messages;
 pub mod native;
 pub mod protocol;
 pub mod reader;

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liminal · In conversation · Offline study</title>
+<style>
+/* fonts */
+:root{color-scheme:dark;--base:#0f0f14;--steel:#b5d3ee;--soft:#abb4c0;--mono:"JetBrains Mono",monospace;--text:#f4f4f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);font:14px/1.45 "DM Sans",system-ui,sans-serif;color:var(--text);font-variant-numeric:tabular-nums;overflow:hidden}
+button,input{font:inherit;color:inherit;padding:0;margin:0;background:none;border:0;cursor:pointer}
+button{min-height:40px;min-width:40px}
+:focus-visible{outline:1px solid var(--steel);outline-offset:3px;border-radius:4px}
+[hidden]{display:none!important}
+canvas{position:absolute;inset:0;touch-action:manipulation}
+nav{position:fixed;left:clamp(12px,2.5vw,44px);top:9px;display:flex;align-items:center;gap:0;color:#a1a1aa;font-size:13px;z-index:3}
+nav button{display:flex;align-items:center;gap:8px;transition:color .25s}
+nav button:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
+nav button+button:before{background:var(--steel);box-shadow:0 0 9px #b5d3ee55}
+nav button+button:after{content:"";width:23px;background:#536271;height:1px;order:-1;margin-left:8px;margin-right:-8px}
+nav button:hover,nav button[aria-current]{color:var(--text)}
+#sample{position:fixed;bottom:13px;right:22px;color:#92929f;font-size:11.5px;pointer-events:none}
+#stations>*{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center}
+.home{display:grid;place-content:center;gap:3px;border-radius:50%;line-height:1.25}
+.home strong{font-weight:600;letter-spacing:-.04em;color:var(--c);font-size:clamp(18px,2.2vw,30px)}
+.home small{font:12px var(--mono);color:#bac6d4}
+.home span{font-size:12px;color:#a1a1aa}
+.peer{font-size:13px;font-weight:500;color:#cbd3dd;padding:0 5px;min-height:36px}
+.peer small{color:#9daec2;font:11px var(--mono);margin-left:7px}
+.peer:hover,.peer:focus-visible{color:#fff}
+#track,#counter,#clock,#preview,#letters{position:absolute}
+#track{touch-action:none;appearance:none;cursor:ew-resize;outline-offset:5px}
+#track:focus-visible{outline:none;box-shadow:0 2px #8aaac6}
+#track::-webkit-slider-thumb{appearance:none;width:1px;height:44px;background:none}
+#track::-moz-range-thumb{border:0;background:none;width:1px}
+#track::-moz-range-track{background:none}
+#counter{transform:translate(-50%,-50%);white-space:nowrap;display:flex;align-items:center;gap:9px;color:#cdddea;font-size:14px}
+#counter svg,#preview svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.5;flex:none}
+#counter:hover,#preview:hover{color:white}
+#clock{display:flex;justify-content:space-between;color:#9faec1;font:11px var(--mono);pointer-events:none}
+#preview{padding:5px 0;text-align:left;width:min(560px,85vw);transform:translate(-50%,0);display:grid;grid-template-columns:1fr 20px;align-items:center;row-gap:6px;column-gap:10px}
+#preview .by{grid-column:1/-1;display:flex;align-items:center;gap:12px;font-size:14px;font-weight:600}
+#preview .by time{color:#a6b6c7;font:12px var(--mono)}
+#preview .copy{color:#e8edf5;font-size:clamp(15px,1.4vw,20px);line-height:1.42;text-wrap:pretty}
+#preview svg{color:#b5d3ee;transition:transform .25s}
+#preview:hover svg{transform:translateX(3px)}
+#letters{top:186px;bottom:45px;left:50%;width:min(745px,92vw);transform:translateX(-50%);overflow:auto;scrollbar-width:thin;scrollbar-color:#465563 transparent;overscroll-behavior:contain;mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - 14px),transparent);padding:18px 4px}
+#letters article{transform-origin:0 50%;position:relative;display:grid;grid-template-columns:60px 104px 1fr;align-items:baseline;gap:16px;padding:11px 8px;color:#d7dfe9;font-size:15px;cursor:text;transition:background-color .22s}
+article button{font:12px var(--mono);color:#adb5c0;min-height:26px}
+article b{font-size:14px;font-weight:550;color:var(--c)}
+article button:hover,article[aria-current] button{color:var(--text)}
+#letters article[aria-current]{background:linear-gradient(90deg,transparent,#7e93a818 10%,#7e93a818 86%,transparent)}
+article:before{content:"";position:absolute;top:22px;left:74px;height:5px;width:5px;border-radius:100%;background:var(--c);transform:scale(.65)}
+article[aria-current]:before{transform:scale(1.5);box-shadow:0 0 8px var(--c)}
+article::selection,article *::selection{background:#425c73}
+@media(max-width:700px){
+ #sample{bottom:8px;right:12px}
+ nav{font-size:12px;top:4px}
+ .peer{font-size:12px;padding:0 2px;min-height:32px}
+ .peer small{margin-left:4px;font-size:10px}
+ .home small,.home span{font-size:10px}
+ #letters{top:169px;bottom:30px}
+ #letters article{font-size:14px;grid-template-columns:44px 1fr;gap:1px 14px;padding:7px 3px}
+ article span{grid-column:2}
+ article:before{left:51px;top:17px}
+ #preview .by{font-size:13px}
+}
+@media(max-height:650px) and (max-width:789px){
+ .home small{font-size:9px}
+ .home strong{font-size:15px}
+ .peer{font-size:11px}
+ #counter{font-size:12px}
+ #sample{bottom:5px}
+ #preview .copy{font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<nav aria-label="Place"><button id="overview">Messages</button><button id="pair"></button></nav>
+<canvas aria-hidden="true"></canvas>
+<div id="stations"></div>
+<button id="counter"><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12L12 4M5 4H12V11"/></svg></button>
+<input id="track" type="range" min="0" step="1" aria-label="Message by time">
+<div id="clock"></div>
+<button id="preview"><span class="by"><time></time><span></span></span><span class="copy"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8H14M9 3L14 8L9 13"/></svg></button>
+<section id="letters" aria-label="Conversation" hidden></section>
+<span id="sample">Simulated messages</span>
+<script type="module">
+/* records */
+/* space */
+</script>
+</html>

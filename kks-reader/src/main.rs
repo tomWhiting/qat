@@ -1,8 +1,11 @@
 //! kks-reader: listen to a long answer, keep the original in reach.
 
+mod desktop;
+mod history;
 mod tui;
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,6 +30,10 @@ kks-reader: hear a long answer in local Kokoro speech and keep the original in r
   kks-reader read FILE|-               read a file or standard input aloud, as written
   kks-reader read --clipboard          read the clipboard aloud, as written
   kks-reader open DIR                  reopen a saved session: no model, no synthesis
+  kks-reader recent [--side] [FILE]    rolling voice timeline, m toggles mic, w links a clip
+                                       --minutes 1..60 (15), --model PATH, --side splits Rex
+  kks-reader recent [--side] --messages [FILE]   browse messages and reply to a passage
+  kks-reader recent [FILE] --list      find kept clips, optionally by document
   kks-reader legacy FILE.json          replay a kept kks-live recording (needs its .wav)
   kks-reader check ...                 compare recorded fixtures with expected.json, no terminal
   kks-reader source|blocks|prompt FILE|-   show the kept bytes, the blocks, the prompt
@@ -62,6 +69,7 @@ Keys
   j k arrows wheel line   PgUp PgDn b page   g G top/bottom
   h l sentence   r replay   a start again   [ ] five seconds   click bar or word
   n next rendition   w save   i toggle word emphasis
+  Tab or a press on the left edge: saved messages, Enter reads one beside this, o replies in Rex
 ";
 
 struct Args {
@@ -407,6 +415,10 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("check") => run_check(&args),
+        Some("desktop-read") => desktop::read(&args),
+        Some("desktop-history") => desktop::history(),
+        Some("recent") if raw.first().is_some_and(|arg| arg == "recent") => recent(&raw[1..]),
+        Some("recent") => Err(fail("put recent before its options")),
         Some("source" | "blocks" | "prompt") => inspect(&args),
         _ => interactive(&args),
     };
@@ -414,6 +426,69 @@ fn main() -> ExitCode {
         eprintln!("kks-reader: {e}");
         ExitCode::from(2)
     })
+}
+
+// Only the side pane needs Voicecore and its device dependencies, so it
+// is a separate program.
+fn recent_program() -> io::Result<PathBuf> {
+    let sibling = std::env::current_exe()?.with_file_name("kks-recent");
+    let program = std::env::var_os("KKS_RECENT_CMD").map(PathBuf::from).unwrap_or_else(|| {
+        if sibling.is_file() {
+            return sibling;
+        }
+        let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("recent/target").join(profile).join("kks-recent")
+    });
+    if program.is_absolute() && !program.is_file() {
+        return Err(fail(format!("{} is missing (build kks-reader/recent first)", program.display())));
+    }
+    Ok(program)
+}
+
+/// The command that opens Recent beside this Rex pane. `outside` says what
+/// to do without Rex.
+///
+/// # Errors
+/// Not in a Rex pane, or Recent has not been built.
+pub fn recent_split(
+    outside: &str,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> io::Result<std::process::Command> {
+    let pane = std::env::var_os("REX_BLOCK").filter(|v| !v.is_empty())
+        .ok_or_else(|| fail(outside))?;
+    let program = recent_program()?;
+    let mut split = std::process::Command::new("rex");
+    split.arg("split").arg("-s").arg(&pane).arg("-b").arg(&pane)
+        .args(["--ratio", "35", "--shell=none", "--label", "Recent", "--cwd"])
+        .arg(std::env::current_dir()?);
+    for name in [
+        "KKS_EARS_MODEL", "KKS_DICTATION", "KKS_VOICE_PORT", "KKS_VOICE_CHANNELS",
+        "KKS_CONSENTED_VOICES", "KKS_REPLACEMENTS", "KKS_CLIPBOARD_CMD", "KKS_COPY_CMD",
+        "KKS_DAILY_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+    ] {
+        if std::env::var_os(name).is_some() {
+            split.arg("--env").arg(name);
+        }
+    }
+    split.arg("--").arg(program).args(args);
+    Ok(split)
+}
+
+// Replace this process before acquiring the terminal.
+fn recent(args: &[String]) -> io::Result<ExitCode> {
+    use std::os::unix::process::CommandExt;
+    if let [first, rest @ ..] = args
+        && first == "--side"
+    {
+        use std::io::IsTerminal;
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("use --side from your Rex pane"));
+        }
+        return Err(recent_split("outside Rex, omit --side", rest)?.exec());
+    }
+    let program = recent_program()?;
+    let error = std::process::Command::new(&program).args(args).exec();
+    Err(io::Error::other(format!("{}: {error}", program.display())))
 }
 
 fn interactive(args: &Args) -> io::Result<ExitCode> {

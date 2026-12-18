@@ -1,0 +1,48 @@
+# Progress
+
+[Outcomes](../SPEC.md) · [Use the geometry](../API.md) · [Try the instrument](../README.md) · [Measurements](research.md)
+
+Guard means a caller exercises the stated case. Partial means the next case could still invalidate a claim made for a wider setting. Run `just gaps` for the outstanding cases.
+
+| Outcome | Status | Next distinguishing case | Evidence |
+|---|---|---|---|
+| L1 | Guard | On a measurement or input change, check a reversed cut, two corners sharing a fraction, an unrepresentable midpoint and a parallel return. Compare nearest distances with the [direct walk](../research/nearest.mjs). | [Fraction, traversal, projection and budgets](../tests/follow.rs) · [Ellipse and arc callers](../components/tests/compose.rs) |
+| L2 | Guard | On a change to region input, check ownership one representable step either side of a tie, the nested moving seam, flat and oriented areas and translated diagonal strips. | [Inverse grid, precision and depth](../tests/divide.rs) · [Thin outlines and radius](../tests/follow.rs) · [Real panel division](../components/tests/margin.rs) |
+| L3 | Partial | Replay cancelling a source edit after shifting the inspected onset and compare ink at the waveform split. Before claiming device coverage, check a slow continuous roll and a fast flick with inertial tail on a physical trackpad and reverse an entry on a touch screen while the viewport changes. Check the note under the finger and the place returned to. | [Interior poses](../web/tests/score.rs) · [Division, overview, pitch, glide, labels, crowded, touch, follow, approach, smallWheel, continuousWheel, wheel, coast, coastQuiet, through and sources journeys](../tests/browser.mjs) · [Wheel traces](../research/coast.mjs) |
+| L4 | Partial | At the smallest Weave size, try both close grips by touch before claiming finger access. Compare work and sheet edges halfway through a pushed tuck. Before relying on assistive output, follow a moved note from a saved comment with a screen reader and return to the draft. | [Weave geometry](../examples/weave/tests.rs) · [Drag, cancel and return](../tests/weave.mjs) · [Keyboard, detail, margin, phone, selection, blocked and reload journeys](../tests/browser.mjs) · [Motion and PCM](../tests/host.mjs) |
+| L5 | Guard | On a sampling, rendering or input change, rerun sparse and dense placements, the moving score and the settled browser. | [Costs and rejected approaches](research.md) · [Browser callback and idle check](../research/browser.mjs) · [Audio suspension](../tests/browser.mjs) |
+| L6 | Partial | Drive the 1,920 × 740 return through 409.975 ms of a 410 ms tuck and verify the next frame can run. Move the native caret during return without typing. Repeat the backward selection across multiple lines before extending to recreated fields. | [Rust margin](../components/src/margin.rs) · [Native caller](../research/margin.rs) · [Wasm comparison](../tests/portable.mjs) · [AppKit](../tests/macos/return.m) · [Browser resume](../tests/browser.mjs) |
+
+## Reading the implementation
+
+[Foundations](../FOUNDATIONS.md) distinguishes geometry, composition, navigation and rendering. The [component crate](../components/src/lib.rs) depends only on Lorien in production. Its margin gives each host the work area, sheet and four landmarks. A [Tuck](../components/src/margin.rs) holds a single bookmark. A second tuck before landing keeps the original. The host can retire it during return. The browser reports pointer and keyboard intervention. The native fixture reports typing and still needs a caret-only check. Close clears it. The host owns the clock, text, input and how to focus the live editor.
+
+The [shared bridge](../bridge/margin.rs) serves one margin per native thread or Wasm instance. The Rust type itself supports independent values. The four bookmark numbers are UTF-16 range endpoints, direction (0 unspecified, 1 forward, 2 backward) and scroll position. Read the returned values before the next landing. Offsets refer to the same live text. No draft contents cross this boundary. AppKit keeps direction in its live text view. The browser explicitly restores it.
+
+The [layout crate](../src/lib.rs) owns no event loop. A [frame](../src/point.rs) converts between coordinate systems. A [line](../src/line.rs) borrows one measured series of knots. Splitting shares that series. A [division](../src/area.rs) holds one validated crossing and borrows its parent. Children borrow the division. A drawing can be replaced by evaluating the sources again.
+
+The [score](../web/src/lib.rs) evaluates three traces of 193 positions. Each true source curve is measured at the current scale and resampled to fixed addresses for display. The shared seam controls both gain and room. The browser can ask for an anchor, tangent, or nearest address on the actual projected trace. In the overview a tap on a named note remembers it as the place to enter that part. A [drag](../web/gesture.mjs) takes its coordinate axes from the line at pickup. Movement along it projects onto the whole path, including across the seam. Pulling across it measures pitch against the original direction. Shift at pickup uses the vertical axis. Neighbouring grips move apart in screen space and remain tethered to the original positions. The [guide](../web/guide.mjs) measures controls only while requested. Entering one part moves its sibling beyond the viewport. Reversing runs back through the same geometry. The focused note stays in the frame while the view grows into a 160 ms window. The left and right limits keep at least part of the onset and decay in view when nudging a note. At the seam the waveform continues into the neighbouring turn.
+
+The [Wasm boundary](../web/src/abi.rs) takes numbers and returns a read-only view per instance. A refused pose returns zero and retains the previous drawing. Copy a four-number anchor before asking for the next one. Read the vertices and profile before publishing another successful pose. Read the 18 margin values before the next margin call. A memory growth requires taking new typed views.
+
+The [browser](../web/duet.mjs) owns timing, actual buttons, touch and keyboard policy. A [four-second instrument](../web/voice.mjs) supplies the measured peaks and waveform. The two tracks retain their own samples as the paths bend. A [second composition](../web/margin.mjs) uses the same geometry and [reversible travel](../web/travel.mjs), with one textarea moving between quick and expanded layouts. No timers drive settled animation. While playing with ordinary motion enabled, each draw samples the audio clock. Reduced motion removes the continuous playback redraw.
+
+The [camera](../web/travel.mjs) takes its aim at the start of each level. It does a new hit test there even when the browser continues delivering events to a note from the previous level. A wheel landing observes the strength of further turns while the camera settles. It never queues distance for the next level. For a part, the first third brings the scene closer around that point while holding back the sideways motion of the divider. For a note, the chosen beat travels to the waveform onset while the line itself straightens. The same projection carries marks, controls and the playback position. It is the identity at both ends. The score and the measured paths remain in their own coordinates.
+
+## What comes from where
+
+| What moves | Origin and return | What stays the same |
+|---|---|---|
+| Two voices | The two paths start coiled together in a point. They part, the waist pinches into the shared divider and the rims unroll to their saved shapes. Reverse to gather. | The six marks retain their voice and ordinal. |
+| One voice | The seam travels to the far edge while the selected region expands to the frame. The other side travels beyond the edge. | Addresses along the phrase, pitch, and both sets of samples. |
+| One note | The path unrolls, its visible intervals subdivide, and the bars fold onto the samples as displacement rises from zero. The same intervals reunite on return. | The note under the pointer, its focus and the edit. Later input can take focus. |
+| Source notes | The 160 ms waveform separates along three copies of its trace. Each carries its own contribution back to the full four-second phrase. Select one to change its level. | One score, three note identities and the note used to enter. The edited sources recombine into the waveform. |
+| Feedback | Controls spread from one point along two lines. The composer grows from the writing control. Push creates a shared edge. The tucked panel moves beyond the viewport. | The textarea, draft, addressed subject and directional selection. |
+
+These are relationships between positions, controls and data. The amount of ink and number of drawn samples can change. Optional labels, help, focus rings and status text belong to the host. Their appearance is outside the geometric continuity proof.
+
+## Scope
+
+- A closed outline can answer containment. A divided area has a two-way address. Folded dividers and multiple crossings of one row or column are refused. A profile in local coordinates can change length when projected.
+- The 193 display samples, grip spacing, camera easing and 4,096 visible stroke budget belong to this example. Physical touch, listening quality, screen readers, actual hardware resets and high-refresh presentation still need direct observation.
+- Tucking and returning restores the live selection. Reload restores stored edits, mark and words in the same tab. It does not restore focus, selection, playback, Undo history or a pending gesture. Session storage can be disabled for a local file. A warning accompanies failed storage.

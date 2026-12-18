@@ -50,8 +50,8 @@ Threads here share working files. Use separate worktrees for conflicting edits.
 
 ## Keep track of who you’re talking to
 
-Type `/name Han Solo` in a conversation and `/me Tom` in the terminal.
-Replies say **Han Solo**, your messages say **Tom**, and **Message Han Solo**
+Type `/name Han Solo` in a conversation and `/me Sam` in the terminal.
+Replies say **Han Solo**, your messages say **Sam**, and **Message Han Solo**
 sits above the draft. Slot numbers stay visible alongside the colour cues.
 Use **Ctrl-P** to filter by name and see which slots have a draft. **Tab**
 cycles, **Ctrl-]** switches back to the previous slot and **F6** shows two

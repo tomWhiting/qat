@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "one-path"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[features]
+default = ["score-bridge"]
+score-bridge = []
+
+[lib]
+path = "../../../../../lorien/one-path/src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+lodestone-json = { path = "../../../../../lodestone/crates/lodestone-json" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

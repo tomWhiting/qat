@@ -1,0 +1,26 @@
+#hour{position:fixed;transform-origin:0 0;left:0;top:0;pointer-events:none;color:#e6eff8}
+#hour[hidden]{display:none}
+#hour:not([inert]) :is(button,input){pointer-events:auto}
+#hour :is(button,input):focus-visible{outline:1px solid #b5d3ee;border-radius:4px;outline-offset:4px}
+#hour header{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px}
+#hour output{font:500 clamp(21px,3vw,30px)/1 "JetBrains Mono",monospace;letter-spacing:-.05em;color:#b5d3ee}
+#hour time{margin-left:auto;font:500 14px "JetBrains Mono",monospace;color:#b5d3ee}
+#hour button{min-height:40px;display:flex;align-items:center;gap:10px}
+#hour #rows{color:#b5d3ee;min-width:44px;min-height:44px;justify-content:center;stroke-width:1.5}
+#hour button:hover,#hour #rows:hover{color:#fff}
+#hour #scrub{position:absolute;width:100%;margin:0;padding:0;appearance:none;background:transparent;cursor:ew-resize;touch-action:none}
+#scrub::-webkit-slider-thumb{appearance:none;width:1px;height:36px;background:transparent}
+#scrub::-moz-range-thumb{width:1px;height:36px;background:transparent;border:none}
+#scrub::-moz-range-track{background:transparent}
+#hour #origin{position:absolute;justify-content:space-between;left:0;width:100%;font-size:15px;color:#d0deeb;text-align:left}
+#origin span{min-width:0}
+#origin svg{flex:none}
+#path{max-width:calc(100vw - 85px);overflow:auto;scrollbar-width:none}
+#path svg{flex:none}
+#path .acts{padding-right:6px}
+@media(max-width:510px){
+ #hour #origin{font-size:14px}
+ #hour header{gap:6px}
+ #path{display:block;max-width:calc(100vw - 72px)}
+ #path .acts{padding:0 0 0 7px}
+}

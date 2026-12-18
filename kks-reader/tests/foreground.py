@@ -237,7 +237,9 @@ def status(s):
 
 
 def marked(s):
-    return [l.strip() for l in s.screen.lines()[: s.screen.rows - 2] if l.strip().startswith("▌")]
+    # The history edge shows one `›` in the first column.
+    rows = (l.strip(" ›") for l in s.screen.lines()[: s.screen.rows - 2])
+    return [l for l in rows if l.startswith("▌")]
 
 
 def say(ok, what, detail=""):

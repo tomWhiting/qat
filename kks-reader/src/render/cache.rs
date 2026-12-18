@@ -5,7 +5,7 @@
 use super::{
     Item, Layout, body_rows, current_row, describe_with, frame_with, layout, original, spoken,
 };
-use crate::reader::{Command, Effect, Now, Reader, View};
+use crate::reader::{Command, Effect, Now, Reader, Side, View};
 use crate::transform::Produced;
 use qat_view::{rows::Addressed, screen::CachedScreen};
 use std::io::{self, Write};
@@ -42,6 +42,16 @@ impl<'a> Display<'a> {
         self.reader
     }
 
+    /// Lend columns beside the body to the host. The layout survives unless
+    /// the text has to wrap to another width.
+    pub fn beside(&mut self, side: Side) {
+        let cols = self.body_cols();
+        self.reader.side = side;
+        if cols != self.body_cols() {
+            self.cache.entry = None;
+        }
+    }
+
     /// Read the playback clock. The next paint or input resolves its marks.
     pub fn tick(&mut self) {
         self.reader.tick();
@@ -67,9 +77,9 @@ impl<'a> Display<'a> {
     /// Use the same layout for clicks and scrolling as the next paint.
     /// A different width, view or active rendition discards that layout.
     pub fn apply(&mut self, command: Command) -> Effect {
-        let key = (self.view, self.active, self.cols);
+        let key = (self.view, self.active, self.body_cols());
         let effect = self.reader.apply_with(command, &mut self.cache);
-        if key != (self.view, self.active, self.cols) {
+        if key != (self.view, self.active, self.body_cols()) {
             self.cache.entry = None;
         }
         self.cache.trim();

@@ -4,4 +4,6 @@
 .DS_Store
 /.claude/
 /.local-notes/
+/.roost/
+/chrome-error.txt
 __pycache__/

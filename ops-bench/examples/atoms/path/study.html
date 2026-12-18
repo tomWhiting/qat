@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline' data:">
+<title>V14 · One path</title>
+<style>
+/* fonts */
+*{box-sizing:border-box}
+:root{background:#0c111a;color:#edf5ff;color-scheme:dark;font:16px/1.45 "DM Sans",system-ui,sans-serif;--soft:#a5b9d3;--ink:#bddfff;--air:clamp(12px,4vw,54px)}
+body{margin:0;height:max(380px,100dvh);display:grid;grid-template-rows:auto 1fr auto;background:radial-gradient(ellipse at center,#162233,transparent 72%)}
+header{display:flex;justify-content:space-between;align-items:center;padding:clamp(6px,3vh,32px) var(--air) 0;color:var(--soft);font-size:14px}
+h1{margin:0;color:#e9f0fb;letter-spacing:-.025em;font-weight:550;font-size:19px}
+a,button{color:inherit;background:none;border:none;padding:0;font:inherit;text-decoration:none;cursor:pointer;min-width:44px;min-height:44px;display:inline-flex;gap:9px;align-items:center;justify-content:center;transition:color .18s}
+:focus-visible{outline:1px solid var(--ink);outline-offset:2px;border-radius:5px}
+svg.ob-glyph{height:19px;width:19px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none}
+main{min-height:0;position:relative;margin:0 var(--air)}
+#paper{position:absolute;width:100%;height:100%;overflow:visible;touch-action:pan-y;cursor:ew-resize;user-select:none}
+#paper:active{cursor:grabbing}
+footer{width:min(760px,100%);justify-self:center;display:flex;align-items:center;justify-content:center;gap:12px;padding:0 24px clamp(12px,6vh,68px);color:var(--soft)}
+#play{align-self:flex-start;color:var(--ink)}
+#play svg{width:22px;height:22px}
+button:hover,a:hover,button[aria-current=step]{color:white}
+#steps{position:relative;flex:1;margin:0 25px;height:74px;--track:#496078}
+#steps:before,#progress{content:'';position:absolute;top:21px;left:0;width:100%;height:2px;background:var(--track)}
+#progress{width:var(--position);background:var(--ink)}
+#progress:after{content:'';position:absolute;right:0;transform:translate(50%,-50%);top:50%;width:11px;height:11px;border-radius:50%;background:var(--ink)}
+#steps input{position:absolute;top:0;left:-8px;width:calc(100% + 16px);height:44px;margin:0;cursor:ew-resize;appearance:none;background:transparent;z-index:1;touch-action:none}
+#steps input::-webkit-slider-thumb{appearance:none;width:16px;height:16px;background:transparent}
+#steps input::-moz-range-thumb{width:16px;height:16px;background:transparent;border:0}
+#steps input::-moz-range-track{background:none}
+#steps button{position:absolute;top:34px;transform:translateX(-50%);font-size:14px}
+#steps button:before{content:'';position:absolute;top:-12px;left:50%;transform:translate(-50%,-50%);width:6px;height:6px;border-radius:50%;background:#849cb8}
+#steps button[aria-current=step]:before{background:var(--ink)}
+@media(max-width:600px){
+  footer{display:grid;grid-template-columns:1fr;gap:0;padding:0 10px 16px}
+  #steps{grid-row:1;margin:0 23px}
+  #steps button{font-size:12px;min-width:38px}
+  #play{justify-self:center;width:64px}
+}
+@media(max-height:480px){footer{padding-bottom:4px}header{padding-top:0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(forced-colors:active){#steps:before,#progress,#steps button:before,#progress:after{forced-color-adjust:none;background:CanvasText}#progress,#progress:after{background:Highlight}}
+</style>
+<header><h1>One path</h1><a href="index.html" aria-label="All studies">V14</a></header>
+<main>
+<svg id="paper" role="img" aria-label="Eight segments of a ring"></svg>
+</main>
+<footer>
+<button id="play" aria-label="Play"></button>
+<div id="steps">
+<input type="range" aria-label="Position in the passage" min="0" max="6" value="0" step="0.001">
+<div id="progress"></div>
+</div>
+</footer>
+<script type="module">
+/* script */
+</script>
+</html>
