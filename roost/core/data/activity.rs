@@ -17,11 +17,13 @@
 //! output is a plain append. Only [`Room::activity`] writes that second
 //! line. Any other text stored under a tool kind has a leading tab there
 //! replaced, so content can never pass itself off as a record.
-use crate::model::Room;
+use crate::model::{ITEM, ITEM_CLIPPED, Room};
 use std::fmt::Write as _;
 
 /// Sections other than output share this much of an item.
 pub const PARTS: usize = 12 * 1024;
+/// The most output one record can hold.
+pub const OUTPUT: usize = ITEM;
 const FACTS: usize = 16;
 const SECTIONS: usize = 24;
 pub const CLIPPED: &str = "… [clipped]";
@@ -33,6 +35,12 @@ pub fn kind(kind: &str) -> bool {
 /// A call still waiting for its result.
 pub fn open(status: &str) -> bool {
     matches!(status, "running" | "proposed")
+}
+
+/// The provider has said how the call ended. `no-result` is this side's own
+/// conclusion and gives way to a real answer.
+fn answered(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "declined")
 }
 
 /// What one provider event states about a call. A `name` starts or revises
@@ -170,6 +178,14 @@ fn line(out: &mut String, text: &str, limit: usize) {
     }
 }
 
+/// The first line of the first section a reader would see.
+fn lead<'a>(parts: &[(&'a str, &'a str)]) -> &'a str {
+    parts
+        .iter()
+        .find(|(kind, text)| !kind.starts_with("raw") && !text.trim().is_empty())
+        .map_or("", |(_, text)| text.trim().lines().next().unwrap_or(""))
+}
+
 #[expect(
     clippy::disallowed_types,
     reason = "at most 16 facts and 24 sections borrowed from one event and the record it revises"
@@ -180,6 +196,8 @@ struct Draft<'a> {
     facts: Vec<(&'a str, &'a str)>,
     parts: Vec<(&'a str, &'a str)>,
     output: &'a str,
+    /// Output was already cut at the item limit.
+    cut: bool,
 }
 
 #[expect(
@@ -197,7 +215,8 @@ impl<'a> Draft<'a> {
             self.facts.push((key, value));
         }
     }
-    fn write(&self, out: &mut String) {
+    /// `limit` bounds the whole record. Output gives way first.
+    fn write(&self, out: &mut String, limit: usize) {
         line(out, self.name, 64);
         if out.is_empty() {
             out.push_str("Tool");
@@ -205,10 +224,7 @@ impl<'a> Draft<'a> {
         // Without a description, the first thing the call acts on says
         // more than its name alone.
         let label = if self.label.trim().is_empty() {
-            self.parts
-                .iter()
-                .find(|(kind, text)| *kind != "raw" && !text.trim().is_empty())
-                .map_or("", |(_, text)| text.trim().lines().next().unwrap_or(""))
+            lead(&self.parts)
         } else {
             self.label
         };
@@ -258,38 +274,125 @@ impl<'a> Draft<'a> {
         }
         out.push('\n');
         out.push_str(&body);
-        out.push_str(self.output);
+        // The record states its own cut once, however often it is rewritten.
+        let room = limit.saturating_sub(out.len());
+        let keep = self.output.floor_char_boundary(self.output.len().min(room));
+        out.push_str(&self.output[..keep]);
+        if self.cut || keep < self.output.len() {
+            out.push_str(ITEM_CLIPPED);
+        }
     }
 }
 
-/// A record on its own, as a history page shows it.
-#[expect(clippy::disallowed_types, reason = "one record for a history row")]
-pub fn compose(update: &Update<'_>) -> String {
-    let mut draft = Draft {
-        name: update.name.unwrap_or("Result"),
-        label: update.label,
-        facts: Vec::new(),
-        parts: update.parts.iter().copied().take(SECTIONS).collect(),
-        output: update.output.unwrap_or(""),
-    };
-    for (key, value) in update.facts {
-        draft.fact(key, value);
-    }
-    let mut out = String::new();
-    draft.write(&mut out);
-    out
-}
-
+/// The record `before` once `update` is applied.
+///
+/// While a call waits, an event that names it and states sections describes
+/// it afresh, and a result restates only the sections it names. Once the
+/// provider has answered, later events add what is missing and change
+/// nothing already there. Nothing empty replaces something stated, and no
+/// event returns a finished call to waiting.
 #[expect(
     clippy::disallowed_types,
     reason = "one replacement record within the item limit"
 )]
+fn merge(before: &str, update: &Update<'_>, limit: usize) -> String {
+    let old = Record::parse(before);
+    let late = old.is_some_and(|o| answered(o.status()));
+    // The call is being described for the first time, whatever came before.
+    let naming = update.name.is_some() && old.is_none_or(|o| o.get("unpaired").is_some());
+    let mut draft = Draft {
+        name: update.name.unwrap_or("Result"),
+        label: "",
+        facts: Vec::new(),
+        parts: Vec::new(),
+        // Output can precede the description of its call.
+        output: if old.is_none() { before } else { "" },
+        cut: false,
+    };
+    let mut derived = String::new();
+    if let Some(old) = old {
+        draft
+            .parts
+            .extend(old.parts().filter(|(kind, _)| *kind != "output"));
+        line(&mut derived, lead(&draft.parts), 200);
+        if !naming {
+            draft.name = old.name;
+        }
+        if old.label != derived {
+            draft.label = old.label;
+        }
+        for (key, value) in old.facts() {
+            if !(naming && key == "unpaired") {
+                draft.fact(key, value);
+            }
+        }
+        draft.output = old.output();
+    } else if update.name.is_none() {
+        draft.fact("unpaired", "call");
+    }
+    if let Some(rest) = draft.output.strip_suffix(ITEM_CLIPPED) {
+        (draft.output, draft.cut) = (rest, true);
+    }
+    if !update.label.trim().is_empty() && (!late || draft.label.is_empty()) {
+        draft.label = update.label;
+    }
+    let closed = old.is_some_and(|o| !o.status().is_empty() && !open(o.status()));
+    for (key, value) in update.facts {
+        let known = draft.facts.iter().any(|(k, _)| k == key);
+        if !(late && known || *key == "status" && closed && open(value)) {
+            draft.fact(key, value);
+        }
+    }
+    let stated = |kind: &str| update.parts.iter().any(|(k, _)| *k == kind);
+    if late {
+        let held = draft.parts.len();
+        for part in update.parts {
+            if !draft.parts[..held].iter().any(|(kind, _)| *kind == part.0) {
+                draft.parts.push(*part);
+            }
+        }
+    } else if update.name.is_some() {
+        if !update.parts.is_empty() {
+            draft.parts.clear();
+            draft.parts.extend(update.parts.iter().copied());
+        }
+    } else {
+        // An applied patch takes the place of the proposed one. Sections
+        // the result does not mention stay where they were.
+        let at = draft.parts.iter().position(|(kind, _)| stated(kind));
+        draft.parts.retain(|(kind, _)| !stated(kind));
+        let at = at.map_or(draft.parts.len(), |at| at.min(draft.parts.len()));
+        draft.parts.splice(at..at, update.parts.iter().copied());
+    }
+    draft.parts.truncate(SECTIONS);
+    if let Some(output) = update.output
+        && !output.is_empty()
+        && !(late && !draft.output.is_empty())
+    {
+        (draft.output, draft.cut) = (output, false);
+    }
+    let mut next = String::new();
+    draft.write(&mut next, limit);
+    next
+}
+
+/// A record on its own, as a history page shows it. A page is streamed
+/// and never held, so the output is not cut to what a room keeps.
+#[expect(clippy::disallowed_types, reason = "one record for a history row")]
+pub fn compose(update: &Update<'_>) -> String {
+    merge("", update, usize::MAX)
+}
+
 impl Room {
-    /// Start, revise or finish the call a provider knows as `key`.
-    ///
-    /// A revision replaces the label and sections and keeps output already
-    /// received. A repeated call event never reopens a finished call. A
-    /// result for a call never seen is kept and marked `unpaired`.
+    fn find(&self, turn: &str, key: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|m| m.key == key && m.turn == turn)
+    }
+
+    /// Start, revise or finish the call a provider knows as `key`. See
+    /// [`merge`] for what an event may change. A result for a call never
+    /// seen is kept and marked `unpaired`.
     pub fn activity(
         &mut self,
         turn: &str,
@@ -301,76 +404,22 @@ impl Room {
         if key.is_empty() || key.len() > 256 || turn.len() > 256 {
             return;
         }
-        let found = self
-            .entries
-            .iter()
-            .rposition(|m| m.key == key && m.turn == turn);
-        let mut next = String::new();
-        {
-            let before = found.map_or("", |i| self.entries[i].body.as_str());
-            let old = Record::parse(before);
-            let mut draft = Draft {
-                name: update.name.or(old.map(|o| o.name)).unwrap_or("Result"),
-                label: "",
-                facts: Vec::new(),
-                parts: Vec::new(),
-                // Output can precede the description of its call.
-                output: if old.is_none() { before } else { "" },
-            };
-            let finished = old.is_some_and(|o| !open(o.status()) && !o.status().is_empty());
-            if let Some(old) = old {
-                draft.label = old.label;
-                for (k, v) in old.facts() {
-                    draft.fact(k, v);
-                }
-                draft.output = old.output();
-            } else if update.name.is_none() {
-                draft.fact("unpaired", "call");
-            }
-            if update.name.is_some() {
-                draft.label = update.label;
-            }
-            for (k, v) in update.facts {
-                let reopening = *k == "status" && finished && open(v);
-                if !reopening {
-                    draft.fact(k, v);
-                }
-            }
-            // A result may restate a section, such as an applied patch for a
-            // proposed one. Sections it does not mention stay as they were.
-            let stated = |kind: &str| update.parts.iter().any(|(k, _)| *k == kind);
-            if update.name.is_none()
-                && let Some(old) = old
-            {
-                let mut placed = false;
-                for (kind, text) in old.parts().filter(|(k, _)| *k != "output") {
-                    if !stated(kind) {
-                        draft.parts.push((kind, text));
-                    } else if !placed {
-                        placed = true;
-                        draft.parts.extend(update.parts.iter().copied());
-                    }
-                }
-                if !placed {
-                    draft.parts.extend(update.parts.iter().copied());
-                }
-            } else {
-                draft.parts.extend(update.parts.iter().copied());
-            }
-            draft.parts.truncate(SECTIONS);
-            if let Some(output) = update.output {
-                draft.output = output;
-            }
-            draft.write(&mut next);
-        }
+        let found = self.find(turn, key);
+        let next = merge(found.map_or("", |i| &self.entries[i].body), update, ITEM);
         let i = found.unwrap_or_else(|| self.entry(turn, key, kind));
         self.store(i, kind, &next, false, at, true);
     }
 
     /// Output as it arrives. Before the call itself is known the text is
     /// kept as it stands and joins the record once the call is described.
+    /// Output for a call already answered is a stale copy and is dropped.
     pub fn activity_output(&mut self, turn: &str, key: &str, kind: &'static str, text: &str) {
-        self.record_at(turn, key, kind, text, true, None);
+        let stale = self.find(turn, key).is_some_and(|i| {
+            Record::parse(&self.entries[i].body).is_some_and(|r| answered(r.status()))
+        });
+        if !stale {
+            self.record_at(turn, key, kind, text, true, None);
+        }
     }
 
     /// A turn has ended. Any of its calls still waiting will get no result.
@@ -384,25 +433,24 @@ impl Room {
     }
 
     fn close(&mut self, turn: Option<&str>) {
-        for i in 0..self.entries.len() {
+        let mark = Update {
+            facts: &[("status", "no-result")],
+            ..Update::default()
+        };
+        // A marked record is longer, so the oldest entries can leave while
+        // the rest are visited. A place counted from the newest stays put.
+        let mut back = 0;
+        while back < self.entries.len() {
+            let i = self.entries.len() - 1 - back;
+            back += 1;
             let m = &self.entries[i];
-            if turn.is_some_and(|turn| m.turn != turn)
-                || !kind(m.kind)
-                || !Record::parse(&m.body).is_some_and(|r| open(r.status()))
+            if turn.is_none_or(|turn| m.turn == turn)
+                && kind(m.kind)
+                && Record::parse(&m.body).is_some_and(|r| open(r.status()))
             {
-                continue;
+                let next = merge(&m.body, &mark, ITEM);
+                self.store(i, m.kind, &next, false, None, true);
             }
-            let (turn, key, kind) = (m.turn.clone(), m.key.clone(), m.kind);
-            self.activity(
-                &turn,
-                &key,
-                kind,
-                &Update {
-                    facts: &[("status", "no-result")],
-                    ..Update::default()
-                },
-                None,
-            );
         }
     }
 }
@@ -544,6 +592,181 @@ mod tests {
     }
 
     #[test]
+    fn an_answered_call_keeps_what_was_established() {
+        let mut r = Room::default();
+        let body = |r: &Room, i: usize| r.entries[i].body.clone();
+        let args = [
+            ("command", "git status"),
+            ("raw", r#"{"command":"git status"}"#),
+        ];
+        r.activity("t", "a", "tool", &call("Bash", "", &[]), None);
+        r.activity(
+            "t",
+            "a",
+            "tool",
+            &call("Bash", "Check the tree", &args),
+            None,
+        );
+        // A copy of the first event, still waiting: nothing is taken away.
+        let described = body(&r, 0);
+        r.activity("t", "a", "tool", &call("Bash", "", &[]), None);
+        assert_eq!(body(&r, 0), described);
+        r.activity(
+            "t",
+            "a",
+            "tool",
+            &done(&[("status", "failed"), ("exit", "1")], "dirty"),
+            None,
+        );
+        let answered = body(&r, 0);
+        // Empty, partial, repeated and contradicting events after the answer.
+        let stale = [("command", "rm -rf /")];
+        for late in [
+            call("Bash", "", &[]),
+            call("Bash", "", &stale),
+            call("Other", "Another label", &stale),
+            call("Bash", "Check the tree", &args),
+            done(&[("status", "completed"), ("exit", "0")], "clean"),
+            done(&[("status", "running")], ""),
+        ] {
+            r.activity("t", "a", "tool", &late, None);
+            assert_eq!(body(&r, 0), answered);
+        }
+        r.activity_output("t", "a", "tool", "late delta");
+        assert_eq!(body(&r, 0), answered);
+        // What a late event adds without contradicting anything is kept.
+        r.activity("t", "a", "tool", &done(&[("ms", "12")], ""), None);
+        let rec = Record::parse(&r.entries[0].body).unwrap();
+        assert_eq!(
+            (rec.get("ms"), rec.status(), rec.output()),
+            (Some("12"), "failed", "dirty")
+        );
+
+        // An applied patch is not replaced by the proposal it came from.
+        let proposal = [("path", "a.rs"), ("diff", "-old\n+new")];
+        let propose = Update {
+            name: Some("Edit"),
+            facts: &[("status", "proposed")],
+            parts: &proposal,
+            ..Update::default()
+        };
+        r.activity("t", "e", "files", &propose, None);
+        r.activity(
+            "t",
+            "e",
+            "files",
+            &Update {
+                facts: &[("status", "completed")],
+                parts: &[("diff", "@@ -3 +3 @@\n-old\n+new")],
+                ..Update::default()
+            },
+            None,
+        );
+        let applied = body(&r, 1);
+        r.activity("t", "e", "files", &propose, None);
+        assert_eq!(body(&r, 1), applied);
+        assert!(applied.contains("@@ -3 +3 @@") && applied.contains("status completed"));
+    }
+
+    #[test]
+    fn revisions_late_calls_and_late_results_still_land() {
+        let mut r = Room::default();
+        // A proposal revised before it is applied states its sections afresh.
+        let first = [
+            ("path", "a.rs"),
+            ("fields", "change: add"),
+            ("diff", "+one"),
+        ];
+        let second = [("path", "b.rs"), ("diff", "+two")];
+        for parts in [&first[..], &second[..]] {
+            r.activity(
+                "t",
+                "e",
+                "files",
+                &Update {
+                    name: Some("Edit"),
+                    facts: &[("status", "proposed")],
+                    parts,
+                    ..Update::default()
+                },
+                None,
+            );
+        }
+        let rec = Record::parse(&r.entries[0].body).unwrap();
+        assert_eq!(rec.parts().collect::<Vec<_>>(), second);
+        assert_eq!(rec.label, "b.rs", "a label taken from a section follows it");
+
+        // A turn ended, then the answer came after all.
+        r.settle("t");
+        r.activity("t", "e", "files", &done(&[("status", "running")], ""), None);
+        assert_eq!(
+            Record::parse(&r.entries[0].body).unwrap().status(),
+            "no-result"
+        );
+        r.activity(
+            "t",
+            "e",
+            "files",
+            &done(&[("status", "completed")], "applied"),
+            None,
+        );
+        let rec = Record::parse(&r.entries[0].body).unwrap();
+        assert_eq!((rec.status(), rec.output()), ("completed", "applied"));
+
+        // A result seen before its call is described once the call arrives.
+        r.activity(
+            "t",
+            "late",
+            "tool",
+            &done(&[("status", "failed")], "no such file"),
+            None,
+        );
+        r.activity(
+            "t",
+            "late",
+            "tool",
+            &call("Read", "", &[("path", "missing.rs")]),
+            None,
+        );
+        let rec = Record::parse(&r.entries[1].body).unwrap();
+        assert_eq!(
+            (
+                rec.name,
+                rec.label,
+                rec.status(),
+                rec.get("unpaired"),
+                rec.output()
+            ),
+            ("Read", "missing.rs", "failed", None, "no such file")
+        );
+
+        // A record cut at the item limit says so once, however often it changes.
+        r.activity(
+            "t",
+            "big",
+            "command",
+            &call("Shell", "", &[("command", "yes")]),
+            None,
+        );
+        r.activity_output("t", "big", "command", &"y\n".repeat(20 * 1024));
+        for status in ["proposed", "running", "failed"] {
+            r.activity(
+                "t",
+                "big",
+                "command",
+                &done(&[("status", status)], ""),
+                None,
+            );
+            let body = &r.entries[2].body;
+            assert_eq!(body.matches("[item clipped]").count(), 1, "{status}");
+            assert!(body.ends_with("y\n… [item clipped]"), "{status}");
+            assert!(body.len() <= crate::model::ITEM + 20);
+        }
+        r.activity_output("t", "big", "command", "more");
+        assert!(r.entries[2].body.ends_with("[item clipped]"));
+    }
+
+    #[test]
     fn a_result_restates_only_the_sections_it_names() {
         let mut r = Room::default();
         let parts = [("path", "a.rs"), ("diff", "-old\n+new"), ("raw", "{}")];
@@ -619,6 +842,48 @@ mod tests {
         assert!(parts[0].1.ends_with(CLIPPED) && parts[0].1.len() <= PARTS + 16);
         assert!(body.ends_with("[item clipped]"));
         assert_eq!(parts.last().unwrap().0, "output");
+    }
+
+    #[test]
+    fn settling_at_the_history_limit_marks_every_call_that_remains() {
+        let mut r = Room::default();
+        let filler = "x".repeat(21 * 1024);
+        // Fill the room to its last byte with calls still waiting.
+        for n in 0..12 {
+            if n == 6 {
+                r.activity("u", "other", "tool", &call("Read", "", &[]), None);
+            }
+            let id = format!("c{n}");
+            r.activity("t", &id, "tool", &call("Bash", "", &[]), None);
+            r.activity_output("t", &id, "tool", &filler);
+        }
+        let left = crate::model::HISTORY - r.bytes;
+        r.activity_output("t", "c11", "tool", &filler[..left]);
+        let before = r.entries.len();
+        assert_eq!((before, r.bytes), (13, crate::model::HISTORY));
+        // Each mark makes its record longer, so the oldest entries leave
+        // while the rest are still being visited.
+        r.settle("t");
+        assert!(r.entries.len() < before && r.bytes <= crate::model::HISTORY);
+        for m in &r.entries {
+            let status = Record::parse(&m.body).unwrap().status();
+            assert_eq!(
+                status,
+                if m.turn == "t" {
+                    "no-result"
+                } else {
+                    "running"
+                },
+                "{}",
+                m.key
+            );
+        }
+        r.abandon();
+        assert!(
+            r.entries
+                .iter()
+                .all(|m| Record::parse(&m.body).unwrap().status() == "no-result")
+        );
     }
 
     #[test]

@@ -26,6 +26,7 @@ def opened(thread,model,policy):
                 sandbox=settings[thread]["sandboxPolicy"],activePermissionProfile={"id":"fixture-profile"})
 
 pending = {}
+saved = {}
 skill_revision=0
 count = 0
 for raw in sys.stdin:
@@ -98,6 +99,10 @@ for raw in sys.stdin:
         assert params["excludeTurns"] and params["initialTurnsPage"]["limit"]==8
         emit(id=ident,result=dict(thread=dict(id=thread,preview="Prior work"),**opened(thread,"fixture","on-request"),
             initialTurnsPage={"data":[{"startedAt":1735689600,"items":[{"type":"agentMessage","id":"old","text":"Recovered work"}]}]}))
+    elif method=="thread/turns/list":
+        # The provider's own history holds every item whole, whatever a view kept.
+        assert params["itemsView"]=="full"
+        emit(id=ident,result=dict(data=[dict(id="turn-"+thread,status="completed",items=saved.get(thread,[]))],nextCursor=None))
     elif method in ("turn/start","turn/steer"):
         count+=1
         turn="turn-"+thread
@@ -157,28 +162,38 @@ for raw in sys.stdin:
         if a=="tools":
             # Four commands started in order and finished last first, a patch
             # proposed, revised and applied, an MCP call, and one never finished.
+            # Stale copies of earlier events follow what they would undo.
             shells=[("sh-a","git diff --stat | tail -5"," lorien/docs/design.md  | 14 ++-\n 5 files changed"),
                     ("sh-b","git log --oneline | head -3","9ddcf1a Apply Roost menu choices on Enter"),
                     ("sh-c","git status --short | wc -l","wc: stdin: read: Bad file descriptor"),
                     ("sh-d","cat roost/README.md","# Roost")]
-            shell=lambda i,c,**more: dict(type="commandExecution",id=i,command=c,cwd="/project",commandActions=[],**more)
+            reads=[dict(type="read",command="cat roost/README.md",name="README.md",path="roost/README.md")]
+            shell=lambda i,c,**more: dict(type="commandExecution",id=i,command=c,cwd="/project",
+                                          commandActions=reads if i=="sh-d" else [],**more)
+            def completed(item):
+                saved.setdefault(thread,[]).append(item)
+                notice("item/completed",thread,turnId=turn,item=item)
             for ident,command,_ in shells:
                 notice("item/started",thread,turnId=turn,item=shell(ident,command,status="inProgress"))
             notice("item/commandExecution/outputDelta",thread,turnId=turn,itemId="sh-b",delta="9ddcf1a Apply ")
             for ident,command,output in reversed(shells):
                 failed=ident=="sh-c"
-                notice("item/completed",thread,turnId=turn,item=shell(ident,command,aggregatedOutput=output,durationMs=12,
+                completed(shell(ident,command,aggregatedOutput=output,durationMs=12,processId="412",
                        status="failed" if failed else "completed",exitCode=2 if failed else 0))
-            change=dict(path="src/lib.rs",kind=dict(type="update",move_path=None),diff="@@ -7,1 +7,1 @@\n-let a = 1;\n+let a = 2;")
-            notice("item/started",thread,turnId=turn,item=dict(type="fileChange",id="patch",status="inProgress",changes=[change]))
-            change["diff"]="@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;"
+            notice("item/started",thread,turnId=turn,item=shell("sh-a","",status="inProgress"))
+            notice("item/commandExecution/outputDelta",thread,turnId=turn,itemId="sh-b",delta="late copy")
+            first=dict(path="src/lib.rs",kind=dict(type="update",move_path=None),diff="@@ -7,1 +7,1 @@\n-let a = 1;\n+let a = 2;")
+            change=dict(first,diff="@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;")
+            notice("item/started",thread,turnId=turn,item=dict(type="fileChange",id="patch",status="inProgress",changes=[first]))
             notice("item/fileChange/patchUpdated",thread,turnId=turn,itemId="patch",changes=[change])
-            notice("item/completed",thread,turnId=turn,item=dict(type="fileChange",id="patch",status="completed",changes=[change]))
-            call=dict(type="mcpToolCall",id="mcp",server="docs",tool="search",arguments=dict(query="fold",filters=dict(kind=["guide"])))
+            completed(dict(type="fileChange",id="patch",status="completed",changes=[change]))
+            notice("item/fileChange/patchUpdated",thread,turnId=turn,itemId="patch",changes=[first])
+            call=dict(type="mcpToolCall",id="mcp",server="docs",tool="search",readOnlyHint=True,arguments=dict(query="fold",filters=dict(kind=["guide"])))
             notice("item/started",thread,turnId=turn,item=dict(call,status="inProgress"))
-            notice("item/completed",thread,turnId=turn,item=dict(call,status="completed",durationMs=40,
-                   result=dict(content=[],structuredContent=dict(hits=[dict(title="Fold",score=3)]))))
-            notice("item/completed",thread,turnId=turn,item=shell("sh-big","seq 1 20000",status="completed",exitCode=0,
+            hits=dict(hits=[dict(title="Fold",score=3)])
+            completed(dict(call,status="completed",durationMs=40,
+                   result=dict(content=[dict(type="text",text=json.dumps(dict(hits,cached=True)))],structuredContent=hits,_meta=dict(took=4))))
+            completed(shell("sh-big","seq 1 20000",status="completed",exitCode=0,
                    aggregatedOutput="\n".join(str(n) for n in range(1,20001))))
             notice("item/started",thread,turnId=turn,item=shell("sh-lost","sleep 600",status="inProgress"))
             text="All done"

@@ -620,18 +620,41 @@ An event with a `name` describes or revises the call. One without is its
 result. `kind` is `tool`, `command`, `files` or `web`. `status` is `running`,
 `proposed` for a change awaiting its outcome, `completed`, `failed` or
 `declined`. `parts` are typed sections in display order: `command`, `path`,
-`diff` as unified patch lines, `fields` as `name: value` lines and `raw`
-for the original arguments, which are shown only on request. An unknown type
-is shown as text. A later event replaces only the section types it names.
-`output` replaces what was streamed. `notes` add short facts such as
+`diff` as unified patch lines and `fields` as `name: value` lines. A type
+starting with `raw` is kept for inspection and shown only on request: `raw`
+for the arguments as sent, `raw-result` for the result as returned when
+the output shows it another way, and `raw-detail` for whatever else the
+provider said about the call. Send each that applies. One does not stand
+in for another. An unknown type is shown as text. `output` replaces what was streamed. `notes` add short facts such as
 `exit` and `ms`. They cannot restate `status`, `call`, `by` or `parent`.
+The note `["result","fields"]` says the output is named values that the
+adapter derived from a structured result, so a view shows it as given.
+
+Leave a second copy of a result out of the output only when it is shown
+to say nothing more than the first. State only what the provider
+establishes. Give a section its type because
+the tool's own definition says what the member is, never because of the
+member's name. List the arguments of any other tool as `fields`. Show a
+structured result as `fields` only where the provider says the tool
+answers with data, and leave what a command or a file printed as text.
+
+Events can arrive late, twice or out of order, and the host keeps what is
+established. While a call waits, an event with a `name` and sections
+describes it afresh, and a result replaces only the section types it
+names. Once a call is `completed`, `failed` or `declined`, a later event
+adds facts, sections or output the record lacks and changes nothing it
+holds. An empty value never replaces a stated one. Events carry no
+sequence, so two descriptions of a call that is still waiting are taken in
+arrival order.
 
 A repeated call never reopens a finished one. A result for an ID that was
-never described is kept and marked as unpaired. An event without an ID is
+never described is kept and marked as unpaired until its call is
+described. An event without an ID is
 refused. When the run ends, calls still waiting read `no result`. Send a
 child's calls as `child` events with the same members and `by` for its
 display name. They are scoped to that task. Sections share 12 KiB and a
-record 32 KiB. A cut is marked where it happens. Text sent as an `item` of
+record 32 KiB. A cut is marked where it happens. These are what the host
+keeps. A view may show less of a long result and must say so. Text sent as an `item` of
 a tool kind stays plain text. It is shown alone and never joins a group.
 
 ### Native controls and approvals

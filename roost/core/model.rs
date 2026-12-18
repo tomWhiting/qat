@@ -8,8 +8,9 @@ use crate::data::catalog::{Choices, Kind, Listing};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
-const ITEM: usize = 32 * 1024;
-const HISTORY: usize = 256 * 1024;
+pub(crate) const ITEM: usize = 32 * 1024;
+pub(crate) const ITEM_CLIPPED: &str = "\n… [item clipped]";
+pub(crate) const HISTORY: usize = 256 * 1024;
 pub const PROMPT: usize = 128 * 1024;
 pub const SLOTS: usize = 128;
 pub const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
@@ -305,11 +306,15 @@ impl Room {
             msg.clipped = false;
         }
         let before = msg.body.len();
+        // A call record arrives within the limit and states its own cut.
+        let limit = if record { usize::MAX } else { limit };
         let n = body.floor_char_boundary(body.len().min(limit.saturating_sub(before)));
         msg.body.push_str(&body[..n]);
         if n < body.len() {
-            msg.body.push_str("\n… [item clipped]");
+            msg.body.push_str(ITEM_CLIPPED);
             msg.clipped = true
+        } else if record {
+            msg.clipped = body.ends_with(ITEM_CLIPPED);
         }
         // Text from elsewhere must not read as a call record. Only a tab
         // that this write placed is replaced, so output appended to a real

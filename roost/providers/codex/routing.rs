@@ -1,4 +1,5 @@
 use super::*;
+use data::activity::Record;
 use std::sync::mpsc::sync_channel;
 
 fn room(id: &str) -> Room {
@@ -494,6 +495,135 @@ fn calls_keep_their_id_order_and_last_stated_result() {
             .2
             .contains("\tstatus running\tcall one\t")
     );
+}
+
+#[test]
+fn structured_results_are_listed_and_what_an_item_carried_is_kept() {
+    let mut r = room("a");
+    let turns = Value::parse(
+        br#"[{"id":"t","status":"completed","items":[
+            {"type":"mcpToolCall","id":"both","server":"docs","tool":"search","status":"completed","arguments":{"q":"fold"},"readOnlyHint":true,
+             "result":{"content":[{"type":"text","text":"{\"hits\":[{\"title\":\"Fold\"}]}"}],"structuredContent":{"hits":[{"title":"Fold","score":3}]},"_meta":{"took":4}}},
+            {"type":"mcpToolCall","id":"prose","server":"docs","tool":"search","status":"completed","arguments":{},
+             "result":{"content":[{"type":"text","text":"One hit."}],"structuredContent":{"count":1}}},
+            {"type":"mcpToolCall","id":"text","server":"docs","tool":"list","status":"completed","arguments":{},
+             "result":{"content":[{"type":"text","text":"[{\"id\":7}]"}]}},
+            {"type":"mcpToolCall","id":"plain","server":"docs","tool":"read","status":"completed","arguments":{},
+             "result":{"content":[{"type":"text","text":"| a | b |"},{"type":"image","data":"..."}]}},
+            {"type":"dynamicToolCall","id":"dyn","tool":"lookup","status":"completed","arguments":{},"success":true,
+             "contentItems":[{"type":"inputText","text":"{\"ok\":true}"}]},
+            {"type":"commandExecution","id":"cat","command":"/bin/zsh -lc 'cat x.json'","cwd":"/w","status":"completed","exitCode":0,
+             "aggregatedOutput":"{\"hits\":[]}","processId":"412","source":"agent",
+             "commandActions":[{"type":"read","command":"cat x.json","name":"x.json","path":"/w/x.json"}]},
+            {"type":"commandExecution","id":"odd","command":"make","status":"completed","exitCode":0,"aggregatedOutput":"",
+             "commandActions":[{"type":"search","command":"rg fold","query":"fold","path":"src"},{"type":"unknown","command":"make"}]}]}]"#,
+    )
+    .unwrap();
+    projection::restore_turns(&mut r, turns, false);
+    let held: Vec<_> = r
+        .entries
+        .iter()
+        .map(|m| Record::parse(&m.body).unwrap())
+        .collect();
+    let part = |i: usize, kind: &str| {
+        held[i]
+            .parts()
+            .find(|(k, _)| *k == kind)
+            .map_or("", |(_, text)| text)
+    };
+    // Structured content is the answer. Its JSON repeat is left out and
+    // the result as returned stays for inspection.
+    assert_eq!(held[0].get("result"), Some("fields"));
+    assert_eq!(held[0].output(), "hits[0].title: Fold\nhits[0].score: 3");
+    assert!(part(0, "raw-result").starts_with(r#"{"content":[{"type":"text""#));
+    assert!(part(0, "raw-result").contains(r#""_meta":{"took":4}"#));
+    assert_eq!(held[1].output(), "One hit.\n\ncount: 1");
+    assert_eq!(held[2].output(), "[0].id: 7");
+    assert_eq!(part(2, "raw-result"), r#"[{"id":7}]"#);
+    // Text that is not one JSON value is the server's own wording.
+    assert_eq!(held[3].get("result"), None);
+    assert_eq!(held[3].output(), "| a | b |\n[non-text content]");
+    assert_eq!(held[4].output(), "ok: true");
+    // A command's output is never reinterpreted, whatever it parses as.
+    assert_eq!(
+        (held[5].label, held[5].get("result"), held[5].output()),
+        ("read x.json", None, r#"{"hits":[]}"#)
+    );
+    // What else an item carried is kept beside the result as returned.
+    assert_eq!(part(0, "raw-detail"), "readOnlyHint: true");
+    assert_eq!(
+        part(5, "raw-detail"),
+        "processId: 412\nsource: agent\ncommandActions[0].type: read\ncommandActions[0].command: cat x.json\ncommandActions[0].name: x.json\ncommandActions[0].path: /w/x.json"
+    );
+    // One action Codex could not classify: no summary is better than half.
+    assert_eq!(held[6].label, "make");
+}
+
+#[test]
+fn text_beside_a_structured_result_is_left_out_only_where_it_repeats_it() {
+    let mut r = room("a");
+    let item = |id: &str, text: &str| {
+        format!(
+            r#"{{"type":"mcpToolCall","id":"{id}","server":"docs","tool":"count","status":"completed","arguments":{{}},"result":{{"content":[{text}],"structuredContent":{{"a":{{"x":1,"y":[1,2]}},"b":2}}}}}}"#
+        )
+    };
+    let text = |json: &str| format!(r#"{{"type":"text","text":{}}}"#, crate::json::quote(json));
+    let turns = format!(
+        r#"[{{"id":"t","status":"completed","items":[{},{},{},{},{},{},{},{}]}}]"#,
+        // The same value with its members in another order and other spacing.
+        item("same", &text(r#"{ "b": 2, "a": {"y": [1, 2], "x": 1} }"#)),
+        // Less than the structured answer says, and nothing else.
+        item("less", &text(r#"{"a":{"x":1}}"#)),
+        // One member agrees, one differs and one is new.
+        item(
+            "part",
+            &text(r#"{"a":{"x":1,"y":[1,2]},"b":3,"note":"kept"}"#)
+        ),
+        // Nothing in common.
+        item("other", &text(r#"{"error":"quota","retry":30}"#)),
+        // An addition after a member that is covered, spaced as a serializer would.
+        item(
+            "after",
+            &text(r#"{"a": {"x": 1, "y": [1, 2]}, "b": 2, "cached": true}"#)
+        ),
+        // A list of another length, a number and prose are not repeats.
+        item("list", &text(r#"[{"x":1}]"#)),
+        item("number", &text("2")),
+        item(
+            "mixed",
+            &format!("{},{}", text("Two found."), text(r#"{"b":2,"seen":true}"#))
+        ),
+    );
+    projection::restore_turns(&mut r, Value::parse(turns.as_bytes()).unwrap(), false);
+    let held: Vec<_> = r
+        .entries
+        .iter()
+        .map(|m| Record::parse(&m.body).unwrap())
+        .collect();
+    let answer = "a.x: 1\na.y[0]: 1\na.y[1]: 2\nb: 2";
+    let shown = |text: &str| text.replace("ANSWER", answer);
+    for (n, expected) in [
+        "ANSWER",
+        "ANSWER",
+        "ANSWER\n\n[also in text]\nb: 3\nnote: kept",
+        "ANSWER\n\n[also in text]\nerror: quota\nretry: 30",
+        "ANSWER\n\n[also in text]\ncached: true",
+        "ANSWER\n\n[also in text]\n[0].x: 1",
+        "2\n\nANSWER",
+        "Two found.\n\nANSWER\n\n[also in text]\nseen: true",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            held[n].output(),
+            shown(expected),
+            "{}",
+            held[n].get("call").unwrap()
+        );
+        assert_eq!(held[n].get("result"), Some("fields"));
+        assert!(!held[n].output().contains('{'));
+    }
 }
 
 #[test]

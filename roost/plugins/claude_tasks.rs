@@ -27,10 +27,14 @@ struct Task {
 }
 
 #[derive(Default)]
-#[expect(clippy::disallowed_types, reason = "at most 64 tasks per worker")]
+#[expect(
+    clippy::disallowed_types,
+    reason = "at most 64 tasks and 64 waiting call IDs per worker"
+)]
 pub(super) struct Tasks {
     rows: Vec<Task>,
     dropped: u64,
+    data: tools::Data,
 }
 
 #[expect(clippy::disallowed_types, reason = "one clipped label")]
@@ -207,8 +211,10 @@ impl Tasks {
         let mut latest = None;
         for (n, block) in parts.children().take(64).enumerate() {
             let tool = match block.value.text("type").as_str() {
-                "tool_use" if kind == "assistant" => tools::call(block.value),
-                "tool_result" if kind == "user" => tools::result(block.value, detail)?,
+                "tool_use" if kind == "assistant" => tools::call(block.value, &mut self.data),
+                "tool_result" if kind == "user" => {
+                    tools::result(block.value, detail, &mut self.data)?
+                }
                 _ => None,
             };
             if let Some(members) = tool {

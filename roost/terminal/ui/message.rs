@@ -53,12 +53,6 @@ impl Message {
             Line::new(&self.styled, self.cols, Label::Off).with_breaks()
         }
     }
-    pub(super) fn toggle(&mut self) {
-        if self.tool() {
-            self.cols = 0;
-            self.folded = !self.folded;
-        }
-    }
 }
 
 pub(super) fn code(

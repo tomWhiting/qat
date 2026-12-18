@@ -200,11 +200,17 @@ what ran, such as `▸ agent  23:58  4 tools · 3 Bash, 1 Read`. Failed,
 declined, unanswered and running calls stay visible in that line. A
 subagent's calls get their own line under its name. Click the line, or
 select it and press **F5**, to list the calls. Open a call to see its
-command, fields, patch, output and state together. **Option-Up** and
-**Option-Down**, or **Ctrl-W k** and **Ctrl-W j**, move between tool rows
-and **Esc** leaves them. **Ctrl-L** shows the selected call's identifiers,
-every stored section and its original arguments. **Ctrl-Y** copies the
-record. While following output, a long result opens at its beginning.
+command, fields, patch, output and state together. A long result shows
+its first forty and last twenty lines with a count of what lies between.
+A structured result reads as named values. **Ctrl-W k** and **Ctrl-W j**
+move between tool rows and **Esc** leaves them. The arrow keys with Option
+stay with the draft. Bind `tool-previous` and `tool-next` to other keys
+with `/keys` if preferred ([Keys](KEYS.md)). **Ctrl-L** shows the selected call's
+identifiers, every stored section, the whole result, the original
+arguments, the result as the provider returned it and whatever else the
+provider reported about the call. **Ctrl-Y** copies the
+record. `roost get N CALL_ID TURN_ID` reads a Codex call back from the
+provider's own history when the record was cut. While following output, a long result opens at its beginning.
 **End** resumes following. With no tool row selected, **F5** sets all tools
 in the pane to the same state and resets individual choices. Set
 `ROOST_TOOLS=open` to start expanded.
@@ -378,7 +384,7 @@ capture. Some terminals reserve right-click for their own menu.
 | F6, F7 | Cycle columns, rows, single view. Change focus. Small windows fall back to one view |
 | Page Up/Down, End | Scroll, return to live output |
 | F5, F8, F9 | Fold tools, switch mouse capture for native selection, toggle rich text |
-| Option-Up/Down, Ctrl-W k/j | Previous or next tool row. F5 opens or closes the selected one |
+| Ctrl-W k/j | Previous or next tool row. F5 opens or closes the selected one |
 | Shift-arrows, Ctrl-W e | Extend selection, select the whole draft. Type or paste to replace it |
 | Ctrl-Y | Copy selection, selected message, search result or latest reply |
 | Enter, Ctrl-Q or Ctrl-Enter | Send or steer now, or queue a new turn |

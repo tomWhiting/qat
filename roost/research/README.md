@@ -247,6 +247,47 @@ excluded. The preserved `target/roost-pre-record` (`dd2bfd3bfa38`) measured
 9.424–9.474 ms in the same session. Formatting cost with many calls open
 was not measured. Behaviour is covered by the [terminal case](../tests/tools.py).
 
+## Tool result retention · 2026-12-19
+
+What do the providers supply about a call that the record dropped, and can
+an original be read back from the provider's own history?
+
+**Codex.** Members were read from the schema generated as
+[above](#tool-activity--2026-12-19). `commandExecution` also carries
+`commandActions`, `processId` and `source`. An `mcpToolCall` result has
+`content`, `structuredContent` and `_meta`. A `dynamicToolCall` has
+`contentItems`. The projection now keeps every member it does not show
+elsewhere as an outline, uses `commandActions` for the label when every
+action is classified, and shows `structuredContent` once. An `mcpToolCall`
+item also has `readOnlyHint`, `pluginId`, `environmentId`, `appContext`,
+`mcpAppResourceUri` and `mcpAppUi`, which the outline keeps beside the
+result as returned.
+`python3 -IB tests/tools.py check` reads a 20,000-line result back whole
+with `roost get 1 sh-big turn-THREAD` from a double that answers
+`thread/turns/list`, while the room's copy ends at 32 KiB. The installed
+CLI was not run.
+
+**Claude.** Key shapes of `toolUseResult` were listed from local session
+files without reading values. Bash gives `stdout`, `stderr`, `interrupted`
+and `isImage`. Read gives `file` with `content`, `filePath`, `numLines`,
+`startLine` and `totalLines`. Write and Edit give `filePath`,
+`originalFile`, `structuredPatch` and `userModified`. The adapter now
+keeps these as an outline beside the text. The session file under the
+CLI's `projects` directory holds each original by session and call ID.
+The bridge pages the room's entries for Claude, so `roost get` returns the
+record as held.
+
+**Limits.** A value over 256 bytes in an outline is stated by its first
+256 bytes and its size. `raw`, `raw-result` and `raw-detail` are each cut
+at 4 KiB by the adapters and share the room's 12 KiB of sections with
+`fields`, so the last of them can be cut again there, with a marker.
+Claude's `tool_use_result` for an MCP tool was not observed. The fixture
+uses a plain object. A JSON result over 33 KiB is cut before it is parsed and stays
+text. Non-text blocks are counted, not kept. Events carry no sequence, so a
+stale description of a call still waiting cannot be told from a revision.
+Switching time was not remeasured: a closed group still formats nothing
+and an open call now formats at most 6 KiB of its output.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

@@ -23,6 +23,12 @@ def adapter():
             emit("tool", run=run, id="y1", name="Lookup", status="running", parts=[])
             emit("error", run=run, text="Provider stopped")
             continue
+        if m["text"] == "many":
+            many(emit, run)
+            continue
+        if m["text"] in ("solo", "pair"):
+            few(emit, run, m["text"])
+            continue
         if m["text"] == "nameless":
             emit("tool", run=run, id="z1", name="Lookup", status="running", parts=[])
             emit("tool", run=run, status="completed", output="whose result")
@@ -51,12 +57,67 @@ def adapter():
         emit("done", run=run)
 
 
+def many(emit, run):
+    """A child's forty calls, five more and a late answer once asked, then enough small items
+    to push the first calls out of the host's window. Each step waits for the test to open it."""
+    import os
+    wait = lambda name: open(os.path.join(os.environ["TOOLS_SIGNAL"], name)).read()
+    emit("session", run=run, thread="plain")
+    emit("tool", run=run, id="m0", name="Agent", label="Survey", status="running", parts=[])
+    task = dict(thread="plain", id="b", kind="local_agent", title="Survey", agent="Scout", parent="m0", text="")
+    emit("task", status="running", **task)
+    child = dict(thread="plain", task="b", parent="m0", by="Scout", kind="tool")
+    def probe(n, answer=True):
+        emit("child", id=f"p{n}", name="Probe", label=f"probe {n}", status="running", parts=[], **child)
+        if answer:
+            emit("child", id=f"p{n}", status="completed", output=f"finding {n}", **child)
+    for n in range(1, 41):
+        probe(n, n != 20)
+    wait("grow")
+    for n in range(41, 46):
+        probe(n)
+    emit("child", id="p20", status="completed", output="finding 20 arrived late", **child)
+    for n in range(int(wait("flood"))):
+        emit("item", run=run, id=f"f{n}", text="x")
+    emit("task", status="completed", **task)
+    emit("tool", run=run, id="m0", status="completed", output="surveyed")
+    emit("item", run=run, id="end", text="Many done")
+    emit("done", run=run)
+
+
+def few(emit, run, which):
+    """A child's group of one that gains a second call, or of two that loses its first."""
+    import os
+    wait = lambda name: open(os.path.join(os.environ["TOOLS_SIGNAL"], name)).read()
+    emit("session", run=run, thread="plain")
+    task = dict(thread="plain", id=which, kind="local_agent", title=which, agent="Lone", parent="m0", text="")
+    emit("task", status="running", **task)
+    child = dict(thread="plain", task=which, parent="m0", by="Lone", kind="tool")
+    def probe(ident, label, output):
+        emit("child", id=ident, name="Probe", label=label, status="running", parts=[], **child)
+        emit("child", id=ident, status="completed", output=output, **child)
+    if which == "solo":
+        probe("s1", "lone probe", "lone finding")
+        wait("join")
+        probe("s2", "second probe", "second finding")
+    else:
+        probe("e1", "edge one", "edge finding one")
+        probe("e2", "edge two", "edge finding two")
+        for n in range(int(wait("shrink"))):
+            emit("item", run=run, id=f"g{n}", text="x")
+    wait("finish")
+    emit("task", status="completed", **task)
+    emit("done", run=run)
+
+
 def history():
     """The provider's own search of saved history names a hit by its turn and call."""
     import os
-    if os.environ["ROOST_QUERY"] == "no match":
-        print(json.dumps(dict(kind="tool", text="grep -n fold\nno match", thread=os.environ["ROOST_THREAD"],
-                              turn="child-a", id="c1")), flush=True)
+    hits = {"no match": ("grep -n fold\nno match", "child-a", "c1"), "finding 33": ("finding 33", "child-b", "p33"),
+            "lone finding": ("lone finding", "child-solo", "s1")}
+    if os.environ["ROOST_QUERY"] in hits:
+        text, turn, call = hits[os.environ["ROOST_QUERY"]]
+        print(json.dumps(dict(kind="tool", text=text, thread=os.environ["ROOST_THREAD"], turn=turn, id=call)), flush=True)
 
 
 if __name__ == "__main__" and len(sys.argv) == 1:
@@ -76,7 +137,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from smoke import Terminal, binary, check, cli, directory, env, root
 
 TOKEN = re.compile(rb"\x1b\[([0-9;?<>]*)([A-Za-z~])|\x1b[()][A-Z0-9]|\x1b[=>]|([^\x1b]+)")
-UP, DOWN, FOLD, DETAILS, ESC = b"\x1b[1;3A", b"\x1b[1;3B", b"\x1b[15~", b"\x0c", b"\x1b"
+UP, DOWN, FOLD, DETAILS, ESC = b"\x17k", b"\x17j", b"\x1b[15~", b"\x0c", b"\x1b"
+OPTION_UP, PAGE_DOWN = b"\x1b[1;3A", b"\x1b[6~"
 
 
 class Screen:
@@ -160,26 +222,35 @@ class View(Terminal):
 
 CASES = dict(
     codex=dict(
-        first="8 tools · 6 Shell, 1 Edit, 1 docs / search  · 1 failed  · 1 no result",
+        first="8 tools · 1 failed · 1 no result · 6 Shell, 1 Edit, 1 docs / search",
+        state="8 tools · 1 failed · 1 no result",
         rows=["Shell  git diff --stat | tail -5", "Shell  git log --oneline | head -3",
-              "Shell  git status --short | wc -l  · failed", "Shell  cat roost/README.md", "Edit  src/lib.rs",
-              "docs / search  query: fold", "Shell  seq 1 20000", "Shell  sleep 600  · no result"],
+              "Shell · failed  git status --short | wc -l", "Shell  read README.md", "Edit  src/lib.rs",
+              "docs / search  query: fold", "Shell  seq 1 20000", "Shell · no result  sleep 600"],
         opened=["$ git diff --stat | tail -5", "cwd: /project", "lorien/docs/design.md  | 14 ++-", "5 files changed"],
-        failed=("Shell  git status --short | wc -l", ["$ git status --short | wc -l", "cwd: /project",
+        failed=("Shell · failed  git status --short | wc -l", ["$ git status --short | wc -l", "cwd: /project",
                 "wc: stdin: read: Bad file descriptor", "failed · exit 2"]),
         edit=("Edit  src/lib.rs", ["src/lib.rs", "@@ -7,1 +7,2 @@", "-let a = 1;", "+let a = 2;", "+let b = 3;"]),
-        call="sh-a", raw=None, big="Shell  seq 1 20000",
+        data=("docs / search  query: fold", ["query: fold", "filters.kind[0]: guide", "hits[0].title: Fold", "hits[0].score: 3",
+                                             "", "[also in text]", "cached: true"],
+              '{"content": [{"type": "text"', "readOnlyHint: true"),
+        later="8 tools", call="sh-a", raw=None, big="Shell  seq 1 20000",
     ),
     claude=dict(
-        first="4 tools · 3 Bash, 1 Read  · 1 failed",
+        first="4 tools · 1 failed · 3 Bash, 1 Read",
+        state="4 tools · 1 failed",
         rows=["Bash  Summarise size of uncommitted changes", "Bash  Show recent commits",
-              "Bash  Count changed files  · failed", "Read  roost/README.md · lines 1–20"],
+              "Bash · failed  Count changed files", "Read  roost/README.md · lines 1–20"],
         opened=["$ git diff --stat | tail -5", "lorien/docs/design.md  | 14 ++-", "5 files changed"],
-        failed=("Bash  Count changed files", ["$ git status --short | wc -l", "Exit code 1",
+        failed=("Bash · failed  Count changed files", ["$ git status --short | wc -l", "Exit code 1",
                 "wc: stdin: read: Bad file descriptor", "failed"]),
         edit=("Edit  src/lib.rs", ["src/lib.rs", "@@ -7,1 +7,2 @@", "-let a = 1;", "+let a = 2;", "+let b = 3;",
                                    "The file src/lib.rs has been updated."]),
-        call="call-a", raw='{"command": "git diff --stat | tail -5", "description": "Summarise', big="Bash  seq 1 20000",
+        data=("notes / save  path: notes/a.md", ["path: notes/a.md", "content: # Title", "description: Save a note",
+                                                  "saved: true", "id: 7", "tags[0]: a"], '{"saved": true, "id": 7',
+              "server: notes"),
+        later="6 tools · 1 no result · 1 Edit, 2 Bash", call="call-a",
+        raw='{"command": "git diff --stat | tail -5", "description": "Summarise', big="Bash  seq 1 20000",
     ),
 )
 
@@ -187,32 +258,45 @@ CASES = dict(
 def records(name, case):
     """What the host holds: one record per call, in call order, each with its own result."""
     history = check(1, "All done")
-    # A record that ends with a section ends with its newline.
-    entries = [e.lstrip("\n") for e in history.split("\n\n")]
+    # A record that ends with a section ends with its newline. A result may hold a blank line,
+    # so an entry starts only where a kind and a title do.
+    entries = [e.lstrip("\n") for e in re.split(r"\n\n(?=\n?[a-z]+  \S)", history)]
     facts = lambda entry: (entry.split("\n") + [""])[1].split("\t")
     calls = [next(f[5:] for f in facts(e) if f.startswith("call ")) for e in entries if "call " in "".join(facts(e))]
     record = lambda call: next(e for e in entries if "call " + call in facts(e))
     assert len(calls) == len(set(calls)), calls
     if name == "codex":
         assert calls == ["sh-a", "sh-b", "sh-c", "sh-d", "patch", "mcp", "sh-big", "sh-lost"], calls
+        # A late copy of the start, with nothing in it, took nothing away. What else the item
+        # carried is kept for inspection.
         assert record("sh-a") == ("command  Shell  git diff --stat | tail -5\n"
-            "\tstatus completed\tcall sh-a\texit 0\tms 12\tpart command 1\tpart fields 1\n"
-            "git diff --stat | tail -5\ncwd: /project\n lorien/docs/design.md  | 14 ++-\n 5 files changed"), record("sh-a")
-        # Output streamed before the command finished is replaced by the whole, not repeated.
-        assert record("sh-b").endswith("cwd: /project\n9ddcf1a Apply Roost menu choices on Enter")
+            "\tstatus completed\tcall sh-a\texit 0\tms 12\tpart command 1\tpart fields 1\tpart raw-detail 2\n"
+            "git diff --stat | tail -5\ncwd: /project\ncommandActions: []\nprocessId: 412\n"
+            " lorien/docs/design.md  | 14 ++-\n 5 files changed"), record("sh-a")
+        # Output streamed before the command finished is replaced by the whole, not repeated,
+        # and a piece arriving after the answer is not added to it.
+        assert record("sh-b").endswith("processId: 412\n9ddcf1a Apply Roost menu choices on Enter")
+        # Codex says what this command is for. The command itself is one row down.
+        assert record("sh-d").startswith("command  Shell  read README.md\n") and "\ncat roost/README.md\n" in record("sh-d")
         assert "\tstatus failed\tcall sh-c\texit 2\t" in record("sh-c")
-        # The patch as last revised and applied, once.
+        # The patch as last revised and applied, once. The first proposal arriving again changes nothing.
         patch = record("patch")
         assert patch.startswith("files  Edit  src/lib.rs\n\tstatus completed\tcall patch\tpart path 1\tpart diff 4\n"), patch
         assert patch.endswith("src/lib.rs\n@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;")
         mcp = record("mcp")
-        assert mcp.startswith("tool  docs / search  query: fold\n\tstatus completed\tcall mcp\tms 40\tpart fields 2\tpart raw 1\n"), mcp
-        assert mcp.endswith('query: fold\nfilters.kind[0]: guide\n{"query": "fold", "filters": {"kind": ["guide"]}}\n'
-                            "hits[0].title: Fold\nhits[0].score: 3"), mcp
+        # The server's structured answer is listed once. What its text repeats is not shown again,
+        # what its text adds is, and the result as returned and the rest of the item are kept
+        # for inspection.
+        assert mcp.startswith("tool  docs / search  query: fold\n\tstatus completed\tcall mcp\tresult fields\tms 40"
+                              "\tpart fields 2\tpart raw 1\tpart raw-result 1\tpart raw-detail 1\n"), mcp
+        assert mcp.endswith('"structuredContent": {"hits": [{"title": "Fold", "score": 3}]}, "_meta": {"took": 4}}\n'
+                            "readOnlyHint: true\n"
+                            "hits[0].title: Fold\nhits[0].score: 3\n\n[also in text]\ncached: true"), mcp
         assert "\tstatus no-result\tcall sh-lost\t" in record("sh-lost")
         big = record("sh-big")
     else:
-        assert calls == ["call-a", "call-b", "call-c", "call-d", "call-e", "call-f", "call-g", "call-zzz"], calls
+        assert calls == ["call-a", "call-b", "call-c", "call-d", "call-e", "call-f", "call-g", "call-h", "call-i",
+                         "call-zzz"], calls
         assert record("call-a") == ("tool  Bash  Summarise size of uncommitted changes\n"
             "\tstatus completed\tcall call-a\tpart command 1\tpart raw 1\n"
             "git diff --stat | tail -5\n"
@@ -222,10 +306,18 @@ def records(name, case):
         assert record("call-d").startswith("tool  Read  roost/README.md · lines 1–20\n\tstatus completed\t")
         # The proposal is replaced by the patch Claude applied. Neither is lost or doubled.
         edit = record("call-e")
-        assert "\tstatus completed\tcall call-e\tpart path 1\tpart diff 4\tpart raw 1\n" in edit, edit
+        assert "\tstatus completed\tcall call-e\tpart path 1\tpart diff 4\tpart raw-detail 3\tpart raw 1\n" in edit, edit
+        assert "\nfilePath: src/lib.rs\noriginalFile: " in edit and "… (900 bytes)\nuserModified: false\n" in edit
         assert edit.count("+let b = 3;") == 1 and "@@ -7,1 +7,2 @@" in edit and edit.endswith("has been updated.")
         assert '"old_string": "let a = 1;"' in edit
         assert "\tstatus no-result\tcall call-g\t" in record("call-g") and "filters.limit: 3" in record("call-g")
+        # An MCP tool's answer is listed by name. A command that printed JSON printed JSON.
+        saved = record("call-h")
+        assert "\tresult fields\t" in saved and "\tpart raw-result 1\tpart raw-detail 2\n" in saved, saved
+        assert saved.endswith('{"saved": true, "id": 7, "tags": ["a"]}\nserver: notes\ndurationMs: 12\n'
+                              "saved: true\nid: 7\ntags[0]: a"), saved
+        assert "part diff" not in saved and "status completed" in saved
+        assert record("call-i").endswith('interrupted: false\n{"a": 1}') and "result fields" not in record("call-i")
         assert record("call-zzz") == "tool  Result\n\tunpaired call\tstatus completed\tcall call-zzz\nstray", record("call-zzz")
         big = record("call-f")
     # A large result is kept to the item limit and says it was cut.
@@ -245,7 +337,7 @@ def terminal(name, case):
     head = next(line for line in lines if case["first"] in line)
     assert re.fullmatch(r"  ▸ agent  \d\d:\d\d  " + re.escape(case["first"]), head), head
     assert "folded" not in shown and '{"' not in shown and "status " not in shown and "\tcall" not in shown
-    assert not any(row.split("  ·")[0] in shown for row in case["rows"]), shown
+    assert not any(row in shown for row in case["rows"]), shown
     assert sum("you  " in line for line in lines) == 1 and sum(" agent  " in line for line in lines) >= 2
 
     # Pointer: the heading opens the group, a call's row opens that call alone.
@@ -302,10 +394,17 @@ def terminal(name, case):
     assert [line.strip() for line in shown[at + 1:at + 1 + len(lines)]] == lines + [], shown[at:at + 6]
     assert "› ▾ agent" not in "\n".join(shown), "one marker at a time"
 
-    # A narrow pane keeps what was open and loses no text.
+    # A narrow pane keeps what was open and loses no text. Its heading gives up the time
+    # before it gives up what failed.
     view.resize(22, 44)
     narrow = view.until(lines[-2][:30])
     assert "▾ " + title[:20] in narrow and "folded" not in narrow, narrow
+    view.press(b"\x1b[5~")
+    above = view.until(case["state"])
+    # The time stays only where the state still fits beside it.
+    timed = re.search(r"▾ agent  \d\d:\d\d  " + re.escape(case["state"]), above)
+    assert bool(timed) == (len(case["state"]) <= 26) and "▾ agent  " in above, above
+    view.press(PAGE_DOWN)
     view.resize(22, 96)
     wide = view.until(lines[-2])
     assert "▾ " + title in wide
@@ -322,12 +421,7 @@ def terminal(name, case):
     view.press(ESC, FOLD, FOLD)
     assert case["first"] in view.text() and case["rows"][0] not in view.text()
     title, lines = case["edit"]
-    if name == "claude":
-        second = view.find("1 Edit, 1 Bash")[0]
-        view.mouse(4, second)
-        view.lines()
-    else:
-        view.click(case["first"])
+    view.click(case["later"])
     view.click("▸ " + title)
     plain = lambda: [line.strip().removeprefix("› ") for line in view.lines()]
     shown = plain()
@@ -341,7 +435,34 @@ def terminal(name, case):
     at = shown.index("▾ " + case["big"])
     assert shown[at + 1] == "$ seq 1 20000" and "1" in shown[at + 2:at + 4] and "2" in shown, shown[at:at + 6]
     assert sum("seq 1 20000" in line for line in shown if not line.startswith("Message")) == 2
-    view.press(b"\x1b[F")
+    # The transcript shows both ends of a long result and says how much lies between.
+    for _ in range(4):
+        if "more lines · open details for all" in view.text():
+            break
+        view.press(PAGE_DOWN)
+    shown = plain()
+    at = next(n for n, line in enumerate(shown) if "more lines · open details for all" in line)
+    assert shown[at - 1] == "40" and re.fullmatch(r"… \d+ more lines · open details for all", shown[at]), shown[at - 2:at + 2]
+    # The call is still the chosen one, so the key closes it from wherever the pane has moved.
+    view.press(b"\x1b[F", FOLD)
+    view.until("▸ " + case["big"])
+
+    # A structured result reads as named values. The result as returned is one key away.
+    title, lines, returned, beside = case["data"]
+    view.click("▸ " + title)
+    shown = plain()
+    at = shown.index("▾ " + title)
+    assert shown[at + 1:at + 1 + len(lines)] == lines and '{"' not in "\n".join(shown), shown[at:at + 8]
+    view.press(DETAILS)
+    view.until("Message details")
+    # The result as returned and what else the provider said each have their own section.
+    for heading, text in (("── raw-result ──", returned), ("── raw-detail ──", beside)):
+        for _ in range(8):
+            if heading in view.text() and text in view.text():
+                break
+            view.press(b"\x1b[B" * 4)
+        assert heading in view.text() and text in view.text(), (heading, view.text())
+    view.press(ESC, b"\x1b[F")
     view.detach()
 
 
@@ -351,6 +472,13 @@ def run(name):
         cli("new")
         cli("send", "1", "tools")
         before = records(name, CASES[name])
+        if name == "codex":
+            # The room keeps 32 KiB of a result. The provider's own history has the rest,
+            # reached by the call's turn and ID.
+            thread = json.loads(cli("list", "--json"))["slots"][0]["thread"]
+            whole = cli("get", "1", "sh-big", "turn-" + thread)
+            assert whole.startswith("Shell  seq 1 20000\n\tstatus completed\tcall sh-big\t"), whole[:120]
+            assert whole.endswith("\n19999\n20000") and "[item clipped]" not in whole and len(whole) > 100_000
         terminal(name, CASES[name])
         # Looking changed nothing the host holds.
         assert cli("show", "1") == before
@@ -383,14 +511,14 @@ def plain():
         lines = [line.strip() for line in view.lines()]
         own = [n for n, line in enumerate(lines) if re.fullmatch(r"▸ agent  \d\d:\d\d  Lookup  find the owner", line)]
         theirs = [n for n, line in enumerate(lines)
-                  if re.fullmatch(r"▸ ↳ Critic  \d\d:\d\d  2 tools · 2 Grep  · 1 failed  · 1 no result", line)]
+                  if re.fullmatch(r"▸ ↳ Critic  \d\d:\d\d  2 tools · 1 failed · 1 no result · 2 Grep", line)]
         # The parent's call and the child's two are separate rows, each under its own name.
         assert len(own) == 1 and len(theirs) == 1 and own[0] < theirs[0], shown
         assert any(re.fullmatch(r"▸ agent  \d\d:\d\d  Legacy tool", line) for line in lines), shown
         assert "folded" not in shown and "status" not in shown and "parent x1" not in shown
         view.click("↳ Critic")
         opened = view.text()
-        assert "▸ Grep  grep -n fold  · failed" in opened and "▸ Grep  grep -n open  · no result" in opened, opened
+        assert "▸ Grep · failed  grep -n fold" in opened and "▸ Grep · no result  grep -n open" in opened, opened
         view.click("↳ Critic")
         view.press(ESC)
         # A search hit inside a closed group opens that call and no other.
@@ -399,8 +527,8 @@ def plain():
         view.press(b"\r")
         view.until("Item c1")
         view.press(b"\r")
-        found = view.until("› ▾ Grep  grep -n fold  · failed")
-        assert "    no match" in found and "▸ Grep  grep -n open  · no result" in found, found
+        found = view.until("› ▾ Grep · failed  grep -n fold")
+        assert "    no match" in found and "▸ Grep · no result  grep -n open" in found, found
         # Copying the call gives the record as held, identifiers included.
         view.press(b"\x19")
         view.until("Copied")
@@ -418,17 +546,166 @@ def plain():
         cli("stop", "--force")
 
 
+def large():
+    """One large group through a search jump, growth, a late answer and the loss of its first calls."""
+    cli("start")
+    try:
+        for name in ("grow", "flood"):
+            os.mkfifo(directory / name)
+        cli("new")
+        cli("send", "1", "many")
+        view = View("attach", "1")
+        view.until("40 tools · 1 running · 40 Probe")
+        # Option-Up is the composer's. In a two-line draft it moves the caret and chooses no row.
+        view.press(b"one", b"\x0f", b"two", OPTION_UP, b"X")
+        shown = view.until("oneX")
+        assert "›" not in shown, shown
+        view.press(b"\x15")
+        # A hit far down a closed group: the matching call is what the pane shows, not the
+        # group's heading thirty-three rows above it.
+        view.press(b"\x06finding 33")
+        view.until("1/1")
+        view.press(b"\r")
+        view.until("Item p33")
+        view.press(b"\r")
+        found = view.until("› ▾ Probe  probe 33")
+        assert "    finding 33" in found and "▸ Probe  probe 34" in found and "↳ Scout" not in found, found
+        # Step up to the call still waiting and open it. It stays open, chosen and in place
+        # as the group grows and its answer arrives.
+        view.send(UP * 13)
+        view.press(FOLD)
+        view.until("› ▾ Probe · running  probe 20")
+        (directory / "grow").write_text("go")
+        grown = view.until("finding 20 arrived late")
+        assert "› ▾ Probe  probe 20" in grown and "running" not in grown, grown
+        # Push the group's first calls out of the host's window of 512 items.
+        items = [line for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
+        (directory / "flood").write_text(str(512 - len(items) + 8))
+        history = check(1, "Many done")
+        held = [int(n) for n in re.findall(r"\tcall p(\d+)\t", history)]
+        first = held[0]
+        assert 5 < first < 20 and held == list(range(first, 46)), held
+        # The reader's place and the chosen call are as they were, nearer the heading by the rows lost.
+        after = view.until("finding 20 arrived late")
+        assert after.split("\n")[1:4] == grown.split("\n")[1:4], (grown, after)
+        view.press(DETAILS)
+        assert "Item     p20" in view.until("Message details")
+        view.press(ESC)
+        for _ in range(4):
+            if "↳ Scout" in view.text():
+                break
+            view.press(b"\x1b[5~")
+        shown = view.text()
+        left = 46 - first
+        assert re.search(rf"▾ ↳ Scout  \d\d:\d\d  {left} tools · {left} Probe", shown), shown
+        assert f"▸ Probe  probe {first}" in shown and f"probe {first - 1}\n" not in shown + "\n", shown
+        # The call opened by the search is still open further down.
+        view.send(DOWN * 13)
+        assert "› ▾ Probe  probe 33" in view.until("    finding 33")
+        view.detach()
+    finally:
+        cli("stop", "--force")
+        for name in ("grow", "flood"):
+            (directory / name).unlink(missing_ok=True)
+
+
+def single():
+    """A group of one is its call: found by search, folded by key, joined by a second call, and
+    what is left when a group of two loses its first."""
+    names = ("join", "shrink", "finish")
+    cli("start")
+    try:
+        for name in names:
+            os.mkfifo(directory / name)
+        cli("new")
+        cli("send", "1", "solo")
+        view = View("attach", "1")
+        lone = r"↳ Lone  \d\d:\d\d  Probe  lone probe"
+        view.until("Probe  lone probe")
+        assert re.search("  ▸ " + lone, view.text()), view.text()
+        # A search hit in a group of one chooses the row there is, and opens it.
+        view.press(b"\x06lone finding")
+        view.until("1/1")
+        view.press(b"\r")
+        view.until("Item s1")
+        view.press(b"\r")
+        found = view.until("lone finding")
+        assert re.search("› ▾ " + lone, found), found
+        # The key folds what is chosen, and unfolds it.
+        view.press(FOLD)
+        closed = view.until("› ▸ ↳ Lone")
+        assert "lone finding" not in closed, closed
+        view.press(FOLD)
+        view.until("lone finding")
+        # Stepping leaves it for the row above and comes back to it.
+        view.press(UP)
+        away = view.until("› ▸ agent")
+        assert re.search("  ▾ " + lone, away), away
+        view.press(DOWN)
+        view.until("› ▾ ↳ Lone")
+        # A second call joins. The first stays open, the group stays chosen, and the key now
+        # folds the group.
+        (directory / "join").write_text("go")
+        joined = view.until("2 tools · 2 Probe")
+        joined = view.until("▸ Probe  second probe")
+        assert re.search(r"› ▾ ↳ Lone  \d\d:\d\d  2 tools · 2 Probe", joined), joined
+        assert "  ▾ Probe  lone probe" in joined and "    lone finding" in joined, joined
+        view.press(FOLD)
+        folded = view.until("› ▸ ↳ Lone")
+        assert "Probe  lone probe" not in folded and "second probe" not in folded, folded
+        (directory / "finish").write_text("go")
+        check(1, "completed · Lone · solo")
+
+        # A group of two, open, with its second call chosen and closed.
+        cli("send", "1", "pair")
+        view.until("2 tools · 2 Probe")
+        view.press(ESC, UP, FOLD)
+        view.until("▸ Probe  edge two")
+        view.press(DOWN, DOWN)
+        view.until("› ▸ Probe  edge two")
+        # Read from further up, so the pane stays with the oldest rows as newer ones arrive.
+        view.resize(12, 80)
+        view.press(b"\x1b[5~")
+        view.until("Reading history")
+        # The host's window moves past the first call.
+        items = [json.loads(line) for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
+        keep = next(n for n, item in enumerate(items) if item["id"] == "e2")
+        (directory / "shrink").write_text(str(512 - len(items) + keep))
+        deadline = time.monotonic() + 8
+        while "\tcall e1\t" in (history := cli("show", "1")):
+            assert time.monotonic() < deadline, "first call still held"
+        assert "\tcall e2\t" in history
+        # What remains is one row, still chosen and still closed. The key opens it.
+        left = view.until("Probe  edge two")
+        assert re.search(r"› ▸ ↳ Lone  \d\d:\d\d  Probe  edge two", left) and "edge finding two" not in left, left
+        view.press(FOLD)
+        opened = view.until("edge finding two")
+        assert re.search(r"› ▾ ↳ Lone  \d\d:\d\d  Probe  edge two", opened), opened
+        view.press(DETAILS)
+        assert "Item     e2" in view.until("Message details")
+        view.press(ESC)
+        (directory / "finish").write_text("go")
+        view.detach()
+    finally:
+        cli("stop", "--force")
+        for name in names:
+            (directory / name).unlink(missing_ok=True)
+
+
 def test():
-    env.update(ROOST_PROVIDER=str(Path(__file__).resolve()))
+    env.update(ROOST_PROVIDER=str(Path(__file__).resolve()), TOOLS_SIGNAL=str(directory))
     plain()
+    single()
+    large()
     del env["ROOST_PROVIDER"]
     run("codex")
     env.update(HOME=str(directory), CLAUDE_CONFIG_DIR=str(directory / "config"),
                ROOST_PROVIDER=str(binary.with_name("roost-claude")),
                ROOST_CLAUDE=str(root / "tests/claude_stream.py"))
     run("claude")
-    print("Tool calls grouped by caller, paired by call ID, opened by key and pointer, "
-          "patches, limits, search, copy, child attribution, missing and unpaired results on three providers OK")
+    print("Tool calls grouped by caller, paired by call ID, opened by key and pointer, patches, structured "
+          "results, limits, stale events, search, eviction, copy, child attribution, missing and unpaired "
+          "results on three providers OK")
 
 
 if __name__ == "__main__":

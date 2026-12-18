@@ -442,19 +442,19 @@ impl View {
                     if let Some((id, call)) = found {
                         if let Some(message) = self.messages.get_mut(&id) {
                             // Show the matching call, not just its group.
-                            message.focus = call;
-                            if message.folded {
-                                message.toggle();
-                            }
+                            message.folded = false;
+                            message.cols = 0;
                             if let Some(target) =
                                 message.calls.iter_mut().find(|c| Some(c.id) == call)
                             {
                                 target.open = true;
-                                message.cols = 0;
                             }
                         }
-                        self.selected = Some(id);
-                        self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, 0));
+                        self.focus(id, call);
+                        // Start at the matching call, however far down
+                        // its group it sits.
+                        let row = self.row(id, call);
+                        self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, row));
                         self.hits.clear()
                     } else if !hit.item.is_empty() {
                         self.start_job(Task::Get, "");

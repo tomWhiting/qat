@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D80 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D81 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1345,3 +1345,85 @@ previous revision to compare. See the [terminal case](../roost/tests/tools.py),
 [event contract](../roost/plugins/README.md#tool-calls). Revisit if a
 provider reuses a call ID within a turn, a view needs sections as separate
 wire fields, or switching cost on that workload rises with history.
+[D81](#2026-12-19--d81--tool-records-keep-what-is-established-and-adapters-state-only-what-a-provider-defines)
+replaces reading arguments by member name and settles what a late event
+may change.
+
+## 2026-12-19 · D81 · Tool records keep what is established and adapters state only what a provider defines
+
+Review of [D80](#2026-12-19--d80--one-record-per-tool-call-keyed-by-the-providers-call-id)
+confirmed five defects. Settlement indexed entries by a count taken before
+it rewrote them, so a record that grew at the 256 KiB limit evicted the
+oldest entry and the loop read past the end. A late copy of a call's first
+event, with no arguments, erased the description and sections of a
+finished call. Codex dropped `structuredContent` whenever text came with
+it, and Claude's structured result was dropped apart from its patch.
+Arguments were typed by member name, so any tool with `path` and `content`
+read as a file edit. Option-Up and Option-Down were taken from the draft.
+
+**What an event may change.** Options were sequence numbers on events,
+last-writer-wins with a guard on status alone, or rules that depend on
+whether the provider has answered. Neither provider numbers its events
+and a status guard still loses text. Choose the rules. While a call waits,
+a named event with sections describes it afresh and a result replaces only
+the sections it names. After `completed`, `failed` or `declined`, an event
+adds what the record lacks and changes nothing it holds. Nothing empty
+replaces something stated. `no-result` is the host's own conclusion and
+yields to a real answer. Settlement visits entries by distance from the
+newest, which eviction at the front cannot move.
+
+**Whose meaning.** Options were to keep reading by member name, to read a
+tool's input schema at run time, or to state Claude's own tools in a table
+and list everything else by name. Member names prove nothing for an MCP
+tool. Claude's stream gives no schema with a call. Choose the
+[table](../roost/plugins/claude_tools.rs): seven built-in tools with the
+role of each member. Every other tool, and every MCP tool, gets `fields`
+and `raw` with no label, path or patch inferred. A structured result is
+shown as named values only where the provider says the tool answers with
+data: Claude `mcp__` tools, Codex `mcpToolCall` and `dynamicToolCall`. The
+record says so with `result fields`. What a command or a file printed is
+never reinterpreted, including JSON.
+
+MCP lets a server send a structured answer and text together and nothing
+makes them agree. Options were to show both in full, to drop any text that
+parses as JSON, or to compare them. Showing both doubles the common case
+and dropping loses a server's own words. Choose the comparison. A text
+block that is a JSON object or list is checked against the structured
+answer by value, whatever the member order or spacing. Members the answer
+already [covers](../roost/harness/wire/src/json.rs) are left out. The rest
+are listed by name under `[also in text]`. Other text is kept as written.
+`1` and `1.0` count as different, so a doubt is shown.
+
+**Display and retention.** The record keeps up to 32 KiB. An open call
+shows the first 40 lines or 4 KiB and the last 20 lines or 2 KiB of its
+output, with a count between. Details and copy give everything held.
+`raw-result` keeps the result as returned where the output shows it as
+fields. `raw-detail` keeps an outline of whatever else the provider said,
+with a value over 256 bytes stated by its size. Neither replaces the
+other. Each is cut at 4 KiB by its adapter, sections share the room's
+12 KiB, and every cut is marked and named in the record. Retention limits
+are unchanged.
+
+**Originals.** Options were a store of original events, raising the
+record limit, or a reference into the provider's own history. A store is
+a persistence subsystem and a larger limit multiplies the room's 256 KiB.
+Choose the reference. The details view gives thread, turn and call ID.
+`roost get N CALL_ID TURN_ID` rebuilds a Codex call from
+`thread/turns/list` without the room's item limit. Claude keeps originals
+in its session file under the same session and call ID, and Roost does not
+read that file. Images and other non-text result blocks, a JSON result
+over the adapter's 33 KiB allowance and the middle of any value over the
+outline's limits are not recoverable through Roost.
+
+**Keys.** `tool-previous` and `tool-next` keep Ctrl-W k and Ctrl-W j and
+lose their default Option arrows. They remain bindable. A group of one
+call is that call: it has no row of its own, so search, folding and
+stepping act on the group, a call opened alone is still open when a second
+joins it, and a call left alone by eviction stays closed if it was.
+
+Evidence is in the [unit cases](../roost/core/data/activity.rs), the
+[terminal case](../roost/tests/tools.py) and the
+[audit](../roost/research/README.md#tool-result-retention--2026-12-19).
+Revisit if a provider numbers its events or sends an input schema with a
+call, if a reader needs an original that only the Claude session file
+holds, or if the excerpt hides something that mattered.

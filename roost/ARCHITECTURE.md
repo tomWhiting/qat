@@ -95,7 +95,13 @@ Core owns the [tool call record](core/data/activity.rs). An adapter or
 projection states a call's name, label, status and typed sections under the
 provider's call ID. Views group and format records without knowing which
 tool or provider made them. Add a section type or fact in core before
-teaching a view to show it.
+teaching a view to show it. Meaning is established where the provider is
+known: an adapter types a section from the tool's own definition and lists
+everything else by name. The record is what is retained, within the room's
+limits. How much of it a view shows is the view's own budget. Sections
+whose type starts with `raw` hold what was sent, what was returned and
+what else the provider reported, each in its own section, for explicit
+inspection.
 
 A renderer can use the local protocol without importing daemon or provider
 state. Share the meaning of actions across views. Leave layout, keyboard,

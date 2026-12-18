@@ -176,14 +176,7 @@ impl View {
                             // The marker alone says open or closed. Calls are
                             // the agent's, or the named child's that made them.
                             let heading = if msg.tool() {
-                                let glyph = if msg.folded { "▸" } else { "▾" };
-                                let by = msg.caller();
-                                let (link, who) = if by.is_empty() {
-                                    ("", agent)
-                                } else {
-                                    ("↳ ", by)
-                                };
-                                format!("{marker} {glyph} {link}{who}  {clock}  {}", msg.summary)
+                                msg.heading(marker, agent, &clock, w)
                             } else {
                                 format!("{marker} {speaker}  {clock}")
                             };

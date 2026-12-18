@@ -21,6 +21,8 @@ function-key actions in the composer.
 | p | `rich` | F9 | Switch between plain and rich text |
 | l | `recent` | F10 | Browse saved threads |
 | e | `select-all` | Ctrl-Space | Select the entire draft |
+| k | `tool-previous` | | Select the previous tool row |
+| j | `tool-next` | | Select the next tool row |
 
 Use **Option-Left** and **Option-Right** to cross a word. Add **Shift**
 to select it. **Option-Delete** on the Mac backspace key removes the

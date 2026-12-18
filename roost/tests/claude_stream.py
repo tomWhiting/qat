@@ -600,7 +600,7 @@ def check_routing(binary):
         call,done=a.read("child"),a.read("child")
         scope=dict(event="child",thread=thread,task="child-1",parent="agent-call",by="Explore",id="child-tool",kind="tool")
         assert call==dict(scope,name="Grep",status="running",
-                          parts=[["fields","pattern: fold"],["path","roost"],["raw",'{"pattern": "fold", "path": "roost"}']]),call
+                          parts=[["fields","pattern: fold\npath: roost"],["raw",'{"pattern": "fold", "path": "roost"}']]),call
         assert done==dict(scope,status="completed",parts=[],output="roost/README.md"),done
         assert (lambda e: (e["run"],e["text"]))(a.read("item"))==("r-spawn","Started a helper")
         assert a.read("done")["run"]=="r-spawn"
@@ -644,19 +644,35 @@ def check_tools(binary):
         assert tools[11]["output"]==" lorien/docs/design.md  | 14 ++-\n 5 files changed" and "name" not in tools[11]
         assert tools[9]["output"].startswith("Exit code 1")
         assert brief(tools[12])==("call-a","Bash","running")
-        edit,applied,big,done,mcp,stray=tools[13:19]
+        # A copy of the first, empty event for a call already answered is passed on as it came.
+        assert brief(tools[13])==("call-a","Bash","running") and tools[13]["parts"]==[]
+        edit,applied,big,done,mcp,save,saved,cat,printed,stray=tools[14:24]
         assert brief(edit)==("call-e","Edit","proposed") and edit["parts"][:2]==[
             ["path","src/lib.rs"],["diff","-let a = 1;\n+let a = 2;\n+let b = 3;\n"]],edit
+        # The applied patch replaces the proposal. What else Claude reported stays for inspection.
         assert brief(applied)==("call-e",None,"completed") and applied["parts"]==[
-            ["diff","@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n"]],applied
+            ["diff","@@ -7,1 +7,2 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n"],
+            ["raw-detail","filePath: src/lib.rs\noriginalFile: "+"x"*256+"… (900 bytes)\nuserModified: false"]],applied
         assert applied["output"]=="The file src/lib.rs has been updated."
         # A large result is cut to the display allowance, never dropped or split mid-character.
         assert brief(done)==("call-f",None,"completed") and len(done["output"])==33*1024 and done["output"].startswith("1\n2\n")
         assert brief(mcp)==("call-g","docs / search","running") and mcp["parts"][0]==[
             "fields","query: fold\nfilters.kind[0]: guide\nfilters.limit: 3"],mcp
+        # An MCP tool's path, content and description are arguments like any other, not an edit.
+        assert brief(save)==("call-h","notes / save","running") and "label" not in save and [k for k,_ in save["parts"]]==["fields","raw"],save
+        assert save["parts"][0][1]=="path: notes/a.md\ncontent: # Title\ndescription: Save a note"
+        # Its JSON answer is listed by name. The answer as returned and what Claude said beside it
+        # are each kept for inspection.
+        assert brief(saved)==("call-h",None,"completed") and saved["notes"]==[["result","fields"]],saved
+        assert saved["output"]=="saved: true\nid: 7\ntags[0]: a" and saved["parts"]==[
+            ["raw-result",'{"saved": true, "id": 7, "tags": ["a"]}'],["raw-detail","server: notes\ndurationMs: 12"]],saved
+        # The same kind of text printed by a command is left exactly as printed.
+        assert brief(cat)==("call-i","Bash","running") and brief(printed)==("call-i",None,"completed")
+        assert printed["output"]=='{"a": 1}' and "notes" not in printed,printed
+        assert printed["parts"]==[["raw-detail",'stdout: {"a": 1}\nstderr: \ninterrupted: false']],printed
         assert brief(stray)==("call-zzz",None,"completed") and stray["output"]=="stray"
-        assert len(tools)==19 and big["parts"][0]==["command","seq 1 20000"]
-    print("Claude tool calls named at start, keyed by call, with labels, fields, patches, limits and reversed results OK")
+        assert len(tools)==24 and big["parts"][0]==["command","seq 1 20000"]
+    print("Claude tool calls named at start, keyed by call, with labels, fields, patches, structured results, limits and reversed results OK")
 
 def check_plugin(binary):
     binary=Path(binary).resolve(strict=True)
@@ -870,7 +886,8 @@ def ask(tool,ident=None,**echo):
 
 def tools():
     """Four parallel read-only calls answered last first, then an edit, a large result, a call
-    left unanswered and a result for a call never made."""
+    left unanswered, an MCP call answered with JSON, a command printing JSON and a result for
+    a call never made."""
     use=lambda ident,call,name,inputs: send("assistant",message=dict(id=ident,content=[dict(type="tool_use",id=call,name=name,input=inputs)]))
     result=lambda call,content,**extra: send("user",message=dict(content=[dict(type="tool_result",tool_use_id=call,content=content,**extra)]))
     calls=[("call-a","Bash",dict(command="git diff --stat | tail -5",description="Summarise size of uncommitted changes")),
@@ -886,16 +903,24 @@ def tools():
         use("msg-tools",call,name,inputs)
     for call in ("call-d","call-c","call-b","call-a"):
         result(call,outputs[call],is_error=call=="call-c")
-    # A repeated copy of a finished call must not reopen it.
+    # Repeated copies of a finished call, whole and empty, must not reopen it or take anything away.
     use("msg-tools",*calls[0])
+    send("stream_event",event=dict(type="content_block_start",index=0,content_block=dict(type="tool_use",id="call-a",name="Bash",input={})))
     say("Four checks done","msg-said")
     use("msg-edit","call-e","Edit",dict(file_path="src/lib.rs",old_string="let a = 1;",new_string="let a = 2;\nlet b = 3;"))
-    send("user",tool_use_result=dict(filePath="src/lib.rs",structuredPatch=[
+    send("user",tool_use_result=dict(filePath="src/lib.rs",originalFile="x"*900,userModified=False,structuredPatch=[
             dict(oldStart=7,oldLines=1,newStart=7,newLines=2,lines=["-let a = 1;","+let a = 2;","+let b = 3;"])]),
          message=dict(content=[dict(type="tool_result",tool_use_id="call-e",content="The file src/lib.rs has been updated.")]))
     use("msg-big","call-f","Bash",dict(command="seq 1 20000"))
     result("call-f","\n".join(str(n) for n in range(1,20001)))
     use("msg-mcp","call-g","mcp__docs__search",dict(query="fold",filters=dict(kind=["guide"],limit=3)))
+    use("msg-save","call-h","mcp__notes__save",dict(path="notes/a.md",content="# Title",description="Save a note"))
+    send("user",tool_use_result=dict(server="notes",durationMs=12),
+         message=dict(content=[dict(type="tool_result",tool_use_id="call-h",content=[
+             dict(type="text",text=json.dumps(dict(saved=True,id=7,tags=["a"])))])]))
+    use("msg-cat","call-i","Bash",dict(command="cat a.json"))
+    send("user",tool_use_result=dict(stdout='{"a": 1}',stderr="",interrupted=False),
+         message=dict(content=[dict(type="tool_result",tool_use_id="call-i",content='{"a": 1}')]))
     result("call-zzz","stray")
     say("All done","msg-end")
     send("result",subtype="success",is_error=False,result="done")

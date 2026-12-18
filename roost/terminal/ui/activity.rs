@@ -4,10 +4,14 @@
 //! local ID, so an update or a late result changes that call alone. Only an
 //! open call is formatted. A closed group costs one heading.
 use super::*;
-use message::{Limited, code, render};
-use roost_core::data::activity::{Record, kind as tool_kind};
-use roost_markup::lang::{self, Lang};
+use roost_core::data::activity::Record;
+pub(super) use roost_core::data::activity::kind as is_tool;
 use std::{fmt::Write as _, ops::Range};
+
+mod format;
+mod select;
+use format::{details, put};
+use message::Limited;
 
 #[expect(
     clippy::disallowed_types,
@@ -35,244 +39,6 @@ fn state(record: &Record<'_>) -> Option<(&'static str, bool)> {
         "declined" => ("declined", true),
         _ => ("failed", true),
     })
-}
-
-/// Provider text is shown, never obeyed. The host already replaces control
-/// characters. An older host may not, so do it again where styles are built.
-#[expect(
-    clippy::disallowed_types,
-    reason = "append to the bounded display copy"
-)]
-fn put(out: &mut impl Write, text: &str) -> io::Result<()> {
-    if !text
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return out.write_all(text.as_bytes());
-    }
-    let clean: String = text
-        .chars()
-        .map(|c| {
-            if c.is_control() && c != '\n' && c != '\t' {
-                '�'
-            } else {
-                c
-            }
-        })
-        .collect();
-    out.write_all(clean.as_bytes())
-}
-
-/// Copy formatted lines under a margin. Each line ends its own styles.
-fn margin(out: &mut impl Write, first: &str, rest: &str, text: &[u8]) -> io::Result<()> {
-    for (n, line) in text.split_inclusive(|&b| b == b'\n').enumerate() {
-        out.write_all(if n == 0 { first } else { rest }.as_bytes())?;
-        out.write_all(line)?;
-    }
-    if !text.ends_with(b"\n") && !text.is_empty() {
-        out.write_all(b"\n")?;
-    }
-    Ok(())
-}
-
-/// A patch with its signs coloured and, where the file's language is known,
-/// the code beside them highlighted. Each side keeps its own lexer state, so
-/// a removed line cannot disturb the highlighting of what replaced it.
-#[expect(
-    clippy::disallowed_types,
-    reason = "one highlighted line at a time within the formatting budget"
-)]
-fn patch(text: &str, language: Option<&'static Lang>, out: &mut impl Write) -> io::Result<()> {
-    use roost_markup::{highlight::Highlighter, out::Out, style::Depth};
-    const RED: &str = "\x1b[0;38;5;203m";
-    let fresh = || language.map(|l| (Highlighter::new(l), Highlighter::new(l)));
-    let mut sides = fresh();
-    let mut scratch = Vec::new();
-    for line in text.split('\n') {
-        let (sign, style) = match line.as_bytes().first() {
-            Some(b'@') if line.starts_with("@@") => {
-                sides = fresh();
-                writeln!(out, "{BLUE}{line}{RESET}")?;
-                continue;
-            }
-            Some(b'+') => ('+', TEAL),
-            Some(b'-') => ('-', RED),
-            Some(b' ') => (' ', RESET),
-            _ => {
-                writeln!(out, "{DIM}{line}{RESET}")?;
-                continue;
-            }
-        };
-        let code = &line[1..];
-        let Some((old, new)) = sides.as_mut() else {
-            writeln!(out, "{style}{line}{RESET}")?;
-            continue;
-        };
-        scratch.clear();
-        {
-            let mut shown = Out::terminal(&mut scratch, Depth::Ansi256);
-            let mut hidden = Out::new(io::sink(), Depth::None);
-            match sign {
-                '-' => old.line(code.as_bytes(), &mut shown)?,
-                '+' => new.line(code.as_bytes(), &mut shown)?,
-                _ => {
-                    old.line(code.as_bytes(), &mut hidden)?;
-                    new.line(code.as_bytes(), &mut shown)?;
-                }
-            }
-            shown.reset()?;
-            shown.flush()?;
-        }
-        write!(out, "{style}{sign}{RESET}")?;
-        out.write_all(&scratch)?;
-        writeln!(out, "{RESET}")?;
-    }
-    Ok(())
-}
-
-/// Everything one open call shows: what it ran on, what came back and how
-/// it ended. The original arguments stay out of the transcript.
-#[expect(
-    clippy::disallowed_types,
-    clippy::disallowed_macros,
-    reason = "one formatted section at a time within the formatting budget"
-)]
-fn details(
-    out: &mut impl Write,
-    kind: &str,
-    body: &str,
-    pad: &str,
-    cols: usize,
-    rich: bool,
-) -> io::Result<()> {
-    let cols = cols.saturating_sub(pad.len()).max(8);
-    let mut scratch = Vec::new();
-    let Some(record) = Record::parse(body) else {
-        // Text from an adapter that describes calls in its own words.
-        let rest = body.split_once('\n').map_or("", |(_, rest)| rest);
-        if rich && !rest.contains('\x1b') {
-            let limit = Limited(&mut scratch, 8 * rest.len() + 2048);
-            let done = match kind {
-                "command" => match rest.split_once('\n') {
-                    Some((state, output))
-                        if matches!(state, "completed" | "failed" | "declined") =>
-                    {
-                        let mut limit = limit;
-                        writeln!(limit, "{DIM}{state}{RESET}")
-                            .and_then(|()| render(output, cols, limit))
-                    }
-                    _ => render(rest, cols, limit),
-                },
-                "files" => patch(rest, None, &mut { limit }),
-                _ => render(rest, cols, limit),
-            };
-            if done.is_ok() {
-                return margin(out, pad, pad, &scratch);
-            }
-            scratch.clear();
-        }
-        put(&mut scratch, rest)?;
-        return margin(out, pad, pad, &scratch);
-    };
-    let mut language = None;
-    let (mut ran, mut file) = (false, false);
-    for (part, text) in record.parts() {
-        scratch.clear();
-        let plain = !rich || text.contains('\x1b');
-        match part {
-            "raw" => continue,
-            "command" => {
-                ran = true;
-                if plain
-                    || code(
-                        text,
-                        &lang::SHELL,
-                        Limited(&mut scratch, 8 * text.len() + 2048),
-                    )
-                    .is_err()
-                {
-                    scratch.clear();
-                    put(&mut scratch, text)?;
-                }
-                let prompt = if rich {
-                    format!("{pad}{DIM}${RESET} ")
-                } else {
-                    format!("{pad}$ ")
-                };
-                margin(out, &prompt, &format!("{pad}  "), &scratch)?;
-                continue;
-            }
-            "path" => {
-                file = true;
-                language = lang::by_path(Some(std::path::Path::new(text.trim())))
-                    .filter(|l| l.kind == lang::Kind::Code);
-                if rich {
-                    scratch.extend_from_slice(BLUE.as_bytes());
-                }
-                put(&mut scratch, text)?;
-                if rich {
-                    scratch.extend_from_slice(RESET.as_bytes());
-                }
-            }
-            "diff" if !plain => {
-                if patch(
-                    text,
-                    language,
-                    &mut Limited(&mut scratch, 12 * text.len() + 2048),
-                )
-                .is_err()
-                {
-                    scratch.clear();
-                    put(&mut scratch, text)?;
-                }
-            }
-            "fields" if !plain => {
-                for line in text.split('\n') {
-                    scratch.extend_from_slice(DIM.as_bytes());
-                    put(&mut scratch, line)?;
-                    scratch.extend_from_slice(RESET.as_bytes());
-                    scratch.push(b'\n');
-                }
-            }
-            // What a command or a file printed is shown as it came. Other
-            // results are often tables or JSON and read better formatted.
-            "output" if !plain && !ran && !file => {
-                if render(text, cols, Limited(&mut scratch, 8 * text.len() + 2048)).is_err() {
-                    scratch.clear();
-                    put(&mut scratch, text)?;
-                }
-            }
-            _ => put(&mut scratch, text)?,
-        }
-        margin(out, pad, pad, &scratch)?;
-    }
-    let mut note = String::new();
-    if let Some((word, _)) = state(&record) {
-        note.push_str(word);
-    }
-    if let Some(code) = record.get("exit").filter(|c| *c != "0") {
-        note.push_str(if note.is_empty() {
-            "exit "
-        } else {
-            " · exit "
-        });
-        note.push_str(code);
-    }
-    if record.get("unpaired").is_some() {
-        note.push_str(if note.is_empty() { "" } else { " · " });
-        note.push_str("result without a recorded call");
-    }
-    for (_, what) in record.facts().filter(|(key, _)| *key == "clipped") {
-        note.push_str(if note.is_empty() { "" } else { " · " });
-        note.push_str(what);
-        note.push_str(" shortened");
-    }
-    if !note.is_empty() {
-        let style = if rich { DIM } else { "" };
-        let reset = if rich { RESET } else { "" };
-        writeln!(out, "{pad}{style}{note}{reset}")?;
-    }
-    Ok(())
 }
 
 #[expect(
@@ -324,35 +90,46 @@ impl Message {
         all.into()
     }
 
-    /// The heading after the speaker and time. Counts come from the calls.
+    /// The heading after the speaker and time. What is waiting or went
+    /// wrong follows the count or the tool directly, so a narrow pane cuts
+    /// names and labels before it cuts state.
     fn summarise(&mut self) {
         self.summary.clear();
-        self.alert = false;
-        // What went wrong is counted by kind, so one failure and one call
-        // left unanswered are never reported as two of either.
-        let mut running = 0;
-        let mut bad: [(&str, usize); 3] = [("failed", 0), ("declined", 0), ("no result", 0)];
+        self.urgent = 0;
+        // Counted by kind, so one failure and one call left unanswered are
+        // never reported as two of either.
+        let mut states: [(&str, usize); 4] = [
+            ("failed", 0),
+            ("declined", 0),
+            ("no result", 0),
+            ("running", 0),
+        ];
         for call in &self.calls {
-            match Record::parse(&call.body).as_ref().and_then(state) {
-                Some((word, true)) => {
-                    if let Some(slot) = bad.iter_mut().find(|(name, _)| *name == word) {
-                        slot.1 += 1;
-                    }
-                }
-                Some(("running", _)) => running += 1,
-                _ => {}
+            if let Some((word, _)) = Record::parse(&call.body).as_ref().and_then(state)
+                && let Some(slot) = states.iter_mut().find(|(name, _)| *name == word)
+            {
+                slot.1 += 1;
             }
         }
-        self.alert = bad.iter().any(|(_, count)| *count > 0);
+        self.alert = states[..3].iter().any(|(_, count)| *count > 0);
         if let [call] = self.calls.as_slice() {
             let title = call.body.lines().next().unwrap_or("");
-            self.summary.push_str(title);
+            let (name, label) = title.split_once("  ").unwrap_or((title, ""));
+            self.summary.push_str(name);
             if let Some((word, _)) = Record::parse(&call.body).as_ref().and_then(state) {
-                let _ = write!(self.summary, "  · {word}");
+                let _ = write!(self.summary, " · {word}");
+                self.urgent = self.summary.len();
+            }
+            if !label.is_empty() {
+                let _ = write!(self.summary, "  {label}");
             }
             return;
         }
-        let _ = write!(self.summary, "{} tools · ", self.calls.len());
+        let _ = write!(self.summary, "{} tools", self.calls.len());
+        for (word, count) in states.iter().filter(|(_, count)| *count > 0) {
+            let _ = write!(self.summary, " · {count} {word}");
+            self.urgent = self.summary.len();
+        }
         // Names in the order first used. A fifth distinct name is counted,
         // not listed.
         let mut names: [(&str, usize); 4] = [("", 0); 4];
@@ -369,7 +146,7 @@ impl Message {
                 other += 1;
             }
         }
-        let mut separator = "";
+        let mut separator = " · ";
         for (name, count) in names.iter().filter(|(_, count)| *count > 0) {
             let _ = write!(self.summary, "{separator}{count} {name}");
             separator = ", ";
@@ -377,12 +154,31 @@ impl Message {
         if other > 0 {
             let _ = write!(self.summary, ", {other} more");
         }
-        for (word, count) in bad.iter().filter(|(_, count)| *count > 0) {
-            let _ = write!(self.summary, "  · {count} {word}");
+    }
+
+    /// The heading row. A pane too narrow for all of it loses the time,
+    /// then the speaker, before it loses what is waiting or went wrong.
+    pub(super) fn heading(&self, marker: &str, agent: &str, clock: &str, width: usize) -> String {
+        let glyph = if self.folded { "▸" } else { "▾" };
+        let by = self.caller();
+        let (link, who) = if by.is_empty() {
+            ("", agent)
+        } else {
+            ("↳ ", by)
+        };
+        // The widths of the three forms, in the order they are given up.
+        let lead = marker.chars().count() + 3;
+        let name = link.chars().count() + who.chars().count() + 2;
+        let room = width.saturating_sub(self.summary[..self.urgent].chars().count());
+        let mut heading = String::new();
+        let _ = write!(heading, "{marker} {glyph} ");
+        if lead + name <= room {
+            let _ = write!(heading, "{link}{who}  ");
+            if lead + name + clock.chars().count() + 2 <= room {
+                let _ = write!(heading, "{clock}  ");
+            }
         }
-        if running > 0 {
-            let _ = write!(self.summary, "  · {running} running");
-        }
+        heading + &self.summary
     }
 
     /// Format what is visible at this width. Closed calls cost one line
@@ -396,7 +192,6 @@ impl Message {
         }
         let single = self.calls.len() == 1;
         let total = self.calls.iter().map(|c| c.body.len()).sum::<usize>();
-        let kind = self.kind.as_str();
         let focus = self.focus;
         let mut out = Limited(&mut self.styled, 12 * total + 4096);
         let mut complete = true;
@@ -418,13 +213,13 @@ impl Message {
                 let mut row = || -> io::Result<()> {
                     write!(out, "{mark} {glyph} ")?;
                     put(&mut out, name)?;
+                    if let Some((word, bad)) = record.as_ref().and_then(state) {
+                        write!(out, " {}· {word}{reset}", if bad { gold } else { dim })?;
+                    }
                     if !label.is_empty() {
                         write!(out, "  {dim}")?;
                         put(&mut out, label)?;
                         write!(out, "{reset}")?;
-                    }
-                    if let Some((word, bad)) = record.as_ref().and_then(state) {
-                        write!(out, "  {}· {word}{reset}", if bad { gold } else { dim })?;
                     }
                     writeln!(out)
                 };
@@ -433,7 +228,7 @@ impl Message {
             call.rows = start..out.0.len();
             if single || call.open {
                 let pad = if single { "" } else { "    " };
-                complete &= details(&mut out, kind, &call.body, pad, cols, rich).is_ok();
+                complete &= details(&mut out, &call.body, pad, cols, rich).is_ok();
             }
         }
         if !complete {
@@ -571,6 +366,7 @@ pub(super) fn place(
             folded: fold ^ parked.0.binary_search(&id).is_ok(),
             calls: vec![call],
             summary: String::new(),
+            urgent: 0,
             alert: false,
             focus: None,
         },
@@ -580,182 +376,42 @@ pub(super) fn place(
 
 /// Drop what the host no longer holds. A group that loses its first calls
 /// carries on under the first that remains, open or closed as it was.
+/// Returns its old and new place and the rows it lost above that call.
 #[expect(clippy::disallowed_types, reason = "the bounded view")]
-pub(super) fn evict(messages: &mut BTreeMap<u64, Message>, first: u64) {
+pub(super) fn evict(
+    messages: &mut BTreeMap<u64, Message>,
+    first: u64,
+) -> Option<(u64, u64, usize)> {
     while let Some(entry) = messages.first_entry() {
-        if *entry.key() >= first {
+        let old = *entry.key();
+        if old >= first {
             break;
         }
         let mut message = entry.remove();
+        let Some(head) = message.calls.iter().find(|c| c.id >= first) else {
+            continue;
+        };
+        // Rows are only known for a group laid out since it last changed.
+        let lost = if message.cols == 0 {
+            0
+        } else {
+            message.row_of(head.id).saturating_sub(1)
+        };
+        let new = head.id;
+        message.key.clone_from(&head.key);
+        message.observed = head.observed;
         message.calls.retain(|c| c.id >= first);
-        if let Some(head) = message.calls.first() {
-            message.key.clone_from(&head.key);
-            message.observed = head.observed;
-            message.cols = 0;
-            messages.insert(head.id, message);
-            break;
-        }
-    }
-}
-
-pub(super) fn is_tool(kind: &str) -> bool {
-    tool_kind(kind)
-}
-
-#[expect(
-    clippy::disallowed_types,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "selection over the bounded view and one status notice"
-)]
-impl View {
-    /// Every row a key can land on: each group, then the calls of an open
-    /// group that holds more than one.
-    fn stops(&self) -> Vec<(u64, Option<u64>)> {
-        let mut stops = Vec::new();
-        for (&id, message) in self.messages.iter().filter(|(_, m)| m.tool()) {
-            stops.push((id, None));
-            if !message.folded && message.calls.len() > 1 {
-                stops.extend(message.calls.iter().map(|c| (id, Some(c.id))));
-            }
-        }
-        stops
-    }
-    pub(super) fn focus(&mut self, group: u64, call: Option<u64>) {
-        if let Some(old) = self.selected.and_then(|id| self.messages.get_mut(&id))
-            && old.focus.take().is_some()
-        {
-            old.cols = 0;
-        }
-        self.selected = Some(group);
-        let Some(message) = self.messages.get_mut(&group) else {
-            return;
-        };
-        if message.focus != call {
-            message.focus = call;
-            message.cols = 0;
-        }
-        // A call is named by its own title, a group by what it holds.
-        let label = match message.subject() {
-            Some(c) if call.is_some() || message.calls.len() == 1 => {
-                c.body.lines().next().unwrap_or("").to_owned()
-            }
-            _ => message.summary.clone(),
-        };
-        self.notice = format!(
-            "{label}  ·  {} open or close  {} details  {} copy",
-            self.keymap.hint("fold"),
-            self.keymap.hint("details"),
-            self.keymap.hint("copy")
-        );
-    }
-    /// Move to the tool row before or after the selected one and keep it on
-    /// screen. With nothing selected, start from the newest.
-    pub(super) fn step(&mut self, back: bool) {
-        let stops = self.stops();
-        if stops.is_empty() {
-            self.notice = "No tool activity in this conversation yet".into();
-            return;
-        }
-        let current = self.selected.and_then(|id| {
-            let focus = self.messages.get(&id)?.focus;
-            stops.iter().position(|&stop| stop == (id, focus))
-        });
-        let next = match current {
-            Some(at) if back => at.saturating_sub(1),
-            Some(at) => (at + 1).min(stops.len() - 1),
-            None => stops.len() - 1,
-        };
-        let (group, call) = stops[next];
-        self.focus(group, call);
-        self.reveal(group, call);
-    }
-    fn reveal(&mut self, group: u64, call: Option<u64>) {
-        let cols = self.pointer.w.saturating_sub(2);
-        let rich = self.rich;
-        let Some(message) = self.messages.get_mut(&group) else {
-            return;
-        };
-        if message.cols != cols && cols > 0 {
-            message.prepare(cols, rich);
-        }
-        let row = call.map_or(0, |id| message.row_of(id));
-        let shown = self.targets.iter().any(|&(first, last, id, skip)| {
-            id == group && (first + row).saturating_sub(skip) <= last && row >= skip
-        });
-        if !shown {
-            self.drafts.get_mut(&self.slot).unwrap().anchor = Some((group, row));
-        }
-    }
-    /// Open or close the selected group or call. With nothing selected,
-    /// every group and call follows the pane's setting.
-    pub(super) fn fold_key(&mut self) {
-        let selected = self
-            .selected
-            .filter(|id| self.messages.get(id).is_some_and(Message::tool));
-        let Some(group) = selected else {
-            self.fold = !self.fold;
-            for d in self.drafts.values_mut() {
-                d.fold_exceptions.clear();
-                d.open_calls.clear();
-            }
-            let open = !self.fold;
-            for m in self.messages.values_mut().filter(|m| m.tool()) {
-                m.open_all(open);
-            }
-            return;
-        };
-        let call = self.messages[&group].focus;
-        self.toggle(group, call);
-    }
-    pub(super) fn toggle(&mut self, group: u64, call: Option<u64>) {
-        let Some(message) = self.messages.get_mut(&group) else {
-            return;
-        };
-        let opened = match call.and_then(|id| message.calls.iter_mut().find(|c| c.id == id)) {
-            Some(target) => {
-                target.open = !target.open;
-                target.open
-            }
-            None => {
-                message.folded = !message.folded;
-                !message.folded
-            }
-        };
+        // A call that has gone cannot stay chosen. One left alone has no
+        // row of its own: the group is chosen in its place, and stays
+        // closed if that call was.
+        let alone = message.calls.len() == 1;
+        message.focus = message.focus.filter(|id| *id >= first && !alone);
+        message.folded |= alone && !message.calls[0].open;
         message.cols = 0;
-        self.keep = opened.then_some((group, call));
+        messages.insert(new, message);
+        return Some((old, new, lost));
     }
-    /// Leave the selection without changing what is open.
-    pub(super) fn unfocus(&mut self) {
-        if let Some(message) = self
-            .selected
-            .take()
-            .and_then(|id| self.messages.get_mut(&id))
-            && message.focus.take().is_some()
-        {
-            message.cols = 0;
-        }
-    }
-    /// Remember what differs from the pane's setting across a slot change.
-    pub(super) fn park(&mut self) {
-        let Some(draft) = self.drafts.get_mut(&self.slot) else {
-            return;
-        };
-        draft.fold_exceptions.clear();
-        draft.open_calls.clear();
-        for (&id, message) in self.messages.iter().filter(|(_, m)| m.tool()) {
-            if message.folded != self.fold {
-                draft.fold_exceptions.push(id);
-            }
-            draft.open_calls.extend(
-                message
-                    .calls
-                    .iter()
-                    .filter(|c| c.open == self.fold)
-                    .map(|c| c.id),
-            );
-        }
-    }
+    None
 }
 
 #[cfg(test)]
@@ -901,7 +557,7 @@ mod tests {
         let m = messages.get_mut(&group).unwrap();
         m.prepare(60, true);
         assert_eq!((m.span(), m.calls.len()), (1, 4));
-        assert_eq!(m.summary, "4 tools · 3 Bash, 1 Read  · 4 running");
+        assert_eq!(m.summary, "4 tools · 4 running · 3 Bash, 1 Read");
         assert!(m.styled.is_empty(), "a closed group formats nothing");
 
         // Results arrive last call first. Order and pairing hold.
@@ -914,13 +570,13 @@ mod tests {
         assert_eq!(messages.len(), 2);
         let m = messages.get_mut(&group).unwrap();
         m.prepare(60, false);
-        assert_eq!(m.summary, "4 tools · 3 Bash, 1 Read  · 1 failed");
+        assert_eq!(m.summary, "4 tools · 1 failed · 3 Bash, 1 Read");
         assert!(m.alert && m.folded);
         m.folded = false;
         m.cols = 0;
         assert_eq!(
             shown(m, 60),
-            "  ▸ Bash  Summarise size of uncommitted changes\n  ▸ Bash  Show recent commits\n  ▸ Bash  false  · failed\n  ▸ Read  src/main.rs"
+            "  ▸ Bash  Summarise size of uncommitted changes\n  ▸ Bash  Show recent commits\n  ▸ Bash · failed  false\n  ▸ Read  src/main.rs"
         );
         assert_eq!(m.span(), 6);
         // One call opens alone. Its neighbours and the raw arguments stay shut.
@@ -1078,7 +734,7 @@ mod tests {
         assert_eq!(m.calls.len(), 2);
         m.prepare(72, true);
         let text = String::from_utf8(m.styled.clone()).unwrap();
-        assert!(m.summary.ends_with("1 failed"), "{}", m.summary);
+        assert_eq!(m.summary, "2 tools · 1 failed · 1 Edit, 1 Shell");
         assert!(text.contains("src/lib.rs") && text.contains("proposed"));
         assert!(text.contains(&format!("{TEAL}+{RESET}")) && text.contains("@@ -1,2 +1,2 @@"));
         assert!(text.contains('\t'), "whitespace inside a patch is kept");
@@ -1118,14 +774,211 @@ mod tests {
         m.prepare(80, true);
         assert_eq!((m.span(), m.styled.capacity()), (1, 0));
         assert_eq!(m.summary, "Shell  seq 1 9000");
+        // Open, it shows the start and the end and says how much lies
+        // between. The record still holds all of it.
         m.folded = false;
         m.cols = 0;
         m.prepare(80, true);
-        assert!(m.height > 5000);
-        assert!(String::from_utf8_lossy(&m.styled).ends_with("[item clipped]"));
+        let text = String::from_utf8_lossy(&m.styled).into_owned();
+        assert!(m.height <= 64 && m.styled.len() < 4096, "{}", m.height);
+        assert!(text.contains("\n40\n") && !text.contains("\n41\n"));
+        assert!(text.contains("more lines · open details for all"));
+        assert!(text.ends_with("[item clipped]"));
+        assert!(m.text().len() > 30 * 1024 && m.text().contains("\n4100\n"));
         m.folded = true;
         m.cols = 0;
         m.prepare(80, true);
         assert!(m.styled.is_empty() && m.span() == 1);
+    }
+
+    #[test]
+    fn a_narrow_heading_keeps_what_is_waiting_or_went_wrong() {
+        let mut r = room();
+        finish(&mut r, "c", "failed", "exit 1");
+        finish(&mut r, "d", "completed", "ok");
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &r, 0, true);
+        let m = messages.get_mut(&2).unwrap();
+        m.prepare(60, false);
+        let seen = |m: &Message, width: usize| -> String {
+            m.heading(" ", "agent", "23:58", width)
+                .chars()
+                .take(width)
+                .collect()
+        };
+        assert_eq!(
+            seen(m, 80),
+            "  ▸ agent  23:58  4 tools · 1 failed · 2 running · 3 Bash, 1 Read"
+        );
+        // Names go first, then the time, then the speaker.
+        assert!(seen(m, 48).ends_with("23:58  4 tools · 1 failed · 2 running"));
+        assert_eq!(
+            seen(m, 47),
+            "  ▸ agent  4 tools · 1 failed · 2 running · 3 B"
+        );
+        assert_eq!(seen(m, 41), "  ▸ agent  4 tools · 1 failed · 2 running");
+        assert_eq!(seen(m, 34), "  ▸ 4 tools · 1 failed · 2 running");
+        for width in 34..120 {
+            assert!(seen(m, width).contains("1 failed · 2 running"), "{width}");
+        }
+        // A single call says the same directly after its name.
+        r.activity(
+            "u",
+            "x",
+            "command",
+            &Update {
+                name: Some("Shell"),
+                label: "a label long enough to be cut off by any narrow pane",
+                facts: &[("status", "declined")],
+                ..Update::default()
+            },
+            None,
+        );
+        sync(&mut messages, &r, 5, true);
+        let single = messages.values_mut().last().unwrap();
+        single.prepare(60, false);
+        assert!(seen(single, 30).starts_with("  ▸ agent  Shell · declined"));
+        assert!(seen(single, 20).starts_with("  ▸ Shell · declined"));
+        // Nothing to report: the heading is the plain count and names.
+        finish(&mut r, "a", "completed", "ok");
+        finish(&mut r, "b", "completed", "ok");
+        let mut calm = BTreeMap::new();
+        r.activity("t", "c", "tool", &Update::default(), None);
+        sync(&mut calm, &r, 0, true);
+        let m = calm.get_mut(&2).unwrap();
+        m.prepare(60, false);
+        assert_eq!(m.urgent, m.summary.find(" · 3 Bash").unwrap());
+    }
+
+    #[test]
+    fn structured_results_read_as_fields_and_other_text_is_left_as_it_came() {
+        let mut r = Room::default();
+        let mut add = |id: &str, facts: &[(&str, &str)], parts: &[(&str, &str)], output: &str| {
+            r.activity(
+                id,
+                id,
+                "tool",
+                &Update {
+                    name: Some("docs / search"),
+                    label: id,
+                    facts,
+                    parts,
+                    output: Some(output),
+                },
+                None,
+            );
+        };
+        let done = ("status", "completed");
+        let json = r#"{"hits":[{"title":"Fold"}]}"#;
+        add(
+            "listed",
+            &[done, ("result", "fields")],
+            &[
+                ("fields", "q: fold"),
+                ("raw", r#"{"q":"fold"}"#),
+                ("raw-result", json),
+            ],
+            "hits[0].title: Fold\n*not emphasis*",
+        );
+        add("json", &[done], &[], json);
+        add("prose", &[done], &[], "**bold** claim");
+        add(
+            "ran",
+            &[done],
+            &[("command", "cat x.md")],
+            "**kept** as printed",
+        );
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &r, 0, false);
+        let mut shown = messages.values_mut().map(|m| {
+            m.prepare(72, true);
+            String::from_utf8(m.styled.clone()).unwrap()
+        });
+        // Named values, with the result as returned kept out of the way.
+        let listed = shown.next().unwrap();
+        assert!(
+            listed.contains("hits[0].title: Fold\n*not emphasis*"),
+            "{listed}"
+        );
+        assert!(!listed.contains('{'), "{listed}");
+        // JSON that was not offered as data is shown, not recoloured or reflowed.
+        assert_eq!(shown.next().unwrap(), json);
+        assert!(!shown.next().unwrap().contains("**"));
+        assert!(shown.next().unwrap().contains("**kept** as printed"));
+        // Inspection and copy still reach everything the record holds.
+        let first = messages.values().next().unwrap();
+        assert!(first.text().contains(json) && first.text().contains(r#"{"q":"fold"}"#));
+    }
+
+    #[test]
+    fn a_group_that_loses_its_first_calls_says_where_it_went() {
+        let r = room();
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &r, 0, true);
+        let m = messages.get_mut(&2).unwrap();
+        m.folded = false;
+        m.calls[0].open = true;
+        m.focus = Some(2);
+        m.prepare(60, false);
+        let rows = m.row_of(4) - 1;
+        // The chosen call leaves with the first two. The group moves to the
+        // first call that remains and reports the rows that went with them.
+        assert_eq!(evict(&mut messages, 4), Some((2, 4, rows)));
+        let m = &messages[&4];
+        assert_eq!((m.focus, m.calls.len(), m.folded), (None, 2, false));
+        // A choice that survives stays chosen. Nothing left means no move.
+        let mut wide = BTreeMap::new();
+        sync(&mut wide, &r, 0, true);
+        wide.get_mut(&2).unwrap().focus = Some(5);
+        assert_eq!(evict(&mut wide, 3), Some((2, 3, 0)));
+        assert_eq!((wide[&3].focus, wide[&3].calls.len()), (Some(5), 3));
+        assert_eq!(evict(&mut wide, 3), None);
+        assert_eq!(evict(&mut wide, 9), None);
+        assert!(wide.is_empty());
+    }
+
+    #[test]
+    fn one_call_left_alone_is_the_group() {
+        let mut r = room();
+        for (was_open, folded) in [(false, true), (true, false)] {
+            let mut messages = BTreeMap::new();
+            sync(&mut messages, &r, 0, true);
+            let m = messages.get_mut(&2).unwrap();
+            // An open group with its last call chosen, open or closed.
+            m.folded = false;
+            m.calls[3].open = was_open;
+            m.focus = Some(5);
+            m.prepare(60, false);
+            assert!(evict(&mut messages, 5).is_some());
+            let m = messages.get_mut(&5).unwrap();
+            // One call has no row of its own, so nothing inside the group
+            // is chosen, and it shows its details only if it did before.
+            assert_eq!((m.focus, m.calls.len(), m.folded), (None, 1, folded));
+            m.prepare(60, false);
+            assert_eq!(m.height > 1, was_open);
+            assert!(!m.text().contains("Bash") && m.text().contains("Read  src/main.rs"));
+        }
+        // A second call joining a call that was opened alone leaves it open.
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &r, 0, true);
+        assert!(evict(&mut messages, 5).is_some());
+        let m = messages.get_mut(&5).unwrap();
+        assert!(m.folded && !m.calls[0].open);
+        let rev = r.rev;
+        r.activity(
+            "t",
+            "e",
+            "tool",
+            &Update {
+                name: Some("Bash"),
+                facts: &[("status", "running"), ("call", "e")],
+                parts: &[("command", "true")],
+                ..Update::default()
+            },
+            None,
+        );
+        sync(&mut messages, &r, rev, true);
+        let m = &messages[&5];
+        assert_eq!((m.calls.len(), m.folded, m.focus), (2, true, None));
     }
 }

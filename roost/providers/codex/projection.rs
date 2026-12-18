@@ -45,8 +45,126 @@ pub(super) struct Call {
     output: Option<String>,
 }
 
+/// What Codex itself says a command is for, such as `read main.rs`. A
+/// command it could not classify gets no summary at all.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one label from at most four classified actions"
+)]
+fn purpose(actions: Option<Value<'_>>) -> String {
+    let mut out = String::new();
+    let list = actions.filter(|a| a.raw().starts_with(b"["));
+    for action in list.into_iter().flat_map(|a| a.children()).map(|c| c.value) {
+        let (path, query) = (action.text("path"), action.text("query"));
+        let said = match action.text("type").as_str() {
+            "read" => format!("read {}", action.text("name")),
+            "listFiles" if path.is_empty() => "list files".into(),
+            "listFiles" => format!("list {path}"),
+            "search" if query.is_empty() => format!("search {path}"),
+            "search" if path.is_empty() => format!("search {query}"),
+            "search" => format!("search {query} in {path}"),
+            _ => return String::new(),
+        };
+        if out.len() + said.len() > 160 {
+            out.push_str(" …");
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&said);
+    }
+    out
+}
+
 const SECTION: usize = 8 * 1024;
 const RAW: usize = 4 * 1024;
+/// One value in the outline of what else an item carried.
+const EACH: usize = 256;
+/// Members shown in their own place. The rest are kept for inspection.
+const SHOWN: &[&str] = &[
+    "id",
+    "type",
+    "status",
+    "command",
+    "cwd",
+    "aggregatedOutput",
+    "exitCode",
+    "durationMs",
+    "changes",
+    "server",
+    "tool",
+    "namespace",
+    "arguments",
+    "result",
+    "error",
+    "contentItems",
+    "success",
+    "query",
+    "action",
+];
+
+/// The text blocks of a result, with anything else named in its place. A
+/// block that `elsewhere` accounts for is left to it.
+#[expect(clippy::disallowed_types, reason = "one bounded result")]
+fn said(
+    blocks: Option<Value<'_>>,
+    text_type: &str,
+    mut elsewhere: impl FnMut(&str) -> bool,
+) -> String {
+    let mut text = String::new();
+    let list = blocks.filter(|b| b.raw().starts_with(b"["));
+    for block in list.into_iter().flat_map(|b| b.children()).map(|c| c.value) {
+        let words = if block.text("type") == text_type {
+            block.text("text")
+        } else {
+            "[non-text content]".into()
+        };
+        if elsewhere(&words) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&words);
+    }
+    text
+}
+
+/// Whether a text block is JSON sent beside a structured answer. MCP has a
+/// server repeat its answer as text for older clients, and nothing makes
+/// the two agree. Members the answer already covers are left out. The rest
+/// are added to `extra` by name, so only a true repeat goes unshown.
+#[expect(
+    clippy::disallowed_types,
+    reason = "member names of one bounded result"
+)]
+fn repeats(answer: Value<'_>, block: &str, extra: &mut String) -> bool {
+    let Ok(value) = Value::parse(block.as_bytes()) else {
+        return false;
+    };
+    if !matches!(value.raw().first(), Some(b'{' | b'[')) {
+        return false;
+    }
+    if crate::json::covers(answer, value) {
+        return true;
+    }
+    let covered: Vec<String> = value
+        .children()
+        .filter_map(|member| {
+            let name = crate::json::decode(member.key?);
+            let held = answer.get(&name)?;
+            crate::json::covers(held, member.value).then_some(name)
+        })
+        .collect();
+    let skip: Vec<&str> = covered.iter().map(String::as_str).collect();
+    if !extra.is_empty() {
+        extra.push('\n');
+    }
+    crate::json::fields(extra, value, &skip, data::activity::OUTPUT);
+    true
+}
 
 #[expect(clippy::disallowed_types, reason = "one bounded section")]
 fn clip(mut text: String, max: usize) -> String {
@@ -100,6 +218,7 @@ impl Call {
             "commandExecution" => {
                 call.kind = "command";
                 call.name = "Shell".into();
+                call.label = purpose(item.get("commandActions"));
                 call.parts
                     .push(("command", clip(item.text("command"), SECTION)));
                 if let Some(cwd) = string("cwd").filter(|c| !c.is_empty()) {
@@ -119,25 +238,29 @@ impl Call {
             "mcpToolCall" => {
                 call.name = format!("{} / {}", item.text("server"), item.text("tool"));
                 arguments(&mut call.parts);
-                let mut text = String::new();
-                if let Some(result) = item.get("result").filter(|r| r.raw() != b"null") {
-                    for block in result.get("content").into_iter().flat_map(|c| c.children()) {
-                        if !text.is_empty() {
-                            text.push('\n');
-                        }
-                        if block.value.text("type") == "text" {
-                            text.push_str(&block.value.text("text"));
-                        } else {
-                            text.push_str("[non-text content]");
-                        }
+                let result = item.get("result").filter(|r| r.raw() != b"null");
+                let content = result.and_then(|r| r.get("content"));
+                // The server's own structured answer, after whatever it
+                // put in words and before anything else its text states.
+                let data = result
+                    .and_then(|r| r.get("structuredContent"))
+                    .filter(|d| d.raw() != b"null");
+                let mut extra = String::new();
+                let mut text = said(content, "text", |block| {
+                    data.is_some_and(|data| repeats(data, block, &mut extra))
+                });
+                if let Some(data) = data {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
                     }
-                    if text.is_empty()
-                        && let Some(data) = result
-                            .get("structuredContent")
-                            .filter(|d| d.raw() != b"null")
-                    {
-                        crate::json::fields(&mut text, data, &[], SECTION);
+                    crate::json::fields(&mut text, data, &[], data::activity::OUTPUT);
+                    if !extra.is_empty() {
+                        text.push_str("\n\n[also in text]\n");
+                        text.push_str(&extra);
                     }
+                    call.listed(result.map(|r| r.raw_id()).unwrap_or_default());
+                } else {
+                    call.list(&mut text);
                 }
                 if let Some(reason) = item
                     .get("error")
@@ -155,22 +278,8 @@ impl Call {
                     None => tool,
                 };
                 arguments(&mut call.parts);
-                let mut text = String::new();
-                for part in item
-                    .get("contentItems")
-                    .filter(|c| c.raw().starts_with(b"["))
-                    .into_iter()
-                    .flat_map(|c| c.children())
-                {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    if part.value.text("type") == "inputText" {
-                        text.push_str(&part.value.text("text"));
-                    } else {
-                        text.push_str("[non-text content]");
-                    }
-                }
+                let mut text = said(item.get("contentItems"), "inputText", |_| false);
+                call.list(&mut text);
                 if item.get("success").is_some_and(|s| s.raw() == b"false") {
                     call.status = "failed".into();
                 }
@@ -191,6 +300,10 @@ impl Call {
         if let Some(ms) = number("durationMs") {
             call.notes.push(("ms", ms));
         }
+        // Whatever else the item carried, beside the result as returned.
+        let mut rest = String::new();
+        crate::json::outline(&mut rest, item, SHOWN, RAW, EACH);
+        call.parts.push(("raw-detail", rest));
         if call.status.is_empty() || call.status == "inProgress" {
             call.status = if complete && call.status.is_empty() {
                 "completed"
@@ -200,6 +313,24 @@ impl Call {
             .into();
         }
         Some(call)
+    }
+
+    /// A tool that answers with data: one JSON value is listed by name and
+    /// kept as it came for inspection. Any other text is left alone.
+    fn list(&mut self, text: &mut String) {
+        let mut listed = String::new();
+        if let Ok(value) = Value::parse(text.as_bytes())
+            && matches!(value.raw().first(), Some(b'{' | b'['))
+        {
+            crate::json::fields(&mut listed, value, &[], data::activity::OUTPUT);
+        }
+        if !listed.is_empty() {
+            self.listed(std::mem::replace(text, listed));
+        }
+    }
+    fn listed(&mut self, original: String) {
+        self.notes.push(("result", "fields".into()));
+        self.parts.push(("raw-result", clip(original, RAW)));
     }
 
     /// Each changed file with the provider's own patch text, unaltered.

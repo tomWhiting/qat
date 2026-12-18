@@ -115,6 +115,8 @@ struct Message {
     /// Tool calls shown under this heading. Empty for anything else.
     calls: Vec<activity::Call>,
     summary: String,
+    /// How much of the summary a narrow heading must still show.
+    urgent: usize,
     alert: bool,
     /// The call the keyboard or pointer last chose within this group.
     focus: Option<u64>,
@@ -134,6 +136,7 @@ impl Message {
             folded: false,
             calls: Vec::new(),
             summary: String::new(),
+            urgent: 0,
             alert: false,
             focus: None,
         }
@@ -291,7 +294,9 @@ impl View {
             let alias = &self.drafts[&self.slot].legacy_name;
             self.meta[self.slot - 1].agent.clone_from(alias);
         }
-        activity::evict(&mut self.messages, first);
+        if let Some(moved) = activity::evict(&mut self.messages, first) {
+            self.follow(moved);
+        }
         self.selection.retain_from(first);
         if let Some(reply) = &mut self.reply
             && reply.token.is_empty()
@@ -520,8 +525,8 @@ impl View {
         }
         match input {
             Input::Key(Key::F(5), _) => self.fold_key(),
-            Input::Key(Key::Up, Mods::ALT) => self.step(true),
-            Input::Key(Key::Down, Mods::ALT) => self.step(false),
+            bindings::TOOL_PREVIOUS => self.step(true),
+            bindings::TOOL_NEXT => self.step(false),
             Input::Key(Key::F(9), _) => {
                 self.rich = !self.rich;
                 for m in self.messages.values_mut() {

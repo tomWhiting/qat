@@ -58,8 +58,6 @@ Left = left
 Right = right
 Up = up
 Down = down
-Option-Up = tool-previous
-Option-Down = tool-next
 PageUp = page-up
 PageDown = page-down
 End = follow
@@ -94,6 +92,10 @@ Ctrl-Enter = queue
 // The shared decoder represents Backspace as a byte, with no modifiers.
 // F0 is outside its range and carries the distinct backwards edit internally.
 pub(super) const BACKSPACE_WORD: Input = Input::Key(Key::F(0), Mods::ALT);
+// Stepping between tool rows has no key of its own either. Whatever chord
+// is bound to it, the arrows keep moving the caret and the transcript.
+pub(super) const TOOL_PREVIOUS: Input = Input::Key(Key::F(0), Mods::SHIFT);
+pub(super) const TOOL_NEXT: Input = Input::Key(Key::F(0), Mods::CTRL);
 
 // Dispatch exactly once through the existing UI handlers. A user who binds
 // Enter to newline and Ctrl-Enter to send must not remap the send a second time.
@@ -153,8 +155,8 @@ pub(super) fn action(name: &str) -> Option<Input> {
         "dictate" => key(Key::F(3)),
         "auto-read" => key(Key::F(4)),
         "fold" => key(Key::F(5)),
-        "tool-previous" => Input::Key(Key::Up, Mods::ALT),
-        "tool-next" => Input::Key(Key::Down, Mods::ALT),
+        "tool-previous" => TOOL_PREVIOUS,
+        "tool-next" => TOOL_NEXT,
         "split" => key(Key::F(6)),
         "focus" => key(Key::F(7)),
         "mouse" => key(Key::F(8)),
@@ -798,6 +800,30 @@ mod tests {
             "Ctrl-Enter send · Enter newline"
         );
         assert!(Keys::parse("Option-Backspace = ignore\nAlt-Backspace = clear").is_err());
+    }
+
+    #[test]
+    fn tool_rows_have_a_chord_and_leave_the_arrows_to_the_composer() {
+        let up = Input::Key(Key::Up, Mods::ALT);
+        let down = Input::Key(Key::Down, Mods::ALT);
+        let mut keys = Keys::parse("").unwrap();
+        // Option with an arrow reaches the composer as the arrow it is.
+        assert_eq!(typed(&mut keys, b"\x1b[1;3A\x1b[1;3B", true), [up, down]);
+        assert_eq!(
+            typed(&mut keys, b"\x17k\x17j", true),
+            [TOOL_PREVIOUS, TOOL_NEXT]
+        );
+        assert_eq!(keys.keymap().hint("tool-next"), "Ctrl-W j");
+        // Anyone who wants the arrows for tool rows can say so.
+        let mut keys = Keys::parse("Option-Up = tool-previous\nOption-Down = tool-next").unwrap();
+        assert_eq!(
+            typed(&mut keys, b"\x1b[1;3A\x1b[1;3B", true),
+            [TOOL_PREVIOUS, TOOL_NEXT]
+        );
+        assert_eq!(
+            typed(&mut keys, b"\x1b[A", true),
+            [Input::Key(Key::Up, Mods::NONE)]
+        );
     }
 
     #[test]

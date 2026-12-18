@@ -62,6 +62,37 @@ pub fn decode(value: Value<'_>) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
+/// Whether `whole` already states everything `part` does: each member of
+/// an object in `part` is in `whole` with a value it covers, lists agree
+/// item for item and anything else is the same text or the same token.
+/// Member order and spacing do not matter. `1` and `1.0` are not the same
+/// token, and nesting past 32 levels is not followed, so a doubt reads as
+/// something more to show.
+pub fn covers(whole: Value<'_>, part: Value<'_>) -> bool {
+    fn at(whole: Value<'_>, part: Value<'_>, depth: usize) -> bool {
+        let (a, b) = (whole.raw(), part.raw());
+        match (a.first(), b.first()) {
+            (Some(b'{'), Some(b'{')) if depth < 32 => part.children().all(|member| {
+                member.key.is_some_and(|key| {
+                    whole
+                        .get(&decode(key))
+                        .is_some_and(|held| at(held, member.value, depth + 1))
+                })
+            }),
+            (Some(b'['), Some(b'[')) if depth < 32 => {
+                let mut rest = whole.children();
+                part.children()
+                    .all(|p| rest.next().is_some_and(|w| at(w.value, p.value, depth + 1)))
+                    && rest.next().is_none()
+            }
+            (Some(b'"'), Some(b'"')) => decode(whole) == decode(part),
+            (Some(b'{' | b'[' | b'"'), _) | (_, Some(b'{' | b'[' | b'"')) => false,
+            _ => a == b,
+        }
+    }
+    at(whole, part, 0)
+}
+
 /// Readable `name: value` lines for any JSON value, for showing a tool's
 /// arguments or structured result without its envelope. Nested members are
 /// named by path. A multi-line string follows its name, indented. Top-level
@@ -72,9 +103,16 @@ pub fn decode(value: Value<'_>) -> String {
     reason = "one bounded display section and the path of the member being written"
 )]
 pub fn fields(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize) {
+    outline(out, value, skip, limit, usize::MAX)
+}
+
+/// The same lines with each value held to `each` bytes and its full size
+/// stated, so one long text cannot crowd out the members after it.
+#[expect(clippy::disallowed_types, reason = "see `fields`")]
+pub fn outline(out: &mut String, value: Value<'_>, skip: &[&str], limit: usize, each: usize) {
     let start = out.len();
     let mut path = String::new();
-    if !walk(out, value, &mut path, skip, start + limit, 0) {
+    if !walk(out, value, &mut path, skip, (start + limit, each), 0) {
         if out.len() > start && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -91,7 +129,7 @@ fn walk(
     value: Value<'_>,
     path: &mut String,
     skip: &[&str],
-    end: usize,
+    (end, each): (usize, usize),
     depth: usize,
 ) -> bool {
     let raw = value.raw();
@@ -116,7 +154,7 @@ fn walk(
                         .map(|c| if c.is_control() { ' ' } else { c }),
                 );
             }
-            let more = walk(out, child.value, path, skip, end, depth + 1);
+            let more = walk(out, child.value, path, skip, (end, each), depth + 1);
             path.truncate(mark);
             if !more {
                 return false;
@@ -127,11 +165,16 @@ fn walk(
     if out.len() >= end {
         return false;
     }
-    let text = if raw.first() == Some(&b'"') {
+    let mut text = if raw.first() == Some(&b'"') {
         decode(value)
     } else {
         String::from_utf8_lossy(raw).into_owned()
     };
+    if text.len() > each {
+        let size = text.len();
+        text.truncate(text.floor_char_boundary(each));
+        let _ = write!(text, "… ({size} bytes)");
+    }
     let room = end - out.len();
     let keep = &text[..text.floor_char_boundary(text.len().min(room))];
     if path.is_empty() {
@@ -169,6 +212,14 @@ mod tests {
         let mut out = String::new();
         fields(&mut out, Value::parse(raw).unwrap(), &[], 20);
         assert_eq!(out, "command: ls\ntimeout: 5\n…");
+        // An outline states the size of what it shortens and carries on.
+        let long = br#"{"stdout":"0123456789abcdef","interrupted":false,"file":{"content":"line\nline\nline","lines":3}}"#;
+        let mut out = String::new();
+        outline(&mut out, Value::parse(long).unwrap(), &[], 4096, 8);
+        assert_eq!(
+            out,
+            "stdout: 01234567… (16 bytes)\ninterrupted: false\nfile.content:\n  line\n  lin… (14 bytes)\nfile.lines: 3"
+        );
         for (raw, text) in [
             ("\"plain\\ntext\"", "plain\ntext"),
             ("[]", "[]"),
@@ -177,6 +228,32 @@ mod tests {
             let mut out = String::new();
             fields(&mut out, Value::parse(raw.as_bytes()).unwrap(), &[], 64);
             assert_eq!(out, text);
+        }
+        // One value covers another that says no more than it does.
+        let whole = r#"{"a":{"x":1,"y":[1,{"k":"v\u0041"}]},"b":"two","c":null}"#;
+        for (part, covered) in [
+            (
+                r#"{ "c" : null, "a" : { "y" : [1, {"k": "vA"}], "x" : 1 }, "b":"two" }"#,
+                true,
+            ),
+            (r#"{"a":{"x":1}}"#, true),
+            ("{}", true),
+            (r#"{"a":{"x":1,"z":0}}"#, false),
+            (r#"{"a":{"y":[1]}}"#, false),
+            (r#"{"a":{"y":[1,{"k":"vA"},2]}}"#, false),
+            (r#"{"b":2}"#, false),
+            (r#"{"a":{"x":1.0}}"#, false),
+            (r#"{"a":{"x":"1"}}"#, false),
+            (r#"{"c":"null"}"#, false),
+            (r#"["a"]"#, false),
+            ("null", false),
+        ] {
+            let (w, p) = (whole.as_bytes(), part.as_bytes());
+            assert_eq!(
+                covers(Value::parse(w).unwrap(), Value::parse(p).unwrap()),
+                covered,
+                "{part}"
+            );
         }
         // Past the depth bound a member is shown as it was written.
         let deep = br#"{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}"#;

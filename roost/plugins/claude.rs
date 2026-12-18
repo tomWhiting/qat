@@ -462,7 +462,7 @@ impl Worker {
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "one run, message ID, withheld prompt, stream ID, at most 512 short message IDs and 32 tool call IDs per turn"
+    reason = "one run, message ID, withheld prompt, stream ID, at most 512 short message IDs and 96 tool call IDs per turn"
 )]
 struct Turn {
     run: String,
@@ -477,6 +477,7 @@ struct Turn {
     answered: bool,
     /// The latest tool calls this run made, to attribute a permission request.
     tools: Vec<String>,
+    data: tools::Data,
 }
 
 /// Unique for the life of a conversation. Not a secret.
@@ -557,7 +558,7 @@ impl Turn {
                         if let Some(block) = event.get("content_block") {
                             self.calls(block);
                             if block.text("type") == "tool_use"
-                                && let Some(members) = tools::call(block)
+                                && let Some(members) = tools::call(block, &mut self.data)
                             {
                                 self.tool(&members);
                             }
@@ -603,7 +604,7 @@ impl Turn {
                     let block = child.value;
                     if !assistant {
                         if block.text("type") == "tool_result"
-                            && let Some(members) = tools::result(block, detail)?
+                            && let Some(members) = tools::result(block, detail, &mut self.data)?
                         {
                             self.tool(&members);
                         }
@@ -618,7 +619,7 @@ impl Turn {
                     *index += 1;
                     self.calls(block);
                     if block.text("type") == "tool_use" {
-                        if let Some(members) = tools::call(block) {
+                        if let Some(members) = tools::call(block, &mut self.data) {
                             self.tool(&members);
                         }
                     } else if let Some((kind, text)) = block_text(true, block) {
