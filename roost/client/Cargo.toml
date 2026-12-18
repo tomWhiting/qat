@@ -1,0 +1,16 @@
+[package]
+name = "roost-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+roost-core.workspace = true
+harness-wire.workspace = true
+harness-codex.workspace = true
+harness-claude.workspace = true
+lodestone-json.workspace = true
+lodestone-search.workspace = true

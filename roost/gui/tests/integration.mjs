@@ -12,10 +12,22 @@ const exe=dir+'release/roost'
 const cwd=mkdtempSync(dir+'gui-test-')
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('ROOST_')))
 Object.assign(env,{ROOST_CODEX:fileURLToPath(new URL('../../tests/fake_codex.py',import.meta.url)),TMPDIR:dir})
+env.ROOST_DEVICE_DIR=cwd+'/registry'
+mkdirSync(env.ROOST_DEVICE_DIR,{mode:0o700})
+env.ROOST_CLAUDE=fileURLToPath(new URL('../../tests/claude_stream.py',import.meta.url))
+env.CLAUDE_CONFIG_DIR=cwd+'/.claude'
 const cli=(...args)=>execFileSync(exe,args,{env,cwd,encoding:'utf8',timeout:10000}).trim()
 const check=(n,marker)=>{
   const end=performance.now()+5000
   while(!cli('show',String(n)).includes(marker)) assert.ok(performance.now()<end,marker)
+}
+async function checkIsolated(link) {
+  const {origin,hash}=new URL(link)
+  for(const op of ['route','device','switch']){
+    const res=await fetch(origin+'/room',{method:'POST',headers:{origin,authorization:'Bearer '+hash.split('.')[1]},
+      body:JSON.stringify({n:1,op,body:op==='route'?'codex':''})})
+    assert.equal(res.status,403)
+  }
 }
 let bridge,b,ok=false
 try {
@@ -34,6 +46,10 @@ try {
   const bearer='Bearer '+uri.hash.split('.')[1]
   assert.equal((await fetch(uri.origin+'/room',{method:'POST',headers:{origin:'https://invalid.example',authorization:bearer}})).status,403)
   assert.equal((await fetch(uri.origin+'/room',{method:'POST',headers:{origin:uri.origin,authorization:bearer},body:JSON.stringify({op:'stop',n:1})})).status,400)
+  for(const payload of [{op:'route',body:'other'},{op:'route',body:'claude',cwd:'/user-input'},{op:'device',context:'wrong'}]) {
+    const res=await fetch(uri.origin+'/room',{method:'POST',headers:{origin:uri.origin,authorization:bearer},body:JSON.stringify({n:1,...payload})})
+    assert.equal(res.status,400)
+  }
   if(process.argv.includes('--webkit')) {
     const native=execFileSync(dir+'release/roost-webkit-test',[dir+'release/roost-gui/embed.html','live'],
       {env,input:address+'\n',encoding:'utf8',timeout:22000})
@@ -161,6 +177,16 @@ try {
   console.log('60-slot roster, working slot 60 and return to draft OK')
   await js('q("#resume").click()')
   await wait('q(".session")?.textContent.includes("Saved work")')
+  assert.equal(await js('q("#provider").textContent'),'Codex')
+  assert.equal(await js('q("#saved").scrollWidth===q("#saved").clientWidth'),true)
+  await js('q("#live").click()')
+  assert.equal(await js('q("#choices").childElementCount'),60)
+  await js('q("#term").value="unsent draft"; q("#term").dispatchEvent(new Event("input"))')
+  assert.equal(await js('q("#choices").childElementCount'),1)
+  await js('q("#term").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}))')
+  assert.equal(await js('document.activeElement.textContent.includes("Live #1")'),true)
+  await js('q("#history").click()')
+  assert.equal(await js('q("#term").value'),'')
   await js('q("#allProjects").click()')
   await wait('q("#choices").textContent.includes("/other/project")')
   await js('q("#term").value="vscode project";q("#term").dispatchEvent(new Event("input"))')
@@ -169,6 +195,11 @@ try {
   await wait('q(".session")?.textContent.includes("rare-9")')
   await js('q("#recent").click()')
   await wait('!q("#older").disabled')
+  await js('q("#older").click()')
+  await wait('q(".session")?.textContent.includes("Rare title")')
+  await js('q("#newer").click()')
+  await wait('q("#choices").textContent.includes("/other/project")')
+  assert.equal(await js('q("#newer").disabled'),true)
   await js('q("#older").click()')
   await wait('q(".session")?.textContent.includes("Rare title")')
   await js('q(".session").click()')
@@ -188,6 +219,40 @@ try {
   await js('q("#rooms").firstElementChild.click()')
   await wait('q("#draft").value==="still unsent"&&root.textContent.includes("After flood")')
   console.log('Saved session scope, provider search, pagination, resume, direct ID, live reuse OK')
+  // Slot one exists on both hosts. Drafts and references must follow their
+  // original generation, even through a same-number switch.
+  await js('q("#roomLink").click(); q("#newClaude").click()')
+  await wait('q("#recipient").textContent.includes("Claude Code")&&q("#rooms").childElementCount===1')
+  assert.equal(await js('q("#draft").value'),'')
+  await js('q("#draft").value="Claude message"; q("#draft").dispatchEvent(new Event("input")); q("#send").click()')
+  await wait('root.textContent.includes("Reply Claude message")&&q("#draft").value===""')
+  await js('q("#draft").value="Claude draft"; q("#draft").dispatchEvent(new Event("input"));q("#roomLink").click()')
+  await wait('q("#total").textContent==="5"')
+  await js('q("#list").lastElementChild.querySelector(".endpoint").click()')
+  await wait('q("#draft").value==="still unsent"&&root.textContent.includes("After flood")')
+  await js('q("#close").click();q("#resume").click();q("#device").click()')
+  await wait('q("#choices").textContent.includes("Claude Code")')
+  await js('q("#term").value="Claude draft"; q("#term").dispatchEvent(new Event("input"))')
+  assert.equal(await js('q("#choices").childElementCount'),1)
+  await js('q(".session").click()')
+  await wait('q("#draft").value==="Claude draft"&&root.textContent.includes("Reply Claude message")')
+  await js('q("#newCodex").click()')
+  await wait('q("#recipient").textContent.includes("Codex")&&q("#rooms").childElementCount===63')
+  assert.equal(await js('q("#draft").value'),'')
+  await js('q("#rooms").firstElementChild.click()')
+  await wait('q("#draft").value==="still unsent"&&root.textContent.includes("After flood")')
+  assert.ok(!cli('show','1').includes("Claude message"))
+  await js('q("#resume").click();q("#device").click()')
+  await wait('q("#choices").textContent.includes("Claude Code")')
+  await js('q("#term").value="Claude draft";q("#term").dispatchEvent(new Event("input"))')
+  cli('--provider','claude','stop','--force')
+  cli('--provider','claude','ask','replacement')
+  await js('q(".session").click()')
+  await wait('q("#saved").open&&q("#result").textContent.includes("Host changed")')
+  assert.equal(await js('q("#draft").value'),'still unsent')
+  await js('q("#dismiss").click()')
+  cli('--provider','claude','stop','--force')
+  console.log('Device switching, mixed providers, slot isolation, draft retention and stale destination refusal OK')
   cli('send','1','question')
   await wait('q("#notice").textContent.includes("Answer in the terminal")&&q("#send").disabled')
   cli('stop','--force')
@@ -206,6 +271,63 @@ try {
   await b.size(900,720)
   await pressure(b)
 
+  // Switching with a running Claude worker must leave its process and draft intact.
+  const work=cwd+'/claude', config=work+'/.claude', project=config+'/projects/'+work.replace(/[^a-zA-Z0-9]/g,'-')
+  const id='1cc9deaa-c88d-46a3-b246-0a8bfbbb2222'
+  mkdirSync(project,{recursive:true})
+  const claudeEnv={...env,HOME:work,CLAUDE_CONFIG_DIR:config,ROOST_PROVIDER:dir+'release/roost-claude',
+    ROOST_CLAUDE:fileURLToPath(new URL('../../tests/claude_stream.py',import.meta.url))}
+  const claude=(...args)=>execFileSync(exe,args,{cwd:work,env:claudeEnv,encoding:'utf8',timeout:10000}).trim()
+  writeFileSync(project+'/'+id+'.jsonl',[
+    {type:'user',cwd:work,sessionId:id,message:{role:'user',content:'Planning notes'}},
+    {type:'custom-title',sessionId:id,customTitle:'Planning archive'}
+  ].map(r=>JSON.stringify(r)).join('\n')+'\n')
+  assert.equal(claude('ask','background'),'1')
+  const primary=JSON.parse(claude('start','--json'))
+  const client=spawn(exe,['gui','1','--url'],{cwd:work,env:claudeEnv,stdio:['ignore','pipe','inherit']})
+  try {
+    const [link]=await once(createInterface({input:client.stdout}),'line',{signal:AbortSignal.timeout(10000)})
+    await b.load(link)
+    await wait('document.querySelector("#messages")?.shadowRoot?.textContent.includes("Reply background")')
+    await js('window.q=s=>document.querySelector(s); window.root=q("#messages").shadowRoot; true')
+    const pid=claude('show','1').match(/pid=([0-9]+)/)[1]
+    await js('q("#draft").value="unsent"; q("#draft").dispatchEvent(new Event("input")); q("#resume").click()')
+    await wait('q("#provider").textContent==="Claude Code"&&q(".session")?.textContent.includes("Planning archive")')
+    assert.ok(await js('q("#sessionHint").textContent.includes("next message")'))
+    assert.equal(JSON.parse(claude('list','--json')).slots.length,1)
+    await js('q(".session").click()')
+    await wait('q("#status").textContent.includes("#2") && !q("#resume").disabled')
+    assert.equal(JSON.parse(claude('list','--json')).slots[1].thread,id)
+    await js('q("#draft").value="continue";q("#draft").dispatchEvent(new Event("input"));q("#send").click()')
+    await wait('root.textContent.includes("Reply continue") && root.textContent.includes("resumed=True")')
+    await js('q("#resume").click()')
+    await wait('q(".session")?.textContent.includes("Live #2")')
+    await js('q("#live").click(); q(".session").click()')
+    await wait('q("#draft").value==="unsent" && root.textContent.includes("Reply background")')
+    assert.equal(JSON.parse(claude('list','--json')).slots.length,2)
+    claude('send','1','finish background')
+    await wait('root.textContent.includes("Reply finish background pid='+pid+' resumed=False")')
+    console.log('Claude session discovery, deferred resume, slot reuse, worker and draft retention OK')
+    assert.equal(claude('--provider','codex','ask','secondary'),'1')
+  } finally {
+    client.kill()
+    claude('stop','--force')
+  }
+  // The CLI can still reach the secondary host when the old primary path
+  // is unusable. A GUI that probes the primary first rejects this launch.
+  let fallback
+  try {
+    writeFileSync(primary.path,'stale',{flag:'wx'})
+    fallback=spawn(exe,['gui','1','--url'],{cwd:work,env,stdio:['ignore','pipe','inherit']})
+    const [link]=await once(createInterface({input:fallback.stdout}),'line',{signal:AbortSignal.timeout(10000)})
+    await b.load(link)
+    await wait('document.querySelector("#messages")?.shadowRoot?.textContent.includes("Completed secondary")')
+    assert.equal(JSON.parse(claude('--provider','codex','list','--json')).slots.length,1)
+    console.log('GUI follows CLI selection after primary host exit OK')
+  } finally {
+    fallback?.kill()
+    claude('--provider','codex','stop','--force')
+  }
   // A different project can have a read-only provider while the first stays writable.
   const local=cwd+'/follow'
   mkdirSync(local+'/sessions',{recursive:true})
@@ -223,6 +345,8 @@ try {
     await js('window.q=s=>document.querySelector(s);true')
     await wait('q("#status").textContent.includes("Read only")')
     assert.equal(await js('["draft","send","queue","new","resume"].every(id=>q("#"+id).disabled)'),true)
+    assert.ok(await js('q("#routes").hidden&&q("#device").hidden'))
+    await checkIsolated(link)
     append('while attached')
     await wait('q("#messages").shadowRoot.textContent.includes("while attached")')
     writeFileSync(announcement+'.next',JSON.stringify({session:'b',record}))
@@ -234,6 +358,16 @@ try {
     follow.kill()
     observer('stop')
   }
+  // The writable project host is still running, but only the demo has slot 60.
+  const demo=spawn(exe,['--demo','gui','60','--url'],{cwd,env,stdio:['ignore','pipe','inherit']})
+  try {
+    const [link]=await once(createInterface({input:demo.stdout}),'line',{signal:AbortSignal.timeout(10000)})
+    await checkIsolated(link)
+    console.log('Demo launch and routing isolation OK')
+  } finally {
+    demo.kill()
+    cli('--demo','stop','--force')
+  }
   assert.deepEqual(b.exceptions,[])
   ok=true
 } catch(e) {
@@ -242,6 +376,7 @@ try {
 } finally {
   if(b)await b.close()
   if(bridge&&bridge.exitCode===null)bridge.kill()
+  if(!ok){try{cli('--provider','claude','stop','--force')}catch{}}
   cli('stop','--force')
   if(ok)rmSync(cwd,{force:true,recursive:true})
 }

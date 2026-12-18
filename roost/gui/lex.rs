@@ -107,7 +107,7 @@ mod tests {
         assert_eq!(lex(5, 4), 0);
         assert_eq!(lex(4, CAP + 1), 0);
         INPUT.with_borrow_mut(|b| {
-            for chunk in b[4..].chunks_exact_mut(2) {
+            for chunk in b[4..].as_chunks_mut::<2>().0 {
                 chunk.copy_from_slice(b"1 ");
             }
         });

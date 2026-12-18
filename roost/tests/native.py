@@ -91,6 +91,23 @@ def claude():
         cli("queue",n,"after expiry")
         again=check(n,"Reply after expiry")
         assert len(set(re.findall(r"pid=(\d+)",again)))==2 and again.count("resumed=True")==2
+        for reason in ("background","subagent","ambiguous"):
+            n=cli("ask",reason)
+            first=check(n,"Reply "+reason)
+            pid=re.search(r"pid=(\d+)",first)[1]
+            cli("queue",n,"finish background")
+            same=check(n,"Reply finish background")
+            assert same.count("pid="+pid+" resumed=False")==2,same
+            # The final empty snapshot arrives after the turn. Wait for
+            # the adapter to close this worker before asking it to resume.
+            deadline=time.monotonic()+3
+            while True:
+                try: os.kill(int(pid),0)
+                except ProcessLookupError: break
+                assert time.monotonic()<deadline,"worker did not expire"
+                time.sleep(.01)
+            cli("send",n,"after tasks")
+            assert "Reply after tasks pid="+pid+" " not in check(n,"Reply after tasks")
     finally:
         cli("stop","--force")
     env["ROOST_PROVIDER"]=str(root/"plugins/claude")

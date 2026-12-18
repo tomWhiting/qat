@@ -1,0 +1,676 @@
+//! One modal above the terminal frame. Its editor never borrows the conversation draft.
+use super::*;
+use crate::json::Json;
+use crate::protocol;
+use protocol::{Method, quick};
+use roost_client::launch;
+
+pub(super) struct Jump {
+    pub host: Endpoint,
+    pub beside: bool,
+    pub goal: Goal,
+}
+#[derive(Clone, Copy)]
+pub(super) enum Goal {
+    New,
+    Saved,
+    Live(usize),
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Shortcut(&'static str),
+    Prompt(&'static str),
+    Browse(&'static str),
+    Launch(Goal, bool),
+    Start(&'static str, Goal, bool),
+    Live(usize, usize),
+    Attention,
+    Model,
+    Skill,
+    Voice(&'static str),
+    Native(&'static Method),
+}
+use Action::*;
+
+mod local;
+use local::LOCAL;
+mod overlay;
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "one bounded label and search string per local or generated action"
+)]
+struct Entry {
+    title: String,
+    hint: String,
+    terms: String,
+    action: Action,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "local actions plus one compiled catalogue, or up to 256 provider choices"
+)]
+pub(super) struct Palette {
+    entries: Vec<Entry>,
+    hosts: Vec<Endpoint>,
+    routing: Option<(Goal, bool)>,
+    results: Vec<(usize, usize)>,
+    selected: usize,
+    editor: Draft,
+    prompt: bool,
+    loading: Option<&'static str>,
+    heading: &'static str,
+    empty: String,
+    error: &'static str,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "bounded catalogue labels, 128-byte query and one 4096-byte argument"
+)]
+impl Palette {
+    pub(super) fn new(provider: &str) -> Self {
+        let mut p = Self {
+            entries: Vec::new(),
+            hosts: Vec::new(),
+            routing: None,
+            results: Vec::new(),
+            selected: 0,
+            editor: Draft::default(),
+            prompt: false,
+            loading: None,
+            heading: "Commands",
+            empty: "No matches".into(),
+            error: "",
+        };
+        let has = |cap| provider.split_whitespace().skip(1).any(|word| word == cap);
+        for &(title, hint, terms, action) in LOCAL {
+            let available = match action {
+                Browse("model") => has("models") || protocol::legacy_models(provider),
+                Browse("skills") => has("skills"),
+                Launch(..) | Browse("device") => launch::can_route(provider),
+                Shortcut("fork" | "edit") => has("fork"),
+                Shortcut("recent") => has("recent"),
+                Prompt("resume") => has("resume") && !has("observe"),
+                Shortcut("reply") => has("approval") || has("approvals") || has("questions"),
+                Prompt("interrupt") => has("interrupt"),
+                Prompt("me") => true,
+                Prompt(_) | Shortcut("new") => !has("observe"),
+                _ => true,
+            };
+            if !available {
+                continue;
+            }
+            if let Launch(goal, path) = action {
+                for b in launch::BUILTINS {
+                    p.add(
+                        title.replace("{}", b.name),
+                        hint,
+                        terms,
+                        Start(b.key, goal, path),
+                    );
+                }
+            } else {
+                p.add(title.into(), hint, terms, action);
+            }
+        }
+        let name = provider.split_whitespace().next().unwrap_or("");
+        if let Some((_, methods)) = protocol::catalog(name) {
+            p.add(
+                "Inspect provider protocol".into(),
+                "Filter",
+                "protocol api catalogue methods",
+                Prompt("protocol"),
+            );
+            for m in methods
+                .iter()
+                .filter(|m| has("control") && protocol::call_route(name, m))
+            {
+                let (label, hint) = if let Some(label) = quick(m.name) {
+                    (String::from(label), "Read")
+                } else {
+                    let mut title = String::new();
+                    for c in m.name.chars() {
+                        if c.is_ascii_alphanumeric() {
+                            if c.is_ascii_uppercase() && !title.is_empty() {
+                                title.push(' ');
+                            }
+                            title.push(if title.is_empty() {
+                                c.to_ascii_uppercase()
+                            } else {
+                                c.to_ascii_lowercase()
+                            });
+                        } else {
+                            title.push(' ');
+                        }
+                    }
+                    (title, "Review")
+                };
+                p.add(
+                    label,
+                    hint,
+                    &format!("{name} {} native call", m.name),
+                    Native(m),
+                );
+            }
+        }
+        p.filter();
+        p
+    }
+
+    fn add(&mut self, title: String, hint: &str, aliases: &str, action: Action) {
+        let terms = format!("{title} {aliases}").to_lowercase();
+        self.entries.push(Entry {
+            title,
+            hint: hint.into(),
+            terms,
+            action,
+        });
+    }
+    // A toolbar click enters the same prompt as a palette selection.
+    pub(super) fn field(v: &mut View, field: &str) -> Option<Self> {
+        let mut panel = Self::new(&v.provider);
+        let Some(index) = panel.results.iter().position(|&(_, i)| {
+            matches!(
+                panel.entries[i].action, Browse(op)|Prompt(op) if op==field
+            )
+        }) else {
+            v.notice = "This provider does not offer that action".into();
+            return None;
+        };
+        panel.selected = index;
+        match panel.entry()?.action {
+            Browse(topic) => {
+                if !panel.browse(topic, v) {
+                    return None;
+                }
+            }
+            Prompt(_) => panel.prompt = true,
+            _ => return None,
+        }
+        Some(panel)
+    }
+    fn filter(&mut self) {
+        self.selected = 0;
+        self.results.clear();
+        let Ok(text) = std::str::from_utf8(&self.editor.text) else {
+            return;
+        };
+        let query = text.trim().trim_start_matches('/').to_lowercase();
+        for (i, e) in self.entries.iter().enumerate() {
+            if query.split_whitespace().all(|word| e.terms.contains(word)) {
+                // Stable declaration order for ties. Prefer titles over aliases.
+                let rank = if e.terms.starts_with(&query) {
+                    0
+                } else if e.terms.contains(&query) {
+                    1
+                } else {
+                    2
+                };
+                let group = match e.action {
+                    Native(m) if query.eq_ignore_ascii_case(m.name) => 0,
+                    Native(m) if quick(m.name).is_none() => 6,
+                    Native(_) => 3,
+                    _ => 0,
+                };
+                self.results.push((rank + group, i));
+            }
+        }
+        self.results.sort_unstable();
+    }
+    fn entry(&self) -> Option<&Entry> {
+        self.results
+            .get(self.selected)
+            .map(|&(_, i)| &self.entries[i])
+    }
+    pub(super) fn catalog(&mut self, data: &str) -> bool {
+        if self.loading == Some("device") {
+            return false;
+        }
+        let Some(topic) = self.loading.take() else {
+            return false;
+        };
+        let mut menu = commands::Menu::browsing(topic);
+        menu.catalog(data);
+        let entries = menu.entries.unwrap_or_default();
+        self.empty = if entries.is_empty() {
+            menu.failure
+                .unwrap_or_else(|| "No choices available".into())
+        } else {
+            "No matches".into()
+        };
+        for (id, about) in entries {
+            if topic == "model" {
+                self.add(id, &about, &about, Model);
+            } else {
+                self.add(id, &about, &about, Skill);
+            }
+        }
+        self.filter();
+        true
+    }
+    fn browse(&mut self, topic: &'static str, v: &mut View) -> bool {
+        self.entries.clear();
+        self.editor = Draft::default();
+        self.heading = match topic {
+            "device" => {
+                if !v.start_job(Task::Device, "") {
+                    return false;
+                }
+                self.loading = Some(topic);
+                self.empty = "Looking up live sessions…".into();
+                "Finding sessions…"
+            }
+            "voice" => {
+                for &(id, mode) in crate::voice::Voice::MODES {
+                    let labels = mode.labels().concat();
+                    let title = if mode == v.voice {
+                        format!("✓ {id}")
+                    } else {
+                        id.into()
+                    };
+                    self.add(title, &labels, id, Voice(id));
+                }
+                "Choose voice mode"
+            }
+            _ => {
+                if !v.start_job(Task::Catalog, "") {
+                    return false;
+                }
+                self.loading = Some(topic);
+                self.empty = "Loading…".into();
+                if topic == "model" {
+                    "Choose model"
+                } else {
+                    "Choose skill"
+                }
+            }
+        };
+        self.filter();
+        true
+    }
+
+    pub(super) fn pending(&self, task: Task) -> bool {
+        match task {
+            Task::Device => self.loading == Some("device"),
+            Task::Route => self.routing.is_some(),
+            _ => false,
+        }
+    }
+    pub(super) fn devices(&mut self, text: &str) {
+        self.heading = "Device sessions";
+        self.loading = None;
+        self.empty = "No live sessions found".into();
+        let Some(root) = roost_client::device::parse(text) else {
+            return;
+        };
+        let Some(hosts) = root.get("hosts") else {
+            return;
+        };
+        for h in hosts.children().take(256) {
+            let Some(endpoint) = Endpoint::from_record(h.value) else {
+                continue;
+            };
+            let Some(slots) = h.value.get("slots") else {
+                continue;
+            };
+            let provider = h.value.text("provider");
+            let folder = wire::label(
+                endpoint
+                    .cwd
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("/"),
+            );
+            let project = format!("{}", endpoint.cwd.display());
+            let key = self.hosts.len();
+            self.hosts.push(endpoint);
+            for item in slots.children().take(128) {
+                let row = item.value;
+                let Some(n) = row
+                    .get("slot")
+                    .and_then(|v| v.raw_id().parse::<usize>().ok())
+                    .filter(|i| (1..=128).contains(i))
+                else {
+                    continue;
+                };
+                let agent = row.text("agent");
+                let title = row.text("title");
+                let name = if agent.is_empty() { &title } else { &agent };
+                let state = row.text("state");
+                self.add(
+                    format!("{provider} #{n}  {}  · {folder}", wire::label(name)),
+                    &wire::label(&state),
+                    &format!(
+                        "{project} {title} {} {}",
+                        row.text("model"),
+                        row.text("thread")
+                    ),
+                    Live(key, n),
+                );
+            }
+        }
+        if !self.entries.is_empty() {
+            self.empty = "No matches".into();
+        }
+        self.filter();
+    }
+    fn start(
+        &mut self,
+        v: &mut View,
+        provider: &str,
+        folder: &str,
+        goal: Goal,
+        beside: bool,
+    ) -> bool {
+        if !v.start_job(Task::Route, &format!("{provider}\t{folder}")) {
+            return false;
+        }
+        self.entries.clear();
+        self.results.clear();
+        self.editor = Draft::default();
+        self.prompt = false;
+        self.heading = "Opening project";
+        self.empty = "Connecting…".into();
+        self.routing = Some((goal, beside));
+        true
+    }
+    pub(super) fn routed(&self, data: &str) -> Option<Jump> {
+        let (goal, beside) = self.routing?;
+        Some(Jump {
+            host: Endpoint::from_record(roost_client::device::parse(data)?)?,
+            goal,
+            beside,
+        })
+    }
+
+    // Return a key only after closing. Reuse the regular pane dispatch including
+    // voice ownership, loading a different slot and unsaved-draft protection.
+    pub(super) fn input(mut self, input: Input, size: Size, v: &mut View) -> Option<Input> {
+        let area = self.area(size);
+        let mut accept = false;
+        match input {
+            Input::Key(Key::Escape | Key::F(11), _) | Input::Byte(3 | 4 | 31) => return None,
+            Input::Mouse(m) if m.kind == MouseKind::Press && m.mods.is_empty() => {
+                let x = usize::from(m.col).saturating_sub(1);
+                let y = usize::from(m.row).saturating_sub(1);
+                if m.button == Button::Left {
+                    if !(area.x..area.x + area.width).contains(&x)
+                        || !(area.y..area.y + area.height).contains(&y)
+                    {
+                        return None;
+                    }
+                    if !self.prompt && (area.y + 2..area.y + area.height - 1).contains(&y) {
+                        let index = area.start + y - area.y - 2;
+                        if index < self.results.len() {
+                            self.selected = index;
+                            accept = true;
+                        }
+                    }
+                } else if !self.prompt {
+                    match m.button {
+                        Button::WheelUp => self.move_by(-1),
+                        Button::WheelDown => self.move_by(1),
+                        _ => {}
+                    }
+                }
+            }
+            Input::Key(Key::Up | Key::BackTab, _) if !self.prompt => self.move_by(-1),
+            Input::Key(Key::Down, _) | Input::Byte(9) if !self.prompt => self.move_by(1),
+            Input::Key(Key::PageUp, _) if !self.prompt => {
+                self.move_by(-((area.height - 3) as isize))
+            }
+            Input::Key(Key::PageDown, _) if !self.prompt => {
+                self.move_by((area.height - 3) as isize)
+            }
+            Input::Byte(13 | 10 | 25) => accept = true,
+            Input::Byte(15)
+                if self
+                    .entry()
+                    .is_some_and(|e| matches!(e.action, Live(..) | Start(..))) =>
+            {
+                accept = true
+            }
+            Input::Byte(15) | Input::Mouse(_) => {}
+            Input::Key(Key::End, _) => self.editor.edit(Input::Byte(5)),
+            Input::Pasted(0..=31 | 127) => {
+                self.editor.overflow = true;
+            }
+            _ => {
+                let limit = if self.prompt { 4096 } else { 128 };
+                if self.editor.text.len() >= limit
+                    && matches!(input, Input::Byte(32..=126 | 128..=255) | Input::Pasted(_))
+                {
+                    self.editor.overflow = true;
+                } else {
+                    // This single-line editor only inserts or deletes. A caret
+                    // move must never change the action that Enter will run.
+                    let len = self.editor.text.len();
+                    self.editor.edit(input);
+                    if !self.prompt && self.editor.text.len() != len {
+                        self.filter();
+                    }
+                    self.error = "";
+                }
+            }
+        }
+        if accept
+            && !self.editor.overflow
+            && let Some(entry) = self.entry()
+        {
+            let confirm = input == Input::Byte(25);
+            let beside = input == Input::Byte(15);
+            match entry.action {
+                Live(i, n) if !confirm => {
+                    v.jump = Some(Jump {
+                        host: self.hosts[i].clone(),
+                        goal: Goal::Live(n),
+                        beside,
+                    });
+                    return None;
+                }
+                Start(provider, goal, path) if !confirm => {
+                    if path && !self.prompt {
+                        self.prompt = true;
+                        self.editor = Draft::default();
+                    } else {
+                        let folder = String::from_utf8_lossy(&self.editor.text);
+                        let cwd = if path { folder.trim() } else { "" };
+                        if path && !std::path::Path::new(cwd).is_absolute() {
+                            self.error = "Enter an absolute directory path";
+                        } else if !self.start(v, provider, &String::from(cwd), goal, beside) {
+                            return None;
+                        }
+                    }
+                    v.palette = Some(self);
+                    return None;
+                }
+                _ => {}
+            }
+            if self.prompt {
+                let Ok(text) = std::str::from_utf8(&self.editor.text) else {
+                    v.palette = Some(self);
+                    return None;
+                };
+                let value = text.trim();
+                if confirm && matches!(entry.action, Skill | Prompt("name" | "me" | "protocol")) {
+                    v.palette = Some(self);
+                    return None;
+                }
+                let (op, arg) = match entry.action {
+                    Prompt(op @ ("name" | "me")) if !value.is_empty() => (op, String::from(value)),
+                    Prompt("name" | "me") => {
+                        self.error = "Name required";
+                        ("", "".into())
+                    }
+                    Prompt("resume") => {
+                        if value.is_empty()
+                            || value.len() > 128
+                            || !value
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        {
+                            self.error = "Enter a session ID";
+                            ("", "".into())
+                        } else {
+                            ("resume", String::from(value))
+                        }
+                    }
+                    Prompt("protocol") => ("protocol", String::from(value)),
+                    Prompt(op @ ("send" | "queue")) if confirm => {
+                        if !v.send_message_only(op == "queue") {
+                            self.error = "Type a message in the draft first";
+                        } else {
+                            return None;
+                        }
+                        ("", "".into())
+                    }
+                    Prompt(op) if confirm => (op, String::new()),
+                    Skill => ("skill", format!("{} {value}", entry.title)),
+                    Native(m) if confirm => {
+                        let json = if value.is_empty() { "{}" } else { value };
+                        if lodestone_json::Value::parse(json.as_bytes())
+                            .is_ok_and(|v| v.raw()[0] == b'{')
+                        {
+                            ("call", format!("{} {json}", m.name))
+                        } else {
+                            self.error = "Expected a JSON object";
+                            ("", "".into())
+                        }
+                    }
+                    _ => ("", "".into()),
+                };
+                if !op.is_empty() {
+                    v.execute(op, &arg);
+                    return None;
+                }
+            } else if !confirm {
+                match entry.action {
+                    Attention => {
+                        v.picker = Some(Picker::live(v.slot, &v.provider));
+                        v.picker_key(Input::Byte(9));
+                        return None;
+                    }
+                    Shortcut(name) => return bindings::action(name),
+                    Browse(topic) => {
+                        if !self.browse(topic, v) {
+                            return None;
+                        }
+                    }
+                    Model => {
+                        v.execute("model", &entry.title);
+                        return None;
+                    }
+                    Voice(id) => {
+                        v.execute("voice", id);
+                        return None;
+                    }
+                    Native(m) if quick(m.name).is_some() => {
+                        v.execute("call", protocol::read_request(m));
+                        return None;
+                    }
+                    _ => {
+                        self.prompt = true;
+                        self.editor = Draft::default();
+                    }
+                }
+            }
+        }
+        v.palette = Some(self);
+        None
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.results.len().saturating_sub(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_methods_are_exactly_the_advertised_outbound_routes() {
+        for provider in ["codex control", "claude control"] {
+            let name = provider.split_whitespace().next().unwrap();
+            let mut p = Palette::new(provider);
+            let methods = protocol::catalog(name).unwrap().1;
+            let mut actual = p.entries.iter().filter_map(|e| match e.action {
+                Native(m) => Some(m.name),
+                _ => None,
+            });
+            for m in methods.iter().filter(|m| protocol::call_route(name, m)) {
+                assert_eq!(actual.next(), Some(m.name));
+                if quick(m.name).is_some() {
+                    assert!(
+                        m.required.iter().all(|&key| key == "threadId"),
+                        "{}",
+                        m.name
+                    );
+                }
+            }
+            assert_eq!(actual.next(), None);
+            for m in methods.iter().filter(|m| protocol::call_route(name, m)) {
+                p.editor.text = m.name.as_bytes().into();
+                p.filter();
+                assert!(p.results.iter().any(
+                    |&(_, i)| matches!(p.entries[i].action,Native(item) if item.name==m.name)
+                ));
+            }
+        }
+        for provider in ["claude observe", "codex observe", "custom control", ""] {
+            let p = Palette::new(provider);
+            assert!(!p.entries.iter().any(|e| matches!(e.action, Native(_))));
+        }
+        assert_eq!(quick("thread/delete"), None);
+        assert_eq!(quick("set_permission_mode"), None);
+    }
+
+    #[test]
+    fn claude_model_field_and_search_share_the_writable_picker() {
+        for provider in ["claude send control models", "claude send control"] {
+            let mut p = Palette::new(provider);
+            p.editor.text = b"model".to_vec();
+            p.filter();
+            assert!(matches!(p.entry().unwrap().action, Browse("model")));
+        }
+        for provider in ["claude observe", "claude observe control", "custom control"] {
+            let p = Palette::new(provider);
+            assert!(
+                !p.entries
+                    .iter()
+                    .any(|e| matches!(e.action, Browse("model")))
+            );
+        }
+    }
+
+    #[test]
+    fn local_actions_win_over_native_matches_and_keep_their_bindings() {
+        for &(_, _, _, action) in LOCAL {
+            if let Shortcut(name) = action {
+                assert!(bindings::action(name).is_some(), "{name}");
+            }
+        }
+        let mut p = Palette::new("codex control models skills recent");
+        for (query, title) in [
+            ("new claude", "New Claude session"),
+            ("new codex", "New Codex session"),
+            ("device", "Device sessions"),
+            ("MODEL", "Choose model"),
+            ("/skills", "Browse skills"),
+            ("session resume", "Resume saved session"),
+            ("limits rate", "Show rate limits"),
+            ("keys", "Keyboard shortcuts"),
+        ] {
+            p.editor.text = query.as_bytes().into();
+            p.filter();
+            assert_eq!(p.entry().unwrap().title, title);
+        }
+    }
+}

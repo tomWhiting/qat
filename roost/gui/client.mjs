@@ -1,8 +1,8 @@
 // Optional adapter. A host embedding the surface can skip this entire module.
-export function connect(key, endpoint='/room') {
+export function connect(key, endpoint='/room', context='') {
   async function post(op,n,body,signal) {
     const response=await fetch(endpoint,{
-      method:'POST',body:JSON.stringify({op,n,body}),signal,
+      method:'POST',body:JSON.stringify({op,n,body,context}),signal,
       headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
       credentials:'omit',redirect:'error',cache:'no-store'
     })
@@ -10,6 +10,16 @@ export function connect(key, endpoint='/room') {
     return response
   }
   return {
+    async device(signal) {
+      const data=await (await post('device',1,'',signal)).json()
+      if(data.error)throw Error(data.error)
+      return data.hosts
+    },
+    async route(provider) {
+      const data=await (await post('route',1,provider,AbortSignal.timeout(20000))).json()
+      if(data.error)throw Error(data.error)
+      return data
+    },
     async sessions(n,all,query,cursor,signal) {
       const body=[all?'all':'here',cursor,query].join('\t')
       const page=await (await post('sessions',n,body,signal)).json()

@@ -30,7 +30,7 @@ config.mkdir(mode=0o700)
 work=home/"project"
 work.mkdir()
 env=dict(PATH=os.environ["PATH"],HOME=str(home),CODEX_HOME=str(config),ROOST_CODEX=codex,
-         TMPDIR=str(work),LANG="en_US.UTF-8",RUST_LOG="error",NO_PROXY="127.0.0.1")
+         LANG="en_US.UTF-8",RUST_LOG="error",NO_PROXY="127.0.0.1")
 tickets=set()
 release=threading.Event()
 burst=threading.Event()
@@ -158,6 +158,12 @@ try:
     assert len(ids)==total
     print(total,"concurrent streams, launched in",round(time.monotonic()-start_time,3),"s. RSS KiB",before,"->",rss(p.pid),flush=True)
     wait_text(1,"Live roost-test-1")
+    # Control calls share the live stream, without appending their response.
+    for slot in {1,total}:
+        scope = json.loads(cli("call",str(slot),"thread/read"))["thread"]
+        assert ids[scope["id"]]==slot, scope["id"]
+        assert scope["id"] not in cli("show",str(slot)).partition("\n\n")[2]
+    print("Live thread/read calls bound to their own slots",flush=True)
     sys.path.insert(0,str(app/"tests"))
     import smoke
     smoke.directory,smoke.env,smoke.binary=work,{**env,"TERM":"xterm-256color"},exe

@@ -6,6 +6,40 @@ question, require independent replies and a surviving host across detach.
 For the second, require the exact late ID, the cross-buffer Unicode match
 and no published hit from a malformed record. Timing is descriptive.
 
+## Native protocols
+
+Run `harness/check` from the Roost package for workspace tests, dependency
+checks, release builds, control deadlines, synthetic peers and a private
+terminal. With retained provider captures and local binaries, run the full
+check. Paths are relative to this package or absolute.
+
+```sh
+harness/check ../../capability-map \
+  ../../claude-catalog-352/inputs/node_modules/@anthropic-ai/claude-agent-sdk \
+  "$(command -v codex-channels)" "$(command -v claude)"
+```
+
+The full check also reconstructs both descriptor tables and compares the
+380 release IDs with the original map. It checks Claude control probes and
+uses private workspaces under `target` with synthetic loopback responses.
+No live model account is needed. Use `python3 -IB tests/lyx.py` to check
+the observer boundary and `python3 -IB tests/smoke.py` for terminal regressions.
+
+On macOS 26.6.2 arm64, based on `fb98a2a`, two concurrent Codex streams
+returned the correct thread for each slot during generation. Resume,
+catalogue discovery, eleven-turn history, search and branching worked
+across host restarts. A permission refusal through Claude left the requested
+file absent. A subsequent approval wrote the exact bytes in the fixture.
+Context, model and cost queries returned to the requesting client.
+Release sizes before and after were 1,200,672 and 1,368,480 bytes for Roost,
+454,032 and 504,304 for the native Claude adapter. These are file sizes.
+No comparative memory or latency claim follows.
+
+Synthetic calls check framing and correlation with placeholder parameters.
+The end-to-end checks exercise a subset of methods. Before adding any new
+approval kind, demonstrate refusal, cancellation, stale responses and an
+explicit decision through the host with an isolated provider.
+
 ## Observing Lyx records · 2026-12-18
 
 Can two clients inspect a session without starting a second writer? Does
@@ -50,6 +84,14 @@ cargo build --locked --offline --release -p roost -p roost-plugins
 python3 -IB tests/native.py
 python3 -IB research/claude_loopback.py
 ```
+
+On Claude Code 2.1.352, the second driver also checked that the saved
+list found a transcript written by the installed CLI. Looking it up
+left the original process in place. A cold host in another directory
+found the record under all projects. The first send included the earlier
+messages at the loopback server. [Terminal fixtures](../tests/sessions.py)
+cover the two scopes, navigation, drafts, worker identity and background
+shutdown protection. The task events in those fixtures are synthetic.
 
 On macOS 26.6.2 arm64, release based on `237e6bd`, the second driver ran
 the installed Claude Code 2.1.351 in bare mode, with a fresh home, tools
@@ -254,7 +296,7 @@ Does a settled prompt pay the stream timer or the cost of laying
 out the entire retained transcript? Require exact draft and cursor bytes,
 visible page markers, all events after submitting the paste, restoration
 and no initial layout of off-screen history. Reject a fast partial frame.
-[Window tests](../src/ui/window.rs) compare sparse IDs, clipping, held
+[Window tests](../terminal/ui/window.rs) compare sparse IDs, clipping, held
 positions, short pages, folds and extreme deltas with a fully measured
 QAT viewport. Cold layout on 512 items touches at most five in the
 18-row fixture. A visible large item still needs its own layout.

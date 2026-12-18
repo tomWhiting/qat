@@ -15,19 +15,48 @@ roost gui 2 --url
 
 The first opens a Mac window, or the system browser on Linux. The second
 opens slot 2 in the browser. The third prints a private launch address for
-this machine. Treat the full address as access to the running conversations.
-Keep the process running while using the browser. Ctrl-C ends the adapter.
+this machine. Treat this address as a private key. On a writable Codex or
+Claude host it grants access to other registered sessions on this device
+and can start either provider in the project where you launched Roost.
+The bridge accepts a provider name or a host ID it issued. Executable paths,
+socket paths and working directories stay under local launcher control.
+The bridge obtains the selected socket, its generation and host PID from
+`roost start --json`. It checks them before opening a slot. The CLI owns
+selection across directories and providers. Keep the process running while using the browser. Ctrl-C ends the adapter.
 Closing the Mac window ends its adapter. The headless host keeps working.
 
 ## Using the standalone client
 
-**Resume session** browses saved Codex sessions here or across projects.
-Type to filter the visible page, choose **Search titles** to search beyond
-it, or paste a thread UUID and choose **Open ID**. A live badge identifies
-a slot already open in this directory's Roost host. A terminal using
-`roost open THREAD_ID` shares that slot. Each view keeps its own draft.
-An independent Codex process can still write to the same saved history.
-Finish its turn before switching.
+**New conversation** creates a slot in the host you are viewing.
+**New Codex** and **New Claude** always create a fresh slot in the
+**Launch project**, even when you are viewing another directory.
+The recipient line shows the active provider and project.
+
+Open **Sessions → Device** for a snapshot of registered live sessions
+across both providers and projects. Filter by project, provider, title,
+state or ID. **Previous** and **Next** step through groups of 80 matches.
+**Refresh** checks for changes. Select a row to attach without ending any
+other session. Device switching and provider buttons are unavailable
+in demo and read-only views.
+
+The other two tabs apply to the connected host.
+**Saved** shows this project's records. Check **All projects** to browse
+other directories. Type to filter the page by title, preview, source, ID
+or directory. **Search titles** queries the provider beyond that page.
+**Older** and **Newer** navigate the results. The window remembers up to
+64 previous page cursors. **Latest** returns to the most recent sessions.
+You can also paste a UUID and choose **Open ID**.
+
+**Live** lists slots in this host. Search by agent, model, state, slot,
+ID or `unsent draft`. Use the arrow keys to focus a row, then press Enter,
+or click it. Esc closes the browser. A live badge on a saved record means
+that opening it switches to the existing slot. This preserves each view's
+draft and leaves other turns running.
+
+Selecting a saved Claude session prepares its ID. The first message
+resumes it in the host's working directory. Prior turns remain in Claude.
+The live badge only covers this Roost host. An independent client can
+still write to the same saved history.
 
 Start or switch conversations, type, and press Enter to send or steer.
 Shift-Enter inserts a line. While a turn is running, Ctrl-Enter queues
@@ -50,6 +79,9 @@ The client holds one live Roost view at a time, with the host's recent
 512-item / 256 KiB window. Older items may fall out of it. It checks the
 adapter context, slot, thread and available turn and item IDs before
 following a reference. Local numbers are meaningful only in that context.
+Two hosts can both have slot 1 with independent drafts and links. A
+replacement host at the same address gets a new identity. An old link
+cannot follow it. The adapter remembers up to 256 host identities.
 A name identifies an occurrence on an item. The client never infers that
 two identical names refer to the same person. Missing or changed text is
 reported instead of searching for a similar quote.

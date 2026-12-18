@@ -135,8 +135,13 @@ try:
         pid=int(ppid)
     print("Two turns, both text blocks once, one CLI process. RSS KiB",sizes,flush=True)
     call("stop")
-    call("start")
-    slot=call("resume",session)
+    page=json.loads(call("sessions"))
+    assert page["provider"]=="claude" and [r["id"] for r in page["rows"]]==[session],page
+    assert "First controlled prompt" in page["rows"][0]["preview"]
+    assert len(history)==2 and len((home/"pids").read_text().splitlines())==1
+    print("Saved browser located the installed CLI record without starting another worker.")
+    slot=call("resume",page["rows"][0]["id"])
+    assert len(history)==2 and len((home/"pids").read_text().splitlines())==1
     call("send",slot,"Third controlled prompt")
     assert finished(slot,3)==session
     assert len(history)==3 and len((home/"pids").read_text().splitlines())==2
@@ -145,6 +150,17 @@ try:
     print("New host and new CLI resumed same ID. Prior prompts and responses reached the local server.")
     observed("Third controlled prompt","Left 3","Right 3")
     watch("stop")
+    call("stop")
+    work=home/"another-project"
+    work.mkdir()
+    assert not json.loads(call("sessions"))["rows"]
+    assert session in [r["id"] for r in json.loads(call("sessions","--all"))["rows"]]
+    slot=call("resume",session)
+    assert len(history)==3
+    call("send",slot,"Continue from another directory")
+    assert finished(slot,4)==session
+    assert "First controlled prompt" in json.dumps(history[3])
+    print("Other project scope found the original session. First send resumed with prior messages.")
     ok=True
 finally:
     subprocess.run([binary,"stop","--force"],cwd=work,env=env,capture_output=True,timeout=8)

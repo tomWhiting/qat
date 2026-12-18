@@ -16,7 +16,7 @@ binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).res
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
-env.update(ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
+env.update(ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
 
 def cli(*args,ok=True,stdin=None):
     p=subprocess.run([binary,*args],cwd=directory,env=env,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
@@ -333,8 +333,10 @@ def attention():
         check(4,"/answer ")
         t.expect(b"1 waiting")
         t.mouse(2,1)
-        t.expect(b"Tab attention")
-        t.mouse(27,1)
+        header=t.expect(b"Tab attention").split(b"Tab attention")[0]
+        prefix=header[header.rindex(b"  Conversations"):].decode()
+        assert "codex" in prefix
+        t.mouse(len(prefix)+1,1)
         listing=t.expect(b"Check")
         assert b"Attention" in listing and b"Here" not in listing
         assert b"Review" in listing and b"Build" in listing
@@ -702,4 +704,7 @@ if __name__=="__main__":
         helpers()
         bridge()
         subprocess.run([sys.executable,"-IB",root/"tests/interactions.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/palette.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/sessions.py"],check=True)
+        subprocess.run([sys.executable,"-IB",root/"tests/device.py"],check=True)
         shutil.rmtree(directory)

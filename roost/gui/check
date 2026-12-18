@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 ./build
-cargo build --manifest-path ../Cargo.toml --offline --locked --release -p roost-plugins --bin roost-lyx
+cargo build --manifest-path ../Cargo.toml --offline --locked --release -p roost-plugins --bin roost-lyx --bin roost-claude
 export TMPDIR="$PWD/../target"
 for path in ./*.mjs tests/*.mjs; do node --check "$path"; done
 set --

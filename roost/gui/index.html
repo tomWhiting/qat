@@ -17,7 +17,12 @@
       <button id="collapse" class="icon" title="Hide conversations" aria-label="Hide conversations" data-icon="side"></button>
     </div>
     <button id="new" data-icon="plus">New conversation</button>
-    <button id="resume" data-icon="history">Resume session</button>
+    <div id="routes" hidden>
+      <span id="project"></span>
+      <button id="newCodex">New Codex</button>
+      <button id="newClaude">New Claude</button>
+    </div>
+    <button id="resume" data-icon="history" aria-haspopup="dialog" aria-controls="saved">Sessions</button>
     <label class="filter" data-icon="search"><input type="search" id="filter" placeholder="Filter conversations" aria-label="Filter conversations"></label>
     <div class="section">Conversations <span id="count"></span></div>
     <nav id="rooms"></nav>
@@ -64,14 +69,27 @@
   <button id="shade" aria-label="Close conversations"></button>
 </div>
 <dialog id="saved" aria-labelledby="saved-title">
-  <header><h2 id="saved-title">Resume session</h2><button id="dismiss" class="icon" aria-label="Close" data-icon="close"></button></header>
+  <header>
+    <h2 id="saved-title">Sessions</h2><span id="provider"></span>
+    <button id="dismiss" class="icon" aria-label="Close sessions" data-icon="close"></button>
+  </header>
+  <div class="modes" role="group" aria-label="Session list">
+    <button id="history" aria-pressed="true" aria-controls="choices">Saved</button>
+    <button id="live" aria-pressed="false" aria-controls="choices">Live</button>
+    <button id="device" aria-pressed="false" aria-controls="choices" hidden>Device</button>
+  </div>
   <form id="lookup">
-    <input type="search" id="term" maxlength="1024" autofocus placeholder="Filter, search titles or paste a thread ID" aria-label="Filter saved sessions">
+    <input type="search" id="term" maxlength="1024" autofocus autocomplete="off" aria-label="Filter sessions" aria-controls="choices">
     <button type="submit">Search titles</button>
   </form>
-  <div class="scopes"><label><input type="checkbox" id="allProjects"> All projects</label>
-    <button id="recent">Latest</button><button id="older">Older</button></div>
-  <div id="result" role="status"></div><div id="choices"></div>
+  <div id="pages" class="scopes"><label><input type="checkbox" id="allProjects"> All projects</label>
+    <button id="recent">Latest</button><button id="newer">Newer</button><button id="older">Older</button></div>
+  <div class="scopes" id="devicePages" hidden>
+    <button id="rescan" data-icon="retry">Refresh</button><button id="backDevice">Previous</button><button id="nextDevice">Next</button>
+  </div>
+  <div id="result" role="status"></div>
+  <div id="choices" role="group" aria-label="Matching sessions"></div>
+  <footer id="sessionHint"></footer>
 </dialog>
 </body>
 </html>

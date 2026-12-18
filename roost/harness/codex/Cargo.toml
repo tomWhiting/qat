@@ -1,0 +1,8 @@
+[package]
+name = "harness-codex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+harness-wire = {path = "../wire"}

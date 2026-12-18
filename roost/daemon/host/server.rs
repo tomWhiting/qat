@@ -1,0 +1,95 @@
+//! Accept connections and serve the local command protocol.
+use super::requests::{catalog, control, history};
+use super::workspace::workspace;
+use super::*;
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one socket handle and one request at a time per client"
+)]
+pub(super) fn client(mut stream: UnixStream, shared: Shared, path: &Path) -> io::Result<()> {
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let writer = Arc::new(stream.try_clone()?);
+    loop {
+        let msg = wire::read(&mut stream)?;
+        let mut parts = msg.splitn(3, '\t');
+        let op = parts.next().unwrap_or("");
+        let n = parts.next().unwrap_or("").parse::<usize>().unwrap_or(0);
+        let arg = parts.next().unwrap_or("");
+        if matches!(op, "save" | "restore") {
+            // A terminal reuses its connection after a workspace operation.
+            // Disarm its wake-up before dropping the lock for filesystem I/O.
+            shared
+                .lock()
+                .unwrap()
+                .watchers
+                .retain(|(_, w)| !w.ptr_eq(&Arc::downgrade(&writer)));
+            let result = workspace(&shared, op == "save");
+            wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")))?;
+            continue;
+        }
+        if op == "export" {
+            let result = history(&shared, n.wrapping_sub(1), &mut stream);
+            return match result {
+                Ok(()) => stream.write_all(b"\0\n"),
+                Err(e) => writeln!(stream, "!{}", wire::label(&e)),
+            };
+        }
+        if op == "call" {
+            let result = control(&shared, n, arg);
+            return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
+        }
+        if op == "catalog" {
+            let result = catalog(&shared, n.wrapping_sub(1));
+            return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
+        }
+        if matches!(op, "recent" | "sessions") {
+            let detailed = op == "sessions";
+            let response = crate::data::sessions::Query::parse(arg, detailed)
+                .map_err(String::from)
+                .and_then(|query| {
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    let provider = {
+                        let mut h = shared.lock().unwrap();
+                        if let Some(error) = &h.offline {
+                            return Err(error.clone());
+                        }
+                        h.provider.recent(query, tx)?;
+                        String::from(h.provider.key())
+                    };
+                    // Directory scans and app-server reads must not stall active turns.
+                    let page = rx
+                        .recv_timeout(Duration::from_secs(8))
+                        .map_err(|_| "session list unavailable")??;
+                    query.present(page, &provider, detailed)
+                });
+            return wire::write(&writer, &response.unwrap_or_else(|e| format!("!{e}")));
+        }
+        let (result, rev, stop) = {
+            let mut host = shared.lock().unwrap();
+            host.watchers
+                .retain(|(_, w)| w.strong_count() > 0 && !w.ptr_eq(&Arc::downgrade(&writer)));
+            let result = host.command(op, n, arg);
+            let stop = op == "stop" && result.is_ok();
+            if stop {
+                host.stopping = Some(writer.clone());
+            }
+            (result, host.revision, stop)
+        };
+        let watch = op == "view" && result.is_ok();
+        if stop {
+            // The listener acknowledges only after releasing the project lock.
+            let _ = UnixStream::connect(path);
+            return Ok(());
+        }
+        wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")))?;
+        if watch {
+            let mut host = shared.lock().unwrap();
+            if host.revision == rev {
+                host.watchers.push((n - 1, Arc::downgrade(&writer)))
+            } else {
+                wire::write(&writer, "")?
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ function-key actions in the composer.
 
 | Letter | Action name | Other key | Result |
 | --- | --- | --- | --- |
+| c | `palette` | Ctrl-/ or F11 | Find and run [commands](COMMANDS.md) |
 | h | `help` | F1 | Show keys |
 | r | `read` | F2 | Read a selection or reply, or stop reading |
 | d | `dictate` | F3 | Start or finish dictation across panes. Esc cancels |
@@ -26,12 +27,15 @@ paste to replace the selection, or copy it with **Ctrl-Y**. Ctrl-Space
 depends on the terminal delivering NUL. Use Page Up/Down in the slash
 menu to move five choices at a time.
 
-From **Ctrl-P** press **Ctrl-F** for saved sessions, or use **Ctrl-W l**
+From **Ctrl-P** press **Ctrl-G** for live sessions across this device,
+**Ctrl-F** for saved sessions, or use **Ctrl-W l**
 directly. Type to filter the current page. **Tab** switches between this
-directory and all projects. **Ctrl-N** loads older results. Both keep the
-filter. **Ctrl-F** searches saved titles for the typed text. **Ctrl-R**
-clears the search and returns to the latest page. Use arrows and **Enter**
-to open a result, or click it. **Esc** closes the picker.
+directory and all projects. **Ctrl-N** loads older results and **Ctrl-B**
+returns to a newer page. **Ctrl-F** searches saved titles for the typed
+text. **Ctrl-R** resets the search and **Ctrl-P** returns to live slots.
+Use arrows and **Enter** to open a result, or click it. **Ctrl-O** in
+either list opens the selection beside your current conversation.
+**Ctrl-W f** swaps focus. **Esc** closes the picker.
 
 ## Change the keys for one terminal
 
@@ -72,7 +76,7 @@ Ctrl-J and Ctrl-M share Enter. Use Ctrl-O and Ctrl-Q as portable defaults.
   Later keys can also be single printable ASCII characters, including
   uppercase letters, or `Space`. There is no separate chord length limit
   or typing deadline. The whole file must fit in 64 KiB.
-- Use `Ctrl-A` through `Ctrl-Y`, `Ctrl-]`, `Ctrl-Space`, `Esc`, `Backspace`,
+- Use `Ctrl-A` through `Ctrl-Y`, `Ctrl-]`, `Ctrl-/`, `Ctrl-Space`, `Esc`, `Backspace`,
   `Tab`, `Shift-Tab` and `Enter`. The terminal supervisor intercepts the
   raw Ctrl-Z and Ctrl-backslash bytes for suspend and emergency exit
   before Roost sees them, even during a paste. These two shortcuts

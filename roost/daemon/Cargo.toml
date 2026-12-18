@@ -1,0 +1,14 @@
+[package]
+name = "roost-daemon"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+roost-core.workspace = true
+roost-providers.workspace = true
+harness-wire.workspace = true
+lodestone-json.workspace = true

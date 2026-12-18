@@ -106,7 +106,7 @@ def interactions():
         assert speech["text"]=="private" and not speech["id"],speech
         t.send(b"\x17a")
         t.mouse(3,1)
-        t.expect(b"/name ")
+        t.expect(b"Rename agent")
         t.send(b"Kite\r")
         t.expect(b"Message Kite")
         t.send(b"\x0b")
@@ -135,6 +135,11 @@ def interactions():
         t.expect(b"skill received")
         t.mouse(9,1)
         assert b"hidden" not in t.expect(b"Fast fixture")
+        t.send(b"\x1b")
+        t.expect(b"\x1b[21;4H")
+        # The typed form still supports Tab completion independently.
+        t.send(b"/model\r")
+        t.expect(b"Fast fixture")
         t.send(b"fast\t")
         t.expect(b"/model fixture-fast")
         t.send(b"\r")

@@ -5,6 +5,8 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+harness-wire = {path = "../harness/wire"}
+harness-claude = {path = "../harness/claude"}
 lodestone-json = {path = "../../lodestone/crates/lodestone-json"}
 
 [lib]

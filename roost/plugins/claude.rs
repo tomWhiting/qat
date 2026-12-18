@@ -1,9 +1,12 @@
 //! Headless Claude Code over persistent stream-json. The Roost host remains
 //! the sole owner of the turn queue. This adapter owns only CLI processes.
 #![forbid(unsafe_code)]
+mod claude_sessions;
+#[path = "claude_control.rs"]
+mod control;
 use lodestone_json::Value;
 use roost_plugins::{
-    json::{Json, quote},
+    json::{Json, decode, quote},
     lines,
 };
 use std::{
@@ -29,7 +32,7 @@ enum Event {
 // A slot number can outlive a process. Only accept events for its generation.
 #[expect(
     clippy::disallowed_types,
-    reason = "one session ID, one turn and one queued input per open CLI"
+    reason = "one session ID, one turn and one bounded input queue per open CLI"
 )]
 struct Worker {
     child: Child,
@@ -38,12 +41,27 @@ struct Worker {
     input: Option<SyncSender<String>>,
     turn: Option<Turn>,
     idle_since: Instant,
+    task_hold: bool,
+    controls: control::Controls,
+}
+
+fn report_hold(session: &str, hold: bool) {
+    if !session.is_empty() {
+        let _ = writeln!(
+            io::stdout().lock(),
+            r#"{{"event":"background","thread":{},"hold":{hold}}}"#,
+            quote(session)
+        );
+    }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if self.task_hold {
+            report_hold(&self.session, false);
+        }
     }
 }
 
@@ -67,8 +85,11 @@ impl Worker {
             "--output-format",
             "stream-json",
             "--include-partial-messages",
+            "--permission-prompt-tool=stdio",
         ]);
-        if !session.is_empty() {
+        if slot == 0 {
+            cmd.arg("--no-session-persistence");
+        } else if !session.is_empty() {
             cmd.args(["--resume", &session]);
         }
         let mut child = cmd
@@ -78,7 +99,7 @@ impl Worker {
             .spawn()?;
         let mut writer = child.stdin.take().unwrap();
         let reader = child.stdout.take().unwrap();
-        let (input, prompts) = sync_channel::<String>(1);
+        let (input, prompts) = sync_channel::<String>(6); // prompt, four controls, one answer
         let out = tx.clone();
         // A full input pipe in one CLI must never block interruption or a second slot.
         thread::spawn(move || {
@@ -113,21 +134,20 @@ impl Worker {
             input: Some(input),
             turn: None,
             idle_since: Instant::now(),
+            task_hold: false,
+            controls: control::Controls::default(),
         })
     }
     // Closing the input lets Claude flush its session before exit. A CLI that
     // ignores EOF gets a bounded grace period and is reaped by Drop.
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "one interrupt on an active process"
-    )]
     fn close(&mut self) {
+        self.disconnected();
         if let Some(input) = self.input.take() {
-            if let Some(turn) = &self.turn {
-                let _ = input.try_send(format!(
-                    r#"{{"type":"control_request","request_id":{},"request":{{"subtype":"interrupt"}}}}"#,
-                    turn.run
-                ));
+            if self.turn.is_some()
+                && let Ok(cancel) =
+                    harness_claude::request("stop", harness_claude::names::INTERRUPT, "{}")
+            {
+                let _ = input.try_send(cancel);
             }
             self.idle_since = Instant::now();
         }
@@ -144,10 +164,57 @@ impl Worker {
         if self.input.is_none() {
             return Ok(());
         }
+        let row = Value::parse(line.as_bytes()).map_err(|_| "Invalid Claude output")?;
+        let kind = row.text("type");
+        if matches!(
+            kind.as_str(),
+            "control_request" | "control_response" | "control_cancel_request"
+        ) {
+            if !self.session.is_empty()
+                && row
+                    .get("session_id")
+                    .is_some_and(|v| !v.equals_str(&self.session))
+            {
+                return Err("Claude session changed during control");
+            }
+            return self.control_frame(line);
+        }
+        // SDKBackgroundTasksChangedMessage replaces the whole process set.
+        // Observe it even between turns. A task_notification covers just one
+        // run, and may arrive late or refer to a run from another process.
+        if kind == "system" {
+            let previous = self.task_hold;
+            match row.text("subtype").as_str() {
+                "task_started" | "task_progress" | "task_updated" => self.task_hold = true,
+                "background_tasks_changed" => {
+                    let clear = !self.session.is_empty()
+                        && row
+                            .get("session_id")
+                            .is_some_and(|id| id.equals_str(&self.session))
+                        && row
+                            .get("parent_tool_use_id")
+                            .is_none_or(|p| p.raw() == b"null")
+                        && row.get("tasks").is_some_and(|t| {
+                            t.raw().starts_with(b"[") && t.children().next().is_none()
+                        })
+                        && harness_wire::object(line).is_ok();
+                    if clear && self.task_hold {
+                        self.idle_since = Instant::now();
+                    }
+                    self.task_hold = !clear;
+                }
+                _ => {}
+            }
+            if self.task_hold != previous {
+                report_hold(&self.session, self.task_hold);
+            }
+        }
+        if self.turn.as_ref().is_some_and(|t| t.selection.is_some()) {
+            return Ok(());
+        }
         let Some(turn) = self.turn.as_mut() else {
             return Ok(());
         };
-        let row = Value::parse(line.as_bytes()).map_err(|_| "Invalid Claude output")?;
         // Nested tools have independent stream indices and sometimes a
         // separate session. Their outer tool result belongs to this slot.
         if row
@@ -168,14 +235,18 @@ impl Worker {
                     quote(&session)
                 );
                 self.session = session;
+                if self.task_hold {
+                    report_hold(&self.session, true);
+                }
             } else if self.session != session {
                 return Err("Claude session changed during turn");
             }
         }
-        if row.text("type") == "result" && self.session.is_empty() {
+        if kind == "result" && self.session.is_empty() {
             return Err("Missing Claude session ID");
         }
-        if turn.accept(row)? {
+        if turn.accept(&kind, row)? {
+            self.withdraw();
             self.turn = None;
             self.idle_since = Instant::now();
         }
@@ -190,6 +261,7 @@ impl Worker {
 )]
 struct Turn {
     run: String,
+    selection: Option<control::Selection>,
     current: String,
     blocks: BTreeMap<String, usize>,
     answered: bool,
@@ -216,8 +288,8 @@ impl Turn {
             quote(clipped)
         );
     }
-    fn accept(&mut self, row: Value<'_>) -> Result<bool, &'static str> {
-        match row.text("type").as_str() {
+    fn accept(&mut self, kind: &str, row: Value<'_>) -> Result<bool, &'static str> {
+        match kind {
             "stream_event" => {
                 let event = row.get("event").ok_or("Invalid Claude stream event")?;
                 match event.text("type").as_str() {
@@ -252,7 +324,7 @@ impl Turn {
                     return Ok(false);
                 };
                 let id = body.text("id");
-                let assistant = row.text("type") == "assistant";
+                let assistant = kind == "assistant";
                 if assistant {
                     check_id(&id)?;
                 }
@@ -303,7 +375,6 @@ impl Turn {
                     }
                 }
             }
-            "control_request" => return Err("Claude requested an unsupported interactive control"),
             "result" => {
                 if row.text("subtype") != "success"
                     || row.get("is_error").is_some_and(|v| v.raw() == b"true")
@@ -412,19 +483,25 @@ fn check_id(id: &str) -> Result<(), &'static str> {
     }
 }
 
+fn idle_limit(value: Option<&std::ffi::OsStr>) -> io::Result<Option<Duration>> {
+    value
+        .map(|s| {
+            let secs = s
+                .to_str()
+                .and_then(|v| v.parse::<u32>().ok())
+                .ok_or_else(|| io::Error::other("Invalid idle interval"))?;
+            Ok(Duration::from_secs(u64::from(secs)))
+        })
+        .transpose()
+}
+
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
     reason = "at most 128 host slots, a bounded mailbox and one incoming prompt"
 )]
 fn main() -> io::Result<()> {
-    let keep = match env::var("ROOST_CLAUDE_IDLE_SECS") {
-        Ok(s) => s
-            .parse::<u32>()
-            .map_err(|_| io::Error::other("Invalid idle interval"))?,
-        _ => 60,
-    };
-    let idle = Duration::from_secs(u64::from(keep));
+    let idle = idle_limit(env::var_os("ROOST_CLAUDE_IDLE_SECS").as_deref())?;
     let (tx, rx) = sync_channel(4);
     let commands = tx.clone();
     thread::spawn(move || {
@@ -435,21 +512,40 @@ fn main() -> io::Result<()> {
         });
         let _ = commands.send(Event::Stop);
     });
+    // A single lazy scanner, separate from the turn and approval loop. The
+    // adapter owns its record directory. A client cannot supply a file path.
+    let mut scanner = None;
     let mut workers = BTreeMap::<usize, Worker>::new();
     let mut serial = 0;
     println!(
-        r#"{{"version":1,"provider":"claude","capabilities":["resume","interrupt","usage"]}}"#
+        r#"{{"version":1,"provider":"claude","capabilities":["resume","recent","background","interrupt","usage","approval","control","models"]}}"#
     );
     let mut stopping = false;
     loop {
         let now = Instant::now();
         let mut wait = Duration::from_secs(86400);
-        workers.retain(|_, w| {
+        workers.retain(|slot, w| {
             if w.input.is_some() {
-                if w.turn.is_some() {
-                    return true;
+                match w.service(now, &mut wait) {
+                    Ok(pending) if pending || w.turn.is_some() => return true,
+                    Ok(_) => {}
+                    Err(reason) => {
+                        w.disconnected();
+                        if let Some(turn) = &w.turn {
+                            failure(&turn.run, reason);
+                        }
+                        return false;
+                    }
                 }
-                let left = idle.saturating_sub(now.duration_since(w.idle_since));
+                // Slot zero is a private, non-persisting catalogue query.
+                // It cannot own a conversation or receive a user prompt.
+                if *slot == 0 {
+                    return false;
+                }
+                let Some(timeout) = idle.filter(|_| !w.task_hold) else {
+                    return true;
+                };
+                let left = timeout.saturating_sub(now.duration_since(w.idle_since));
                 if !left.is_zero() {
                     wait = wait.min(left);
                     return true;
@@ -478,12 +574,92 @@ fn main() -> io::Result<()> {
             }
             Ok(Event::Request(line)) => {
                 let v = Value::parse(line.as_bytes()).map_err(|_| io::ErrorKind::InvalidData)?;
+                if v.text("op") == "sessions" {
+                    let run = quote(&v.text("run"));
+                    let scope = if v.get("all").is_some_and(|x| x.raw() == b"true") {
+                        "all"
+                    } else {
+                        "here"
+                    };
+                    let arg = format!("{scope}\t{}\t{}", v.text("cursor"), v.text("query"));
+                    let sender = scanner.get_or_insert_with(|| {
+                        let (tx, jobs) = sync_channel::<(String, String)>(2);
+                        thread::spawn(move || {
+                            for (id, arg) in jobs {
+                                match claude_sessions::list(&arg) {
+                                    Ok(page) => println!(
+                                        r#"{{"event":"control","run":{id},"result":{page}}}"#
+                                    ),
+                                    Err(reason) => control::error(&id, &reason),
+                                }
+                            }
+                        });
+                        tx
+                    });
+                    if sender.try_send((run.clone(), arg)).is_err() {
+                        control::error(&run, "Saved session search busy. Try again.");
+                    }
+                    continue;
+                }
+                if v.text("op") == "models" {
+                    let run = quote(&v.text("run"));
+                    let session = v.text("thread");
+                    let slot = workers
+                        .iter()
+                        .find(|(n, w)| {
+                            **n != 0
+                                && !session.is_empty()
+                                && w.session == session
+                                && w.input.is_some()
+                        })
+                        .map_or(0, |(n, _)| *n);
+                    if slot == 0 && !workers.contains_key(&0) {
+                        serial += 1;
+                        match Worker::start(0, serial, String::new(), &tx) {
+                            Ok(w) => {
+                                workers.insert(0, w);
+                            }
+                            Err(e) => {
+                                control::error(&run, &format!("Cannot query Claude models: {e}"));
+                                continue;
+                            }
+                        }
+                    }
+                    if let Err(reason) = workers.get_mut(&slot).unwrap().query(
+                        &run,
+                        harness_claude::names::LIST_MODELS,
+                        "{}",
+                    ) {
+                        control::error(&run, reason);
+                    }
+                    continue;
+                }
                 let slot = v
                     .get("slot")
                     .and_then(|s| s.raw_id().parse::<usize>().ok())
                     .filter(|n| (1..=128).contains(n))
                     .ok_or(io::ErrorKind::InvalidData)?;
                 let run = quote(&v.text("run"));
+                if v.text("op") == "control" {
+                    let result = workers
+                        .get_mut(&slot)
+                        .ok_or("No active Claude worker for this slot")
+                        .and_then(|worker| worker.control(&run, v));
+                    if let Err(reason) = result {
+                        control::error(&run, reason);
+                    }
+                    continue;
+                }
+                if v.text("op") == "answer" {
+                    if let Some(worker) = workers.get_mut(&slot)
+                        && let Err(reason) = worker.answer(&run, v)
+                    {
+                        worker.disconnected();
+                        workers.remove(&slot);
+                        failure(&run, reason);
+                    }
+                    continue;
+                }
                 if v.text("op") == "interrupt" {
                     if let Some(w) = workers.get_mut(&slot)
                         && w.turn.as_ref().is_some_and(|t| t.run == run)
@@ -498,11 +674,14 @@ fn main() -> io::Result<()> {
                 }
                 let session = v.text("thread");
                 if workers.get_mut(&slot).is_some_and(|w| {
-                    w.input.is_none()
-                        || w.session != session
-                        || w.child.try_wait().ok().flatten().is_some()
-                }) {
-                    workers.remove(&slot);
+                    w.input.is_none() || w.child.try_wait().ok().flatten().is_some()
+                }) && let Some(mut old) = workers.remove(&slot)
+                {
+                    old.disconnected();
+                }
+                if workers.get(&slot).is_some_and(|w| w.session != session) {
+                    failure(&run, "Claude session mismatch");
+                    continue;
                 }
                 if let std::collections::btree_map::Entry::Vacant(entry) = workers.entry(slot) {
                     serial += 1;
@@ -517,22 +696,13 @@ fn main() -> io::Result<()> {
                     }
                 }
                 let worker = workers.get_mut(&slot).unwrap();
-                let prompt = format!(
-                    r#"{{"type":"user","message":{{"role":"user","content":{}}},"parent_tool_use_id":null}}"#,
-                    quote(&v.text("text"))
-                );
-                if worker
-                    .input
-                    .as_ref()
-                    .is_none_or(|input| input.try_send(prompt).is_err())
-                {
-                    workers.remove(&slot);
-                    failure(&run, "Claude input unavailable");
-                } else {
-                    worker.turn = Some(Turn {
-                        run,
-                        ..Default::default()
-                    });
+                let Ok(prompt) = harness_claude::user_text(&v.text("text")) else {
+                    failure(&run, "Claude input too large");
+                    continue;
+                };
+                let model = v.text("model");
+                if let Err(reason) = worker.begin(&run, prompt, &model) {
+                    failure(&run, reason);
                 }
             }
             Ok(Event::Output(slot, generation, result)) => {
@@ -543,6 +713,7 @@ fn main() -> io::Result<()> {
                     continue;
                 };
                 if let Err(reason) = result.and_then(|line| worker.frame(&line)) {
+                    worker.disconnected();
                     if worker.input.is_none() {
                         worker.interrupted();
                     } else if let Some(turn) = &worker.turn {
@@ -554,4 +725,19 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn expiry_requires_an_explicit_interval() {
+    assert_eq!(idle_limit(None).unwrap(), None);
+    assert_eq!(
+        idle_limit(Some("0".as_ref())).unwrap(),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        idle_limit(Some("60".as_ref())).unwrap(),
+        Some(Duration::from_secs(60))
+    );
+    assert!(idle_limit(Some("-1".as_ref())).is_err());
 }

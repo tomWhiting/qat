@@ -14,16 +14,16 @@ reattach to change them. Omit a field to hide it, or use `off` to leave
 a row blank. Unset the variables to restore the defaults.
 
 **Underlined fields respond to clicks** while Roost has the mouse.
-Click the recipient to start `/name `, the model to start `/model `, or
-your own name to start `/me `. The model menu lists choices when the
-provider supplies them. Review the command before sending it.
+Click the recipient or your name to rename it. Click the model to choose
+from the provider’s list. These open directly in the [palette](COMMANDS.md)
+and leave your message in place.
 Click the app name, slot or an activity count to open the conversation
 picker. A clipped field loses its underline and its action.
 
 | Field | What you see |
 | --- | --- |
 | `app` | Roost or demo, with ♪ when automatic reading is on |
-| `voice` | VoiceCore mode when enabled. Click to prepare `/voice ` in the composer. |
+| `voice` | VoiceCore mode when enabled. Click to choose a voice mode. |
 | `slot` | Current conversation number and total |
 | `name`, `user` | The recipient and your display name |
 | `state`, `model` | Current state and model, with a `model` link before a model is known |
@@ -31,7 +31,7 @@ picker. A clipped field loses its underline and its action.
 | `activity` | The group `active waiting queued failed new`. You can also place each count separately. |
 | `status` | Plain text from the [status helper](plugins/README.md#status-line) |
 | `keys` | The usual shortcuts, shortened below 83 columns |
-| `pick`, `find`, `read`, `dictate`, `split`, `focus`, `detach`, `help` | Individual shortcuts |
+| `pick`, `find`, `read`, `dictate`, `split`, `focus`, `detach`, `commands`, `help` | Individual shortcuts |
 
 `queued` counts prompts for this conversation. The other counts cover
 all conversations. Zero counts for `queued`, `failed` and `new` disappear.

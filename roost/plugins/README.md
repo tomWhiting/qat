@@ -58,34 +58,84 @@ cannot guarantee delivery to the conversation shown here.
 
 ### Claude Code
 
-In a project without an existing Roost host, choose the Claude provider
-at startup. Use a fresh project for a first try. Changing the environment
-on an existing client leaves its host alone.
+Run `roost browse claude` to start or join the native Claude host in
+this directory. The release needs `roost-claude` beside `roost`. You can
+also start with `ROOST_PROVIDER="$bin/roost-claude" roost`. Other terminals
+and `roost gui` can join. An existing Codex host stays in place. Use
+`roost --provider claude capabilities` to address the Claude host directly.
+In Commands choose **New Claude session** without leaving the terminal.
 
-```sh
-ROOST_PROVIDER="$bin/roost-claude" roost
-```
-
-In the same directory, `roost gui` and other terminals can join the host.
-`roost capabilities` reports the active provider. Use `roost open SESSION_ID`
-to select a saved Claude conversation in that host. The first send resumes
-it by ID. Old turns stay with Claude. The Codex saved list is unavailable
-here. Use an external history reader for older content.
+Browse local Claude records under `$CLAUDE_CONFIG_DIR/projects` or
+`~/.claude/projects`. The adapter samples the first and last 64 KiB of
+each candidate, with up to 256 candidates per page request. Large lines,
+unusual paths or missing metadata can hide a record. Follow the next
+cursor even after an empty page. Browsing leaves workers alone. Selecting
+a saved ID or using `roost open SESSION_ID` prepares a slot. The first
+send resumes that ID in the host's working directory. Old turns stay
+with Claude. Use a history reader for earlier content.
 
 The adapter launches `ROOST_CLAUDE` or `claude` directly. Each active
-slot has a separate Claude process. Successive prompts use the same
-stream until the CLI exits or sits idle for 60 seconds. Set
-`ROOST_CLAUDE_IDLE_SECS` before startup to change that interval. Zero
-releases the CLI after each turn. A later send resumes by ID. Interruption
-requests cancellation, closes input and reaps the process. Roost queues
-new turns. The adapter never retries a prompt after a broken connection.
+slot keeps its process by default, even after a reply, a switch or a
+detach. This uses memory while the CLI is running. A later send resumes
+by ID if that process exited. Roost queues new turns and never retries
+a prompt after a broken connection. Interrupting a turn requests
+cancellation, closes input and reaps the worker. Normal host shutdown refuses
+reported background activity. A forced stop ends the workers. Even an
+ordinary stop can end work Claude has yet to report.
+
+To opt into expiry, set `ROOST_CLAUDE_IDLE_SECS` before host startup. Zero
+releases a worker as soon as it qualifies. Active turns, including those
+awaiting permission, and pending control calls keep the worker open.
+Task activity or an uncertain background report suspends expiry until
+Claude reports an empty background list for that session. Older CLIs may
+omit this signal. Leave expiry unset if tasks could go unreported or
+be reported late.
 
 The CLI's own login, settings, permissions and billing apply. This path
 does not start a Lyx identity, supply its inbox or attach to an existing
 Lyx session. Keep a single writer per conversation. Text blocks, tool
 calls, text results and usage are shown. Nested streams stay out of the
-main answer. Interactive approvals, steering, provider commands and forks
-are unavailable. An unexpected control request fails the turn.
+main answer. Steering, provider commands and forks remain unavailable.
+
+The adapter asks the session worker for `list_models`. If there is no
+worker yet, it uses a short-lived process with `--no-session-persistence`
+and sends no prompt. On a change, the next send waits up to ten seconds
+for the matching `set_model` acknowledgement. Refusal or timeout fails
+that turn and leaves the worker available for another selection.
+
+Claude Code routes tool permission requests through stdio. Review the full
+request before choosing `/allow N` or `/deny N`. Approval applies to that
+invocation once. It leaves the original input and persistent rules alone.
+A pending request expires after two minutes and is denied. A cancelled
+request cannot be answered. The adapter refuses concurrent asks, requests
+over 20 KiB, tools requiring their own interaction and unsupported callbacks.
+It never approves a tool on receipt.
+
+Inspect the local bindings without a running worker. Query the currently
+open Claude process with a slot number, even during a turn.
+
+```sh
+roost protocol claude get_context_usage
+roost call 1 get_context_usage
+roost call 1 get_task_output '{"task_id":"TASK_ID"}'
+```
+
+Calls never start a CLI or resume a session. Send a normal message first
+to open a worker. The running CLI determines availability. Some controls
+can change permissions, settings or running work. Check the method before
+calling it. Initialization and interruption are reserved for the adapter.
+Each worker accepts four concurrent calls, up to 128 KiB of parameters and
+1 MiB per result. After ten seconds the adapter stops waiting. A timeout
+does not undo an action or retry it.
+
+From the Roost package, exercise a simulated peer with
+`python3 -IB tests/claude_stream.py --check target/release/roost-claude`.
+Append `--timeout` to check the four-call limit and ten-second deadline.
+With a local Claude executable, run
+`python3 -IB tests/claude_loopback.py target/release/roost-claude /path/to/claude`.
+It uses a fresh home and project under `target`, dummy credentials and a
+local model stub. It checks a refused write, an explicitly allowed write
+and two context queries, then removes that test directory.
 
 ### KKS Dictate
 
@@ -314,6 +364,25 @@ a greeting within six seconds, including newline within 4096 bytes.
 Use a unique name of 1–64 ASCII letters, digits, underscores or dashes.
 Names `demo` and `codex` are reserved. Send is implicit for writable adapters.
 
+For saved sessions advertise `recent` alongside `resume`. Answer with
+a private control reply matching the request ID. Echo the provider,
+scope and query. Return at most 30 records and 1 MiB per page, Unix
+seconds for update time, and an empty next cursor at the end. An error
+string can replace the result. Browsing must leave active work alone.
+
+```jsonl
+{"op":"sessions","run":"c42-1","all":false,"cursor":"","query":"plan"}
+{"event":"control","run":"c42-1","result":{"provider":"example","all":false,"query":"plan","next":"","rows":[{"id":"abc-1","source":"example","cwd":"/work","name":"plan","preview":"Notes","updated":1780000000}]}}
+```
+
+With `background`, emit activity changes even between turns. A true hold
+prevents ordinary host shutdown and still permits new turns. Send false
+when the session has no remaining background activity.
+
+```jsonl
+{"event":"background","thread":"abc-1","hold":true}
+```
+
 For a read-only source, advertise `"capabilities":["observe"]`. This excludes
 all write capabilities. Opening an ID starts a subscription immediately.
 
@@ -332,6 +401,14 @@ for `/skills` and models for `/model`.
 
 ```json
 {"version":1,"provider":"example","commands":[{"name":"review","description":"Review changes"}],"models":[{"id":"large","description":"Large model"}]}
+```
+
+For a live list, advertise `"models"` in `capabilities` and omit the
+static array. Reply with the same run ID. A model can use `id` or `value`.
+
+```json
+{"op":"models","run":"c1","thread":""}
+{"event":"control","run":"c1","result":{"models":[{"value":"large","displayName":"Large","description":"Long context"}]}}
 ```
 
 Use unique IDs and command names of 1–128 UTF-8 bytes without whitespace
@@ -364,3 +441,31 @@ at most 128 bytes. Keep the thread stable and unique across open slots.
 for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
 serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
+
+### Native controls and approvals
+
+Version 1 adapters can opt into either extension in their greeting.
+An observer cannot grant itself either capability.
+
+With `control`, handle the following request independently of a message
+turn. Check the slot and session, echo the opaque control run, and
+return exactly one JSON result or an error string. Replies may arrive out
+of order. Commands are provider-specific. No tool or process may treat
+parameters as shell text.
+
+```jsonl
+{"op":"control","slot":3,"thread":"session-5","run":"c402-4","method":"get_context_usage","params":{}}
+{"event":"control","run":"c402-4","result":{"tokens":123}}
+```
+
+With `approval`, use the original active turn run and a distinct request ID.
+Only one approval can be pending per slot. Display the exact operation
+under consideration. The host issues a local request number for the user.
+Accept a decision only for that exact slot, run and ID. Expire abandoned
+requests and refuse unsupported interactions. A withdrawal uses
+`{"event":"cancelled","run":"r402-1","id":"p7"}`.
+
+```jsonl
+{"event":"approval","run":"r402-1","id":"p7","text":"Read README.md once?"}
+{"op":"answer","slot":3,"run":"r402-1","id":"p7","allow":false}
+```

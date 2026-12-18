@@ -11,6 +11,8 @@ PATHS = {
     **{name: ROOT / "crates" / name for name in QAT},
     **{name: ROOT / "lodestone/crates" / name for name in LOD},
     "qat": ROOT, "ops-bench": ROOT / "ops-bench", "kks-reader": ROOT / "kks-reader",
+    **{"harness-" + n: ROOT / "roost/harness" / n for n in ("wire", "codex", "claude")},
+    **{"roost-" + n: ROOT / "roost" / n for n in ("core", "providers", "daemon", "client", "terminal")},
     "roost-gui": ROOT / "roost/gui",
     "roost-plugins": ROOT / "roost/plugins",
     "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
@@ -19,10 +21,20 @@ EDGES = {
     "qat": QAT | (LOD - {"lodestone-pipeline"}),
     "lodestone-jq": {"lodestone-json"},
     "kks-reader": {"qat-terminal", "qat-view"},
-    "roost": {"qat-terminal", "qat-view", "lodestone-json", "lodestone-search", "roost-markup"},
+    "roost": {"roost-core", "roost-daemon", "roost-client", "roost-terminal"},
+    "roost-core": {"harness-wire"},
+    "roost-providers": {"roost-core", "harness-wire", "harness-codex", "lodestone-json"},
+    "roost-daemon": {"roost-core", "roost-providers", "harness-wire", "lodestone-json"},
+    "roost-client": {"roost-core", "harness-wire", "harness-codex", "harness-claude",
+                     "lodestone-json", "lodestone-search"},
+    "roost-terminal": {"roost-core", "roost-client", "qat-terminal", "qat-view",
+                       "roost-markup", "lodestone-json"},
     "roost-markup": {"qat-source"},
     "roost-gui": {"roost-markup"},
-    "roost-plugins": {"lodestone-json"},
+    "roost-plugins": {"lodestone-json", "harness-wire", "harness-claude"},
+    "harness-wire": {"lodestone-json"},
+    "harness-codex": {"harness-wire"},
+    "harness-claude": {"harness-wire"},
 }
 
 
@@ -74,11 +86,21 @@ def main():
         ("roost-plugins", "roost"), ("roost-plugins", "kks-reader"), ("roost-plugins", "qat-terminal"),
         ("roost", "roost-plugins"), ("roost-gui", "roost-plugins"), ("qat-terminal", "roost-plugins"),
         ("qat-view", "roost-plugins"), ("lodestone-json", "roost-plugins"), ("roost-plugins", "outside"),
-        ("roost", "codex-core"), ("roost", "qat-view"), ("qat-terminal", "outside")
+        ("qat-terminal", "harness-wire"), ("qat-view", "harness-codex"),
+        ("qat", "harness-claude"), ("lodestone-json", "harness-wire"),
+        ("harness-wire", "roost"), ("harness-codex", "harness-claude"),
+        ("harness-claude", "roost-plugins"), ("harness-codex", "outside"),
+        ("roost-terminal", "harness-wire"), ("roost-terminal", "harness-claude"),
+        ("roost-client", "roost-daemon"), ("roost-client", "roost-providers"),
+        ("roost-terminal", "roost-providers"), ("roost-terminal", "roost-daemon"),
+        ("roost-daemon", "roost-terminal"), ("roost-daemon", "roost-client"),
+        ("roost-core", "roost-providers"), ("roost-core", "harness-codex"),
+        ("roost-providers", "roost-daemon"), ("qat-terminal", "roost-terminal"),
+        ("roost", "codex-core"), ("roost-terminal", "qat-view"), ("qat-terminal", "outside")
     ]:
         dep = dict(name=target, optional=True, rename="alias", target="cfg(windows)")
         if target in PATHS:
-            dep["path"] = str(ROOT / "vendor/qat-view" if (owner,target)==("roost","qat-view")
+            dep["path"] = str(ROOT / "vendor/qat-view" if (owner,target)==("roost-terminal","qat-view")
                               else PATHS[target])
         node = by_name[owner]
         node["dependencies"].append(dep)

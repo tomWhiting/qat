@@ -1,7 +1,6 @@
 //! Shared line framing for optional out-of-process helpers.
 #![forbid(unsafe_code)]
-#[path = "../src/json.rs"]
-pub mod json;
+pub use harness_wire::json;
 use std::io::{self, BufRead, Read};
 
 #[expect(

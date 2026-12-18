@@ -1,30 +1,14 @@
-//! One local host, many independent agent conversations and terminal views.
-mod bridge;
-mod codex;
-mod data;
-mod host;
-mod job;
-mod json;
-mod model;
-mod timings;
-mod transport;
-mod ui;
-mod voice;
-mod wire;
-
+//! Compose a local host or attach a client to an existing one.
+use roost_client::{device, endpoint, history, launch, protocol};
+use roost_core::{json, model, wire};
+use roost_daemon as host;
+use roost_terminal::{attach, timings, voice};
 use std::env;
-use std::fs::DirBuilder;
 use std::io::{self, Read, Write};
-use std::os::unix::{
-    fs::{DirBuilderExt, MetadataExt},
-    net::UnixStream,
-    process::CommandExt,
-};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 
-const HELP: &str = "roost    ·    a terminal for headless Codex threads
+const HELP: &str = "roost    ·    a terminal for headless agent sessions
 
   roost                         start if needed and attach
   roost lyx AGENT [--headless|--gui|--web]  follow a local Lyx session
@@ -35,11 +19,13 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost voice voices            list VoiceCore voices
   roost voice check [--shared]  check the service without microphone access
   roost voice verify [--shared] round-trip a fixed sentence without playback
-  roost start | serve           background host | run in foreground
+  roost start [--json] | serve  background host | run in foreground
   roost attach [N]              join an existing host, optionally at slot N
   roost ask 'prompt'            start work headlessly and print the slot
   roost ask - | send N -        read a UTF-8 prompt from stdin
   roost timings [FILE]          summarise Ctrl-K recording (latest by default)
+  roost protocol codex|claude [TEXT]  inspect compiled bindings offline (JSONL)
+  roost call N METHOD [JSON|-]  native call on slot N, or 0 for Codex host
   roost capabilities            provider and supported operations
   roost events N [--once]       follow current state and item revisions as JSONL
   roost reply N 'deny 42'       respond to a pending request in slot N
@@ -51,9 +37,12 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost save | restore          save or reopen workspace IDs and labels
   roost before N TURN_ID        branch before a turn, leaving it out
   roost open THREAD_ID          attach to a live slot or resume and attach
-  roost sessions [--all] [TITLE]  saved sessions and metadata as JSON
-  roost recent [TITLE]          list or filter saved Codex threads here
-  roost resume THREAD_ID        resume a saved Codex thread in a new slot
+  roost device                  list live project hosts and slots as JSON
+  roost --provider claude|codex COMMAND   target a provider in this directory
+  roost browse [codex|claude]   browse saved sessions, Ctrl-P for live slots
+  roost sessions [--all] [--cursor TOKEN] [TITLE]  one saved page as JSON
+  roost recent [TITLE]          list or filter saved sessions here
+  roost resume THREAD_ID        resume a saved session in a new slot
   roost list [--json] | show N  inspect activity or recent conversation
   roost send N 'message'        start a turn or steer the active turn
   roost catalog N               discover available skills and models
@@ -69,78 +58,11 @@ const HELP: &str = "roost    ·    a terminal for headless Codex threads
   roost --demo list | ...       same commands on the simulator
 
   ^P switch   ^G waiting   ^N new   ^D detach   ^C interrupt   ^O newline   F1 help
-  One host per working directory. ROOST_CODEX overrides codex-channels.";
+  Independent project and provider hosts. ROOST_CODEX overrides codex-channels.";
 
 #[expect(
     clippy::disallowed_types,
-    clippy::disallowed_methods,
-    reason = "one local socket path and process UID at startup"
-)]
-fn socket(demo: bool) -> io::Result<PathBuf> {
-    let dir = Path::new(".roost");
-    match DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-    let m = dir.symlink_metadata()?;
-    let uid = Command::new("/usr/bin/id").arg("-u").output()?;
-    if !m.is_dir()
-        || m.mode() & 0o077 != 0
-        || String::from_utf8_lossy(&uid.stdout).trim() != m.uid().to_string()
-    {
-        return Err(io::Error::other(
-            "expected a private .roost directory owned by this user",
-        ));
-    }
-    Ok(dir.join(if demo { "demo.sock" } else { "host.sock" }))
-}
-
-fn start(path: &Path, demo: bool, count: &str) -> io::Result<UnixStream> {
-    if let Ok(s) = UnixStream::connect(path) {
-        return Ok(s);
-    }
-    // Serialise cold starts. Concurrent submissions should wait for the
-    // first handshake, never start a dozen competing app servers.
-    let guard = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(path.with_extension("start"))?;
-    guard.lock()?;
-    if let Ok(s) = UnixStream::connect(path) {
-        return Ok(s);
-    }
-    let mut cmd = Command::new(env::current_exe()?);
-    if demo {
-        cmd.arg("--demo");
-    }
-    let mut child = cmd
-        .args(["serve", count])
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let until = Instant::now() + Duration::from_secs(8);
-    loop {
-        if let Ok(s) = UnixStream::connect(path) {
-            return Ok(s);
-        }
-        if child.try_wait()?.is_some() {
-            return Err(io::Error::other(
-                "host could not start. Run serve in the foreground for diagnostics",
-            ));
-        }
-        if Instant::now() > until {
-            return Err(io::Error::other(
-                "host still starting. Try attach or check serve",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-#[expect(
-    clippy::disallowed_types,
+    clippy::disallowed_macros,
     reason = "one OS-bounded argument list per CLI invocation"
 )]
 fn main() -> io::Result<()> {
@@ -150,7 +72,40 @@ fn main() -> io::Result<()> {
         .and_then(|s| voice::Voice::from_flag(&s))
         .unwrap_or_default();
     let demo = args.next_if(|s| s == "--demo").is_some();
+    let mut selected = None;
+    let mut lane = None;
+    let mut pin = None;
+    if args.next_if(|s| s == "--provider").is_some() {
+        selected = Some(
+            args.next()
+                .filter(|s| !demo && launch::builtin(s).is_some())
+                .ok_or_else(|| io::Error::other("expected --provider codex or claude"))?,
+        );
+    } else if args.next_if(|s| s == "--lane").is_some() {
+        lane = Some(endpoint::lane(&args.next().unwrap_or_default())?);
+    } else if args.next_if(|s| s == "--pin").is_some() {
+        pin = Some(endpoint::Endpoint {
+            cwd: env::current_dir()?,
+            lane: endpoint::lane(&args.next().unwrap_or_default())?,
+            stamp: args.next().unwrap_or_default(),
+        });
+    }
     let op = args.next().unwrap_or_default();
+    if op == "device" && !demo && args.len() == 0 {
+        println!("{}", device::list()?);
+        return Ok(());
+    }
+    if lane.is_some() && op != "serve" {
+        return Err(io::Error::other("internal host flag"));
+    }
+    if (selected.is_some() || pin.is_some())
+        && matches!(
+            op.as_str(),
+            "serve" | "gui" | "lyx" | "demo" | "route" | "observe"
+        )
+    {
+        return Err(io::Error::other("unexpected provider flag"));
+    }
     if matches!(op.as_str(), "help" | "--help" | "-h") {
         println!("{HELP}");
         return Ok(());
@@ -158,7 +113,10 @@ fn main() -> io::Result<()> {
     let demo = demo || op == "demo";
     if op == "search" && args.peek().is_some_and(|x| x == "-") {
         args.next();
-        return data::run(None, 0, &op, &args.collect::<Vec<_>>().join(" "));
+        return history::run(None, 0, &op, &args.collect::<Vec<_>>().join(" "));
+    }
+    if op == "protocol" {
+        return protocol::list(&args.collect::<Vec<_>>());
     }
     if op == "voice" {
         return voice::inspect(args);
@@ -202,8 +160,15 @@ fn main() -> io::Result<()> {
         }
         return Err(cmd.args(args).exec());
     }
-    let path = socket(demo)?;
-    let count = if demo && matches!(op.as_str(), "start" | "serve" | "demo") {
+    let start_json = op == "start" && args.next_if(|s| s == "--json").is_some();
+    if start_json && args.len() != 0 {
+        return Err(io::Error::other("expected start --json"));
+    }
+    let mut path = launch::socket(demo)?;
+    if let Some(lane) = lane {
+        path.set_file_name(lane);
+    }
+    let count = if demo && !start_json && matches!(op.as_str(), "start" | "serve" | "demo") {
         args.next().unwrap_or_else(|| "60".into())
     } else {
         if demo { "60".into() } else { "0".into() }
@@ -220,6 +185,7 @@ fn main() -> io::Result<()> {
             } else {
                 0
             },
+            |key| device::register(&path, key).ok(),
         );
     }
     if !matches!(
@@ -228,12 +194,15 @@ fn main() -> io::Result<()> {
             | "start"
             | "attach"
             | "ask"
+            | "browse"
+            | "route"
             | "sessions"
             | "observe"
             | "open"
             | "recent"
             | "resume"
             | "list"
+            | "call"
             | "catalog"
             | "model"
             | "skill"
@@ -262,25 +231,31 @@ fn main() -> io::Result<()> {
     if op == "observe" && (demo || env::var_os("ROOST_PROVIDER").is_none()) {
         return Err(io::Error::other("use a read-only provider launcher"));
     }
-    let mut conn = if matches!(
-        op.as_str(),
-        "" | "demo"
-            | "start"
-            | "ask"
-            | "open"
-            | "observe"
-            | "sessions"
-            | "recent"
-            | "resume"
-            | "restore"
-    ) {
-        start(&path, demo, &count)?
+    let requested = if matches!(op.as_str(), "browse" | "route") {
+        let provider = args.next();
+        if args.len() != 0
+            || demo
+            || (op == "route" && provider.is_none())
+            || (selected.is_some() && provider.is_some())
+            || provider
+                .as_deref()
+                .is_some_and(|name| launch::builtin(name).is_none())
+        {
+            return Err(io::Error::other("expected codex or claude"));
+        }
+        provider.or(selected)
     } else {
-        UnixStream::connect(&path)
-            .map_err(|_| io::Error::other("no host in this directory. Run start first"))?
+        selected
     };
-    conn.set_read_timeout(Some(Duration::from_secs(10)))?;
-    conn.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let (path, mut conn) = launch::connect(path, &op, &count, demo, requested.as_deref(), pin)?;
+    if start_json {
+        println!("{}", device::started(&path, &mut conn)?);
+        return Ok(());
+    }
+    if op == "route" {
+        println!("{}", device::describe(&path, &mut conn)?);
+        return Ok(());
+    }
     if op == "open" {
         let id = args
             .next()
@@ -292,9 +267,16 @@ fn main() -> io::Result<()> {
         let n = wire::request(&mut conn, "open", 0, &id)?
             .parse()
             .map_err(|_| io::Error::other("Invalid slot"))?;
-        return ui::attach(conn, Some(n), demo, voice);
+        return attach(
+            endpoint::Endpoint::local(&path)?,
+            conn,
+            Some(n),
+            demo,
+            voice,
+            false,
+        );
     }
-    if matches!(op.as_str(), "" | "demo" | "attach") {
+    if matches!(op.as_str(), "" | "demo" | "attach" | "browse") {
         let slot = args
             .next()
             .map(|s| {
@@ -304,12 +286,20 @@ fn main() -> io::Result<()> {
                     .ok_or_else(|| io::Error::other("expected a slot number"))
             })
             .transpose()?;
-        return ui::attach(conn, slot, demo, voice);
+        return attach(
+            endpoint::Endpoint::local(&path)?,
+            conn,
+            slot,
+            demo,
+            voice,
+            op == "browse",
+        );
     }
     let mut rest = args.collect::<Vec<_>>();
     let slot = if matches!(
         op.as_str(),
         "send"
+            | "call"
             | "catalog"
             | "model"
             | "skill"
@@ -337,19 +327,30 @@ fn main() -> io::Result<()> {
     } else {
         0
     };
+    if op == "call" {
+        return protocol::call(&mut conn, slot, &rest);
+    }
     let mut body = if op == "sessions" {
         // The picker supplies scope, continuation and query in one argument.
         if rest.len() == 1 && (rest[0].starts_with("all\t") || rest[0].starts_with("here\t")) {
             rest.remove(0)
         } else {
-            let mut s = if rest.first().is_some_and(|s| s == "--all") {
+            let scope = if rest.first().is_some_and(|s| s == "--all") {
                 rest.remove(0);
-                String::from("all\t\t")
+                "all"
             } else {
-                String::from("here\t\t")
+                "here"
             };
-            s.push_str(&rest.join(" "));
-            s
+            let cursor = if rest.first().is_some_and(|s| s == "--cursor") {
+                rest.remove(0);
+                if rest.is_empty() || rest[0].chars().any(char::is_control) {
+                    return Err(io::Error::other("expected --cursor TOKEN"));
+                }
+                rest.remove(0)
+            } else {
+                String::new()
+            };
+            format!("{scope}\t{cursor}\t{}", rest.join(" "))
         }
     } else if op == "get" {
         if !(1..=2).contains(&rest.len()) || rest[0].is_empty() {
@@ -370,20 +371,37 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other("prompt exceeds 128 KiB"));
     }
     if matches!(op.as_str(), "export" | "search" | "hits" | "get") {
-        return data::run(Some(conn), slot, &op, &body);
+        return history::run(Some(conn), slot, &op, &body);
     }
     if op == "events" {
         if !matches!(body.as_str(), "" | "--once") {
             return Err(io::Error::other("expected events SLOT [--once]"));
         }
-        return data::events(conn, slot, body == "--once");
+        return history::events(conn, slot, body == "--once");
     }
-    let reply = wire::request(
-        &mut conn,
-        if op == "reply" { "answer" } else { &op },
-        slot,
-        &body,
-    )?;
+    let reply = if matches!(op.as_str(), "catalog" | "model")
+        && protocol::legacy_models(&wire::request(&mut conn, "capabilities", 0, "")?)
+    {
+        if op == "catalog" {
+            protocol::legacy_catalog(&mut conn, slot)?
+        } else if body.is_empty() || body.len() > 128 || body.chars().any(char::is_whitespace) {
+            return Err(io::Error::other("expected one model ID"));
+        } else {
+            wire::request(
+                &mut conn,
+                "call",
+                slot,
+                &format!(r#"set_model {{"model":{}}}"#, json::quote(&body)),
+            )?
+        }
+    } else {
+        wire::request(
+            &mut conn,
+            if op == "reply" { "answer" } else { &op },
+            slot,
+            &body,
+        )?
+    };
     let mut out = io::stdout().lock();
     writeln!(out, "{}", wire::safe(&reply))
 }

@@ -68,7 +68,7 @@ def test():
         output=check(1,"updated")
         assert "you  question" in output and "older items" in output
         assert all(x not in output for x in ["ancient","foreign","first"])
-        for cmd in [("send","1","keep"),("queue","1","keep"),("new",),("ask","keep"),("interrupt","1"),("reply","1","no"),("fork","1")]:
+        for cmd in [("send","1","keep"),("queue","1","keep"),("new",),("ask","keep"),("interrupt","1"),("reply","1","no"),("fork","1"),("call","1","get_settings")]:
             cli(*cmd,ok=False)
         t=Terminal("lyx","team/one")
         t.expect(b"Read only",plain=True)
