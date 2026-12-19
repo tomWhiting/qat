@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D97 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D98 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1811,3 +1811,43 @@ text in the commit message and read as before.
 Reopen if text recorded with the event should be committed too, if disk use
 calls for dropping the plain copy of compressible output, if a clone must
 restore copies on first read, or if receipts should show a different part.
+
+## 2026-12-20 · D98 · A cold start makes a fixed number of Git calls
+
+Sending to a conversation after a restart ran about four Git processes for
+every recorded message, and a reply waited for its commit before it was
+shown. At 2,048 messages a send took 134 s over 10,330 processes, and an
+answer appeared 348 ms after the provider finished.
+
+| Option | Result |
+|---|---|
+| Read Git's object store directly | 62 and 183 ms at 16 and 2,048 messages with no process. It took 1,057 lines of local SHA-1, inflation, pack and delta reading and a named pipe to order publication, all of which would have to track Git for good. Rejected. |
+| One batch for the context, session reads as before | 499 and 833 ms traced. Thirteen further calls found the owner, system text and route. |
+| One log, one verification and one `cat-file` pipe for session and context | **Chosen.** Five foreground calls at any length and none on a continued turn. |
+
+The first criterion asked for no Git process before the provider received
+the prompt. That named a means. The outcome is that nothing shown waits on
+Git and no wait grows with the conversation, and it was restated so.
+
+A cold start [reads](../touchstone/history/context.rs) configuration and
+refs, lists each message's creating commit with its tree and blob IDs in one
+`git log`, has Git verify every commit, directory and blob it will use, and
+reads them over one `cat-file` pipe. The reply is shown when the provider
+finishes and is committed behind it. A continued turn reads nothing from
+Git before the prompt is sent.
+
+Evidence. [Measurements](../touchstone/history/research/record.md): untraced
+cold sends of 100–107 ms at 16 messages and 209–326 ms at 2,048, against
+53–61 and 190–207 ms for the direct reader and 1,109 and 120,152 ms before.
+Answers show in 5–10 ms. Verification takes 10–12 and 39–61 ms. The
+[caller test](../touchstone/tools/tests/publication.py) holds Git after five
+calls on a cold resume and from the start on a continued turn, and requires
+the reply to be delivered and shown before Git is released. A substituted
+commit, directory or blob is refused before anything is sent.
+
+Limits. Cold work and provider input still grow with the bytes of history,
+though the process count does not. Peak child memory at 2,048 messages is
+24.2 MiB against 14.1 MiB for the direct reader. New checkouts, recovery,
+replay and histories without creation pins take other paths.
+
+Reopen if cold start comes to dominate measured interactive use.
