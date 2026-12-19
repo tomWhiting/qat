@@ -475,13 +475,7 @@ pub(super) fn restore_turns(r: &mut Room, turns: Value<'_>, descending: bool) {
         if let Some(list) = turn.get("items") {
             for item in list.children() {
                 let before = r.rev;
-                record(
-                    r,
-                    &id,
-                    item.value,
-                    true,
-                    Some((started, turn.text("status") == "inProgress")),
-                );
+                record(r, &id, item.value, true);
                 if let Some(entry) = r.entries.back_mut().filter(|m| m.id > before) {
                     entry.observed = started;
                 }
@@ -493,54 +487,13 @@ pub(super) fn restore_turns(r: &mut Room, turns: Value<'_>, descending: bool) {
         }
     }
 }
-pub(super) fn record(
-    r: &mut Room,
-    turn: &str,
-    item: Value<'_>,
-    complete: bool,
-    restored: Option<(u64, bool)>,
-) {
+pub(super) fn record(r: &mut Room, turn: &str, item: Value<'_>, complete: bool) {
     let key = item.text("id");
-    let at = restored.map_or(0, |s| s.0);
-    if r.recorder.is_some() && !matches!(item.text("type").as_str(), "agentMessage" | "userMessage")
-    {
-        // Preserve native action IDs, arguments and outcomes before display formatting.
-        let raw = harness_wire::token(item);
-        let body = raw.into();
-        r.observe(Observation::Item {
-            turn: turn.into(),
-            id: key.clone(),
-            kind: "item",
-            phase: if !complete {
-                "start"
-            } else if restored.is_some()
-                && (item.text("status") == "inProgress"
-                    || (item.text("status").is_empty() && restored.is_some_and(|(_, busy)| busy)))
-            {
-                "snapshot"
-            } else {
-                "result"
-            },
-            body,
-            at,
-        });
-    }
     if let Some(call) = Call::read(item, complete) {
         call.record(r, turn);
     } else if let Some((kind, text)) = render_item(item, complete)
         && !text.is_empty()
     {
-        if complete && r.recorder.is_some() && matches!(kind, "agent" | "you") {
-            let partial = kind == "agent" && restored.is_some_and(|s| s.1);
-            r.observe(Observation::Item {
-                turn: turn.into(),
-                id: key.clone(),
-                kind,
-                phase: if partial { "incomplete" } else { "complete" },
-                body: text.clone(),
-                at,
-            });
-        }
         r.put_at(turn, &key, kind, &text, false);
     }
 }

@@ -128,6 +128,15 @@ Each owner runs focused checks. The integrator runs shared checks once.
 - [x] [Use Roost as a native client](../roost/tests/touchstone_native.py).
   Launch via the device daemon, delegate a review, check its shell and
   branch, read the reply in a terminal and keep it without duplication.
+- [x] Answer the client's reference actions [here](tools/references.rs)
+  over the provider protocol. Roost links no Touchstone crate. Its recorder
+  for directly driven Codex sessions is gone, with `work`, `agent`, `accept`
+  and `decline`. Checked items above citing `roost/tests/touchstone.py`
+  or `touchstone_codex.py` describe that removed integration. The first
+  file now checks the [refusal](../roost/tests/touchstone.py). See
+  [D96](../docs/decisions.md#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+- [x] With nothing selected, [keep only the newest turn's recorded answer](../roost/tests/touchstone_keep.py).
+  Refuse after commentary or partial text followed by an error.
   Resume through a fresh host and follow the earlier messages. Round-trip
   a passage through Keep, Follow, Bind and Roost open across a restart.
 - [x] [Redeliver a turn](tools/tests/redelivery.rs) without launching work twice.

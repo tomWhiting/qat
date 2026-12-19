@@ -234,7 +234,7 @@ impl Job {
                         }
                     }
                     if failure.is_empty() {
-                        failure = crate::wire::label(line.trim());
+                        failure = crate::wire::label(reason(line.trim()));
                     }
                 }
                 let _ = tx.send(failure);
@@ -478,6 +478,27 @@ impl Drop for Job {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// Roost's own commands report a refusal in debug form. A notice has room
+/// for 64 characters, so show the reason itself.
+fn reason(line: &str) -> &str {
+    line.strip_prefix("Error: Custom { kind: Other, error: \"")
+        .and_then(|rest| rest.strip_suffix("\" }"))
+        .unwrap_or(line)
+}
+
+#[test]
+fn a_refusal_is_shown_without_its_debug_wrapper() {
+    let line = r#"Error: Custom { kind: Other, error: "codex does not offer Touchstone actions" }"#;
+    assert_eq!(reason(line), "codex does not offer Touchstone actions");
+    for other in [
+        "No microphone available",
+        r#"Error: Os { code: 2, kind: NotFound, message: "No such file or directory" }"#,
+        r#"Error: Custom { kind: Other, error: "cut short"#,
+    ] {
+        assert_eq!(reason(other), other);
     }
 }
 

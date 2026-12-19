@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D95 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D96 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1483,6 +1483,8 @@ receives. Revisit the extension when the ordinary provider can give the same
 isolation. Live account behaviour and cache reuse remain unmeasured.
 
 
+Roost's part in D83, selection sent to an isolated Codex request, was removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+
 ## 2026-12-19 · D84 · Record before selection
 
 An old reply can acquire meaning after it leaves the display buffer. In
@@ -1498,6 +1500,8 @@ checks two ordinary turns through restart, including identical replies in
 different turns. Revisit the queue and lookup strategy after measuring
 burst behaviour and process interruption on the integrated host.
 
+
+Superseded for Roost by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions). Touchstone records its own conversations.
 
 ## 2026-12-19 · D85 · Preserve a passage before deciding what it means
 
@@ -1536,6 +1540,8 @@ request. Revisit when an ordinary app-server request can exclude tools
 and unrelated history. No new model-facing operation is needed to keep,
 inspect, revise or incorporate text.
 
+The daemon's keep, accept and append were removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions). Touchstone answers keep and append.
+
 ## 2026-12-19 · D86 · Preserve before publishing
 
 Superseded by D87.
@@ -1571,6 +1577,8 @@ holds the Git index lock across delivery and reads an unselected reply
 from disk. A crash can leave an untracked prompt and incomplete evidence.
 Report the interruption. See [capture limits](../touchstone/history/README.md#observations).
 
+The recorder in Roost was removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+
 ## 2026-12-19 · D88 · Choose the working directory separately from the prompt
 
 For the native runtime see [D92](#2026-12-19--d92--touchstone-owns-its-sessions). D87 restored shell access. A tool-free sample still cannot use its checkout.
@@ -1583,6 +1591,8 @@ receipt at the tip. Follow first-parent history to the receipt while retaining
 the current tip for writes. Keep action descriptions in the Git subject.
 The [terminal case](../roost/tests/touchstone.py) and [local shell check](../roost/tests/touchstone_codex.py)
 cover the distinction. Revisit lookup only if long branches show measurable cost.
+
+`work` and `agent` from the client were removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
 
 ## 2026-12-19 · D89 · Try both tool vocabularies on one history
 
@@ -1673,3 +1683,68 @@ switch in place and rebuild from Git only on a cold start or switch.
 [Two-turn checks](../roost/tests/touchstone_loopback.py) recover the
 previous tool result in both installed CLIs. Revisit idle resource usage
 if measurements warrant a user-controlled release policy.
+
+## 2026-12-20 · D96 · Roost asks the backend for Touchstone actions
+
+Roost's daemon linked `touchstone`, `touchstone-history` and
+`touchstone-execution`. It opened histories itself, carried about 1,700
+lines of reference handling and recorded directly driven Codex conversations
+in Touchstone's format. Two programs then wrote one format. `ts --stdio`
+answered only `send` and `models`, so even a native conversation had its
+references resolved by the client.
+
+| Option | Result |
+|---|---|
+| Keep the daemon's copy and share the crates | Two writers. Every history change needs a Roost release. |
+| Move the daemon's code into a third process | A new recorder. The direct Codex path keeps a second history. |
+| Ask the backend over the provider protocol | **Chosen.** One writer. Roost needs no Touchstone crate. |
+
+A backend advertises `references` and answers one `reference` request
+with text. [Touchstone](../touchstone/tools/references.rs) answers `list`,
+`open`, `preview`, `keep`, `path`, `messages` and `append`, the seven that
+worked on a native conversation before. Older short IDs still list and
+open. The [daemon](../roost/daemon/host/references.rs) checks the view
+and forwards. Directly driven Codex and Claude keep no Touchstone history.
+A request there is refused in the backend's name and nothing is sent. The
+recorder, isolated `work`, worktree `agent`, `cancel`, `accept`, `decline`
+and `draft` are gone from Roost. Only the direct Codex integration ever
+offered them, since the bridge never accepted `scoped` or `worktree-agent`.
+Touchstone refuses them by name. Histories the recorder wrote stay on disk.
+Roost no longer opens them.
+
+Keep with nothing selected used to take the last agent message on screen.
+After a failed turn that was an earlier turn's answer, or commentary. Roost
+now names only the run of the newest prompt. One function in Touchstone
+requires that run's reply under `answer`, recorded with `Role: assistant`
+and a zero exit. A failure receipt and a failed launcher's partial output
+share that key, so existence proves nothing. Otherwise it keeps nothing.
+
+Review of this change found three gaps. The newest prompt was read from
+the entries a room still held, so nine 32,000-byte commentary items evicted
+it and Keep refused a good answer. The room now remembers that run. A
+selected `answer` item was checked only for a failure receipt, so a failed
+launcher's partial text could be kept by hand. One rule now serves both
+paths. A selected prompt or earlier answer is unaffected, and a dated path
+still names any recorded text. Keep with nothing selected had also lost
+the view generation it used to send. It sends `keep REV@` again, and a
+view that is behind keeps nothing. Each has a test that failed first.
+
+Evidence. With the previous manifest restored, the [dependency check](../tests/boundaries.py)
+prints three forbidden edges from `roost-daemon` and fails. The [keep
+check](../roost/tests/touchstone_keep.py) fails on the binaries built from
+`0276a38`, where Keep after a failed turn answered `Kept` with the first
+turn's answer. It passes here for commentary then an error and for partial
+answer text then an error. [Client requests](../touchstone/tools/tests/references.rs)
+fail when the success test is removed. [Direct backends](../roost/tests/touchstone.py)
+refuse sixteen requests on Codex and Claude, with and without a view
+guard, and leave no files.
+
+Limits. The reply is one string within the control frame. A lost reply
+leaves the outcome unknown for 30 seconds of waiting. A proposal whose
+acceptance was interrupted under the old daemon reads as proposed, since
+reading no longer repairs a receipt. `touchstone-execution` has no
+production caller.
+
+Reopen if a backend should offer assign, accept or decline to a client,
+if another backend records in this format, if a reference reply outgrows
+one frame, or if run and item identities change.

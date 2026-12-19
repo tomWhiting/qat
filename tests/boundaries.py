@@ -29,8 +29,7 @@ EDGES = {
     "roost": {"roost-core", "roost-daemon", "roost-client", "roost-terminal"},
     "roost-core": {"harness-wire"},
     "roost-providers": {"roost-core", "harness-wire", "harness-codex", "lodestone-json"},
-    "roost-daemon": {"roost-core", "roost-providers", "harness-wire", "lodestone-json",
-                     "touchstone", "touchstone-history", "touchstone-execution"},
+    "roost-daemon": {"roost-core", "roost-providers", "harness-wire", "lodestone-json"},
     "roost-client": {"roost-core", "harness-wire", "harness-codex", "harness-claude",
                      "lodestone-json", "lodestone-search"},
     "roost-terminal": {"roost-core", "roost-client", "qat-terminal", "qat-view",
@@ -70,6 +69,24 @@ def violations(packages):
                 yield f"forbidden edge {owner} -> {target}"
 
 
+# Roost reaches Touchstone over the adapter protocol alone. A crate edge is
+# one way to break that. Compiling a Touchstone file into Roost is another.
+REACH = ("include_str!", "include_bytes!", "include!", "#[path")
+
+
+def reaches(sources):
+    for path, text in sources:
+        for number, line in enumerate(text.splitlines(), 1):
+            if "touchstone/" in line and any(word in line for word in REACH):
+                yield f"{path}:{number} compiles a Touchstone file into Roost"
+
+
+def roost_sources():
+    for path in sorted((ROOT / "roost").rglob("*.rs")):
+        if "target" not in path.relative_to(ROOT / "roost").parts:
+            yield path.relative_to(ROOT), path.read_text()
+
+
 def main():
     packages = []
     for workspace in ("qat", "roost", "kks-reader", "touchstone"):
@@ -80,9 +97,15 @@ def main():
         packages.extend(json.loads(manifest)["packages"])
     if sorted(p["name"] for p in packages) != sorted(PATHS):
         raise SystemExit("workspace package set changed, review the dependency boundary")
-    errors = list(violations(packages))
+    errors = list(violations(packages)) + list(reaches(roost_sources()))
     if errors:
         raise SystemExit("\n".join(errors))
+    for line in ('const A: &str = include_str!("../../../touchstone/execution/tests/child.txt");',
+                 '#[path = "../../touchstone/history/lib.rs"]'):
+        if len(list(reaches([("roost/probe.rs", line)]))) != 1:
+            raise SystemExit(f"source guard missed {line}")
+    if list(reaches([("roost/probe.rs", '// See touchstone/SPEC.md\nlet key = "touchstone/";')])):
+        raise SystemExit("source guard refused a mention")
 
     # Mutate the real declarations. Challenge both forbidden directions and
     # look-alike packages, including hidden, inactive and optional build edges.
@@ -93,6 +116,11 @@ def main():
         ("touchstone-history", "touchstone-execution"), ("touchstone-execution", "touchstone-history"),
         ("touchstone-history", "roost-core"), ("touchstone-execution", "codex-core"),
         ("roost-terminal", "touchstone-history"), ("roost-client", "touchstone-history"),
+        ("roost-daemon", "touchstone"), ("roost-daemon", "touchstone-history"),
+        ("roost-daemon", "touchstone-execution"), ("roost-daemon", "touchstone-tools"),
+        ("roost-providers", "touchstone-history"), ("roost-core", "touchstone"),
+        ("roost", "touchstone-history"), ("roost-plugins", "touchstone"),
+        ("roost-gui", "touchstone"), ("harness-wire", "touchstone"),
         ("qat-terminal", "touchstone"), ("qat-view", "touchstone-roost"),
         ("lodestone-json", "touchstone-history"), ("roost-terminal", "touchstone-execution"),
         ("qat-view", "qat-source"), ("qat-terminal", "roost"), ("qat", "roost-markup"),

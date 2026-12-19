@@ -204,9 +204,6 @@ dependencies = [
  "lodestone-json",
  "roost-core",
  "roost-providers",
- "touchstone",
- "touchstone-execution",
- "touchstone-history",
 ]
 
 [[package]]
@@ -253,24 +250,6 @@ dependencies = [
  "roost-client",
  "roost-core",
  "roost-markup",
-]
-
-[[package]]
-name = "touchstone"
-version = "0.1.0"
-
-[[package]]
-name = "touchstone-execution"
-version = "0.1.0"
-dependencies = [
- "touchstone",
-]
-
-[[package]]
-name = "touchstone-history"
-version = "0.1.0"
-dependencies = [
- "touchstone",
 ]
 
 [[package]]

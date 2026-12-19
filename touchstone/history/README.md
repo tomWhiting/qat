@@ -58,13 +58,19 @@ for events and `git worktree list` for independent assignments. Each job
 starts at a pinned revision and has its own sibling directory. Keep the
 branch after closing a worktree. Reading across branches requires no merge.
 
-A normal commit can follow the assignment receipt. Roost reads the latest
+A normal commit can follow the assignment receipt. Touchstone reads the latest
 matching receipt along the branch's first-parent history and retains the
 original proposal revision. `git log --branches --oneline` shows short
 message excerpts and available action descriptions. Treat commit subjects
 as private conversation data too.
 
 ### Capture limits
+
+These limits describe the library calls. The client-side recorder that
+drove them for directly connected Codex sessions has been removed. See
+[D96](../../docs/decisions.md#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+The native runtime writes each prompt before delivery and the reply when
+the turn ends.
 
 - For a local Codex submission, `post` syncs a new file and links it into
   the checkout before delivery. The Git writer calls `commit_post` with
@@ -81,8 +87,9 @@ as private conversation data too.
 
 ### Interrupted delivery
 
-The active recorder locks a marker in `.git/touchstone-recording`.
-A clean drain clears it. On reopening, an uncleared marker reports a
+The removed client recorder locked a marker in `.git/touchstone-recording`
+and cleared it on a clean drain. No current writer creates one. A history
+it left behind can still hold an uncleared marker. Treat that as a
 possible gap. An abrupt exit can leave a prompt untracked and lose queued
 observations, the original of a subsequently edited file or a delivery
 acknowledgement. Check `git status --short` before reconciling. A resume

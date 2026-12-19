@@ -16,38 +16,28 @@ pub const PROMPT: usize = 128 * 1024;
 pub const SLOTS: usize = 128;
 pub const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 pub const CONTROL_LIMIT: usize = 1 << 20;
+/// A backend may write to its own history before it answers.
+pub const REFERENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// A provider can defer a frozen request until its inputs are durable.
-/// Observations belong to the host, independent of any display retention.
-#[expect(
-    clippy::disallowed_types,
-    reason = "one bounded provider item or outgoing request"
-)]
-pub enum Observation {
-    Submit {
-        text: String,
-        packet: String,
-    },
-    Delivery {
-        source: String,
-        turn: String,
-        accepted: bool,
-    },
-    Item {
-        turn: String,
-        id: String,
-        kind: &'static str,
-        phase: &'static str,
-        body: String,
-        at: u64,
-    },
+/// One displayed message, named the way its backend named it. The text lets
+/// the backend refuse when its record differs from what the view showed.
+pub struct Selected<'a> {
+    pub run: &'a str,
+    pub id: &'a str,
+    pub bytes: Option<std::ops::Range<usize>>,
+    pub text: &'a str,
 }
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "one nonblocking sink per recording slot"
-)]
-pub type Recorder = Box<dyn Fn(&Room, Observation) -> Result<(), String> + Send>;
+/// A request about what a backend keeps: an action, its argument as typed
+/// and, for a selection made in a view, the items it names. The backend owns
+/// the history and decides what each action means.
+pub struct Reference<'a> {
+    pub action: &'a str,
+    pub argument: &'a str,
+    /// Run of the newest prompt on display, for an action with no selection.
+    pub latest: Option<&'a str>,
+    pub selection: &'a [Selected<'a>],
+}
 
 pub enum Action<'a> {
     Send(&'a str),
@@ -65,8 +55,6 @@ pub enum Action<'a> {
     Answer(&'a str),
 }
 #[expect(clippy::disallowed_types, reason = "one 30-row listing per caller")]
-pub type SampleReply = std::sync::mpsc::SyncSender<(Result<String, String>, String)>;
-#[expect(clippy::disallowed_types, reason = "one 30-row listing per caller")]
 pub type Recent = std::sync::mpsc::SyncSender<Result<String, String>>;
 #[expect(
     clippy::disallowed_types,
@@ -76,31 +64,20 @@ pub trait Provider: Send {
     /// Optional asynchronous preparation of a newly allocated blank slot.
     /// The caller must always be able to send without waiting for this.
     fn prepare(&mut self, _slot: usize) {}
-    /// Release the already prepared request exactly once.
-    fn recorded(
-        &mut self,
-        _room: &Room,
-        _slot: usize,
-        _packet: String,
-        _source: String,
-    ) -> Result<(), String> {
-        Err("provider cannot defer a request".into())
-    }
     fn tasks(&mut self, _: &Room, _: usize, _: Recent) -> Result<(), String> {
         Err("provider does not report background tasks".into())
     }
-    /// One isolated text proposal. The caller owns the deadline and persistence.
-    fn scoped(
+    /// Ask the backend to act on a reference it keeps. The reply is text for
+    /// the requesting view alone. A backend without a history of its own
+    /// leaves this refusal in place.
+    fn reference(
         &mut self,
         _room: &Room,
-        _assignment_id: &str,
-        _prompt: &str,
-        _reply: SampleReply,
+        _slot: usize,
+        _request: Reference<'_>,
+        _reply: Recent,
     ) -> Result<(), String> {
-        Err("provider does not support scoped work".into())
-    }
-    fn cancel_scoped(&mut self, _room: &Room, _assignment_id: &str) -> Result<(), String> {
-        Err("provider does not support scoped cancellation".into())
+        Err("this backend does not offer Touchstone actions".into())
     }
     /// A native request has a private response channel, separate from chat history.
     fn control(
@@ -188,7 +165,6 @@ pub struct Entry {
     pub kind: &'static str,
     pub body: String,
     pub clipped: bool,
-    pub streaming: bool,
 }
 #[derive(Default)]
 #[expect(
@@ -196,9 +172,6 @@ pub struct Entry {
     reason = "bounded identifiers, two 128 KiB listings, 128 KiB queue and 256 KiB history"
 )]
 pub struct Room {
-    pub recorder: Option<Recorder>,
-    pub recording_error: Option<String>,
-    pub unsent: Option<String>,
     pub thread: String,
     pub turn: String,
     /// A subscription is independent of turns and never holds up shutdown.
@@ -235,6 +208,10 @@ pub struct Room {
     /// A provider-initiated turn can overlap a foreground prompt.
     pub follow_up: Option<String>,
     pub entries: VecDeque<Entry>,
+    /// The turn of the newest prompt entered here. It outlives the entry,
+    /// which a long turn can push out of `entries`. A room serves one
+    /// conversation for its whole life, so nothing clears it.
+    pub prompted: String,
     pub rev: u64,
     pub dropped: bool,
     pub(crate) bytes: usize,
@@ -252,38 +229,6 @@ impl Room {
         self.queue
             .len()
             .saturating_sub(usize::from(self.dispatching))
-    }
-    pub fn observe(&mut self, item: Observation) {
-        if let Some(record) = &self.recorder
-            && let Err(e) = record(self, item)
-        {
-            self.recording_error = Some(e.clone());
-            self.error(&e);
-        }
-    }
-    pub fn finish_streams(&mut self, turn: Option<&str>) {
-        if self.recorder.is_none() {
-            return;
-        }
-        for i in 0..self.entries.len() {
-            let e = &mut self.entries[i];
-            if !e.streaming || turn.is_some_and(|id| id != e.turn) {
-                continue;
-            }
-            e.streaming = false;
-            let observation = Observation::Item {
-                turn: e.turn.clone(),
-                id: e.key.clone(),
-                kind: e.kind,
-                phase: if e.clipped { "clipped" } else { "incomplete" },
-                body: e.body.clone(),
-                at: e.observed,
-            };
-            self.observe(observation);
-            if self.recording_error.is_some() {
-                break;
-            }
-        }
     }
     pub fn pause(&mut self) {
         if !self.queue.is_empty() {
@@ -357,6 +302,9 @@ impl Room {
         self.store(i, kind, body, append, at, false);
     }
     pub(crate) fn entry(&mut self, turn: &str, key: &str, kind: &'static str) -> usize {
+        if kind == "you" && !turn.is_empty() {
+            turn.clone_into(&mut self.prompted);
+        }
         self.entries.push_back(Entry {
             id: self.rev + 1,
             observed: std::time::SystemTime::now()
@@ -369,7 +317,6 @@ impl Room {
             kind,
             body: String::new(),
             clipped: false,
-            streaming: false,
         });
         self.entries.len() - 1
     }
@@ -391,7 +338,6 @@ impl Room {
             msg.observed = seconds;
         }
         msg.kind = kind;
-        msg.streaming = append && kind == "agent";
         msg.rev = self.rev;
         if !append {
             if msg.body.capacity() > 2 * body.len().clamp(128, limit) {

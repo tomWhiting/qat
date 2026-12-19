@@ -47,37 +47,31 @@ Take the Roost integration assignment in /Users/deanwhiting/Developer/seats/astr
 | [Execution](execution/BRIEF.md) | `touchstone/execution/`, Roost's Codex adapter and its focused tests, necessary Codex fork changes | Compare the child request with the next parent request. |
 | [Roost](roost/BRIEF.md) | `touchstone/roost/`, shared files at this level, workspace integration and Roost outside the adapter | Select B, preview a proposal, accept it and return to the draft. |
 
-## Try the existing Codex recording integration
+## Try it from Roost
 
-Start with a shell in the project. With recording enabled, you can find
-an ordinary message before anyone chooses to keep it.
+Start `roost --provider touchstone` in the project. You can find an ordinary
+message from a shell before anyone chooses to keep it.
 
 ```sh
 find "${TOUCHSTONE_HOME:-$HOME/.touchstone}/sessions" -name '*.md'
 ```
 
-Choose **Keep as Touchstone** on selected text. In **Touchstone history**,
-open the reference, ask for isolated text or start a working agent.
-A full Git revision and dated path can also be used directly. Accepting creates another document. Appending requires an explicit
-recipient. See [Roost commands](../roost/COMMANDS.md#touchstone) for
-recording defaults, editing and examples.
+Choose **Keep as Touchstone** on selected text, or with nothing selected
+to keep the final answer of the newest turn. In **Touchstone history**,
+open a reference. A full Git revision and dated path can also be used
+directly. Appending requires an explicit recipient. See [Roost commands](../roost/COMMANDS.md#touchstone)
+for editing and examples.
 
-The [daemon](../roost/daemon/host/documents.rs) uses [history](history/README.md)
-for dated Markdown, background Git commits and linked worktrees.
-[Execution](execution/README.md) prepares the child request. Both use the [shared values](lib.rs). The [dependency
-guard](../tests/boundaries.py) keeps these libraries out of the renderer.
+Roost links none of these libraries. It asks `ts --stdio` for each action
+and [`references.rs`](tools/references.rs) answers from the [history](history/README.md).
+The [dependency guard](../tests/boundaries.py) refuses a Touchstone crate
+in any Roost manifest. Conversations Roost drives directly on Codex or
+Claude are not recorded here.
 
-From qat, `just check-touchstone` checks the libraries and shared contracts.
-`just check-roost` runs the [terminal exercise](../roost/tests/touchstone.py)
-with a scripted provider. To inspect the actual model inputs using the
-fork's standalone app-server binary and a loopback HTTP peer, run
+From qat, `just check-touchstone` checks the libraries, shared contracts
+and the [client's requests](tools/tests/references.rs). `just check` also
+runs the real binary under Roost with an offline launcher, including
+[Keep after a failed turn](../roost/tests/touchstone_keep.py).
 
-```sh
-cd roost
-python3 -IB tests/touchstone_codex.py target/release/roost /path/to/codex-app-server
-```
-
-These checks need no provider credentials. The first loop covers ordinary
-turns observed by the enabled host and the recent resume page. Older unseen
-pages, automatic incorporation into chat and a model-facing Touchstone tool
-remain outside this slice.
+These checks need no provider credentials. Automatic incorporation into
+chat remains outside this slice.

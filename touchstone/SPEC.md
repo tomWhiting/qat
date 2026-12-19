@@ -206,12 +206,12 @@ author and reviewer profiles inherit all available tools. A user can
 explicitly narrow a custom profile. A descendant cannot restore access
 with a different profile. A launcher must honour these restrictions.
 
-Separately, the Codex client integration has two optional operations.
-With `work`, Roost sends an isolated text request. With `agent`, it opens
-a fresh Codex thread in the linked checkout. The shell can follow Git
-references and edit the working files. Both accept a pinned source and
-an independent branch origin. Selecting a passage controls what is sent
-initially. It cannot restrict what an agent can discover through its tools.
+A client has no `work` or `agent` operation of its own. An earlier Roost
+integration sent an isolated text request or opened a fresh Codex thread
+in a linked checkout. Roost no longer contains it. Touchstone refuses
+both by name. Start work from a kept reference through the Agent tool.
+Selecting a passage controls what is sent initially. It cannot restrict
+what an agent can discover through its tools.
 
 For future context choices, offer original history, a summary, a Touchstone or selected references.
 Allow the original plan and today's implementation to be used together.
@@ -376,9 +376,17 @@ Touchstone regardless of the provider. Restore the recorded provider and model
 on resume unless the caller explicitly chooses a different route. Repeating
 a run ID in the same session must never dispatch the same work again.
 
-For existing provider imports the daemon coordinates recording and dispatch
-through Touchstone. Adapters translate native events. The terminal and GUI follow the
-same references. No provider or Git library dependencies flow into qat,
+A client links no Touchstone code. It reaches a history only by asking
+this backend over the [provider protocol](../roost/plugins/README.md#provider).
+`ts --stdio` advertises `references` and answers one `reference` request
+at a time with text. It lists, opens, previews and keeps references, pages
+the original messages, prints the checkout path and appends a cited passage.
+None of these starts a model. Keep with nothing selected means the final
+answer of the run the client names as newest. It requires that run's
+successfully recorded answer and otherwise keeps nothing. [One function](tools/references.rs)
+decides this. A conversation a client drives directly on Codex or Claude
+is outside Touchstone. It is not recorded here. The terminal and GUI follow
+the same references. No provider or Git library dependencies flow into qat,
 Lodestone or the rendering primitives. Keep production Rust free of external
 crates.
 
@@ -407,8 +415,9 @@ scope and cost before live model calls, parallel agent runs or load tests.
 | Run the two-worker case | F follows the receiving tip alone. Its reference still opens D after both worker worktrees close. Taking one finding preserves unrelated edits. Neither worker's instructions enter the parent's next request. |
 | Inspect a failed action and correct it | Inspection runs nothing. One explicit retry creates one linked attempt. Reverse-order results stay paired. |
 | Restart during capture or dispatch | No false completion, duplicate send, lost draft or silent fallback to a newer body. |
-| Close worktrees and rebuild indexes | Git still recovers source revisions. Roost reconstructs references, branches and action outcomes without a running worker. |
-| Disable the integration | Ordinary Codex still starts, resumes and works without Touchstone. |
+| Close worktrees and rebuild indexes | Git still recovers source revisions. Touchstone reconstructs references, branches and action outcomes without a running worker. |
+| Keep after a failed turn | With nothing selected, Keep refuses. It never opens an earlier answer, commentary or partial text. |
+| Use a backend without Touchstone | Ordinary Codex and Claude still start, resume and work. A Touchstone action there is refused in the backend's name and nothing is written. |
 
 Measure commit latency, history lookup, time to open a branch, checkout
 bytes, peak memory and idle activity against the same input without capture.

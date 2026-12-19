@@ -402,7 +402,9 @@ pub fn serve() -> Result<()> {
     } else {
         r#","models""#
     };
-    println!(r#"{{"version":1,"provider":"touchstone","capabilities":["resume"{models}]}}"#);
+    println!(
+        r#"{{"version":1,"provider":"touchstone","capabilities":["resume","references"{models}]}}"#
+    );
     io::stdout().flush()?;
 
     let mut turns = Vec::<thread::JoinHandle<()>>::new();
@@ -432,7 +434,7 @@ pub fn serve() -> Result<()> {
                         quote(&e.to_string())
                     ),
                 }
-            } else {
+            } else if !super::references::serve(&run, &line) {
                 respond(&run, turn(&run, &line, &sessions));
             }
         })?);

@@ -170,114 +170,88 @@ Roost displays the conversation. Touchstone records it, even before
 anything is selected. For slot 1 use
 `roost --provider touchstone touchstone 1 path` to find its checkout.
 
+These actions belong to the Touchstone backend. Roost asks for them and
+shows the reply. It keeps no history of its own. A conversation driven
+directly on Codex or Claude is not recorded in Touchstone's format, and
+every action there answers `codex does not offer Touchstone actions` or
+the same for `claude`. Nothing is sent. Check `roost capabilities` for
+`references`.
+
 Drag over an earlier message, press **Ctrl-W c** and choose **Keep as
-Touchstone**. With no drag, Roost uses the selected message or last reply.
+Touchstone**. With no drag, Roost uses the selected message. With nothing
+selected, Touchstone keeps the final answer of the newest turn. If that
+turn failed or was cut short it keeps nothing and says so. It never
+substitutes an earlier answer, commentary or partial text. Select the
+message you want instead. Selecting a failed turn's partial reply is
+refused too. Its prompt and any earlier answer remain choices, and a dated
+path still names the partial text exactly. If another view has moved the
+conversation on, Keep asks you to select again.
 The result is an ID you can keep and share within this history. Keeping a
 passage sends nothing to a model. A selection can span multiple complete
 messages. Use plain text if formatting obscures the range.
 
-**Touchstone history** or `/touchstone` lists references and
-assignments. Choose a row to inspect it. When the host supports scoped work,
-choose **Assign from …** and describe what you need. You can ask for a
-critique of a proposal before deciding whether to keep it. Only this request
-receives the task instructions. **Esc** stops waiting. The host continues for
-up to two minutes. You can keep working on your draft.
-
-On the separate Codex integration, choose **Start agent from …** for a working Codex session. It opens a
-new slot with the usual tools and approval policy. Its working directory
-is a linked checkout of the conversation. Use **Ctrl-P** to switch to the
-slot shown on launch. The checkout shares Git history with the parent.
-A passage limits the initial prompt. A tool-capable agent can still read
-other files and branches allowed by its sandbox. Use **Assign from …**
-when you want the isolated, tool-free operation.
-
-**Review Touchstone** opens the latest entry. With a complete proposal,
-press **a** to save a new Markdown file alongside the source, **d** to
-decline or **Esc** to leave the decision for later. The worker branch
-remains readable in all three cases. No original is overwritten. These
-actions add nothing to the provider's conversation.
+**Touchstone history** or `/touchstone` lists references. Choose a row to
+read it. **Review Touchstone** opens the latest one. **Esc** stops waiting
+for a slow reply. The backend can still finish, so list before retrying.
+To start work from a kept reference, ask in the conversation. Touchstone's
+own Agent tool takes the reference from there.
 
 For more control, use `/touchstone ACTION` or `roost touchstone SLOT ACTION`.
 In the following examples substitute IDs from the picker.
 
 | Action | Effect |
 | --- | --- |
-| `keep` | Pin selected text or the last reply. |
+| `keep` | Pin selected text, or the final answer of the newest turn. |
 | `path` | Print this slot's conversation checkout for shell use. |
-| `agent REF TASK` | Start an interactive session with tools in a new linked worktree. |
-| `agent REF --from HEAD TASK` | Start from the current commit while supplying the selected reference. |
-| `messages` | Wait for queued commits and list the checkout path and 32 originals. Use `messages 32` for the next page. |
+| `messages` | Record saved edits and list the checkout path and 32 originals. Use `messages 32` for the next page. |
 | `keep 2026/12/19/084200.md:0..50` | Pin an original passage even after editing or display eviction. Omit the range for the whole message. |
 | `list` | Browse recent entries. Add a hexadecimal ID prefix to narrow the list. |
 | `open ID` | Read the pinned text. |
-| `preview ID` | Inspect the reference, outcome and available evidence. |
-| `work ID Find the unanswered question` | Give a worker just the chosen material and a task. |
-| `work ID:15..44 Review this line` | Select UTF-8 bytes 15 through 43 from a whole document. |
-| `work ID@current Review today's edits` | Capture and use the current editable version for this request. |
-| `cancel ID` | Request cancellation. Check the eventual outcome. |
-| `accept ID` or `decline ID` | Adopt a separate copy or leave the result on its branch. |
+| `preview ID` | Read the reference. Omit the ID for the latest. |
 | `append SOURCE DESTINATION` | Add exact text to the current whole document with a citation. The source can include a range. Supply any needed line breaks. |
-| `draft` | Inspect a prompt withheld after a recording failure. Nothing is resent. |
+
+Touchstone refuses `work`, `agent`, `cancel`, `accept`, `decline` and
+`draft` by name. Only the earlier direct Codex integration offered them.
+See [the decision](../docs/decisions.md#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
 
 **Choosing a starting point.** Use a Touchstone ID, a dated path for
 its original text, or a full `REV:PATH` from `messages` or Git. Append
 `:15..44` for a UTF-8 byte range. These references work with `open`,
-`work`, `agent` and the source of `append`. Neither keeping nor accepting
-is required to use a Git reference. Both `work` and `agent` branch from
-the first input by default. Use `--from HEAD` or `--from FULL_COMMIT_ID`
-immediately after the reference to choose ancestry independently.
-Only the selected material and task go into the assignment prompt.
-The parent transcript stays in the parent.
+`keep` and the source of `append`. Keeping is not required to use a Git
+reference.
 
 From the project shell, find a revision and inspect the corresponding
-passage without starting a model. For example, with a recording in slot 1
+passage without starting a model. For example, with a Touchstone
+conversation in slot 1
 
 ```sh
-history_dir=$(roost touchstone 1 path)
+history_dir=$(roost --provider touchstone touchstone 1 path)
 git -C "$history_dir" log --branches --graph --oneline
-roost touchstone 1 messages
-ref=$(roost touchstone 1 messages | awk 'NR==2 {print $1}')
+roost --provider touchstone touchstone 1 messages
+ref=$(roost --provider touchstone touchstone 1 messages | awk 'NR==2 {print $1}')
 git -C "$history_dir" show "$ref"
 ```
 
-The first column of each message row is a reusable Git reference. You can
-also get one from another branch with `git rev-parse job-ID` in the
-conversation checkout and the dated path from that branch. Ordinary Git
-commits on the worker branch leave earlier receipts available.
-
-**Recording.** Check `roost capabilities`. On Codex Channels, recording and
-scoped work default on. Set `ROOST_CODEX_TOUCHSTONE` before host startup.
-`record` requests capture alone, `scoped` requests isolated work alone,
-`on` requests both and `off` disables both. Scoped work requires provider
-support. Explicit keeps and local history remain available.
+The first column of each message row is a reusable Git reference.
 
 Open the Touchstone checkout under `~/.touchstone/sessions/<id>/prime/`
 with any editor or shell. An absolute `TOUCHSTONE_HOME` overrides the home.
-Existing project-local checkouts remain accessible in place. Messages appear automatically. Use `messages` to identify
-the exact path for a slot. Inside that directory you can run
+Messages appear automatically. Use `path` to identify the exact directory
+for a slot. Inside that directory you can run
 
 ```sh
 find . -name '*.md'
 git log --branches --graph --oneline
-git worktree list
 git status --short
 ```
 
-The prompt file appears before delivery. Commits and observed replies
-follow in the background. Assignments get separate `job-*` branches
-and sibling directories. Use `git show REV:PATH` to read an earlier version
-without moving any branch. Edit the dated files directly. On macOS the
-recorder watches the main checkout. Rapid saves can appear as one revision.
+Touchstone writes each prompt to the history before delivery and the reply
+when the turn ends. Use `git show REV:PATH` to read an earlier version
+without moving any branch. Edit the dated files directly. `messages`,
+`append` and opening an `@current` reference record saved edits first.
+Protect the entire checkout. History can contain sensitive prompts, request
+details, tool output and replies. See [recovery](../touchstone/history/README.md#observations).
 
-**If recording stops**, check `draft` before restarting. A failed write
-also gets a best-effort sibling `.unsent` copy if that name is free.
-A prompt on disk can already have run. Check delivery before retrying.
-
-**History may have gaps** means an interruption or publication failure.
-Look for untracked prompts and edited files with `git status --short`.
-Queued replies or delivery details can be missing. See [recovery](../touchstone/history/README.md#observations).
-Protect the entire checkout and its linked directories. History can contain
-sensitive prompts, request details, tool output and replies.
-
-If you used the earlier experimental recorder, keep any hidden `.events`
-files. This version leaves them untouched and does not import them.
+Histories written by the earlier direct Codex integration stay on disk
+under the same home. Roost no longer opens them or adds to them. Read them
+with Git and an editor. `ROOST_CODEX_TOUCHSTONE` is no longer read.

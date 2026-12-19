@@ -1,9 +1,14 @@
 # Scoped text
 
+Roost no longer contains the adapter, daemon wait or tests described below.
+See [D96](../../docs/decisions.md#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+This remains the record of the request contract and its measurements.
+Removed Roost files are named without links. Read them at qat `0276a38`.
+
 For **Start agent from**, Roost instead starts a regular interactive
 thread from the linked worktree using the ordinary provider path. It has
 the tools and permissions available to that session. The [local integration
-check](../../roost/tests/touchstone_codex.py) sends a scripted shell call
+check](../../roost/tests/touchstone_codex.py), now retired, sent a scripted shell call
 through Codex to verify the actual working directory and Git branch.
 That test uses no live model.
 
@@ -86,7 +91,7 @@ queues at most one successful write. The original RPC settles the race.
 Disconnect or expiry closes the reply channel. The host keeps the unknown
 outcome and never resubmits it. The adapter reclaims expired slots on the
 next dispatch even if the writer was full. No timer thread is needed.
-The 120 second limit mirrors the [host wait](../../roost/daemon/host/documents.rs).
+The 120 second limit mirrored the host wait in `roost/daemon/host/documents.rs`.
 Keep them aligned if that wait changes.
 
 ## Inspect a request
@@ -118,12 +123,12 @@ From `touchstone/`, run `cargo test --offline --locked -p touchstone-execution`.
 From `roost/`, run `cargo test --offline --locked -p roost-providers --lib codex::`.
 
 At qat `21cfa401ac` with the working changes, the [prompt test](tests/prompt.rs)
-and [adapter tests](../../roost/providers/codex/scoped.rs) compare the
+and adapter tests in `roost/providers/codex/scoped.rs` compared the
 assembled text and the decoded RPC prompt to the same [expected bytes](tests/child.txt).
 The synthetic pins select B's first line, all of A, then that same line of B.
 The measurement instruction includes a tab, quotes and Unicode. The next
-parent turn contains only `next`. The [two-worker fixture](../../roost/tests/touchstone.py)
-checks real Git pins after C with a scripted app-server peer.
+parent turn contains only `next`. The two-worker fixture in `roost/tests/touchstone.py`
+checked real Git pins after C with a scripted app-server peer.
 
 The [integrator's capture](../../roost/tests/touchstone_codex.py) used
 the modified Codex Channels build at `54024de032` with a local Responses
