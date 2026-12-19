@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in backend names files and byte ranges. Roost reads them by position.
 
-Run all cases, or name one: preview, files, mixed, tools, refused.
+Run all cases, or name one: preview, files, mixed, stream, tools, refused.
 """
 import json
 import os
@@ -69,6 +69,14 @@ def backend():
                 kept("long", "long", len(HEADER), len(HEADER) + len(long_text().encode()))
             for i in range(first, last):
                 item(f"t{i}", text=f"plain text message {i:04}")
+        elif op["text"] == "stream":
+            # A long reply streams as text, then arrives once as a file.
+            lines = [f"streamed line {n:04} of a long reply\n" for n in range(2000)]
+            for n in range(0, 2000, 50):
+                emit(event="delta", kind="agent", id="answer", run=run, text="".join(lines[n:n + 50]))
+            while not (store / "release").exists():
+                time.sleep(.005)
+            kept("answer", "answer")
         elif op["text"] == "vast":
             item("vast", file="/nowhere/at-all", start=0, end=2**64 - 1)
         elif op["text"] == "tools":
@@ -271,6 +279,35 @@ def mixed(store):
           flush=True)
 
 
+def stream(store):
+    """A reply longer than one item's limit keeps showing its newest text while it streams."""
+    lines = [f"streamed line {n:04} of a long reply\n" for n in range(2000)]
+    (store / "answer").write_text("".join(lines) + "complete-last-line")
+    assert len("".join(lines)) > 2 * 32 * 1024
+    smoke.cli("ask", "stream")
+    view = View("attach", "1")
+    shown = view.until("streamed line 1999 of a long reply")
+    assert "[item clipped]" not in shown, shown
+    partial = smoke.cli("show", "1")
+    assert "streamed line 1999" in partial and "[item clipped]" not in partial, partial[-300:]
+    assert "only the newest text is held" in partial and "streamed line 0000" not in partial
+    (store / "release").touch()
+    shown = view.until("complete-last-line")
+    assert "streamed line 1999 of a long reply" in shown, shown
+    ready()
+    # The complete item replaced the stream and all of it is reachable.
+    view.send(b"\x1b[5;2~")
+    shown = view.until("streamed line 0000 of a long reply")
+    assert "newest text is held" not in shown, shown
+    rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
+    pages = [row["text"] for row in rows if row["id"] == "answer"]
+    assert "".join(reversed(pages)) == "".join(lines) + "complete-last-line", len(pages)
+    view.send(b"\x1b[F\x15")
+    view.detach()
+    print("A reply streamed past the item limit showed its newest text, then was replaced whole OK",
+          flush=True)
+
+
 def refused(store):
     """A range that no file holds is refused at once, however large it claims to be."""
     smoke.cli("ask", "vast")
@@ -297,6 +334,8 @@ def tools(store):
     rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
     texts = [row["text"] for row in rows if row["id"] == "call-1"]
     assert texts[-1].startswith("Shell  seq 1 5000"), texts[-1][:80]
+    # The record's row leaves the output to the pages, so a search finds each line once.
+    assert "out-first-line" not in texts[-1] and "seq 1 5000" in texts[-1], texts[-1][:300]
     assert "".join(reversed(texts[:-1])) == text, len(texts)
 
     view = View("attach", "1")
@@ -323,9 +362,13 @@ def tools(store):
         assert time.monotonic() < deadline and (not shown or shown[-1] < boundary), lines
         view.send(b"\x1b[6~")
     assert shown == list(range(shown[0], shown[0] + len(shown))) and len(shown) >= 18, lines
-    # A search hit deep in the output opens the pane at that line.
     view.send(b"\x1b")
     view.until("tools done")
+    # Text at the head of the output is in the record's head and in the first page. One hit.
+    shown = find(view, "out-first-line")
+    if "Output  ·  Shell" in shown:
+        view.send(b"\x1b")
+    # A search hit deep in the output opens the pane at that line.
     view.send(b"\x06\x15out-needle-in-the-middle")
     view.until("1/1")
     view.send(b"\r")
@@ -348,6 +391,7 @@ def tools(store):
     shown = view.until("Cannot read bytes")
     assert "out-LAST-edit" not in shown, shown
     view.send(b"\x1b")
+    view.send(b"\x1b[F")
     view.until("tools done")
     view.send(b"\x15")
     view.detach()
@@ -356,8 +400,8 @@ def tools(store):
 
 
 def test(cases):
-    cases_ = (("preview", preview), ("files", files), ("mixed", mixed), ("tools", tools),
-              ("refused", refused))
+    cases_ = (("preview", preview), ("files", files), ("mixed", mixed), ("stream", stream),
+              ("tools", tools), ("refused", refused))
     for name, case in cases_:
         if cases and name not in cases:
             continue

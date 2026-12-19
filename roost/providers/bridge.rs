@@ -941,5 +941,11 @@ mod tests {
             texts.len()
         );
         assert_eq!(format!("{}{}", texts[1], texts[0]), long);
+        // The record's row leaves the output to the pages: one hit a line.
+        assert!(
+            !texts[2].contains(&long[..40]),
+            "{}",
+            &texts[2][..200.min(texts[2].len())]
+        );
     }
 }

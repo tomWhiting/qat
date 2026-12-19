@@ -11,6 +11,9 @@ use std::fmt::Write;
 
 pub(crate) const ITEM: usize = 32 * 1024;
 pub const ITEM_CLIPPED: &str = "\n… [item clipped]";
+/// The first line of a text item that is still streaming and has passed
+/// the item limit. The newest text follows it.
+pub const STREAMING: &str = "… [still streaming · only the newest text is held]\n";
 pub(crate) const HISTORY: usize = 256 * 1024;
 /// Withdrawn items kept so that a view which showed one hears. Pages of
 /// items kept in files have no limit of their own: a real file bounds them.
@@ -167,7 +170,14 @@ pub trait Provider: Send {
                     crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, &text);
                 } else {
                     let text = m.text(true);
-                    crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, &text);
+                    // The pages above are the whole output. The record's
+                    // own copy of its head would be found a second time.
+                    let head = output
+                        .as_ref()
+                        .and_then(|_| crate::data::activity::Record::parse(&text))
+                        .map_or(0, |record| record.output().len());
+                    let text = &text[..text.len() - head];
+                    crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, text);
                 }
             }
         }
@@ -531,13 +541,37 @@ impl Room {
         let before = msg.body.len();
         // A call record arrives within the limit and states its own cut.
         let limit = if record { usize::MAX } else { limit };
-        let n = body.floor_char_boundary(body.len().min(limit.saturating_sub(before)));
-        msg.body.push_str(&body[..n]);
-        if n < body.len() {
-            msg.body.push_str(ITEM_CLIPPED);
-            msg.clipped = true
-        } else if record {
-            msg.clipped = body.ends_with(ITEM_CLIPPED);
+        if append && !crate::data::activity::kind(kind) && before + body.len() > limit {
+            // Text that is still streaming stays within the limit by giving
+            // up its oldest text, so the newest keeps arriving. One line at
+            // the top says so until the complete item replaces it.
+            let room = limit - STREAMING.len();
+            let new = &body[body.ceil_char_boundary(body.len() - body.len().min(room))..];
+            let head = if msg.body.starts_with(STREAMING) {
+                STREAMING.len()
+            } else {
+                0
+            };
+            let keep = (before - head).min(room - new.len());
+            let mut cut = msg.body.ceil_char_boundary(before - keep);
+            // Start the kept text at a line when one begins nearby.
+            if cut > head && cut < before && msg.body.as_bytes()[cut - 1] != b'\n' {
+                let ahead = &msg.body.as_bytes()[cut..before.min(cut + 512)];
+                if let Some(line) = ahead.iter().position(|b| *b == b'\n') {
+                    cut += line + 1;
+                }
+            }
+            msg.body.replace_range(..cut, STREAMING);
+            msg.body.push_str(new);
+        } else {
+            let n = body.floor_char_boundary(body.len().min(limit.saturating_sub(before)));
+            msg.body.push_str(&body[..n]);
+            if n < body.len() {
+                msg.body.push_str(ITEM_CLIPPED);
+                msg.clipped = true
+            } else if record {
+                msg.clipped = body.ends_with(ITEM_CLIPPED);
+            }
         }
         // Text from elsewhere must not read as a call record. Only a tab
         // that this write placed is replaced, so output appended to a real
@@ -615,7 +649,7 @@ mod tests {
     fn clip_then_replace_and_evict() {
         let mut r = Room::default();
         let text = "€".repeat(ITEM / 3 + 1);
-        r.put("a", "agent", &text, true);
+        r.put("a", "agent", &text, false);
         assert!(r.entries[0].body.ends_with("[item clipped]"));
         let rev = r.rev;
         r.put("a", "agent", "more", true);
@@ -721,6 +755,51 @@ mod tests {
         }
         assert!(!r.file_at("run", "", "agent", &short, 0..1, None));
         assert!(!r.dropped);
+    }
+
+    /// Text that streams past the item limit keeps arriving on screen. The
+    /// newest text is held, within the limit, under one line that says the
+    /// earlier text is not. A call record keeps its head, which names it.
+    #[test]
+    fn a_streaming_item_holds_its_newest_text() {
+        let mut r = Room::default();
+        let mut revs = 0;
+        for n in 0..4000 {
+            let rev = r.rev;
+            r.put(
+                "answer",
+                "agent",
+                &format!("streamed line {n:04} of a long reply\n"),
+                true,
+            );
+            revs += usize::from(r.rev > rev);
+            assert!(r.entries[0].body.len() <= ITEM && r.bytes == r.entries[0].body.len());
+        }
+        let body = &r.entries[0].body;
+        assert_eq!(revs, 4000, "a delta past the limit was ignored");
+        assert!(
+            body.ends_with("streamed line 3999 of a long reply\n"),
+            "{}",
+            &body[body.len() - 80..]
+        );
+        assert!(!body.contains("[item clipped]") && body.len() > ITEM - 256);
+        let mut lines = body.lines();
+        assert_eq!(lines.next(), Some(STREAMING.trim_end()));
+        assert!(lines.all(|line| line.starts_with("streamed line ") && line.ends_with("reply")));
+        // One delta longer than the limit, with no line to cut at.
+        r.put("answer", "agent", &"é".repeat(ITEM), true);
+        let body = &r.entries[0].body;
+        assert!(body.len() <= ITEM && body.starts_with(STREAMING) && body.ends_with("éé"));
+        // The complete item replaces what streamed.
+        r.put("answer", "agent", "the whole reply", false);
+        assert_eq!(r.entries[0].body, "the whole reply");
+        // Output streamed into a call record keeps the record's head.
+        r.put("call", "command", "$ make", false);
+        for _ in 0..40 {
+            r.put("call", "command", &"x".repeat(1024), true);
+        }
+        let call = &r.entries[1].body;
+        assert!(call.starts_with("$ make") && call.ends_with("[item clipped]"));
     }
 
     /// Text items after a file item push out neither it nor each other.
