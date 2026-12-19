@@ -2,7 +2,9 @@
 
 Roost lets people use the same conversation from different views. Closing a
 view leaves the work running. A provider owns its native conversation. Roost
-coordinates access to it and keeps a bounded window for display.
+coordinates access to it and keeps what its backend cannot send again.
+Text that a backend keeps in a file is [read from the
+file](#reading-what-a-backend-keeps-in-files) and not held.
 
 Keep this document current when ownership, dependencies or process lifetimes
 change. Put user instructions in the [README](README.md), experiments in
@@ -15,7 +17,7 @@ without losing the rules here.
 | Directory | Owns | Keep out |
 | --- | --- | --- |
 | [src](src) | CLI arguments and composition of the executable | Provider handshakes and rendering |
-| [core](core) | Conversation state, bounded records, provider contract and local wire format | Concrete providers, launch policy and views |
+| [core](core) | Conversation state, bounded records, [positions of text kept in files](core/source.rs), provider contract and local wire format | Concrete providers, launch policy and views |
 | [daemon](daemon) | Attached clients, dispatch, workspace persistence, queues and shutdown | Terminal state and native provider message formats |
 | [providers](providers) | Codex projection, external adapter bridge and process transport | User interface and project selection |
 | [client](client) | Connection selection, history queries and native command discovery | Daemon state and drawing |
@@ -133,6 +135,50 @@ one rule for the default and for a selected answer.
 After a failed turn it refuses. It never falls back to an earlier answer,
 commentary or partial text. The [keep check](tests/touchstone_keep.py)
 drives both cases through the real binary.
+
+## Reading what a backend keeps in files
+
+A backend can name a file and a byte range in place of an item's text or
+a call's output. The [adapter contract](plugins/README.md#text-kept-in-a-file)
+states the rules. The host records the position and reads nothing. A long
+range becomes consecutive [pages](core/source.rs) of 64 KiB at fixed
+offsets from the start of the item, one small entry each. Whoever reads a
+page moves each inner end forward to the next line start, by a rule that
+depends only on the bytes after that end. Neighbouring pages therefore
+agree without reading each other and cover the item exactly once.
+
+- The [terminal view](terminal/ui/window.rs) asks the host for positions
+  with `/3` on its view request and reads a page when a frame reaches it.
+  It keeps the text of pages on screen and the height of pages it has
+  crossed. A page after the first has no heading and no gap, so an item
+  reads as one message. Jumping to the oldest row measures nothing on the
+  way. The file's size and time are compared on every look. A change lays
+  the page out again and a range that no longer fits shows one line.
+- A call's record names its file in a `raw-file` section and holds the
+  first 4 KiB of output. The [output pane](terminal/ui/output.rs) walks
+  the same pages from the call's details.
+- The [export](core/model.rs) that search reads streams every page in
+  bounded pieces and holds none of them. A hit opens at its line.
+- Readers that ask with `/2` or nothing, including the graphical view,
+  `show` and `events`, are sent text for the newest pages within the
+  history limit and a one-line statement for the rest.
+- Keep names a selected item kept in a file by run, ID and range, with no
+  text. The [daemon](daemon/host/references.rs) checks the range against
+  the item's length and reads no file.
+
+The host asks once, when a backend names a file, whether it is a regular
+file that holds the range, and refuses the event otherwise. A real file
+therefore bounds the pages, and nothing else does: there is no largest
+item. A text item keeps its limit of 32 KiB, or 128 KiB for a prompt.
+An adapter is not asked for older history again, so a conversation fed
+by one keeps every entry: text items push out neither pages in files nor
+each other. Codex pages older history from its own store, and a slot
+that follows another program's record has that record. Those keep a
+window of 512 items and 256 KiB. The host and the
+view hold one small entry for every item and page, and the text of every
+text item. Memory follows the number of entries and the text sent as
+text, never the bytes behind a file. The [measurements](research/README.md#conversations-kept-in-files--2026-12-20)
+give the figures and what remains.
 
 ## Extending Roost
 

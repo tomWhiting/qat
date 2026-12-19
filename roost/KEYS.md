@@ -156,4 +156,6 @@ Help never runs the action you are looking up.
 | Shift-Option-Left, Shift-Option-Right | `select-word-left`, `select-word-right` |
 | Left, Right, Up, Down | `left`, `right`, `up`, `down` |
 | PageUp, PageDown, End | `page-up`, `page-down`, `follow` |
+| Shift-PageUp | Oldest row of the conversation. Fixed. |
+| Enter in a call's details | The call's whole output, when its backend keeps it in a file. Fixed. |
 | Ctrl-K | `record` |

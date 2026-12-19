@@ -28,6 +28,8 @@ impl View {
 
         if h < 6 || w < 20 {
             field(&mut rows, 0, w, GOLD, "Resize terminal")?
+        } else if self.output.is_some() {
+            self.paint_output(&mut rows, w, h)?;
         } else if let Some((id, offset)) = self.details {
             self.draw_details(&mut rows, id, offset, w, h)?;
         } else if self.find.is_some() {
@@ -149,12 +151,14 @@ impl View {
                     (first, offset, following) = page.locate(Some((group, row)), 0, visible);
                 }
                 anchor = (!following).then_some((first, offset));
+                let last = page.show(first, offset, visible);
                 {
                     let mut row = 1;
                     for (&id, msg) in self.messages.range(first..) {
                         let start = row;
                         let skip = if id == first { offset } else { 0 };
-                        if skip == 0 {
+                        let head = msg.head();
+                        if skip == 0 && head == 1 {
                             let style = match msg.kind.as_str() {
                                 "you" => BLUE,
                                 "agent" => accent,
@@ -177,6 +181,8 @@ impl View {
                             // the agent's, or the named child's that made them.
                             let heading = if msg.tool() {
                                 msg.heading(marker, agent, &clock, w)
+                            } else if let Some(size) = msg.file.as_ref().and_then(|f| f.size()) {
+                                format!("{marker} {speaker}  {clock}  · {size}")
                             } else {
                                 format!("{marker} {speaker}  {clock}")
                             };
@@ -190,7 +196,10 @@ impl View {
                             }
                             continue;
                         }
-                        let off = skip.saturating_sub(1);
+                        // The pointer reads a skip of zero as a heading on
+                        // the first row. A page without one starts in its text.
+                        let off = skip.saturating_sub(head);
+                        let skip = if head == 0 { off + 1 } else { skip };
                         if off < msg.height {
                             row += self.selection.line(id, msg).paint_rows(
                                 &mut Indent(&mut rows, b"  "),
@@ -200,10 +209,18 @@ impl View {
                             )?;
                         }
                         self.targets.push((start + 1, row, id, skip));
-                        row += 1;
+                        row += msg.tail();
                         if row > visible {
                             break;
                         }
+                    }
+                }
+                // Text read from a file is held only while it is on screen
+                // or chosen. Everything else can be read again.
+                let chosen = self.selected;
+                for (&id, m) in &mut self.messages {
+                    if m.held() && !(first..=last).contains(&id) && chosen != Some(id) {
+                        m.release();
                     }
                 }
             }

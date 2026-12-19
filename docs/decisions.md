@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D98 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D99 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1854,3 +1854,47 @@ replay, older unindexed histories and explicit assignment selections take
 other paths.
 
 Reopen if cold start comes to dominate measured interactive use.
+
+## 2026-12-20 · D99 · Roost reads text a backend keeps in files
+
+Roost's host held a copy of every item's text and its terminal view held
+another. Both stayed small through limits: 32 KiB an item, 256 KiB or 512
+items a conversation. With 4,000 short messages and one of 60 MiB the host
+kept 512 of the short ones and none of the long one, and peaked at 125 MiB
+while reading the one event line. A backend such as Touchstone already has
+each message as a file of known length.
+
+| Option | Result |
+|---|---|
+| Raise the limits | Memory follows message bytes in two processes. |
+| Move the pager out of the reader's binary and embed it per item | The right end state for highlighting across any position. It did not fit the slice, and the view would still need an index of items. |
+| Name a file and a byte range in the bridge, and read 64 KiB pages by position in the view | **Chosen.** The host records positions and reads nothing. Text backends are unchanged. |
+
+An `item` or `tool` event may carry `file`, `start` and `end` in place
+of `text` or `output`. The [adapter contract](../roost/plugins/README.md#text-kept-in-a-file)
+has the rules and [the architecture](../roost/ARCHITECTURE.md#reading-what-a-backend-keeps-in-files)
+says who reads what. Pages end at fixed offsets from the start of the item
+and each reader moves an inner end to the next line start by looking only
+at the bytes after it, so pages can be numbered without reading and read
+in any order. The file is checked once on arrival and its size and time on
+every later look. An agent item replaced by empty text is withdrawn.
+
+The 512-item and 256 KiB window also destroyed history. A recording
+backend sends short messages as text, and 513 of them pushed out every
+earlier entry, pages in files included. An adapter is never asked for
+older history again, so a conversation fed by one now keeps every entry.
+Each text item keeps its 32 KiB limit. Codex pages older history from
+its own store and keeps the window, as does a slot that follows another
+program's record.
+
+With the same 4,000 messages and 60 MiB message sent as files nothing is
+cut or dropped, both ends are reached and search finds the first, middle
+and last line. The [measurements](../roost/research/README.md#conversations-kept-in-files--2026-12-20)
+give the memory of each process. [Terminal cases](../roost/tests/reads.py)
+fail on the earlier binary.
+
+Reopen to window the index when a conversation's entries, not its bytes,
+set the memory: the host and the view each hold one small entry per item
+and per page, numbered when the item arrives, and the text of every text
+item. Reopen to carry Markdown and highlighting state across a page end
+and to show a call's whole output in place and not only in its own pane.

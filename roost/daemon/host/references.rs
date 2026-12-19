@@ -118,8 +118,16 @@ fn selections<'a>(room: &'a Room, arg: &str) -> Result<Vec<Selected<'a>>, String
         } else {
             Some(range(bytes)?)
         };
+        // The backend holds the bytes of an item kept in a file, so none
+        // are read or sent. A range counts from the start of the item and
+        // must lie within its length.
+        let fits = |s: &std::ops::Range<usize>| match &msg.source {
+            Some(source) => s.end as u64 <= source.len(),
+            None => msg.body.get(s.clone()).is_some(),
+        };
         if msg.id <= last
             || msg.clipped
+            || msg.gone
             || msg.key.is_empty()
             || msg
                 .body
@@ -127,18 +135,29 @@ fn selections<'a>(room: &'a Room, arg: &str) -> Result<Vec<Selected<'a>>, String
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
             || !matches!(msg.kind, "agent" | "you")
             || (!room.turn.is_empty() && msg.turn == room.turn)
-            || span
-                .as_ref()
-                .is_some_and(|s| msg.body.get(s.clone()).is_none())
+            || span.as_ref().is_some_and(|s| !fits(s))
         {
             return Err("Select complete text messages in order".into());
         }
         last = msg.id;
+        // Neighbouring pages of one item name one passage.
+        if msg.source.is_some()
+            && let Some(previous) = out.last_mut()
+            && previous.text.is_none()
+            && (previous.run, previous.id) == (msg.turn.as_str(), msg.key.as_str())
+        {
+            match (&mut previous.bytes, &span) {
+                (Some(held), Some(next)) if held.end == next.start => held.end = next.end,
+                (None, None) => {}
+                _ => return Err("Select one passage of a long message".into()),
+            }
+            continue;
+        }
         out.push(Selected {
             run: &msg.turn,
             id: &msg.key,
             bytes: span,
-            text: &msg.body,
+            text: msg.source.is_none().then_some(msg.body.as_str()),
         });
     }
     Ok(out)
@@ -287,7 +306,9 @@ mod tests {
                 .is_none()
         );
 
-        // Nine full items push the prompt out of the retained entries.
+        // Nine full items once pushed the prompt out of the retained
+        // entries. An adapter's room now keeps every entry, and the run
+        // is named from the room either way.
         let run = prompt(&shared, &rx, "long question");
         let filler = "x".repeat(32_000);
         for n in 1..=9 {
@@ -308,7 +329,7 @@ mod tests {
         {
             let host = shared.lock().unwrap();
             let room = &host.rooms[0];
-            assert!(room.dropped && room.entries.iter().all(|e| e.kind != "you"));
+            assert!(!room.dropped && room.entries.len() == 11);
             assert!(room.entries.iter().any(|e| e.key == "answer"));
         }
         let (sent, answer) = ask(&shared, &rx, "keep", r#""result":"Kept abc""#);
@@ -351,6 +372,80 @@ mod tests {
             r#""result":"Kept a""#,
         );
         assert_eq!(Value::parse(sent.as_bytes()).unwrap().text("latest"), later);
+    }
+
+    /// The file is sparse: nothing is read to name an item kept in one.
+    /// The backend's own recording stands for the text.
+    #[test]
+    fn an_item_kept_in_a_file_is_named_without_its_text() {
+        let (shared, rx) = keeper();
+        let run = prompt(&shared, &rx, "first");
+        let dir = std::env::temp_dir().join(format!("roost-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("answer.md");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(150_010).unwrap();
+        event(
+            &shared,
+            &run,
+            &format!(
+                r#""event":"item","id":"answer","kind":"agent","file":"{}","start":10,"end":150010"#,
+                path.display()
+            ),
+        );
+        event(&shared, &run, r#""event":"done""#);
+        let rev = shared.lock().unwrap().rooms[0].rev;
+        let selection = |arg: &str| {
+            let arg = format!("t1\tkeep {rev}@{arg}");
+            let (sent, answer) = ask(&shared, &rx, &arg, r#""result":"Kept""#);
+            assert_eq!(answer, "Kept");
+            sent
+        };
+        type Named = (String, bool, Option<(String, String)>);
+        let rows = |sent: &str| -> Vec<Named> {
+            let v = Value::parse(sent.as_bytes()).unwrap();
+            let rows = v.get("selection").unwrap().children().map(|c| c.value);
+            rows.map(|row| {
+                assert_eq!(row.text("run"), run);
+                let span = row
+                    .get("start")
+                    .map(|start| (start.raw_id(), row.get("end").unwrap().raw_id()));
+                (row.text("id"), row.get("text").is_some(), span)
+            })
+            .collect()
+        };
+        // Pages 2, 3 and 4 of the room are the three pages of the answer.
+        let whole = ("answer".to_string(), false, None);
+        assert_eq!(rows(&selection("2")), std::slice::from_ref(&whole));
+        assert_eq!(rows(&selection("2,3,4")), [whole]);
+        let passage = |a: &str, b: &str| ("answer".to_string(), false, Some((a.into(), b.into())));
+        assert_eq!(
+            rows(&selection("3:65536..70000")),
+            [passage("65536", "70000")]
+        );
+        assert_eq!(
+            rows(&selection("4:149990..150000")),
+            [passage("149990", "150000")]
+        );
+        assert_eq!(
+            rows(&selection("2:60000..65536,3:65536..70000")),
+            [passage("60000", "70000")]
+        );
+        // A prompt held as text still carries it.
+        let mixed = rows(&selection("1,2:0..5"));
+        assert_eq!(mixed[0], ("prompt-1".to_string(), true, None));
+        assert_eq!(mixed[1], passage("0", "5"));
+        // The range is checked against the length of the item, 150000.
+        for refused in [
+            "2:0..150001",
+            "4:149999..150001",
+            "2:0..5,3:70000..70001",
+            "2,3:0..5",
+        ] {
+            let arg = format!("t1\tkeep {rev}@{refused}");
+            assert!(request(&shared, 1, &arg).is_err(), "{refused}");
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

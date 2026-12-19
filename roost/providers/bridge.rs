@@ -237,11 +237,13 @@ impl Provider for Bridge {
                     fields.push(',');
                 }
                 fields.push_str(&format!(
-                    r#"{{"run":{},"id":{},"text":{}"#,
+                    r#"{{"run":{},"id":{}"#,
                     quote(item.run),
-                    quote(item.id),
-                    quote(item.text)
+                    quote(item.id)
                 ));
+                if let Some(text) = item.text {
+                    fields.push_str(&format!(r#","text":{}"#, quote(text)));
+                }
                 if let Some(span) = &item.bytes {
                     fields.push_str(&format!(r#","start":{},"end":{}"#, span.start, span.end));
                 }
@@ -586,6 +588,11 @@ impl Provider for Bridge {
             return Ok(Change::All);
         }
         let r = &mut rooms[slot];
+        // An adapter is not asked for older history again, so what it sent
+        // stays. Text items never push out earlier ones or pages in files.
+        // A slot that follows another program's record keeps the window:
+        // that record is the history and may grow for as long as it runs.
+        r.whole = r.whole || r.observer.is_none();
         let new = !thread.is_empty() && r.thread.is_empty();
         if new {
             r.thread = thread;
@@ -659,7 +666,33 @@ impl Provider for Bridge {
                 if !valid(&id) {
                     return Err("provider item needs an id".into());
                 }
-                if observed {
+                // A file and a byte range stand in place of the text. Roost
+                // records where the bytes are and reads none of them here.
+                if let Some(file) = v.get("file") {
+                    let turn = v.text("turn");
+                    let scope = if !observed {
+                        run.as_str()
+                    } else if valid(&turn) {
+                        turn.as_str()
+                    } else {
+                        ""
+                    };
+                    let at = v
+                        .get("at")
+                        .and_then(|x| x.raw_id().parse::<u64>().ok())
+                        .filter(|t| observed && *t > 0);
+                    let range = tools::range(v);
+                    if event != "item"
+                        || !file.raw().starts_with(b"\"")
+                        || !range.is_some_and(|range| {
+                            r.file_at(scope, &id, kind, &crate::json::decode(file), range, at)
+                        })
+                    {
+                        return Err(
+                            "provider item needs a regular file that holds start..end".into()
+                        );
+                    }
+                } else if observed {
                     let turn = v.text("turn");
                     let at = v
                         .get("at")
@@ -695,7 +728,7 @@ impl Provider for Bridge {
                     ""
                 };
                 if !tools::record(r, scope, v, at, ("", "")) {
-                    return Err("provider tool event needs an id".into());
+                    return Err("provider tool event needs an id and, if it names one, a regular file that holds start..end".into());
                 }
                 if !new {
                     return Ok(Change::Slot(slot));
@@ -726,4 +759,187 @@ impl Provider for Bridge {
 }
 fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "bounded fixtures"
+)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{Receiver, sync_channel};
+
+    const GREETING: &[u8] =
+        b"{\"version\":1,\"provider\":\"keeper\",\"capabilities\":[\"resume\"]}\n";
+
+    fn started() -> (Bridge, Vec<Room>, String, Receiver<String>) {
+        let (tx, rx) = sync_channel(8);
+        let mut bridge = hello(tx, GREETING).unwrap();
+        let mut rooms = vec![Room::default()];
+        bridge.act(&mut rooms, 0, Action::Send("hello")).unwrap();
+        let run = Value::parse(rx.try_recv().unwrap().as_bytes())
+            .unwrap()
+            .text("run");
+        (bridge, rooms, run, rx)
+    }
+
+    fn fixture(name: &str, text: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("roost-bridge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.into_os_string().into_string().unwrap()
+    }
+
+    /// The file is sparse. The bridge asks once whether it holds the range,
+    /// records where the bytes are and reads none of them.
+    #[test]
+    fn an_item_naming_a_file_is_held_by_position() {
+        let (mut bridge, mut rooms, run, _rx) = started();
+        let path = fixture("answer.md", "");
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(200_003).unwrap();
+        let mut event = |rest: &str| {
+            bridge.event(
+                &mut rooms,
+                &format!(r#"{{"event":"item","run":"{run}","id":"answer","kind":"agent",{rest}}}"#),
+            )
+        };
+        assert!(matches!(
+            event(r#""text":"a preview""#),
+            Ok(Change::Slot(0))
+        ));
+        let sent = event(&format!(r#""file":"{path}","start":3,"end":200003"#));
+        assert!(matches!(sent, Ok(Change::Slot(0))));
+        let past = format!(r#""file":"{path}","start":3,"end":200004"#);
+        let vast = format!(r#""file":"{path}","start":0,"end":18446744073709551615"#);
+        for bad in [
+            past.as_str(),
+            vast.as_str(),
+            r#""file":"/nowhere/answer.md","start":0,"end":1"#,
+            r#""file":"/nowhere/answer.md","start":0,"end":18446744073709551615"#,
+            r#""file":"relative.md","start":0,"end":1"#,
+            r#""file":"/a.md","start":2,"end":1"#,
+            r#""file":"/a.md","start":0"#,
+            r#""file":"/a.md","start":"0","end":"1""#,
+            r#""file":7,"start":0,"end":1"#,
+            r#""file":"/a.md","start":-1,"end":1"#,
+        ] {
+            assert!(event(bad).is_err(), "{bad}");
+        }
+        let delta = format!(
+            r#"{{"event":"delta","run":"{run}","id":"more","kind":"agent","file":"/a.md","start":0,"end":1}}"#
+        );
+        assert!(bridge.event(&mut rooms, &delta).is_err());
+        let room = &rooms[0];
+        let pages: Vec<_> = room
+            .entries
+            .iter()
+            .filter_map(|m| m.source.as_ref())
+            .collect();
+        assert_eq!(pages.len(), 4);
+        assert!(
+            pages
+                .iter()
+                .all(|p| *p.path == *path && p.item == (3..200_003))
+        );
+        assert_eq!((pages[0].page.start, pages[3].page.end), (3, 200_003));
+        let shown: Vec<_> = room.entries.iter().filter(|m| !m.gone).collect();
+        assert_eq!(
+            shown.len(),
+            5,
+            "the prompt and four pages; the preview is withdrawn"
+        );
+        assert!(
+            shown
+                .iter()
+                .all(|m| !m.clipped && (m.kind == "you" || m.body.is_empty()))
+        );
+        assert!(
+            shown[1..]
+                .iter()
+                .all(|m| m.key == "answer" && m.turn == run)
+        );
+    }
+
+    /// The record holds the head of the output and names the file. The
+    /// export a search reads carries every byte, a bounded page at a time.
+    #[test]
+    fn tool_output_naming_a_file_stays_in_the_file_and_is_exported_whole() {
+        let (mut bridge, mut rooms, run, _rx) = started();
+        let long: String = (0..9000).map(|n| format!("row {n:04}\n")).collect();
+        let path = fixture("output", &format!("HEAD{long}TAIL"));
+        let mut event = |id: &str, rest: &str| {
+            bridge.event(
+                &mut rooms,
+                &format!(
+                    r#"{{"event":"tool","run":"{run}","id":"{id}","name":"Shell","status":"completed",{rest}}}"#
+                ),
+            )
+        };
+        let short = format!(r#""file":"{path}","start":4,"end":22"#);
+        assert!(event("short", &short).is_ok());
+        let whole = format!(r#""file":"{path}","start":4,"end":{}"#, 4 + long.len());
+        assert!(event("whole", &whole).is_ok());
+        assert!(event("bad", r#""file":"relative","start":0,"end":1"#).is_err());
+        // A file that does not hold the range refuses the event.
+        let missing = r#""file":"/nowhere/output","start":0,"end":9"#;
+        assert!(event("missing", missing).is_err());
+        let past = format!(r#""file":"{path}","start":4,"end":{}"#, long.len() + 9);
+        assert!(event("past", &past).is_err());
+        let body = |key: &str| {
+            let entry = rooms[0].entries.iter().find(|m| m.key == key).unwrap();
+            entry.body.clone()
+        };
+        assert!(
+            body("short").ends_with("\nrow 0000\nrow 0001\n"),
+            "{}",
+            body("short")
+        );
+        let whole = body("whole");
+        assert!(whole.contains("row 0000\n") && !whole.contains("HEAD"));
+        assert!(!whole.contains("[item clipped]") && !whole.contains("row 8999"));
+        assert!(
+            whole.len() < 6 * 1024,
+            "the record holds a head, not the output"
+        );
+        assert!(whole.ends_with("… [the first 4096 of 81000 bytes · details shows all]"));
+        let kept = crate::data::activity::kept(&whole).unwrap();
+        assert_eq!((&*kept.path, kept.item.clone()), (path.as_str(), 4..81_004));
+        assert!(
+            !rooms[0]
+                .entries
+                .iter()
+                .any(|m| m.key == "missing" || m.key == "past")
+        );
+        assert!(!rooms[0].dropped);
+        let mut cursor = String::new();
+        let mut rows = Vec::new();
+        loop {
+            let (tx, rx) = sync_channel(1);
+            bridge.page(&rooms[0], &cursor, tx).unwrap();
+            let page = rx.recv().unwrap().unwrap();
+            assert!(page.rows.len() < 300 * 1024);
+            rows.extend(page.rows.lines().map(String::from));
+            if page.next.is_empty() {
+                break;
+            }
+            assert_ne!(page.next, cursor);
+            cursor = page.next;
+        }
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|row| Value::parse(row.as_bytes()).unwrap())
+            .filter(|row| row.text("id") == "whole")
+            .map(|row| row.text("text"))
+            .collect();
+        assert!(
+            texts.len() == 3 && texts[2].starts_with("Shell"),
+            "{}",
+            texts.len()
+        );
+        assert_eq!(format!("{}{}", texts[1], texts[0]), long);
+    }
 }

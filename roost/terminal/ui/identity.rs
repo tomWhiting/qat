@@ -206,6 +206,11 @@ impl View {
                 Input::Key(Key::PageDown, _) | Input::Key(Key::Down, _) => {
                     *offset = offset.saturating_add(1)
                 }
+                // Enter goes on to the whole output when a file holds it.
+                Input::Byte(10 | 13)
+                    if self
+                        .details
+                        .is_some_and(|(id, _)| self.open_output(id, None)) => {}
                 Input::Key(Key::Escape, _) | Input::Byte(12 | 10 | 13) => self.details = None,
                 _ => {}
             }
@@ -314,6 +319,11 @@ impl View {
         let offset = offset.min(line.count().saturating_sub(h - 2));
         self.details = Some((id, offset));
         line.paint_rows(&mut Indent(rows, b"  "), offset, 1, h - 2)?;
-        field(rows, h - 1, w, DIM, "  ↑ ↓ scroll   Esc back")
+        let keys = if self.has_output(id) {
+            "  ↑ ↓ scroll   Enter whole output   Esc back"
+        } else {
+            "  ↑ ↓ scroll   Esc back"
+        };
+        field(rows, h - 1, w, DIM, keys)
     }
 }

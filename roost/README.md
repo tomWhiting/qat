@@ -541,8 +541,12 @@ optional features and explicit test-only exceptions.
 - Local Unix sockets. Hosts accept 64 connections, including
   transient commands. Each visible pane occupies a connection. The second
   pane stays connected when hidden. The 128-slot ceiling applies only to other providers.
-- Each slot retains up to 512 items and 256 KiB of display text. Assistant
-  and tool items clip at 32 KiB. The prompt preview and single-message lookup show up to
+- A conversation with Codex, or one that follows another program's record,
+  retains up to 512 items and 256 KiB of display text. Any other
+  conversation keeps every item its adapter sent. Assistant and tool items
+  sent as text clip at 32 KiB. [Text kept in a
+  file](plugins/README.md#text-kept-in-a-file) is read from the file and
+  never clipped. The prompt preview and single-message lookup show up to
   128 KiB. Touchstone records full messages in Git. A view recalls the most
   recent prompt plus older ones that fit within 32 entries and 128 KiB.
 - Local frames use a four-byte length. An incomplete provider line
