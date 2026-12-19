@@ -154,9 +154,29 @@ agree without reading each other and cover the item exactly once.
   reads as one message. Jumping to the oldest row measures nothing on the
   way. The file's size and time are compared on every look. A change lays
   the page out again and a range that no longer fits shows one line.
+- A page is laid out alone, so it is [handed](terminal/ui/carry.rs) what
+  the pages before it leave open: a code fence with its lexer part way
+  through the code, a script named by the item's first line, or a line
+  longer than a page that is cut part way through. The rest of such a line
+  opens and closes nothing. That state is only ever stepped from the page
+  before, at any offset in an item of any size, and never guessed. Reading
+  on costs no read. A look reads at most 32 pages, 2 MiB, to reach a
+  state. A page further than that from every state held is shown plain,
+  and the event loop walks towards it 32 pages at a step, looking for
+  input between steps, then draws the page again. Each repaint drops the
+  requests and only pages on screen that are still plain renew them, so
+  nothing is walked for a page that has left the screen and the loop
+  waits as usual once none is wanted. Up to 1,024 states of 64 bytes are
+  held for an item, for each of two panes: one for each page read and
+  one every 32 pages of a walk, the least lately used let go first. They
+  belong to one size and time of the file. After a change, rows already
+  drawn stay until the state in the new file is known. A table or a
+  Mermaid diagram that a page end divides is drawn as two parts, and an
+  item of several pages that is one JSON value is drawn as prose.
 - A call's record names its file in a `raw-file` section and holds the
-  first 4 KiB of output. The [output pane](terminal/ui/output.rs) walks
-  the same pages from the call's details.
+  first 4 KiB of output, then one line that gives both sizes and says to
+  open details and press Enter for all. The [output pane](terminal/ui/output.rs)
+  walks the same pages from the call's details.
 - The [export](core/model.rs) that search reads streams every page in
   bounded pieces and holds none of them. A hit opens at its line. A
   call's row there leaves its output to the pages, so a line is found once.

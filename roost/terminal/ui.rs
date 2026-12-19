@@ -3,6 +3,7 @@ mod actions;
 mod activity;
 pub(crate) mod bindings;
 mod blocks;
+mod carry;
 mod chrome;
 mod commands;
 mod identity;

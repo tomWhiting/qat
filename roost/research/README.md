@@ -357,6 +357,38 @@ Timings are descriptive. [Terminal cases](../tests/reads.py) cover a
 call's output kept in a file, text items after a file item, an edit
 between two draws, a pipe in place of the file and a range no file holds.
 
+Later the same day the host stops reading a provider line at 16 MiB,
+holds at most that much of it and ends the bridge with one error, so the
+text peak above no longer grows with the line. A page of a long item is
+also handed the code fence that the pages before it leave open. The
+`line`, `fence`, `far` and `left` cases cover both. Neither change was
+measured with the driver above.
+
+A page reached cold is shown plain until the pages before it have been
+walked. [`walk.py`](walk.py) times that at the end of one item, on macOS
+26.6.2 arm64, an Apple M5 Pro, release, the working tree over `258af34`.
+One run each. Resident size is from `ps` when the page was drawn, not
+the footprint used above, and nearly all of it is the one entry for each
+page that the view already held.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 1 prose
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 4 prose
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 2 code
+```
+
+| Item | Last line shown plain | Drawn from its state | View resident | Start and back to the end |
+|---|---|---|---|---|
+| 1 GiB of prose, a fence at the end | 0.06 s | 1.46 s | 18,560 KiB | 0.03 s |
+| 4 GiB of prose, a fence at the end | 0.09 s | 5.65 s | 59,968 KiB | 0.03 s |
+| 2 GiB inside one Python fence | 0.07 s | 8.21 s | 32,512 KiB | 0.03 s |
+
+So a jump to the end is plain for about 1.4 s for each GiB of prose and
+4.1 s for each GiB of code, where every line is lexed. The runs predate
+dropping a walk whose page has left the screen, which does not change a
+walk that is watched to its end.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB
