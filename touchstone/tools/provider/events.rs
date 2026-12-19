@@ -84,12 +84,23 @@ fn failed_prefix(prefix: &[u8]) -> bool {
     failed
 }
 
+// A result larger than this names the file that holds it. The client reads
+// the bytes from there, by position, and none are sent or cut here.
+const INLINE: u64 = 16 * 1024;
+
+// A Shell receipt is bounded by construction: a head, a tail and a note.
+const RECEIPT: usize = 8 * LIMIT;
+
 pub(super) fn finish(id: &str, failed: bool, output: &str) -> Result<()> {
     if !valid(id) {
         return Ok(());
     }
+    writeln!(io::stdout().lock(), "{}", finished(id, failed, output))
+}
+
+fn finished(id: &str, failed: bool, output: &str) -> String {
     // A successful RPC can carry a failed Shell receipt.
-    let receipt = (output.len() <= LIMIT)
+    let receipt = (output.len() <= RECEIPT)
         .then(|| object(output).ok())
         .flatten();
     let failed = failed
@@ -107,33 +118,50 @@ pub(super) fn finish(id: &str, failed: bool, output: &str) -> Result<()> {
         && let mut parts = items.children()
         && let Some(item) = parts.next().map(|p| p.value)
         && parts.next().is_none()
-        && let (Some(text), Some(err), Some(exit)) =
-            (item.get("text"), item.get("stderr"), item.get("exit"))
-        && [text, err, exit]
-            .iter()
-            .all(|v| v.raw().len() <= LIMIT && v.decode(|_, _| {}).is_ok())
+        && let (Some(err), Some(exit)) = (item.get("stderr"), item.get("exit"))
+        && [err, exit].iter().all(|v| shown(*v))
     {
-        return writeln!(
-            io::stdout().lock(),
-            r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"output":{}}}"#,
-            quote(id),
-            raw(exit),
-            raw(err),
-            raw(text)
-        );
+        // Output kept as a file is named, never copied: the whole of it is
+        // there for the client, whatever its size.
+        if let Some(kept) = item.get("output").and_then(|o| o.get("stdout"))
+            && let (Some(file), Some(bytes)) = (kept.get("file"), kept.get("bytes"))
+            && file.decode(|_, _| {}).is_ok()
+            && raw(bytes).parse::<u64>().is_ok_and(|n| n > INLINE)
+        {
+            return format!(
+                r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"file":{},"start":0,"end":{}}}"#,
+                quote(id),
+                raw(exit),
+                raw(err),
+                raw(file),
+                raw(bytes)
+            );
+        }
+        if let Some(text) = item.get("text").filter(|v| shown(*v)) {
+            return format!(
+                r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"output":{}}}"#,
+                quote(id),
+                raw(exit),
+                raw(err),
+                raw(text)
+            );
+        }
     }
-    writeln!(
-        io::stdout().lock(),
+    format!(
         r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","output":{}}}"#,
         quote(id),
         preview(output)
     )
 }
 
+fn shown(v: Value<'_>) -> bool {
+    v.raw().len() <= LIMIT && v.decode(|_, _| {}).is_ok()
+}
+
 // Claude forwards MCP text as a string or an array of content blocks.
 pub(super) fn result(id: &str, failed: bool, content: Value<'_>) -> Result<()> {
     // One display prefix with room for a final UTF-8 scalar to detect clipping.
-    let mut bytes = vec![0; content.raw().len().min(LIMIT + 4)];
+    let mut bytes = vec![0; content.raw().len().min(RECEIPT + 4)];
     let mut size = 0;
     let mut append = |v: Value<'_>| {
         let s = v.raw();
@@ -157,4 +185,56 @@ pub(super) fn result(id: &str, failed: bool, content: Value<'_>) -> Result<()> {
         failed,
         str::from_utf8(&bytes[..size]).expect("decoded text"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finished;
+
+    fn receipt(bytes: usize, text: &str) -> String {
+        format!(
+            r#"{{"status":"completed","items":[{{"status":"completed","exit":"exit status: 0","text":"{text}","stderr":"","output":{{"ref":"abc","stdout":{{"ref":"abc:stdout","bytes":{bytes},"file":"/h/outputs/abc/stdout"}}}}}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_large_result_names_its_file_and_a_small_one_carries_its_text() {
+        let large = finished("call7", false, &receipt(20_000, "head only"));
+        assert!(
+            large.contains(r#""file":"/h/outputs/abc/stdout","start":0,"end":20000"#),
+            "{large}"
+        );
+        assert!(
+            !large.contains(r#""output""#) && !large.contains("head only"),
+            "{large}"
+        );
+        assert!(
+            large.contains(r#""status":"completed""#)
+                && large.contains(r#"["exit","exit status: 0"]"#)
+        );
+
+        let small = finished("call7", false, &receipt(3, "42\\n"));
+        assert!(
+            small.contains(r#""output":"42\n""#) && !small.contains(r#""file""#),
+            "{small}"
+        );
+
+        // A receipt longer than the display budget is still read as a receipt.
+        let long = finished("call7", false, &receipt(1 << 30, &"x".repeat(40_000)));
+        assert!(
+            long.contains(r#""end":1073741824"#) && !long.contains("xxxx"),
+            "{long}"
+        );
+
+        // A failed command says so even when its output is in a file.
+        let failed = finished(
+            "call7",
+            false,
+            &receipt(20_000, "").replace("completed", "failed"),
+        );
+        assert!(
+            failed.contains(r#""status":"failed""#) && failed.contains(r#""file""#),
+            "{failed}"
+        );
+    }
 }
