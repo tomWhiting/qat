@@ -626,7 +626,10 @@ at most 128 bytes. Keep the thread stable and unique across open slots.
 `agent`, `command`, `files`, `plan`, `tool` and `system`. Reserve `prompt-*`
 for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
-serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
+serves the whole host. Malformed JSON can disconnect it. A line over
+16 MiB, its line feed included, always does: Roost stops reading at the
+limit, holds no more of the line than that and shows `Provider line
+exceeds 16 MiB` in each conversation. Send longer text as a file.
 
 ### Text kept in a file
 

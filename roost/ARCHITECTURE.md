@@ -154,9 +154,20 @@ agree without reading each other and cover the item exactly once.
   reads as one message. Jumping to the oldest row measures nothing on the
   way. The file's size and time are compared on every look. A change lays
   the page out again and a range that no longer fits shows one line.
+- A page is laid out alone, so it is [handed](terminal/ui/carry.rs) what
+  the pages before it leave open: a code fence with its lexer part way
+  through the code, or a script named by the item's first line. A fence
+  that a page end divides is drawn as one box, the same whether a frame
+  reads down to the page, jumps to it or opens it from a search hit.
+  Reading down costs nothing more. Reaching a page first reads the pages
+  before it once, each alone, and keeps 56 bytes for each. This holds for
+  the first 64 MiB of an item. A page past that starts afresh. A table or
+  a Mermaid diagram that a page end divides is drawn as two parts, and an
+  item of several pages that is one JSON value is drawn as prose.
 - A call's record names its file in a `raw-file` section and holds the
-  first 4 KiB of output. The [output pane](terminal/ui/output.rs) walks
-  the same pages from the call's details.
+  first 4 KiB of output, then one line that gives both sizes and says to
+  open details and press Enter for all. The [output pane](terminal/ui/output.rs)
+  walks the same pages from the call's details.
 - The [export](core/model.rs) that search reads streams every page in
   bounded pieces and holds none of them. A hit opens at its line. A
   call's row there leaves its output to the pages, so a line is found once.

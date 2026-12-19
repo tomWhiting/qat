@@ -86,7 +86,7 @@ pub(super) fn record(
                 Ok(read) if source.len() > limit => {
                     let keep = read.text.floor_char_boundary(limit as usize);
                     format!(
-                        "{}\n… [the first {keep} of {} bytes · details shows all]",
+                        "{}\n… [the first {keep} of {} bytes · open details and press Enter for all]",
                         &read.text[..keep],
                         source.len()
                     )

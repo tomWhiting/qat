@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in backend names files and byte ranges. Roost reads them by position.
 
-Run all cases, or name one: preview, files, mixed, stream, tools, refused.
+Run all cases, or name one: preview, files, mixed, stream, tools, refused, fence, line.
 """
 import json
 import os
@@ -29,6 +29,36 @@ def output_text():
         lines.append("out-needle-in-the-middle" if n == 2500 else f"out {n:05} of the kept command output")
     lines.append("out-last-line")
     return "\n".join(lines)
+
+
+def fenced_text():
+    """A code fence open across the first page end, and another across the last that ends the item.
+
+    Returns the text and the number of the first line of code in the second page."""
+    lines, size = ["fence-first-line", ""], 18
+
+    def add(line):
+        nonlocal size
+        lines.append(line)
+        size += len(line) + 1
+
+    while size < 64 * 1024 - 2000:
+        add(f"prose {len(lines):05} before the code")
+    add("\x60\x60\x60python")
+    n = 0
+    while size < 64 * 1024 + 3000:
+        add(f"code_{n:05} = {n}  # a line of code")
+        n += 1
+    add("\x60\x60\x60")
+    while size < 3 * 64 * 1024 - 1500:
+        add(f"prose {len(lines):05} after the code")
+    add("~~~text")
+    while size < 3 * 64 * 1024 + 1500:
+        add(f"tail {len(lines):05} kept as it is")
+    lines += ["fence-last-line", "~~~"]
+    text = "\n".join(lines)
+    # A page ends at the first line start past its nominal end.
+    return text, int(text.encode()[64 * 1024:].split(b"\n")[1][5:10])
 
 
 def backend():
@@ -79,6 +109,18 @@ def backend():
             kept("answer", "answer")
         elif op["text"] == "vast":
             item("vast", file="/nowhere/at-all", start=0, end=2**64 - 1)
+        elif op["text"] == "fence":
+            kept("fenced", "fenced")
+        elif op["text"] == "line":
+            item("before", text="short text before the long line")
+            try:
+                # One event of 17 MiB on one line, then more that must not be read.
+                item("huge", text="x" * (17 << 20))
+                item("after", text="text after the long line")
+                emit(event="done", run=run)
+            except BrokenPipeError:
+                os._exit(0)
+            continue
         elif op["text"] == "tools":
             path = store / "output"
             emit(event="tool", run=run, id="call-1", kind="command", name="Shell",
@@ -320,6 +362,79 @@ def refused(store):
     print("An item naming no real file is refused at once and the host stays usable OK", flush=True)
 
 
+def fence(store):
+    """A code fence open where a 64 KiB page ends is one box, however its pages are reached."""
+    text, across = fenced_text()
+    assert len(text) > 3 * 64 * 1024 and 40 < across < 70, across
+    (store / "fenced").write_text(text)
+    smoke.cli("ask", "fence")
+    ready()
+    view = View("attach", "1")
+    # Straight to the end of the item: its last page begins inside the second fence.
+    view.until("fence-last-line")
+    rows = view.lines()
+    at = rows.index("  │ fence-last-line")
+    assert rows[at + 1] == "  ╰─" and at >= 12, rows
+    assert all(re.fullmatch(r"  │ tail \d{5} kept as it is", row) for row in rows[1:at]), rows
+
+    def code(rows):
+        """The lines of code on screen, each beside the rail of its fence."""
+        shown = [row for row in rows if "code_" in row]
+        numbers = [int(row[9:14]) for row in shown]
+        assert shown == [f"  │ code_{n:05} = {n}  # a line of code" for n in numbers], rows
+        assert numbers == list(range(numbers[0], numbers[0] + len(numbers))), rows
+        return numbers
+
+    # From a search hit just past the first page end, with nothing before it laid out.
+    find(view, f"code_{across + 3:05}")
+    hit = view.lines()
+    assert across + 3 in code(hit), hit
+    # Reading down from the top, across the page end.
+    view.send(b"\x1b[5;2~")
+    view.until("fence-first-line")
+    view.send(b"\x1b[6~" * (text[:text.index("\x60\x60\x60python")].count("\n") // 20 - 4))
+    deadline = time.monotonic() + 15
+    while True:
+        rows = view.lines()
+        shown = code(rows) if any("code_" in row for row in rows) else []
+        if shown and shown[0] + 3 < across < shown[-1] - 3:
+            break
+        assert time.monotonic() < deadline and not any("after the code" in row for row in rows), rows
+        # A page down while the page end is off screen, then a row at a time.
+        view.send(b"\x1b[B" * 4 if shown and shown[-1] >= across - 3 else b"\x1b[6~")
+    assert len(shown) >= 12, rows
+    # The same line is the same row whichever way it was reached.
+    same = f"  │ code_{across + 3:05} = {across + 3}  # a line of code"
+    assert same in hit, hit
+    view.send(b"\x1b[6~" * 6)
+    view.until("  ╰─")
+    view.send(b"\x1b[F\x15")
+    view.detach()
+    print("A fence open across a page end: one box at the end, from a search hit and reading down OK",
+          flush=True)
+
+
+def line(store):
+    """An adapter line over the 16 MiB limit is refused, not read whole, and one error says so."""
+    smoke.cli("ask", "line")
+    deadline = time.monotonic() + 15
+    while (state := json.loads(smoke.cli("list", "--json"))["slots"][0]["state"]) not in ("error", "ready"):
+        assert time.monotonic() < deadline, state
+        time.sleep(.02)
+    shown = smoke.cli("show", "1")
+    assert state == "error", ("a line over the limit was taken as an event", state, shown[-200:])
+    assert shown.count("Provider line exceeds 16 MiB") == 1, shown[-400:]
+    assert "short text before the long line" in shown and "text after the long line" not in shown
+    # The host still answers and a view shows the one error.
+    assert json.loads(smoke.cli("list", "--json"))["offline"] == "Provider line exceeds 16 MiB"
+    view = View("attach", "1")
+    shown = view.until("Provider line exceeds 16 MiB")
+    assert "short text before the long line" in shown, shown
+    view.send(b"\x15")
+    view.detach()
+    print("An adapter line over 16 MiB is refused with one error and the host stays usable OK", flush=True)
+
+
 def tools(store):
     """A call's output kept in a file: the record names it, the pane reads it by page."""
     text = output_text()
@@ -329,7 +444,8 @@ def tools(store):
     ready()
     shown = smoke.cli("show", "1")
     assert "out-first-line" in shown and "[item clipped]" not in shown, shown[-600:]
-    assert "details shows all" in shown and "out-last-line" not in shown
+    note = f"… [the first 4096 of {len(text.encode())} bytes · open details and press Enter for all]"
+    assert note in shown and "out-last-line" not in shown, shown[-300:]
     # The export a search reads: the record, then every page of the output.
     rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
     texts = [row["text"] for row in rows if row["id"] == "call-1"]
@@ -340,7 +456,13 @@ def tools(store):
 
     view = View("attach", "1")
     view.until("tools done")
-    view.press(b"\x17k", b"\x0c")
+    # Opened in place, the call shows the head and ends with the line that says how to see the rest.
+    view.press(b"\x17k", b"\x1b[15~", b"\x1b[F")
+    rows = [row.strip() for row in view.lines()]
+    at = next((n for n, row in enumerate(rows) if row.startswith("… [the first 4096 of")), None)
+    assert at is not None and rows[at] == note, rows
+    assert re.match(r"out \d{5} of the kept|out 0", rows[at - 1]) and not rows[at + 1], rows[at - 2:at + 3]
+    view.press(b"\x1b[15~", b"\x0c")
     shown = view.until("Message details")
     assert "Enter whole output" in shown and "── command ──" in shown, shown
     view.send(b"\r")
@@ -401,7 +523,7 @@ def tools(store):
 
 def test(cases):
     cases_ = (("preview", preview), ("files", files), ("mixed", mixed), ("stream", stream),
-              ("tools", tools), ("refused", refused))
+              ("tools", tools), ("refused", refused), ("fence", fence), ("line", line))
     for name, case in cases_:
         if cases and name not in cases:
             continue

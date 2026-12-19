@@ -905,7 +905,14 @@ mod tests {
             whole.len() < 6 * 1024,
             "the record holds a head, not the output"
         );
-        assert!(whole.ends_with("… [the first 4096 of 81000 bytes · details shows all]"));
+        // The head ends with one line: how much there is and how to see it.
+        assert!(
+            whole.ends_with(
+                "… [the first 4096 of 81000 bytes · open details and press Enter for all]"
+            ),
+            "{}",
+            &whole[whole.len() - 90..]
+        );
         let kept = crate::data::activity::kept(&whole).unwrap();
         assert_eq!((&*kept.path, kept.item.clone()), (path.as_str(), 4..81_004));
         assert!(

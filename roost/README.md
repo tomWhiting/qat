@@ -238,6 +238,9 @@ in the pane to the same state and resets individual choices. Set
 **F9** switches between formatted output and source. Editing, searching
 and copying keep the original text. Completed code fences show a language
 label, syntax colours for known languages and a left edge on wrapped lines.
+A long message that a backend keeps in a file is read in 64 KiB pages. A
+fence that crosses a page end is one block, coloured as one, and a fence
+such a message never closes stays open to its end.
 Markdown pipe tables align their cells, wrap long values and shed padding
 in narrow panes. Grids need two or more columns and at least three display
 cells per column plus one. The limits are 16 columns and 512 rows per block.

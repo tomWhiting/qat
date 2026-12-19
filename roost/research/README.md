@@ -357,6 +357,13 @@ Timings are descriptive. [Terminal cases](../tests/reads.py) cover a
 call's output kept in a file, text items after a file item, an edit
 between two draws, a pipe in place of the file and a range no file holds.
 
+Later the same day, on the working tree over `93a7ad3`, the host stops
+reading any provider line at 16 MiB and ends the bridge with one error,
+so the text peak above no longer grows with the line. A page of a long
+item is also handed the code fence that the pages before it leave open.
+The `line` and `fence` cases cover both. Neither change was measured
+with the driver above.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

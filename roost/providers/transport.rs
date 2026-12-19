@@ -1,4 +1,5 @@
 //! One bounded stdio connection shared by all conversations in a host.
+//! No line from a provider is read past [`MAX_LINE`].
 use crate::{bridge, codex, model::Provider};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -6,6 +7,7 @@ use std::{
     sync::mpsc::sync_channel,
     time::Duration,
 };
+/// The longest line a provider may send, its line feed included.
 pub const MAX_LINE: usize = 16 << 20;
 pub struct Process(pub Child);
 impl Drop for Process {
@@ -106,22 +108,93 @@ pub fn launch_in(
     reason = "reuse one line, releasing large buffers"
 )]
 pub fn read(
-    mut output: BufReader<ChildStdout>,
+    mut output: impl BufRead,
     mut dispatch: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut buf = String::new();
     loop {
         buf.clear();
-        let n = output.read_line(&mut buf).map_err(|e| e.to_string())?;
+        // Stop at the limit, so a line of any length costs no more than it.
+        let n = io::Read::take(&mut output, MAX_LINE as u64)
+            .read_line(&mut buf)
+            .map_err(|e| e.to_string())?;
         if n == 0 {
             return Ok(());
         }
         if !buf.ends_with('\n') {
-            return Err("Incomplete provider event".into());
+            return Err(if n < MAX_LINE {
+                "Incomplete provider event"
+            } else {
+                "Provider line exceeds 16 MiB"
+            }
+            .into());
         }
         dispatch(&buf)?;
         if buf.capacity() > 512 * 1024 {
             buf = String::new()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    /// Counts what a reader was asked for, to show a refused line was not
+    /// read to its end.
+    struct Counted<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
+    impl<R: Read> Read for Counted<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    fn lines(input: impl Read) -> (Result<(), String>, Vec<usize>, usize) {
+        let mut seen = Vec::new();
+        let mut largest = 0;
+        let result = read(BufReader::new(input), |line| {
+            seen.push(line.len());
+            largest = largest.max(line.len());
+            Ok(())
+        });
+        (result, seen, largest)
+    }
+
+    /// A line of exactly the limit, its line feed included, is an event
+    /// like any other. Short lines before and after it are untouched.
+    #[test]
+    fn a_line_at_the_limit_is_dispatched_whole() {
+        let full = io::repeat(b'x').take(MAX_LINE as u64 - 1);
+        let input = (&b"{}\n"[..]).chain(full).chain(&b"\n{}\n"[..]);
+        let (result, seen, _) = lines(input);
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, [3, MAX_LINE, 3]);
+    }
+
+    /// One byte more is refused. The rest of the line is never read, so a
+    /// line of any length costs no more than the limit.
+    #[test]
+    fn a_line_over_the_limit_is_refused_without_reading_the_rest() {
+        let pulled = std::rc::Rc::new(std::cell::Cell::new(0));
+        // 64 MiB with no line feed, then an event that must not be reached.
+        let long = io::repeat(b'x').take(4 * MAX_LINE as u64);
+        let input = (&b"{}\n"[..]).chain(long).chain(&b"\n{}\n"[..]);
+        let (result, seen, largest) = lines(Counted(input, pulled.clone()));
+        assert_eq!(result, Err("Provider line exceeds 16 MiB".into()));
+        assert_eq!(seen, [3], "the long line or what follows it was dispatched");
+        assert!(largest <= MAX_LINE);
+        // The reader's own buffer may hold a little past the limit.
+        assert!(
+            pulled.get() <= MAX_LINE as u64 + 64 * 1024,
+            "{}",
+            pulled.get()
+        );
+        // A line that ends early is still an incomplete event.
+        let (result, seen, _) = lines(&b"{}\n{\"event\""[..]);
+        assert_eq!(result, Err("Incomplete provider event".into()));
+        assert_eq!(seen, [3]);
     }
 }
