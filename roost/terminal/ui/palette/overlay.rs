@@ -202,6 +202,8 @@ impl Palette {
                     Start(..) => "Enter  Open    Ctrl-O  Beside",
                     Prompt("protocol") => "Enter  Inspect",
                     Prompt("resume") => "Enter  Open",
+                    Assign("agent") => "Enter  Start agent",
+                    Assign(_) => "Enter  Dispatch",
                     Skill => "Enter  Run skill",
                     _ => "Enter  Run request",
                 }
@@ -233,6 +235,10 @@ impl Palette {
                 (Native(m), 4) if !m.fields.is_empty() => {
                     format!("Fields  {}", m.fields.join(", "))
                 }
+                (Assign("agent"), 2) => {
+                    "Describe the task · new session with tools in a linked checkout".into()
+                }
+                (Assign(_), 2) => "Describe the task · sends only the chosen material".into(),
                 (Prompt("name" | "me"), 2) => "Enter a new name".into(),
                 (Prompt("resume"), 2) => "Paste or type the saved session ID".into(),
                 (Prompt("protocol"), 2) => "Optional filter · leave empty for all methods".into(),

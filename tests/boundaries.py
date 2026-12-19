@@ -17,10 +17,11 @@ PATHS = {
     "roost-plugins": ROOT / "roost/plugins",
     "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
     "touchstone": ROOT / "touchstone",
-    **{"touchstone-" + n: ROOT / "touchstone" / n for n in ("history", "execution", "roost")},
+    **{"touchstone-" + n: ROOT / "touchstone" / n for n in ("history", "execution", "roost", "tools")},
 }
 EDGES = {
     "touchstone-history": {"touchstone"},
+    "touchstone-tools": {"touchstone", "touchstone-history", "lodestone-json"},
     "touchstone-execution": {"touchstone"},
     "qat": QAT | (LOD - {"lodestone-pipeline"}),
     "lodestone-jq": {"lodestone-json"},
@@ -28,7 +29,8 @@ EDGES = {
     "roost": {"roost-core", "roost-daemon", "roost-client", "roost-terminal"},
     "roost-core": {"harness-wire"},
     "roost-providers": {"roost-core", "harness-wire", "harness-codex", "lodestone-json"},
-    "roost-daemon": {"roost-core", "roost-providers", "harness-wire", "lodestone-json"},
+    "roost-daemon": {"roost-core", "roost-providers", "harness-wire", "lodestone-json",
+                     "touchstone", "touchstone-history", "touchstone-execution"},
     "roost-client": {"roost-core", "harness-wire", "harness-codex", "harness-claude",
                      "lodestone-json", "lodestone-search"},
     "roost-terminal": {"roost-core", "roost-client", "qat-terminal", "qat-view",
@@ -86,9 +88,11 @@ def main():
     # look-alike packages, including hidden, inactive and optional build edges.
     by_name = {p["name"]: p for p in packages}
     for owner, target in [
+        ("touchstone-tools", "roost"), ("touchstone-history", "touchstone-tools"),
         ("touchstone", "roost"), ("touchstone", "outside"),
         ("touchstone-history", "touchstone-execution"), ("touchstone-execution", "touchstone-history"),
         ("touchstone-history", "roost-core"), ("touchstone-execution", "codex-core"),
+        ("roost-terminal", "touchstone-history"), ("roost-client", "touchstone-history"),
         ("qat-terminal", "touchstone"), ("qat-view", "touchstone-roost"),
         ("lodestone-json", "touchstone-history"), ("roost-terminal", "touchstone-execution"),
         ("qat-view", "qat-source"), ("qat-terminal", "roost"), ("qat", "roost-markup"),

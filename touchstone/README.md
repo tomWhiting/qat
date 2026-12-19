@@ -1,7 +1,7 @@
 # Touchstone
 
-Pick a sentence from an earlier conversation. Make it a plan, send work
-from it, keep talking and bring one finding back. Anyone should be able to
+Pick a sentence from an earlier conversation. Keep it. Later you can ask
+a question of it, make a plan or bring one finding back. Anyone should be able to
 open the files afterwards and establish which version each person received.
 
 Conversation branches stay independent. [Read across them](SPEC.md#read-across-branches)
@@ -9,6 +9,13 @@ by reference. Taking a finding into your own document records a local edit
 and a link to its source.
 
 [Specification](SPEC.md) · [Plan](PLAN.md) · [Discussion](guiding-light-context.md) · [Shared example](fixtures/README.md)
+
+## Try the tools independently
+
+[Try Shell, Agent, Bind and Follow](tools/README.md) with JSON and Unix pipes.
+Run independent pipelines and follow their shared links. Shell, Bind and
+Follow work offline. Agent uses a launcher you select. The [default
+prompt](tools/system.md) and [profiles](tools/profiles) stay outside the reader.
 
 ## Hand out the work
 
@@ -33,19 +40,37 @@ Take the Roost integration assignment in /Users/deanwhiting/Developer/seats/astr
 | [Execution](execution/BRIEF.md) | `touchstone/execution/`, Roost's Codex adapter and its focused tests, necessary Codex fork changes | Compare the child request with the next parent request. |
 | [Roost](roost/BRIEF.md) | `touchstone/roost/`, shared files at this level, workspace integration and Roost outside the adapter | Select B, preview a proposal, accept it and return to the draft. |
 
-## What the scaffold covers
+## Try the first loop
 
-This is a separate Cargo workspace. The small [shared library](lib.rs)
-defines borrowed values for a pinned source, assignment and report. History
-and execution depend only on those values. [The integration target](roost/two_workers.rs)
-uses both as test dependencies. It adds no runtime to Roost. The parent
-[dependency guard](../tests/boundaries.py) checks the permitted directions.
+Start with a shell in the project. With recording enabled, you can find
+an ordinary message before anyone chooses to keep it.
 
-`Snapshot::select` checks a supplied revision, path and UTF-8 byte range.
-`proposal_for` checks that a successful report belongs to the assignment.
-Neither proves that a backend retrieved the right bytes. The real Git
-recorder, scoped execution and Roost interaction remain to be built.
+```sh
+find .roost -name '*.md'
+```
 
-From the qat checkout run `just check-touchstone` for formatting, dependency
-boundaries, Clippy and offline tests. Build products stay in the workspace's
-normal `target/`. This check uses no provider, model account or running daemon.
+Choose **Keep as Touchstone** on selected text. In **Touchstone history**,
+open the reference, ask for isolated text or start a working agent.
+A full Git revision and dated path can also be used directly. Accepting creates another document. Appending requires an explicit
+recipient. See [Roost commands](../roost/COMMANDS.md#touchstone) for
+recording defaults, editing and examples.
+
+The [daemon](../roost/daemon/host/documents.rs) uses [history](history/README.md)
+for dated Markdown, background Git commits and linked worktrees.
+[Execution](execution/README.md) prepares the child request. Both use the [shared values](lib.rs). The [dependency
+guard](../tests/boundaries.py) keeps these libraries out of the renderer.
+
+From qat, `just check-touchstone` checks the libraries and shared contracts.
+`just check-roost` runs the [terminal exercise](../roost/tests/touchstone.py)
+with a scripted provider. To inspect the actual model inputs using the
+fork's standalone app-server binary and a loopback HTTP peer, run
+
+```sh
+cd roost
+python3 -IB tests/touchstone_codex.py target/release/roost /path/to/codex-app-server
+```
+
+These checks need no provider credentials. The first loop covers ordinary
+turns observed by the enabled host and the recent resume page. Older unseen
+pages, automatic incorporation into chat and a model-facing Touchstone tool
+remain outside this slice.

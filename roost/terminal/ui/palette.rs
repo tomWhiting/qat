@@ -27,6 +27,8 @@ enum Action {
     Live(usize, usize),
     Link(bool),
     Attention,
+    Document,
+    Assign(&'static str),
     Run(&'static str),
     Info,
     Binding(&'static str),
@@ -116,6 +118,7 @@ impl Palette {
                     !has("observe") && (has("models") || has("permissions") || has("effort"))
                 }
                 Browse("skills") => has("skills"),
+                Run("review-touchstone" | "touchstone") => true,
                 Run("subagents") => has("tasks"),
                 Launch(..) | Browse("device") => launch::can_route(provider),
                 Shortcut("fork" | "edit") => has("fork"),
@@ -234,6 +237,45 @@ impl Palette {
         commands::help_entries(|name, doc| p.add(format!("/{name}   {doc}"), "", "", Info));
         p.filter();
         p
+    }
+    pub(super) fn documents(page: &str, provider: &str) -> Self {
+        let mut panel = Self::empty();
+        panel.heading = "Touchstones";
+        panel.empty = "No matching documents".into();
+        let scoped = provider.split_whitespace().any(|c| c == "scoped");
+        let interactive = provider.split_whitespace().any(|c| c == "worktree-agent");
+        for line in page.lines().skip(1).take(16) {
+            let mut fields = line.split_whitespace();
+            let (Some(id), Some(status), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                continue;
+            }
+            panel.add(format!("{status} · {path}"), id, id, Document);
+            if matches!(status, "accepted" | "pinned" | "proposed" | "declined") {
+                if scoped {
+                    panel.add(
+                        format!("Assign from {status} · {path}"),
+                        id,
+                        id,
+                        Assign("work"),
+                    );
+                }
+                if interactive {
+                    panel.add(
+                        format!("Start agent from {status} · {path}"),
+                        id,
+                        id,
+                        Assign("agent"),
+                    );
+                }
+            }
+        }
+        panel.filter();
+        panel
     }
     fn grouped(&self) -> bool {
         self.heading == "Commands" && self.link.is_none() && !self.prompt
@@ -747,6 +789,13 @@ impl Palette {
                         }
                     }
                     Prompt("protocol") => ("protocol", String::from(value)),
+                    Assign(mode) if !value.is_empty() => {
+                        ("touchstone", format!("{mode} {} {value}", entry.hint))
+                    }
+                    Assign(_) => {
+                        self.error = "Enter a task";
+                        ("", "".into())
+                    }
                     Skill => (
                         "skill",
                         format!("{} {value}", entry.title.trim_start_matches('/')),
@@ -785,6 +834,10 @@ impl Palette {
                         if !v.send_message_only(op == "queue") {
                             v.notice = "Type a message in the draft first".into();
                         }
+                        return None;
+                    }
+                    Document => {
+                        v.touchstone(&format!("preview {}", entry.hint));
                         return None;
                     }
                     Run(op) => {

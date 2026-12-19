@@ -105,6 +105,12 @@ class Local(BaseHTTPRequestHandler):
             msg={"type":"response."+kind,**fields}
             self.wfile.write(("event: "+msg["type"]+"\ndata: "+json.dumps(msg)+"\n\n").encode())
         event("created",response={"id":"local"})
+        if getattr(self.server,"shell_probe",False):
+            self.server.shell_probe=False
+            event("output_item.done",item=dict(type="function_call",id="fc_probe",call_id="call_probe",
+                  name="exec_command",arguments=json.dumps({"cmd":"pwd; git branch --show-current","login":False})))
+            event("completed",response={"id":"probe","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}})
+            return
         event("output_item.done",item=dict(type="message",id="msg",role="assistant",
                                           content=[dict(type="output_text",text="OK")]))
         event("completed",response={"id":"local","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}})

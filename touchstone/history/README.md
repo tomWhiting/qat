@@ -1,0 +1,155 @@
+# Conversation history
+
+Use a private, local directory reserved for one conversation. Calls block
+on Git and filesystem access. Run them away from input and rendering.
+
+```rust
+use touchstone::Source;
+use touchstone_history::History;
+
+let history = History::create(root)?;
+let start = history.tip("main")?;
+let sent = history.message("main", &start, "2026/12/19/235956", "First reply\n")?;
+history.fork("job-1", &sent.revision)?;
+let assigned = history.event("job-1", &sent.revision, "Assignment: 1\nStatus: unknown")?;
+let worker = Source { revision: &assigned, ..sent.source() };
+let proposal = history.record("job-1", &worker, "Revised reply\n")?;
+let view = history.compare(&sent.source(), &proposal.source())?;
+// After review, with the same receiving tip:
+let revised = history.accept("main", &sent.source(), &proposal.source(), &view.proposal)?;
+assert_eq!(history.read(&sent.source())?, "First reply\n");
+assert_eq!(history.read(&revised.source())?, "Revised reply\n");
+```
+
+Use the current branch tip as the revision of the target document, even
+after a metadata event. Keep the original input pins separately. A fork
+establishes ancestry. Only the caller can record what was supplied, which
+actions ran and which facts remain unknown. For the latest 16 summaries use
+`recent("job-")`. It reads branch names and receipt excerpts in one call.
+Use `tip` and `description` to verify a chosen event. The separate
+`branches` helper requires a complete result within 1,024 names.
+Each status event should
+contain the complete receipt needed at that point. A tip without a receipt
+requires inspection. Reading never dispatches work.
+
+The caller chooses the edits after inspecting the common base and both
+documents. Acceptance stores the supplied body with a single receiving
+parent, a `Source` trailer and optional half-open `Bytes` range. Preserve
+worker refs even after closing a worktree. A citation alone cannot retain
+an object. Keep the complete repository including the path reservations
+under `refs/touchstone/messages/`. New checkouts also publish observation
+refs under `refs/touchstone/seen/` with the branch advance. Repeated
+lookups verify the pointed commit and key. Repositories without the
+index marker use the original event search for missing entries.
+Preserve the whole private repository when backing up. Copying selected
+refs can lose the index or its completeness marker. Inspect with ordinary Git.
+
+```sh
+git log --branches --graph --format='%h %s'
+git show -s --format='%P%n%B' main
+git show '<full-commit>:2026/12/19/235956.md'
+git cat-file commit refs/heads/job-1
+```
+
+## Observations
+
+A conversation lives in the private checkout. Use ordinary shell commands
+even while Roost is stopped. Read the dated Markdown, use `git log --branches`
+for events and `git worktree list` for independent assignments. Each job
+starts at a pinned revision and has its own sibling directory. Keep the
+branch after closing a worktree. Reading across branches requires no merge.
+
+A normal commit can follow the assignment receipt. Roost reads the latest
+matching receipt along the branch's first-parent history and retains the
+original proposal revision. `git log --branches --oneline` shows short
+message excerpts and available action descriptions. Treat commit subjects
+as private conversation data too.
+
+### Capture limits
+
+- For a local Codex submission, `post` syncs a new file and links it into
+  the checkout before delivery. The Git writer calls `commit_post` with
+  the original bytes and request parameters. It preserves an editor's
+  newer copy. Delivery is a separate event. A file alone cannot prove
+  whether the provider acted.
+- Record text observed live or on a resume page, native item starts,
+  snapshots and results. Interrupted streams can supply only the display
+  fragments available at observed turn end or shutdown. Older unseen pages,
+  hidden context and output discarded upstream remain outside capture.
+- Native items over 1,000,000 bytes get an omission record. Git bodies
+  are limited to 1 MiB. Queue refusal and storage failures are reported.
+  Protect the plaintext files and Git metadata, including tool output.
+
+### Interrupted delivery
+
+The active recorder locks a marker in `.git/touchstone-recording`.
+A clean drain clears it. On reopening, an uncleared marker reports a
+possible gap. An abrupt exit can leave a prompt untracked and lose queued
+observations, the original of a subsequently edited file or a delivery
+acknowledgement. Check `git status --short` before reconciling. A resume
+page can supply missing observations. Never resend to rebuild history.
+There is no guarantee against power loss.
+
+## Saves and recovery
+
+Call `capture` after observing a complete save,
+including file replacement. It samples one file, leaves the editor's file
+in place and returns the same pin if unchanged. It cannot observe every
+intermediate write. Use `record` for exact submission bytes. An unexpected
+draft or staged change on the target blocks replacement. Unrelated staging
+stays separate from the tree built for publication.
+
+Before Git advances a branch, the recorder resolves the proposed commit
+and compares both the blob ID and the body with the submitted bytes. Git
+can reuse a damaged loose object. Reads recompute the blob ID and ignore
+replacement refs. Metadata commits are checked against their object ID.
+Keep independent backups of the entire private repository and working
+files. These checks cannot reconstruct a missing object, verify the entire
+ancestry or protect against loss of the device.
+
+### If recording stops
+
+1. Reopen with `History::open`. Check the branch tip and any assignment
+   receipt before retrying. A stale tip requires renewed comparison.
+   Reopening never executes a job or advances a ref.
+2. For an interrupted main write, the prepared index and replacement live
+   under `.git/touchstone-*/`. The recorder links its installation details
+   to `.git/index.lock`. The publishing Git child shares the locked file.
+   An active writer or ordinary Git lock is left alone.
+3. If the tip is still the old revision, reopening releases the abandoned
+   installation and leaves the draft available for capture. If the new
+   revision was published, reopening finishes its index and file installation.
+   A different editor save stays visible as an uncommitted change.
+4. If the tip matches neither revision, or two drafts compete for the same
+   name, stop and inspect `git status`, `git show main:<path>`, the index
+   (`git show :<path>`), the working file and any displaced `previous` file.
+   Preserve both drafts before reconciling. Never discard a lock just because
+   a client disconnected. A failed write can already have a published revision.
+
+[Seven child-process cases](interruption.rs) leave without running destructors
+before or after publication, during file replacement and after installation.
+They check the main tip, original pin, index, draft and unrelated staging,
+then open again and continue. Git is asked to sync all supported components.
+Power failure, a crash inside Git's own ref transaction and arbitrary writes
+through an already displaced file descriptor remain outside this proof.
+
+## Bounds and checks
+
+- Use a private local checkout with hard links and file locking. Tests use
+  Git 2.50.1. The reader needs Git's `cat-file --batch-command`.
+- Fresh SHA-1 repositories, full lowercase IDs, dated Markdown paths and
+  128-byte ASCII branch names. Up to 1,024 messages per timestamp and
+  1,024 names per complete `branches` result. Roost uses the separate
+  bounded `recent` query even in a larger history.
+- Up to 1 MiB of UTF-8 per body or metadata event. Metadata excludes NUL
+  and retains whitespace. Git output allows another 4 KiB for headers.
+  An oversized or unavailable source fails closed. The bound applies per
+  response. Git's own memory and the index still grow with tracked files.
+- Trust the private repository, its configuration and directory structure.
+  Static symlink paths are rejected. Hostile directory swaps and arbitrary
+  in-place writers are outside this editor-save experiment.
+- Grit 0.6.0 advertises staging every change by default. The recorder uses
+  Git plumbing and an isolated index. Run
+  `cargo test --offline --locked -p touchstone-history` from Touchstone for
+  [checkout and evidence cases](tests/history.rs) and Git command budgets.
+  See [storage costs](research/README.md) and the [Roost comparison](research/record.md).

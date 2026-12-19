@@ -149,9 +149,16 @@ Where no candidate dominates, keep the trade-off visible in the
   and its terminal libraries stay independent of provider code.
 
 - **H2 · Revisitable messages.** In a Touchstone-enabled Roost session,
-  edit a past reply without changing the text previously sent. Assign work
-  from a selected passage, compare independent revisions and take one
-  finding back. Recover the original and assigned versions after restart.
+  read prompts and replies as ordinary Markdown from the shell before
+  anyone selects them. Send without waiting for a Git commit. Explore each
+  assignment in its linked worktree. Let a working agent use the shell
+  there. Choose the branch origin independently of the text supplied.
+  Keep earlier references usable after ordinary Git commits.
+  Recover committed history without
+  provider retention. Report gaps explicitly.
+  Keep a passage locally without assigning work. Edit a reply without
+  changing what was sent. Assign from a pin or a proposal, keep separate
+  interpretations and bring back one finding with its source. Recover the original and assigned versions after restart.
   Keep ordinary Codex available when the integration is disabled.
 
 ## What experiments may change

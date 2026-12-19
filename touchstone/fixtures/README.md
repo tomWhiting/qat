@@ -2,7 +2,7 @@
 
 These are synthetic expected bytes, including the final newline. The number
 in D and F is invented test data. Keep these files read-only during tests.
-A–F label snapshots of the same document. Use real object IDs when testing
+A–F label expected snapshots in one example. Use real object IDs when testing
 a repository. Citations live in the event, so the Markdown stays as written.
 
 | File | Origin | Meaning |
@@ -27,6 +27,9 @@ a repository. Citations live in the event, so the Markdown stays as written.
 5. Preview E's competing edit to the same checklist line. Leave F and E
    intact until the reader chooses how to resolve it.
 
-The integration test currently exercises references and result correlation.
-The implementation must produce F independently and compare it with this
-fixture. Reading F as an input to the operation would invalidate the test.
+The [history checks](../history/tests/history.rs) verify the commit graph
+and citations. The [terminal test](../../roost/tests/touchstone.py) requests
+the second worker after C, still pinned to B. In that variant A and B
+are distinct files. The first worker returns only the finding. The reader
+checks the box in the editor and appends the finding to produce F. No
+production task or template comes from this directory.

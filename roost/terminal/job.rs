@@ -22,6 +22,7 @@ pub enum Task {
     Setting,
     Call,
     Activity,
+    Touchstone,
     Get,
     Copy,
     Open,
@@ -36,6 +37,7 @@ impl Task {
             Self::Read => "Speaking · F2 stop",
             Self::Dictate => "Dictating · F3 finish · Esc cancel",
             Self::Get => "Opening message",
+            Self::Touchstone => "Touchstone · Esc stops waiting",
             Self::Activity => "Reading background tasks",
             Self::Call => "Waiting for provider · Esc stops waiting",
             Self::Setting => "Applying setting",
@@ -59,6 +61,7 @@ impl Task {
 pub struct Job {
     pub task: Task,
     pub slot: usize,
+    pub deferred: bool,
     child: Child,
     route: Option<Route>,
     result: Receiver<io::Result<String>>,
@@ -102,6 +105,7 @@ impl Job {
                 c
             }
             Task::Call
+            | Task::Touchstone
             | Task::Activity
             | Task::Setting
             | Task::Catalog
@@ -116,6 +120,8 @@ impl Job {
                 } else if task == Task::Call {
                     let (method, _) = text.split_once(' ').unwrap_or((text, ""));
                     c.arg("call").arg(slot.to_string()).arg(method).arg("-");
+                } else if task == Task::Touchstone {
+                    c.arg("touchstone").arg(slot.to_string()).arg("-");
                 } else if task == Task::Activity {
                     c.arg("tasks").arg(slot.to_string());
                 } else if task == Task::Catalog {
@@ -185,6 +191,7 @@ impl Job {
                     Task::Read
                         | Task::Dictate
                         | Task::Setting
+                        | Task::Touchstone
                         | Task::Activity
                         | Task::Call
                         | Task::Recent
@@ -264,7 +271,7 @@ impl Job {
         let (revised, revisions) = mpsc::sync_channel(1);
         let (tx, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let max = if task == Task::Call {
+            let max = if matches!(task, Task::Call | Task::Touchstone) {
                 crate::model::CONTROL_LIMIT + 1
             } else if task == Task::Recent {
                 // Two saved pages, two rosters and a device snapshot.
@@ -308,6 +315,7 @@ impl Job {
             task,
             slot,
             child,
+            deferred: false,
             result,
             revisions,
             diagnostic,

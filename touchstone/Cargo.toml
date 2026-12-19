@@ -1,5 +1,5 @@
 [workspace]
-members = ["history", "execution", "roost"]
+members = ["history", "execution", "roost", "tools"]
 resolver = "3"
 
 [workspace.package]

@@ -67,17 +67,23 @@ existing protocol is sufficient, show that and leave the fork untouched.
 
 ## Acceptance
 
-- [ ] Compare captured model requests. Only the authoring child receives
-  [the authoring skill](../fixtures/author.md). The parent keeps its own
+- [x] Compare [captured model requests](../../roost/tests/touchstone_codex.py). Only the authoring child receives
+  its chosen instructions. The parent keeps its own
   instructions and can continue. No child tool traffic leaks into its input.
-- [ ] Request B after C exists. Supply exactly the chosen sources in order
+- [x] [Request B after C exists](../../roost/tests/touchstone.py). Supply exactly the [chosen sources in order](tests/prompt.rs)
   or explain the unavailable boundary. No fallback to current content.
-- [ ] Exercise success, invalid output, cancellation, late or duplicated
+- [x] [Exercise success](../../roost/providers/codex/scoped.rs), invalid output, cancellation, late or duplicated
   results, out-of-order siblings and disconnect after submission. Distinguish
   unknown delivery from failure. No automatic duplicate launch.
-- [ ] Show that an older server or disabled integration still supports
+- [x] Show that an older server or disabled integration still supports
   ordinary Codex. Preserve identity, routing and approval boundaries.
   A matching cache key is insufficient evidence of a cache hit.
+- [x] Recover all eight slots after unanswered calls. Verify late delivery
+  cannot complete the next request. See [offline checks](README.md#offline-checks).
+- [x] [Inspect provider IDs and token counts](README.md#inspect-a-request)
+  on the active connection, including cached input when reported.
+- [x] Inspect response IDs and counts in a reopened job with scoped work
+  unavailable. The [client exercise](../../roost/tests/touchstone.py) uses Git-backed receipts.
 
 Run focused offline tests for the packages touched. Start with
 `cargo test --offline --locked -p touchstone-execution` from Touchstone.

@@ -22,6 +22,14 @@ Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.
 
+[Touchstone](COMMANDS.md#touchstone) keeps an exact reference to a message
+or passage. Ask for a new interpretation whenever you choose. Hosts with the experimental Codex text extension
+automatically write messages as dated Markdown in a private Git checkout.
+Git commits in the background. In **Touchstone history**, use **Assign from**
+for isolated text or **Start agent from** for a working Codex session
+in its own linked checkout. Run `roost touchstone 1 path` for the directory.
+Set `ROOST_CODEX_TOUCHSTONE=off` at launch to disable automatic recording and scoped work.
+
 ## Before the first message
 
 Use [context controls](CONTEXT.md) to choose a smaller starting prompt,

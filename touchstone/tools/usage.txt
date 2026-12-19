@@ -1,0 +1,13 @@
+Touchstone    ts TOOL '{"description":"Why this call", ...}'
+              ts run  '[{"tool":"follow","description":"Find work","ref":"actions"}, ...]'
+
+shell         command, background?
+agent         prompt, anchor?, profile?       background via TOUCHSTONE_AGENT
+bind          refs (array), name?
+follow        ref (one or many), input?       input requires a single advertised action
+
+Follow messages, actions, agents or bindings to start. Pipe receipts with |
+or put the next call in "pipe". Run up to four pipelines concurrently.
+Results keep request order.
+Use ts --prompt to read the default instructions. Set TOUCHSTONE_HISTORY
+to a private checkout. ts init creates one in a new or empty directory.

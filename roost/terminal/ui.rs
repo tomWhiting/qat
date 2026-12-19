@@ -445,6 +445,12 @@ impl View {
         }
     }
     fn input(&mut self, input: Input) {
+        // A late proposal must never turn the next draft keystroke into acceptance.
+        for job in &mut self.jobs {
+            if job.task == Task::Touchstone {
+                job.deferred = true;
+            }
+        }
         if self.find.is_some() {
             self.search_key(input);
             return;

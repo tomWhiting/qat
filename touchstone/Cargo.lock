@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "lodestone-json"
+version = "0.1.0"
+
+[[package]]
 name = "touchstone"
 version = "0.1.0"
 
@@ -26,5 +30,14 @@ version = "0.1.0"
 dependencies = [
  "touchstone",
  "touchstone-execution",
+ "touchstone-history",
+]
+
+[[package]]
+name = "touchstone-tools"
+version = "0.1.0"
+dependencies = [
+ "lodestone-json",
+ "touchstone",
  "touchstone-history",
 ]

@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D82 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D91 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1464,3 +1464,150 @@ comparison is asserted to the byte, and seven repeats of a 10 KiB answer
 are read three times and no more. Revisit if a common server is seen to
 order the two copies differently, or if 8 KiB beside an answer hides
 something that mattered.
+
+## 2026-12-19 · D83 · Work from a pinned passage
+
+Record an explicit selection as ordinary dated Markdown. D84 moves recording to the conversation. D85 separates preservation and assignment. Use a Git branch
+for each assignment and keep its receipt in an event commit. A second event
+store would add reconciliation work. A merge would add the worker's history
+to the recipient. The [two-worker case](../roost/tests/touchstone.py) shows
+how to take one finding, keep a concurrent edit and recover either source
+with a single receiving parent. Revisit storage after measuring capture
+and checkout costs.
+
+A historical turn may contain other input. Sampling the latest turn also
+includes later changes. The optional [text request](../touchstone/execution/README.md)
+uses explicitly selected text and scoped instructions. The [loopback
+check](../roost/tests/touchstone_codex.py) inspects what the model endpoint
+receives. Revisit the extension when the ordinary provider can give the same
+isolation. Live account behaviour and cache reuse remain unmeasured.
+
+
+## 2026-12-19 · D84 · Record before selection
+
+An old reply can acquire meaning after it leaves the display buffer. In
+the [terminal exercise](../roost/tests/touchstone.py), the original build
+produced no file until the first selection. Selecting twice also made two
+documents. The enabled host now pins the prompt before dispatch, records
+completed native items and resolves later selections against the original.
+The file can change independently. Git remains the event history.
+
+A bounded writer keeps Git waits off the host lock. On macOS a filesystem
+notice wakes that writer for external saves. D85 narrows when the host also checks for edits. The [loopback exercise](../roost/tests/touchstone_codex.py)
+checks two ordinary turns through restart, including identical replies in
+different turns. Revisit the queue and lookup strategy after measuring
+burst behaviour and process interruption on the integrated host.
+
+
+## 2026-12-19 · D85 · Preserve a passage before deciding what it means
+
+A reader selected a sentence and received a model-written checklist. A
+worker assigned one line could replace a whole plan. Keeping a reference
+now pins original bytes locally. Only **Assign** sends selected material
+and the chosen instructions. The [terminal case](../roost/tests/touchstone.py)
+asks for work on a proposal before acceptance and recovers its evidence
+under a changed launch profile.
+
+Accepting a proposal adds a new file. The source, the task and the
+destination are separate decisions. The receiving commit identifies
+the adoption so an interrupted receipt can be repaired. An explicit append
+takes one finding into today's version and cites the source. An editor
+handles other revisions. Reconsider machinery for applying patches if
+a real review cannot be expressed safely this way.
+
+Keep one editable checkout and no worker checkouts. Removing the isolated
+index or installation record would risk unrelated staging or displaced
+editor drafts during [interruptions](../touchstone/history/interruption.rs).
+D86 supersedes the single-store decision for observation. Cache opened repositories, publish lookup
+refs with the event and read recent summaries in a batch. Inspect pending
+saves on initial recording, notification, submission, use of current text,
+message listing and shutdown. See the [host comparison](../touchstone/history/research/record.md)
+before revisiting the cost of a durable prompt.
+
+A killed recorder and a partial resume page could leave an apparently
+complete history. A one-byte marker now distinguishes an orderly drain
+from uncertain recording. Report that uncertainty in the conversation
+and Git. A second queue of message bodies would add another recovery
+protocol and cannot recover observations the provider never supplied.
+
+The [ephemeral control](../roost/tests/touchstone_codex.py) exposed tools
+even with an empty dynamic tool list. Keep the existing isolated text
+request. Revisit when an ordinary app-server request can exclude tools
+and unrelated history. No new model-facing operation is needed to keep,
+inspect, revise or incorporate text.
+
+## 2026-12-19 · D86 · Preserve before publishing
+
+Superseded by D87.
+
+D85 required a verified, editable copy before each send. That combined
+three questions. Which bytes did the host see? What may an editor change?
+What did anyone decide to keep? A locked Git index should affect only
+the latter two. Waiting to fetch old text from the provider loses evidence
+when the next resume page omits it.
+
+Keep a private append-only recording for observations. Sync before releasing
+the request. Publish selected originals or explicitly request a full Git
+view. Keep Git's checks for application of edits, isolation of staging and
+recovery after publication. Keep the existing scoped text operation unchanged.
+
+The [comparison](../touchstone/history/research/preservation.md) also tests
+a persistent Git importer. Its checkpoints create packs and require further
+work for verified publication. The append makes the common path independent
+of Git at the cost of a second backup item. Revisit full export if it becomes
+routine, or if one verified Git path can match capture and recovery costs.
+
+## 2026-12-19 · D87 · The shell can read the conversation
+
+D86 made a person or agent choose a message before ordinary tools could
+find it. That rules out finding the message by searching the files. Restore
+the conversation checkout and open a linked worktree for each assignment.
+Keep the branches independent.
+
+Sync the prompt file before delivery and commit the frozen bytes in order
+on a background thread. This replaces the wait for Git in D85 and removes
+the second store in D86. The [terminal test](../roost/tests/touchstone.py)
+holds the Git index lock across delivery and reads an unselected reply
+from disk. A crash can leave an untracked prompt and incomplete evidence.
+Report the interruption. See [capture limits](../touchstone/history/README.md#observations).
+
+## 2026-12-19 · D88 · Choose the working directory separately from the prompt
+
+D87 restored shell access. A tool-free sample still cannot use its checkout.
+Keep it for isolated tasks. For interactive work use a normal Codex slot
+with its own linked worktree and recorder. A Git reference selects bytes.
+An optional origin selects ancestry. Neither selection replays a transcript.
+
+A plain commit after an assignment broke review when the reader expected a
+receipt at the tip. Follow first-parent history to the receipt while retaining
+the current tip for writes. Keep action descriptions in the Git subject.
+The [terminal case](../roost/tests/touchstone.py) and [local shell check](../roost/tests/touchstone_codex.py)
+cover the distinction. Revisit lookup only if long branches show measurable cost.
+
+## 2026-12-19 · D89 · Try both tool vocabularies on one history
+
+Use a [standalone CLI](../touchstone/tools/README.md) and ordinary pipes to
+compare the five verbs and the plainer four. Share Git receipts and invocation
+code. This keeps either vocabulary removable without migrating a conversation.
+An output row can retain a source ID even after a text replacement. The
+[pipe tests](../touchstone/tools/tests/pipes.rs) require changed bytes to
+receive their own identity and a plain filter to preserve source identity.
+See [D90](#2026-12-19--d90--follow-references-and-bind-selections) for the chosen interface.
+
+## 2026-12-19 · D90 · Follow references and bind selections
+
+Choose [Shell, Agent, Bind and Follow](../touchstone/SPEC.md#four-tools).
+A collection can have an identity like any other item, so Follow needs
+no list mode. Keeping each source with its links lets a caller find common
+destinations without a dedicated traversal service. Reopen the interface
+if a real inquiry cannot preserve its sources through this composition.
+
+## 2026-12-19 · D91 · Compose ordinary calls in parallel
+
+Keep scheduling in the [CLI](../touchstone/tools/README.md#pipes-and-parallel-work).
+One request can send several independent pipelines and use their receipts
+as the next tool's input. The [overlap case](../touchstone/tools/tests/pipes.rs)
+requires the second command to start before the first can finish.
+Serialise publication on each history branch and preserve request order
+at the join. Reconsider deferred execution if an actual workflow needs to
+continue automatically when background work finishes.

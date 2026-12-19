@@ -49,6 +49,11 @@ pub fn launch_in(
     mut cmd: Command,
     external: bool,
 ) -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout>)> {
+    let (recording, allow_scoped) = if external {
+        (None, false)
+    } else {
+        codex::context::touchstone(&cmd)?
+    };
     let context = codex::context::take(&mut cmd, external)?;
     if !external {
         for key in [
@@ -77,8 +82,14 @@ pub fn launch_in(
             let provider: Box<dyn Provider> = if external {
                 Box::new(bridge::hello(tx, &mut reader)?)
             } else {
-                codex::handshake(&mut input, &mut reader)?;
-                Box::new(codex::new(tx).in_project(cwd, context))
+                let scoped = codex::handshake(&mut input, &mut reader)?;
+                let enabled = recording.unwrap_or(scoped);
+                Box::new(
+                    codex::new(tx)
+                        .with_recording(enabled)
+                        .with_scoped(scoped && allow_scoped)
+                        .in_project(cwd, context),
+                )
             };
             Ok((provider, reader))
         })();

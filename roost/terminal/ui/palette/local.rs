@@ -20,6 +20,24 @@ pub(super) const LOCAL: &[Item] = &[
         "child agents jobs activity",
         Run("subagents"),
     ),
+    (
+        "Keep as Touchstone",
+        "Selection",
+        "pin selection create reference",
+        Run("keep-touchstone"),
+    ),
+    (
+        "Review Touchstone",
+        "Latest",
+        "review proposal accept decline",
+        Run("review-touchstone"),
+    ),
+    (
+        "Touchstone history",
+        "List",
+        "documents work assignments",
+        Run("touchstone"),
+    ),
     ("New conversation", "Ctrl-N", "new session", Shortcut("new")),
     (
         "Open saved session by ID",

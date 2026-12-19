@@ -33,6 +33,7 @@ from a consumer to a service it uses.
 roost (CLI)
 ├── terminal → client → core
 └── daemon → providers → core
+    └── touchstone-history, touchstone-execution → touchstone
 
 client, providers and plugins → harness protocols
 terminal and GUI lexer → markup
@@ -82,6 +83,60 @@ hosts.
   deadlines. Keep slow provider calls and history scans off the input path.
   Wake the affected views when work changes. An invisible session needs no
   frame buffer or redraw loop.
+
+## Working from earlier messages
+
+[Touchstone](../touchstone/SPEC.md) records on writable Codex runtimes
+advertising `recording`. Scoped inference is a separate capability.
+The adapter freezes the request and supplies observations before display
+truncation. A file writer checks ownership, syncs the prompt and exposes
+it as dated Markdown before delivery. An ordered Git writer commits the
+frozen prompt, delivery status, replies and native events independently
+of the provider. Both queues are bounded at 64 entries each and share
+an 8 MiB payload budget. Saturation is visible. A new checkout can require
+Git setup before its first send.
+
+Requests for original messages wait for earlier commits. On macOS file
+events wake the Git writer for the affected main checkout. Orderly shutdown
+drains both queues before clearing the recorder marker. See [observations](../touchstone/history/README.md#observations)
+for crash behaviour and capture limits.
+
+Selection is explicit. A request pins the view generation, thread and
+selection before resolving the original message through Git. The
+[daemon](daemon/host/documents.rs) rechecks the room under the host lock,
+does Git work outside it and routes each final reply through a private
+channel. It records the input pins, skill, return contract and an unknown
+outcome on a branch and opens its linked worktree before dispatch. A host can have eight active assignments. A view
+can leave without resubmitting or losing the result.
+
+An interactive assignment uses the normal Codex slot and turn path. The
+host sets its working directory before thread startup. A changed directory
+withholds delivery. On first use the recorder binds the linked checkout
+to the worker identity and verifies it on resume. Observation lookups and
+index locks belong to the individual worktree. All branches share Git
+objects. The latest assignment receipt on the first-parent chain remains
+readable after independent edits. The scoped text request stays tool-free.
+
+The archive key includes provider, native thread, project, Codex home
+and explicitly named Roost or Lyx identities. Runtime flags, model settings
+and credential rotation stay outside the archive key. The locator is a
+fixed hash. Reopening compares the full owner record. An older repository
+can be upgraded under its matching launch profile. The host caches the
+verified checkout per slot and checks its filesystem identity on reuse.
+It never caches the branch head. Git publishes an observation lookup with
+the associated commit. Local review, explicit preservation and acceptance
+work independently of dispatch.
+
+A worker result and its provider evidence share a commit. Accepting creates
+a separate dated message. The receiving commit carries a unique observation
+so repeating acceptance after interruption repairs the job receipt without
+duplicating a document. Appending cites the exact source on the receiving
+branch. Ordinary editor changes stay ordinary saves.
+
+The adapter advertises
+`scoped` only when initialization returns `scopedText: true`. Keep the local
+`thread/sampleText` extension private until the pinned protocol captures
+include it. The renderer only sees the local client response.
 
 ## Extending Roost
 

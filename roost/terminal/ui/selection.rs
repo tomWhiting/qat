@@ -86,6 +86,76 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    // Styled text may hide Markdown syntax. Only map back to the source
+    // when the visible selection identifies an exact, unambiguous passage.
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        reason = "One bounded selection, at most 16 references"
+    )]
+    pub(super) fn references(
+        &self,
+        messages: &BTreeMap<u64, Message>,
+    ) -> Result<Option<String>, &'static str> {
+        const LOST: &str = "Select an unambiguous passage in plain text";
+        if self.expired {
+            return Err("Selection expired · select again");
+        }
+        let Some((a, b)) = self.bounds() else {
+            return Ok(None);
+        };
+        let (Some(first), Some(last)) = (a.id, b.id) else {
+            return Err("Select conversation text first");
+        };
+        if !messages.contains_key(&first) || !messages.contains_key(&last) {
+            return Err(LOST);
+        }
+        let mut ids = Vec::new();
+        for (&id, msg) in messages.range(first..=last) {
+            if msg.folded {
+                continue;
+            }
+            let data = bytes(msg);
+            let Some(mut span) = self.range(Some(id), data.len()) else {
+                continue;
+            };
+            if !matches!(msg.kind.as_str(), "agent" | "you") || ids.len() >= 16 {
+                return Err("Select up to 16 text messages");
+            }
+            if !msg.styled.is_empty() {
+                let strip = |raw: &[u8]| -> Result<String, &'static str> {
+                    let mut parts = std::str::from_utf8(raw).map_err(|_| LOST)?.split('\x1b');
+                    let mut text = String::from(parts.next().unwrap_or(""));
+                    for part in parts {
+                        text.push_str(part.split_once('m').ok_or(LOST)?.1);
+                    }
+                    Ok(text)
+                };
+                let text = strip(&data[span.clone()])?;
+                if text.is_empty() {
+                    return Err(LOST);
+                }
+                let start = if strip(data)? == msg.body {
+                    strip(&data[..span.start])?.len()
+                } else {
+                    let at = msg.body.find(&text).ok_or(LOST)?;
+                    if msg.body.rfind(&text) != Some(at) {
+                        return Err(LOST);
+                    }
+                    at
+                };
+                span = start..start + text.len();
+                if msg.body.get(span.clone()) != Some(&text) {
+                    return Err(LOST);
+                }
+            }
+            ids.push(format!("{id}:{}..{}", span.start, span.end));
+        }
+        if ids.is_empty() {
+            return Err(LOST);
+        }
+        Ok(Some(ids.join(",")))
+    }
     pub(super) fn click(&self, row: usize, col: usize) -> Option<(u64, Point)> {
         if self.origin == Some((row, col))
             && self.tip.is_none()

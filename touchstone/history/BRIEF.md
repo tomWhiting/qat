@@ -11,7 +11,8 @@ fixtures, focused tests and local documentation.
 Someone edits yesterday's reply in an ordinary editor. The plan changes.
 We can still read the exact passage given to each worker, compare their
 changes and take one finding back without overwriting the parent's work.
-With Roost stopped, the evidence is still intelligible through Git.
+With Roost stopped, read ordinary Markdown and inspect earlier
+[observations](README.md#observations) through Git.
 
 ## Work
 
@@ -33,18 +34,22 @@ With Roost stopped, the evidence is still intelligible through Git.
 
 ## Acceptance
 
-- [ ] Create A and B through the public interface. Read B's specified range
+The [caller cases](tests/history.rs) exercise the following outcomes.
+[Process exits](interruption.rs) cover interrupted installation and
+[measurements](research/README.md) record the cost and the next checks.
+
+- [x] Create A and B through the public interface. Read B's specified range
   after C and after reopening the repository. Compare exact bytes with Git.
-- [ ] Read D and E across branches without switching checkouts or merging.
+- [x] Read D and E across branches without switching checkouts or merging.
   Accept the selected finding on C and compare the bytes with F. Keep D's
   private note out. A conflicting E stays available without overwriting F.
-- [ ] Inspect F's commit with Git. Its only parent is the receiving tip
+- [x] Inspect F's commit with Git. Its only parent is the receiving tip
   immediately before acceptance. Follow its pinned reference to D after
   the worker branch advances, with no worker checkout open.
-- [ ] Replace a file as an editor would during submission. The submission
+- [x] Replace a file as an editor would during submission. The submission
   and pinned revision agree or the caller receives a recoverable failure.
   Exercise a repeated timestamp, midnight rollover and unrelated staged work.
-- [ ] A missing object, invalid range or path escaping the repository
+- [x] A missing object, invalid range or path escaping the repository
   cannot return a substitute. Close the worker checkout and recover its
   source by revision. Demonstrate recovery after an interrupted capture.
 

@@ -20,6 +20,9 @@ use std::time::Duration;
 struct Host {
     provider: Box<dyn Provider>,
     rooms: Vec<Room>,
+    scoped: Vec<(usize, String)>,
+    history: documents::Scope,
+    writer: Option<documents::capture::Writer>,
     watchers: Vec<(usize, Weak<UnixStream>)>,
     revision: u64,
     stopping: Option<Arc<UnixStream>>,
@@ -325,7 +328,10 @@ impl Host {
                             .into(),
                     );
                 }
-                if arg != "--force" && self.rooms.iter().any(|r| r.busy() || !r.queue.is_empty()) {
+                if arg != "--force"
+                    && (!self.scoped.is_empty()
+                        || self.rooms.iter().any(|r| r.busy() || !r.queue.is_empty()))
+                {
                     return Err("work still active. Detach instead or use stop --force".into());
                 }
                 return Ok("stopped".into());
@@ -367,7 +373,11 @@ impl Host {
             if op == "resume" && self.rooms.iter().any(|r| r.thread == arg) {
                 return Err("this thread is already open".into());
             }
-            self.rooms.push(Room::default());
+            let mut room = Room::default();
+            if let Some(writer) = &self.writer {
+                room.recorder = Some(writer.attach(self.rooms.len(), self.provider.key()));
+            }
+            self.rooms.push(room);
             self.rooms.len() - 1
         } else {
             slot
@@ -446,6 +456,13 @@ impl Host {
 )]
 type Shared = Arc<Mutex<Host>>;
 
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "64 observations within 8 MiB and eight scoped jobs with a 128 KiB prompt per job"
+)]
+mod documents;
 mod requests;
 mod server;
 mod settings;
@@ -474,6 +491,7 @@ pub fn serve_with<R>(
     launch: Option<Launch>,
     register: impl FnOnce(&str) -> R,
 ) -> io::Result<()> {
+    let history = documents::Scope::new(launch.as_ref());
     let identity = launch.as_ref().map(|l| l.identity);
     let lock = File::options()
         .write(true)
@@ -516,11 +534,26 @@ pub fn serve_with<R>(
     let shared = Arc::new(Mutex::new(Host {
         rooms,
         provider,
+        scoped: vec![],
+        history: history.clone(),
+        writer: None,
         watchers: vec![],
         revision: 0,
         stopping: None,
         offline: None,
     }));
+    let recording = {
+        let h = shared.lock().unwrap();
+        h.provider.key() == "codex"
+            && h.provider
+                .capabilities()
+                .split_whitespace()
+                .any(|v| v == "recording")
+    };
+    if recording {
+        let writer = documents::capture::Writer::start(&shared, path, history)?;
+        shared.lock().unwrap().writer = Some(writer);
+    }
     let state = shared.clone();
     let mut app_server = None;
     if let Some((process, reader)) = engine {
@@ -532,6 +565,7 @@ pub fn serve_with<R>(
                 .err()
                 .unwrap_or_else(|| "Provider disconnected".into());
             for r in &mut h.rooms {
+                r.finish_streams(None);
                 r.pending = false;
                 r.turn.clear();
                 r.question = None;
@@ -542,6 +576,10 @@ pub fn serve_with<R>(
                 // Nothing remains to answer a call that was still waiting.
                 r.abandon();
                 r.error(&reason);
+            }
+            // A closed reader cannot deliver a final result. Release private waiters.
+            if !h.scoped.is_empty() {
+                h.provider.shutdown();
             }
             h.offline = Some(reason);
             h.wake(Change::All);
@@ -600,11 +638,18 @@ pub fn serve_with<R>(
         });
     }
     drop(listener);
-    let stopping = {
+    let (stopping, recorder) = {
         let mut host = shared.lock().unwrap();
         host.provider.shutdown();
-        host.stopping.clone()
+        for r in &mut host.rooms {
+            r.finish_streams(None);
+            r.recorder = None;
+        }
+        (host.stopping.clone(), host.writer.clone())
     };
+    if let Some(recorder) = recorder {
+        recorder.flush(true)?;
+    }
     for client in clients.into_iter().filter_map(|c| c.upgrade()) {
         if stopping
             .as_ref()
@@ -674,6 +719,9 @@ mod tests {
         Host {
             provider: Box::new(provider),
             rooms: vec![Room::default(), Room::default()],
+            scoped: vec![],
+            history: documents::Scope::new(None),
+            writer: None,
             watchers: vec![],
             revision: 0,
             stopping: None,

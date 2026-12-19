@@ -30,6 +30,11 @@ const COMMANDS: &[Command] = &[
     Command("permissions", Bare, "Review access and approval policy"),
     Command("keys", Bare, "Edit keybindings"),
     Command("skills", Bare, "Browse provider skills"),
+    Command(
+        "touchstone",
+        Optional("ACTION"),
+        "Keep, review or assign from a passage",
+    ),
     Command("subagents", Bare, "Show subagents and background tasks"),
     Command(
         "voice",
@@ -81,7 +86,12 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
         return Err("");
     }
     let send = if queue { "queue" } else { "send" };
-    if d.pasted && matches!(text.split_whitespace().next(), Some("/call" | "/protocol")) {
+    if d.pasted
+        && matches!(
+            text.split_whitespace().next(),
+            Some("/call" | "/protocol" | "/touchstone")
+        )
+    {
         return Err("Type native commands directly · use // for literal text");
     }
     if d.pasted && !(d.resume_id && text.starts_with("/resume ")) {
@@ -648,6 +658,9 @@ impl View {
                 true
             }
             "keys" => self.start_job(Task::Keys, ""),
+            "keep-touchstone" => self.touchstone("keep"),
+            "review-touchstone" => self.touchstone("preview"),
+            "touchstone" => self.touchstone(value),
             "subagents" => self.start_job(Task::Activity, ""),
             "protocol" => self.inspect_protocol(value),
             "call" => self.start_job(Task::Call, value),
@@ -782,7 +795,7 @@ mod tests {
 
     #[test]
     fn pasted_native_commands_neither_execute_nor_leak_into_chat() {
-        for text in ["/call get_usage", "/protocol auth"] {
+        for text in ["/call get_usage", "/protocol auth", "/touchstone keep"] {
             let mut d = typed(text);
             d.pasted = true;
             assert!(parse(&d, false).is_err());

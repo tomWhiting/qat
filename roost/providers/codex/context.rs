@@ -6,7 +6,7 @@ use std::{fmt::Write as _, io, process::Command};
 const PROFILE: &str = "ROOST_CODEX_CONTEXT";
 const BASE: &str = "ROOST_CODEX_BASE_INSTRUCTIONS";
 const DEVELOPER: &str = "ROOST_CODEX_DEVELOPER_INSTRUCTIONS";
-const KEYS: [&str; 3] = [PROFILE, BASE, DEVELOPER];
+const KEYS: [&str; 4] = [PROFILE, BASE, DEVELOPER, "ROOST_CODEX_TOUCHSTONE"];
 const LIMIT: usize = 64 * 1024;
 
 // The app server combines per-thread config with other layers. These flags
@@ -28,6 +28,19 @@ pub(crate) fn inherit(cmd: &mut Command) {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
+    }
+}
+
+pub(crate) fn touchstone(cmd: &Command) -> io::Result<(Option<bool>, bool)> {
+    match field(cmd, "ROOST_CODEX_TOUCHSTONE")? {
+        None => Ok((None, true)),
+        Some("on") => Ok((Some(true), true)),
+        Some("off") => Ok((Some(false), false)),
+        Some("record") => Ok((Some(true), false)),
+        Some("scoped") => Ok((Some(false), true)),
+        _ => Err(io::Error::other(
+            "ROOST_CODEX_TOUCHSTONE must be on, off, record or scoped",
+        )),
     }
 }
 

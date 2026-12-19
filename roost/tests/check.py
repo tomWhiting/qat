@@ -32,6 +32,7 @@ def main():
     run("context_claude.py", binary)
     run("catalog_ui.py")
     run("background_ui.py")
+    run("touchstone.py")
     run("tools.py", "check")
     run("settings.py", binary)
     run("discovery.py")

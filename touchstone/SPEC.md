@@ -1,6 +1,6 @@
 # Touchstone
 
-**Design for the first experiment** · [Guiding discussion](guiding-light-context.md)
+**Design and current scope** · [Guiding discussion](guiding-light-context.md)
 
 Open an old reply in a text editor, turn it into a plan, and give two people
 or agents different parts of it. Keep talking. Bring back one finding. Later,
@@ -8,35 +8,36 @@ open the plan as it was sent, as either agent received it, or as it stands now.
 Follow the finding back to the work behind it.
 
 The first message needs no title, project classification, template or plan.
-A **Touchstone** is a passage or document someone chooses to work from.
+A **Touchstone** is a reference someone chooses to give significance to.
 It can become important long after it was written.
 
 ## The first useful loop
 
-1. Select a paragraph in a Roost conversation. Choose **Create Touchstone**.
-   The selection can extend across messages. Preserve the source revisions.
-2. Fork at the chosen point. Give the child the selected references.
-   Only the child receives the authoring instructions and conventions.
-   It returns a proposed Markdown document and references to its sources.
-3. Inspect the proposal beside the conversation. Leave it on the child
-   branch, adopt it as a new message or revise a chosen message. The
-   originals remain readable. A summary can sit alongside them.
-4. Dispatch work from any passage. The parent can continue while the work
-   runs. Open a result, compare it with the assignment and take a selected
-   change without importing the worker's conversation.
-5. Close Roost. Read the files and inspect the history with an ordinary
-   editor and Git. Reopen Roost and follow the same references.
+1. Choose **Keep as Touchstone** on one or more messages or a passage.
+   Keep an exact reference. This alone is a complete operation.
+2. Optionally assign work from a reference or a result, including a
+   proposal awaiting review. Specify the task at that point. Keep the
+   instructions and their revision on the worker branch.
+3. Review the result independently. Leave it there or accept a separate
+   document alongside the originals. Multiple interpretations can coexist.
+4. Choose a destination explicitly to append a finding. Preserve the
+   recipient's current bytes and record the exact source. Use an ordinary
+   editor for arbitrary changes. A handwritten revision has no inferred
+   attribution to another author.
+5. Restart and open the original passage, the assigned version or the
+   current file. Access to these choices requires no inference capability.
 
-The first implementation should complete this loop with local fixtures
-before a live trial. Everything below describes intended behaviour. The
-[storage experiment](#the-storage-experiment) decides how much Git can carry.
+These are independent choices. The [Roost commands](../roost/COMMANDS.md#touchstone)
+describe what works today. The [plan](PLAN.md) tracks verification.
+Further ideas below, including mentions, a general action log and a native
+tool, remain design possibilities.
 
 ## A file can change. A past observation cannot.
 
 A text message has a stable identity and an ordinary Markdown body. The
-recorder assigns a path when the message first appears. A later edit keeps
-that identity. A new interpretation can have its own identity and cite one
-or more original passages.
+recorder writes dated files automatically. Anyone with shell access can
+read them without opening Roost. A later edit keeps that identity. A new
+interpretation can have its own identity and cite one or more original passages.
 
 ```text
 prime/
@@ -81,18 +82,22 @@ paths and URLs. A mention alone neither sends a message nor fetches content.
 Opening, including, asking a question and dispatching are distinct choices.
 Search and backlinks are derived views and can be rebuilt.
 
-## The storage experiment
+## The conversation checkout
 
-Start with one private Git repository for the conversation tree, separate
-from the source repository under discussion. Give each independent line of
-work a branch at its originating commit. Materialise a linked worktree when
-a writer needs one. A reader can inspect a historical blob directly.
+Keep one private Git repository for the conversation tree, separate from
+the source repository. Give each assignment a branch at its originating
+commit and a linked worktree. Read across branches with ordinary Git.
 A branch is a perspective, never a security boundary.
 
-Try **one commit per meaningful event**. A sent message, completed reply,
-revision, assignment, tool invocation, outcome or acceptance qualifies.
-Accumulate streaming fragments into their event. Record interrupted output
-as incomplete. A metadata-only event can use an empty commit.
+Write the prompt as Markdown before delivery. Let Git commit the frozen
+bytes in the background, even if an editor has already changed the file.
+Record delivery separately. A missing acknowledgement leaves an unknown
+outcome. Never retry by reading.
+
+Record observed replies automatically. A reader can use the files immediately.
+A request for a precise revision can wait for earlier commits. Keeping a
+passage pins the original and the range. See the [capture boundary](history/README.md#observations)
+for coverage, interruptions and recovery.
 
 Use a short description as the commit subject. Keep the facts needed to
 interpret the event in the commit or in immutable records it identifies.
@@ -118,8 +123,8 @@ change independently. Losing a note must never change replay.
 never merges conversation branches. This rule concerns conversation
 history only. The project being worked on keeps its own Git workflow.
 
-Start with Git as the event history. If measurements justify a separate
-event stream, identify which record owns each fact and how recovery works.
+Back up the whole private checkout including Git metadata, untracked
+files and any linked worktrees with uncommitted edits.
 
 ### Read across branches
 
@@ -137,8 +142,8 @@ Receiving a result never imports the worker's transcript or instructions.
 
 Automatically capture observed complete saves, including editor file
 replacement. File notifications alone cannot guarantee every intermediate
-version. At submission, dispatch and return, pin the actual bytes used before
-proceeding. An edit racing a send must never make the recorded body differ
+version. Freeze the submitted bytes before delivery. Pin assignment inputs
+before dispatch and returned work before review. An edit racing a send must never make the recorded body differ
 from the submitted body. If capture fails, preserve the draft and report
 the failure. Do not claim a recorded send.
 
@@ -174,7 +179,13 @@ Choose separately where work branches and what the worker receives. The
 Git branch records where the work started. The provider request records
 what went into context. A worktree is just a place to edit files.
 
-Offer original history, a summary, a Touchstone or selected references.
+With `work`, Roost sends an isolated text request. With `agent`, it opens
+a fresh Codex thread in the linked checkout. The shell can follow Git
+references and edit the working files. Both accept a pinned source and
+an independent branch origin. Selecting a passage controls what is sent
+initially. It cannot restrict what an agent can discover through its tools.
+
+For future context choices, offer original history, a summary, a Touchstone or selected references.
 Allow the original plan and today's implementation to be used together.
 Record that choice. A later summary cannot replace the historical input.
 
@@ -210,15 +221,88 @@ A branch, revision or matching cache key cannot promise a hit.
 The shell remains the primary way to read, search and edit. Use the same
 files from a terminal, an editor or Roost. Keep the model-facing choices small.
 
-| Capability | Purpose |
-| --- | --- |
-| Shell | Work with ordinary files and programs. |
-| Agent | Dispatch from a chosen point with scoped instructions and a return contract. |
-| Revisit | Find, inspect, compare or prepare a new attempt from a previous action. |
-| Touchstone | Optional shortcut for resolving perspectives and commissioning a document. |
+### Four tools
 
-Each new tool invocation supplies a brief description of intent. The recorder
-adds available facts automatically, including time, caller, assignment,
+The [standalone CLI](tools/README.md) implements these calls independently
+of Roost. The [plan](PLAN.md#independent-tools) tracks verification.
+The [default prompt](tools/system.md) stays small. Only a selected child
+receives the body of its profile.
+
+Every call carries a short `description` of intent. Each tool accepts piped
+input and can send its output onward through an optional `pipe`. A trailing
+question mark denotes an optional argument.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| Shell | `command`, `background?` | Run a command in the project. |
+| Agent | `prompt`, `anchor?`, `profile?` | Start background work. The anchor supplies context. Only the child loads the selected profile and its instructions. |
+| Bind | `refs`, `name?` | Associate an ordered array of references. Return a durable reference even when unnamed. |
+| Follow | `ref`, `input?` | Read one reference or an array of references. Supply input to one advertised action to perform it. |
+
+Binding alone is useful. It requires no inference, document creation or
+acceptance. Pipe a binding to Agent to commission an interpretation, or
+to Shell to work with its contents. The originals keep their identities.
+
+### Follow a reference
+
+Collections have references too. Follow `"actions"`, `"agents"`, `"messages"`
+or `"bindings"` to discover their members. Follow a member to see what
+it connects to. Neither operation needs a mode or a list argument.
+
+Each returned item has a `ref`, a `links` array and an `actions` array.
+Either array can be empty. Links say what can be followed and why.
+Actions say what can be done and describe the input each accepts.
+Other fields belong to the item. Include `status` when something has a
+meaningful state, such as a running assignment. An ordinary message
+needs no status.
+
+```json
+{
+  "ref": "msg_41",
+  "links": [
+    { "ref": "bind_17", "relation": "member_of" }
+  ],
+  "actions": []
+}
+```
+
+Following several references keeps each item's links and actions with
+its own reference. For example, follow `["msg_41", "msg_46", "msg_52"]`
+and pipe the items as JSON Lines to Shell. This finds the destinations
+all three messages share, counting each destination once per message.
+
+```sh
+jq -sc 'length as $n | [.[] | [.links[].ref] | unique[]]
+  | group_by(.) | map(select(length == $n) | first)'
+```
+
+The resulting array can feed another Follow. A caller can instead keep
+only a particular relation, branch out or stop. The caller chooses the
+route and how far to travel.
+
+Reading never dispatches work. For example, a receipt might advertise
+an action with `ref` equal to `"fu_32"` and an input schema requiring a
+`prompt` string. Following `"fu_32"` alone inspects it. Supplying
+`input: {"prompt":"Review the revised plan"}` invokes it. Even an action
+with no arguments requires explicit `{}`. Never broadcast input across
+an array of references.
+
+### Parallel calls
+
+An array of references asks one question about several items. An array of
+calls runs independent pipelines. The CLI wrapper `ts run` keeps their
+receipts in request order. Feed those receipts to the next tool to join
+the results. Each stage has its own identity. An error in one pipeline
+leaves other receipts accessible. A background receipt identifies the
+request. Follow it later to obtain the outcome.
+
+### Evidence
+
+Preserve identity through a filter. If the words change, keep the result
+as a separate observation with a route to its source. Provider registration
+remains separate.
+
+The recorder adds available facts automatically, including time, caller, assignment,
 provider, working directory, code branch and revision, dirty state, inputs,
 outcome and links to evidence. Preserve provider call IDs. Pair parallel
 results by identity even when they finish out of order. Imported records
@@ -254,12 +338,10 @@ capability before advertising it. Explain unsupported boundaries instead
 of silently substituting the latest context. Keep the document conventions
 out of Codex itself.
 
-Use [Grit](guiding-light-context.md#grit-on-the-existing-checkout) as the
-first command-line client to evaluate. Its JSON output is useful to Roost
-and its Markdown output to agents. Check stored results independently with
-Git. Grit 0.6.0 advertises commit trailers and empty commits, and can stage
-every change by default. Verify path isolation before enabling automatic
-writes. The on-disk history must remain usable with Git alone.
+Use ordinary Git plumbing for exact object reads, isolated indexes and
+conditional publication of multiple refs. [Grit](guiding-light-context.md#grit-on-the-existing-checkout)
+remains an optional inspection client. Any replacement writer must preserve
+path isolation and the same interruption guarantees.
 
 ## How to judge the experiment
 

@@ -58,6 +58,39 @@ impl View {
             offset: 0,
         });
     }
+    pub(super) fn touchstone(&mut self, action: &str) -> bool {
+        let thread = &self.meta[self.slot - 1].thread;
+        if thread.is_empty() {
+            self.notice = "Open a saved conversation first".into();
+            return false;
+        }
+        let request = if action == "keep" {
+            let ids = match self.selection.references(&self.messages) {
+                Ok(Some(ids)) => ids,
+                Ok(None) => {
+                    let Some(id) = self.selected.or_else(|| {
+                        self.messages
+                            .iter()
+                            .rev()
+                            .find(|(_, m)| m.kind == "agent")
+                            .map(|(&id, _)| id)
+                    }) else {
+                        self.notice = "Select a reply first".into();
+                        return false;
+                    };
+                    id.to_string()
+                }
+                Err(error) => {
+                    self.notice = error.into();
+                    return false;
+                }
+            };
+            format!("{thread}\tkeep {}@{ids}", self.rev)
+        } else {
+            format!("{thread}\t{action}")
+        };
+        self.start_job(Task::Touchstone, &request)
+    }
     pub(super) fn inspect_protocol(&mut self, filter: &str) -> bool {
         use std::fmt::Write as _;
         let name = self.provider.split_whitespace().next().unwrap_or("");
@@ -91,12 +124,15 @@ impl View {
         true
     }
     pub(super) fn start_job(&mut self, task: Task, query: &str) -> bool {
-        if matches!(task, Task::Search | Task::Call | Task::Activity)
-            && self
-                .jobs
-                .iter()
-                .any(|j| matches!(j.task, Task::Search | Task::Call | Task::Activity))
-        {
+        if matches!(
+            task,
+            Task::Search | Task::Call | Task::Activity | Task::Touchstone
+        ) && self.jobs.iter().any(|j| {
+            matches!(
+                j.task,
+                Task::Search | Task::Call | Task::Activity | Task::Touchstone
+            )
+        }) {
             self.notice = "Already waiting for results · Esc stops waiting".into();
             return false;
         }
@@ -262,6 +298,29 @@ impl View {
                 Task::Keys => {
                     self.notice = "Opened keybindings · Save, then Reload keybindings".into()
                 }
+                Task::Touchstone => {
+                    if job.slot == self.slot {
+                        if job.deferred {
+                            self.notice = "Touchstone updated · /touchstone to review".into();
+                            continue;
+                        }
+                        if data.starts_with("Touchstones · ") {
+                            self.palette = Some(palette::Palette::documents(&data, &self.provider));
+                            continue;
+                        }
+                        // Only a complete, unchanged proposal gets an action.
+                        let review = data.split_once('\n').and_then(|(head, body)| {
+                            let token = head.strip_prefix("Review ")?;
+                            (body.len() <= 32 * 1024).then(|| (token.to_owned(), body.to_owned()))
+                        });
+                        if let Some((token, body)) = review {
+                            self.private_page("Review Touchstone", body);
+                            self.hits[0].item = token;
+                        } else {
+                            self.private_page("Touchstone", data);
+                        }
+                    }
+                }
                 Task::Activity => {
                     if job.slot == self.slot {
                         self.private_page("Subagents and tasks", data);
@@ -371,7 +430,7 @@ impl View {
                 let waiting = self
                     .jobs
                     .iter()
-                    .any(|j| matches!(j.task, Task::Call | Task::Setting));
+                    .any(|j| matches!(j.task, Task::Call | Task::Setting | Task::Touchstone));
                 self.jobs.clear();
                 self.notice = if waiting {
                     "Stopped waiting · provider may still act"
@@ -421,6 +480,15 @@ impl View {
                 }
                 Input::Byte(b'f') if !self.hits[self.hit].turn.is_empty() => {
                     self.command("fork", &self.hits[self.hit].turn.clone());
+                }
+                Input::Byte(key @ (b'a' | b'd'))
+                    if self.hits[self.hit].private && !self.hits[self.hit].item.is_empty() =>
+                {
+                    let action = if key == b'a' { "accept" } else { "decline" };
+                    let request = format!("{action} {}", self.hits[self.hit].item);
+                    if self.touchstone(&request) {
+                        self.hits.clear();
+                    }
                 }
                 Input::Byte(10 | 13) if self.hits[self.hit].private => self.hits.clear(),
                 Input::Byte(10 | 13) => {
@@ -531,11 +599,14 @@ impl View {
         let hint = if !self.notice.is_empty() {
             &self.notice
         } else {
-            self.pointer.bar = if self.hits[self.hit].private {
-                "  Page Up/Down scroll   ^Y copy   Esc back"
-            } else {
-                "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
-            };
+            self.pointer.bar =
+                if self.hits[self.hit].private && !self.hits[self.hit].item.is_empty() {
+                    "  a Accept   d Decline   Page Up/Down scroll   Esc back"
+                } else if self.hits[self.hit].private {
+                    "  Page Up/Down scroll   ^Y copy   Esc back"
+                } else {
+                    "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
+                };
             self.pointer.bar
         };
         field(rows, h - 1, w, GOLD, hint)
