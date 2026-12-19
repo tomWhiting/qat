@@ -1814,30 +1814,32 @@ restore copies on first read, or if receipts should show a different part.
 
 ## 2026-12-20 · D98 · A cold start makes a fixed number of Git calls
 
-Sending to a conversation after a restart ran about four Git processes for
-every recorded message, and a reply waited for its commit before it was
-shown. At 2,048 messages a send took 134 s over 10,330 processes, and an
-answer appeared 348 ms after the provider finished.
+After a restart, Touchstone launched Git repeatedly for each recorded
+message. It also waited for the reply's commit before showing the answer.
+At 2,048 messages the traced send took 134 s over 10,330 Git launches.
+The answer appeared 348 ms after the offline provider replied.
 
 | Option | Result |
 |---|---|
-| Read Git's object store directly | 62 and 183 ms at 16 and 2,048 messages with no process. It took 1,057 lines of local SHA-1, inflation, pack and delta reading and a named pipe to order publication, all of which would have to track Git for good. Rejected. |
-| One batch for the context, session reads as before | 499 and 833 ms traced. Thirteen further calls found the owner, system text and route. |
-| One log, one verification and one `cat-file` pipe for session and context | **Chosen.** Five foreground calls at any length and none on a continued turn. |
+| Read Git's object store directly | 62 and 183 ms traced at 16 and 2,048 messages. No Git process started in either timing window. Rejected because it required 1,057 lines of local object reading and verification. |
+| One batch for the context, session reads as before | 499 and 833 ms traced. Thirteen further calls reopened the checkout and found the owner, system text and route. |
+| Batch session and context together | **Chosen.** Five foreground Git calls on an ordinary cold resume and none on a continued turn. |
 
-The first criterion asked for no Git process before the provider received
-the prompt. That named a means. The outcome is that nothing shown waits on
-Git and no wait grows with the conversation, and it was restated so.
+The original zero-launch test counted background writers too. In the first
+direct-reader trial, a successful pipe write could precede Claude reading
+the prompt. A later named pipe delayed publication to enforce that ordering.
+The gate was dropped. A prompt commit can run concurrently with delivery
+as long as the provider and client can proceed with that writer blocked.
 
-A cold start [reads](../touchstone/history/context.rs) configuration and
-refs, lists each message's creating commit with its tree and blob IDs in one
-`git log`, has Git verify every commit, directory and blob it will use, and
-reads them over one `cat-file` pipe. The reply is shown when the provider
-finishes and is committed behind it. A continued turn reads nothing from
-Git before the prompt is sent.
+A [cold resume](../touchstone/history/context.rs) reads configuration and
+refs, lists message creation commits, directory trees and blobs in one
+`git log`, verifies the named objects and reads commits and blobs over one
+`cat-file` pipe. Continued turns check checkout identity and replay refs
+on disk. The client gets the answer after the dated file is written.
+Only `done` confirms both commits.
 
-Evidence. [Measurements](../touchstone/history/research/record.md): untraced
-cold sends of 100–107 ms at 16 messages and 209–326 ms at 2,048, against
+The [untraced measurements](../touchstone/history/research/record.md#cold-send-and-publication)
+show cold sends of 100–107 ms at 16 messages and 209–326 ms at 2,048, against
 53–61 and 190–207 ms for the direct reader and 1,109 and 120,152 ms before.
 Answers show in 5–10 ms. Verification takes 10–12 and 39–61 ms. The
 [caller test](../touchstone/tools/tests/publication.py) holds Git after five
@@ -1845,9 +1847,10 @@ calls on a cold resume and from the start on a continued turn, and requires
 the reply to be delivered and shown before Git is released. A substituted
 commit, directory or blob is refused before anything is sent.
 
-Limits. Cold work and provider input still grow with the bytes of history,
-though the process count does not. Peak child memory at 2,048 messages is
+Cold work and provider input still grow with the bytes of history. The
+foreground process count stays fixed. Peak child RSS at 2,048 messages was
 24.2 MiB against 14.1 MiB for the direct reader. New checkouts, recovery,
-replay and histories without creation pins take other paths.
+replay, older unindexed histories and explicit assignment selections take
+other paths.
 
 Reopen if cold start comes to dominate measured interactive use.
