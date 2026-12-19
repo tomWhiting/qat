@@ -7,14 +7,14 @@
     <key>CFBundleDisplayName</key><string>KKS Dictate</string>
     <key>CFBundleName</key><string>KKS Dictate</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>13</string>
-    <key>CFBundleShortVersionString</key><string>0.10.3</string>
+    <key>CFBundleVersion</key><string>35</string>
+    <key>CFBundleShortVersionString</key><string>0.27.1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Transcribe Mac audio only when you choose Transcribe Mac playback.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Transcribe your voice with Voicecore when you start dictation or background transcription from the shortcut or menu.</string>
+    <string>Transcribe your voice with Voicecore when you start dictation or background transcription from the shortcut or menu, or test speech detection in Settings.</string>
 </dict>
 </plist>

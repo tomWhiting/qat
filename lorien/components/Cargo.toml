@@ -18,6 +18,21 @@ name = "margin-samples"
 path = "../research/margin.rs"
 
 [[example]]
+name = "journey-size"
+path = "../research/journey-size.rs"
+
+[[example]]
 name = "margin-bridge"
 path = "../bridge/margin.rs"
 crate-type = ["staticlib"]
+
+[[example]]
+name = "ribbon"
+path = "examples/ribbon/main.rs"
+crate-type = ["staticlib", "cdylib"]
+test = true
+
+[[bench]]
+name = "rows"
+path = "../research/rows.rs"
+harness = false

@@ -1,10 +1,10 @@
-//! Non-terminal host. The first line is a JSON string. Subsequent lines
+//! Non-terminal host. The first line is a JSON string or a text and prompt object. Subsequent lines
 //! are controls. A closed input ends the take, including while paused.
 use super::*;
 use kks_reader::json::Json;
 use kks_reader::reader::{Command, Reader};
 use kks_reader::rendition::{Rendition, State};
-use kks_reader::transform::{Produced, produce};
+use kks_reader::transform::{Instructions, Produced, ScriptLine, produce};
 use std::io::BufRead;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -103,20 +103,302 @@ fn selection_document(text: String, mode: PromptMode) -> Document {
     Document::new("Selection", text.into_bytes(), segmenter)
 }
 
-pub fn read(args: &Args) -> io::Result<ExitCode> {
-    let mut line = String::new();
-    io::stdin()
-        .lock()
-        .take(6 * 65536 + 4)
-        .read_line(&mut line)?;
-    let Json::Str(text) = Json::parse(&line).map_err(fail)? else {
-        return Err(fail("Expected text"));
+pub fn prompts() -> io::Result<ExitCode> {
+    let encode = |p: Instructions| {
+        Json::obj(vec![
+            ("system", Json::Str(p.system)),
+            ("task", Json::Str(p.task)),
+        ])
+    };
+    send(Json::obj(vec![
+        ("full", encode(Instructions::for_mode(PromptMode::Full))),
+        (
+            "summary",
+            encode(Instructions::for_mode(PromptMode::Summary)),
+        ),
+        (
+            "key-points",
+            encode(Instructions::for_mode(PromptMode::KeyPoints)),
+        ),
+        ("dictation", encode(Instructions::dictation())),
+    ]))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn request(line: &str) -> io::Result<(String, Option<Instructions>)> {
+    let value = Json::parse(line).map_err(fail)?;
+    let (text, instructions) = if let Json::Str(text) = value {
+        (text, None)
+    } else {
+        let field = |key| {
+            value
+                .get(key)
+                .and_then(Json::str)
+                .ok_or_else(|| fail(format!("Missing {key}")))
+        };
+        let system = field("system")?;
+        let task = field("task")?;
+        if system.trim().is_empty()
+            || system.contains('\0')
+            || system.len() > 32768
+            || task.len() > 16384
+        {
+            return Err(fail("Check the system prompt (32 KiB) and task (16 KiB)"));
+        }
+        (
+            field("text")?.to_owned(),
+            Some(Instructions {
+                system: system.into(),
+                task: task.into(),
+            }),
+        )
     };
     if text.trim().is_empty() || text.len() > 65536 {
         return Err(fail("Select 1 to 65536 bytes to read"));
     }
-    let mut job = job(args, mode(args, "mode", PromptMode::Direct)?)?;
-    let doc = selection_document(text, job.mode);
+    Ok((text, instructions))
+}
+
+fn sentence(doc: &Document, line: &ScriptLine) -> io::Result<()> {
+    // Preserve each cited block independently. A summary
+    // can skip whole sections or return to an earlier one.
+    // Direct readings need the full sentence (or table row) independently
+    // of the exact word, which moves as the playback clock advances.
+    let cited = line
+        .refs
+        .iter()
+        .filter(|_| line.source.is_none())
+        .filter_map(|&id| doc.index(id))
+        .map(|i| &doc.blocks[i].span);
+    let sources = line
+        .source
+        .iter()
+        .chain(cited)
+        .map(|span| {
+            Json::obj(vec![
+                ("offset", Json::int(span.start as u64)),
+                ("length", Json::int(span.len() as u64)),
+            ])
+        })
+        .collect();
+    send(Json::obj(vec![
+        ("spoken", Json::text(&line.text)),
+        ("sources", Json::Arr(sources)),
+    ]))
+}
+
+// Keep unconfirmed words out of playback, citations and replay. The UI
+// replaces this bounded tail on each update and clears it on a sentence.
+fn partial(text: &str) -> io::Result<()> {
+    let at = text.ceil_char_boundary(text.len().saturating_sub(1024));
+    send(Json::obj(vec![("draft", Json::text(&text[at..]))]))
+}
+
+// The model can finish a passage while the engine is still speaking the
+// previous one. Publish complete sentences immediately, then queue bounded
+// work for the existing synthesis loop in exactly the same order.
+struct Ahead(
+    mpsc::Receiver<ScriptLine>,
+    std::thread::JoinHandle<io::Result<kks_reader::transform::Outcome>>,
+);
+
+impl Ahead {
+    fn start(doc: Document, mode: PromptMode, mut model: Box<dyn Transformer>) -> Self {
+        let (send_line, lines) = mpsc::sync_channel(32);
+        let task = std::thread::spawn(move || {
+            let mut budget = 4 * 1024 * 1024_usize;
+            model.transform_live(
+                &doc,
+                mode,
+                &mut |line| {
+                    budget = budget
+                        .checked_sub(line.text.len() + 40 + 48 * line.refs.len())
+                        .ok_or_else(|| fail("Spoken script exceeds the replay limit"))?;
+                    sentence(&doc, &line)?;
+                    send_line
+                        .send(line)
+                        .map_err(|_| io::ErrorKind::BrokenPipe.into())
+                },
+                &mut partial,
+            )
+        });
+        Self(lines, task)
+    }
+}
+
+struct Queued(Option<Ahead>);
+
+impl Transformer for Queued {
+    fn describe(&self) -> String {
+        "Desktop speech queue".into()
+    }
+    fn provider(&self) -> Option<String> {
+        None
+    }
+    fn transform(
+        &mut self,
+        _: &Document,
+        _: PromptMode,
+        emit: kks_reader::transform::Emit,
+    ) -> io::Result<kks_reader::transform::Outcome> {
+        let Ahead(lines, task) = self.0.take().ok_or_else(|| fail("Already read"))?;
+        for line in lines {
+            emit(line)?;
+        }
+        task.join().map_err(|_| fail("Reader stream stopped"))?
+    }
+}
+
+// The control pipe is the lifetime of the preview. A revised or dismissed
+// preview must be able to stop the provider even if it has emitted nothing.
+fn preview(doc: &Document, mut rewrite: Box<dyn Transformer>, live: bool) -> io::Result<ExitCode> {
+    std::thread::spawn(|| {
+        let mut byte = [0];
+        let _ = io::stdin().read(&mut byte);
+        kks_reader::native::cancel_jobs();
+    });
+    let mut count = 0;
+    let outcome = rewrite.transform_live(
+        doc,
+        PromptMode::Full,
+        &mut |line| {
+            if line.refs.is_empty() || !line.flags.is_empty() {
+                return Err(fail("Rewrite omitted a source link"));
+            }
+            count += 1;
+            sentence(doc, &line)
+        },
+        &mut |text| if live { partial(text) } else { Ok(()) },
+    )?;
+    if count == 0 || !outcome.complete || !outcome.flags.is_empty() {
+        return Err(fail(
+            "Incomplete rewrite. Check the source tags in the prompt.",
+        ));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+// The desktop already has the text it displayed. If the audio process
+// disappears, use those exact sentences and links, never a new model job.
+struct Replay(Vec<ScriptLine>);
+
+impl Replay {
+    fn parse(doc: &Document, data: &str) -> io::Result<Self> {
+        let lines = Json::parse(data).map_err(fail)?;
+        let rows = lines
+            .arr()
+            .filter(|r| !r.is_empty() && r.len() <= 16384)
+            .ok_or_else(|| fail("Missing or oversized spoken script"))?;
+        let mut script = Vec::with_capacity(rows.len());
+        for row in rows {
+            let text = row
+                .get("spoken")
+                .and_then(Json::str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| fail("Missing spoken sentence"))?;
+            let mut refs = Vec::new();
+            for span in row
+                .get("sources")
+                .and_then(Json::arr)
+                .ok_or_else(|| fail("Missing links"))?
+            {
+                let number = |name| {
+                    span.get(name)
+                        .and_then(Json::u64)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or_else(|| fail("Invalid link"))
+                };
+                let start = number("offset")?;
+                let length = number("length")?;
+                let i = doc
+                    .blocks
+                    .binary_search_by_key(&start, |b| b.span.start)
+                    .map_err(|_| fail("Unknown source passage"))?;
+                if doc.blocks[i].span.len() != length {
+                    return Err(fail("Source passage changed"));
+                }
+                refs.push(doc.blocks[i].id);
+            }
+            script.push(ScriptLine {
+                text: text.into(),
+                refs,
+                flags: Vec::new(),
+                source: None,
+            });
+        }
+        Ok(Self(script))
+    }
+}
+
+impl Transformer for Replay {
+    fn describe(&self) -> String {
+        "Spoken transcript".into()
+    }
+
+    fn provider(&self) -> Option<String> {
+        None
+    }
+
+    fn transform(
+        &mut self,
+        _: &Document,
+        _: PromptMode,
+        emit: kks_reader::transform::Emit,
+    ) -> io::Result<kks_reader::transform::Outcome> {
+        for line in self.0.drain(..) {
+            emit(line)?;
+        }
+        Ok(kks_reader::transform::Outcome {
+            complete: true,
+            flags: Vec::new(),
+        })
+    }
+}
+
+pub fn read(args: &Args) -> io::Result<ExitCode> {
+    let mut line = String::new();
+    io::stdin()
+        .lock()
+        .take(6 * (65536 + 32768 + 16384) + 128)
+        .read_line(&mut line)?;
+    let (text, custom) = request(&line)?;
+    let live = args.get("live-preview").is_some() && args.get("replay").is_none();
+    if args.get("text-only").is_some() {
+        if args.get("consent") == Some("no") {
+            return Err(fail("Dictation rewrite disabled"));
+        }
+        let doc = selection_document(text, PromptMode::Summary);
+        let instructions = custom.unwrap_or_else(Instructions::dictation);
+        return preview(
+            &doc,
+            transformer(args, PromptMode::Full, Some(instructions))?,
+            live,
+        );
+    }
+    let requested = mode(args, "mode", PromptMode::Direct)?;
+    let (doc, mut job) = if args.get("replay").is_some() {
+        let doc = selection_document(text, requested);
+        line.clear();
+        io::stdin()
+            .lock()
+            .take(4 * 1024 * 1024 + 1)
+            .read_line(&mut line)?;
+        if line.len() > 4 * 1024 * 1024 || !line.ends_with('\n') {
+            return Err(fail("Incomplete or oversized spoken script"));
+        }
+        let transformer = Box::new(Replay::parse(&doc, &line)?);
+        (
+            doc,
+            Job {
+                mode: requested,
+                transformer,
+                engine: engine(args)?,
+            },
+        )
+    } else {
+        let job = configured_job(args, requested, custom)?;
+        (selection_document(text, job.mode), job)
+    };
     let mut reader = Reader::new(doc.clone(), player(args)?, 24, 80);
     let index = reader.begin(Rendition::new(
         job.mode,
@@ -168,6 +450,14 @@ pub fn read(args: &Args) -> io::Result<ExitCode> {
             }
         }
     });
+    let ahead = live && job.mode != PromptMode::Direct;
+    if ahead {
+        job.transformer = Box::new(Queued(Some(Ahead::start(
+            doc.clone(),
+            job.mode,
+            job.transformer,
+        ))));
+    }
     std::thread::spawn(move || {
         produce(
             &doc,
@@ -179,7 +469,7 @@ pub fn read(args: &Args) -> io::Result<ExitCode> {
             },
         );
     });
-    let result = play(&mut reader, index, rx, args.get("retain").is_some());
+    let result = play(&mut reader, index, rx, args.get("retain").is_some(), ahead);
     kks_reader::native::cancel_jobs();
     reader.close();
     result.map(|()| ExitCode::SUCCESS)
@@ -238,6 +528,7 @@ fn play(
     index: usize,
     rx: mpsc::Receiver<Event>,
     retain: bool,
+    ahead: bool,
 ) -> io::Result<()> {
     let mut previous = None;
     let mut partial = false;
@@ -271,14 +562,19 @@ fn play(
             previous = None;
             continue;
         }
-        if let State::Interrupted(reason) = &rendition.state {
+        if !partial && let State::Interrupted(reason) = &rendition.state {
             return Err(fail(reason.clone()));
         }
         let now = reader.now();
+        let current = now.sentence.and_then(|i| rendition.sentences.get(i));
+        let word = current.and_then(|sentence| {
+            let w = now.word.filter(|_| now.exact)?;
+            sentence.timing.as_ref()?.words.get(w)
+        });
+        let mut source_word = false;
         // Send only real source spans. A spoken table row can differ from its
         // Markdown, in which case the entire row is the narrowest proven span.
-        let range = now.sentence.and_then(|i| {
-            let sentence = rendition.sentences.get(i)?;
+        let range = current.and_then(|sentence| {
             let Some(source) = sentence.source.clone() else {
                 // A paraphrase has no literal word alignment. Highlight a
                 // single cited block only when its identity is unambiguous.
@@ -292,26 +588,17 @@ fn play(
                     .find(|b| b.id == *id)
                     .map(|b| b.span.clone());
             };
-            if now.exact
+            if let Some(word) = word
                 && reader.doc.bytes.get(source.clone()) == Some(sentence.text.as_bytes())
-                && let Some(word) = now
-                    .word
-                    .and_then(|w| sentence.timing.as_ref()?.words.get(w))
             {
+                source_word = true;
                 return Some(source.start + word.range.start..source.start + word.range.end);
             }
             Some(source)
         });
         let start = range.as_ref().map_or(0, |r| r.start);
         let length = range.map_or(0, |r| r.len());
-        let spoken = now.sentence.and_then(|i| {
-            let sentence = rendition.sentences.get(i)?;
-            let word = now
-                .word
-                .filter(|_| now.exact)
-                .and_then(|w| sentence.timing.as_ref()?.words.get(w));
-            Some(word.map_or(0..sentence.text.len(), |w| w.range.clone()))
-        });
+        let spoken = current.map(|s| word.map_or(0..s.text.len(), |w| w.range.clone()));
         let state = (
             start,
             length,
@@ -320,6 +607,8 @@ fn play(
             reader.paused(),
             now.sentence,
             now.word,
+            word.is_some(),
+            source_word,
         );
         if previous != Some(state) {
             send(Json::obj(vec![
@@ -328,6 +617,8 @@ fn play(
                 ("ms", Json::int(now.pos_ms)),
                 ("total", Json::int(end)),
                 ("paused", Json::Bool(reader.paused())),
+                ("exactWord", Json::Bool(word.is_some())),
+                ("sourceWord", Json::Bool(source_word)),
                 (
                     "sentence",
                     now.sentence.map_or(Json::Null, |i| Json::int(i as u64)),
@@ -404,6 +695,31 @@ fn play(
             }
             Event::Speech(_) if partial => continue,
             Event::Speech(part) => {
+                // A malformed final event cannot retract already delivered
+                // sentences. Drain the audio and park it for local replay,
+                // without ever marking an unconfirmed rewrite complete.
+                if retain && end > 0 {
+                    let interrupted = match &part {
+                        Produced::Failed {
+                            stage: "rewrite",
+                            reason,
+                        } => Some(reason.clone()),
+                        Produced::Done(outcome) if !outcome.complete => Some(
+                            outcome
+                                .flags
+                                .last()
+                                .cloned()
+                                .unwrap_or_else(|| "Incomplete reply".into()),
+                        ),
+                        _ => None,
+                    };
+                    if let Some(reason) = interrupted {
+                        reader.renditions[index].state = State::Interrupted(reason);
+                        partial = true;
+                        notice("Rewrite interrupted. Playing the audio received.")?;
+                        continue;
+                    }
+                }
                 if let Produced::Spoken(_, audio) = &part
                     && rendition.pcm.len().saturating_add(audio.audio.len()) > 128 * 1024 * 1024
                 {
@@ -413,26 +729,8 @@ fn play(
                 }
                 // Send each spoken sentence once. Word ranges in later clock
                 // events address its UTF-8, independent of the source document.
-                if let Produced::Pending(line) = &part {
-                    // Preserve each cited block independently. A summary
-                    // can skip whole sections or return to an earlier one.
-                    let sources = line
-                        .refs
-                        .iter()
-                        .filter(|_| line.source.is_none())
-                        .filter_map(|&id| reader.doc.index(id))
-                        .map(|i| {
-                            let span = &reader.doc.blocks[i].span;
-                            Json::obj(vec![
-                                ("offset", Json::int(span.start as u64)),
-                                ("length", Json::int(span.len() as u64)),
-                            ])
-                        })
-                        .collect();
-                    send(Json::obj(vec![
-                        ("spoken", Json::text(&line.text)),
-                        ("sources", Json::Arr(sources)),
-                    ]))?;
+                if !ahead && let Produced::Pending(line) = &part {
+                    sentence(&reader.doc, line)?;
                 }
                 reader.ingest(index, part);
             }
@@ -444,6 +742,56 @@ fn play(
 mod tests {
     use super::*;
     use kks_reader::document::BlockId;
+
+    #[test]
+    fn reader_can_receive_two_linked_sentences_before_synthesis_consumes_one() {
+        let doc = selection_document("First. Second.".into(), PromptMode::Summary);
+        let model = Model(Scripted {
+            deltas: vec![
+                "<p from=\"1\">First".into(),
+                ".</p><p from=\"2\">Sec".into(),
+                "ond.</p>".into(),
+            ],
+            ..Scripted::default()
+        });
+        let Ahead(lines, task) = Ahead::start(doc, PromptMode::Summary, Box::new(model));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !task.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(task.is_finished(), "preview blocked behind audio");
+        assert!(task.join().unwrap().unwrap().complete);
+        let rows = lines.into_iter().collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].text, "First.");
+        assert_eq!(rows[1].text, "Second.");
+        assert_ne!(rows[0].refs, rows[1].refs);
+        assert_eq!(rows[1].refs.len(), 1);
+    }
+
+    #[test]
+    fn custom_request_replaces_both_prompts_without_losing_source_boundaries() {
+        let (text, custom) =
+            request(r#"{"text":"Café & tea. Next.","system":"Use this alone.","task":""}"#)
+                .unwrap();
+        let doc = selection_document(text, PromptMode::Summary);
+        let p = custom.unwrap().request(&doc, PromptMode::Summary);
+        assert_eq!(p.system, "Use this alone.");
+        assert_eq!(
+            p.user,
+            "<source_text>\n<b id=\"1\" kind=\"paragraph\">Café &amp; tea.</b>\n<b id=\"2\" kind=\"paragraph\">Next.</b>\n</source_text>\n"
+        );
+        assert!(request(r#"{"text":"Hi","system":"  ","task":"ignored"}"#).is_err());
+        assert!(request(r#"{"text":"Hi","system":"first\u0000second","task":""}"#).is_err());
+        assert!(request(r#""plain""#).unwrap().1.is_none());
+        assert!(
+            request(&format!(
+                r#"{{"text":"Hi","system":"{}","task":""}}"#,
+                "x".repeat(32769)
+            ))
+            .is_err()
+        );
+    }
 
     #[test]
     fn listen_uses_spoken_word_times_across_utf8_and_table_cells() {

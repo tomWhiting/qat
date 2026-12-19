@@ -35,8 +35,18 @@ struct Options {
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
+    if std::env::args().nth(1).as_deref() == Some("--voice-capabilities") {
+        return realtime::probe(match std::env::args().nth(2).as_deref() {
+            Some("remote") => true,
+            Some("local") => false,
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--desktop-worker")) {
         return desktop::run();
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--desktop-recover")) {
+        return desktop::recover();
     }
     let mut options = Options {
         file: None,

@@ -17,6 +17,14 @@ final class MacAudioSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         self.failure = failure
     }
 
+    func subscribe(_ packet:Data) {
+        queue.async {
+            guard !self.stopped else { return }
+            do { try self.pipe.write(contentsOf:packet) }
+            catch { self.failure("Mac audio disconnected") }
+        }
+    }
+
     func finish(commit: Bool) {
         queue.async {
             guard !self.stopped else { return }
@@ -111,6 +119,12 @@ final class MacAudio {
         self.stream = capture
         try await capture.startCapture()
         if stopped { try? await capture.stopCapture() }
+    }
+
+    func subscribe(_ selection:String) throws {
+        guard let sink, !stopped else { throw WorkspaceError("Mac playback capture is not ready.") }
+        let packet = try Worker.channelPacket(selection,system:true)
+        sink.subscribe(packet)
     }
 
     func stop(commit: Bool) {

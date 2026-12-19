@@ -150,6 +150,21 @@ impl Item {
                 self.revise(rules, words);
                 self.done = done;
             }
+            // Supplementary reader gaps carry no measurement sequence number.
+            "voicecore.measurement_unavailable" => {
+                let start = self.base.checked_add(number(event, "start")?).ok_or("Invalid gap time")?;
+                let end = self.base.checked_add(number(event, "end")?).ok_or("Invalid gap time")?;
+                if number(event, "sample_rate")? != RATE || start > end {
+                    return Err("Invalid Voicecore gap clock".into());
+                }
+                let reader = string(event, "reader")?;
+                let status = string(event, "status")?;
+                if self.signals.len() == 512 { self.signals.pop_front(); }
+                self.signals.push_back(Signal {
+                    channel: "unavailable".into(), start, end,
+                    summary: format!("{reader} · {status}"), detail: String::new(),
+                });
+            }
             "measurement" => {
                 self.measure(event, words)?;
                 if string(event, "channel")? == "words" { self.align(words, rules); }

@@ -48,7 +48,7 @@ fn replay(backend: Backend, rolling: bool, repeats: usize) {
     let forward = std::env::var_os("KKS_REPLAY_EVENTS").is_some();
     let mut final_text = None;
     let stop_ms = Cell::new(None);
-    dictate(control, backend, rolling, || Ok(0_usize), |offset, history| {
+    dictate(control, backend, if rolling { CaptureMode::Rolling } else { CaptureMode::Dictation }, || Ok(0_usize), |offset, history| {
         let end = (*offset + 1280).min(pcm.len());
         if end > *offset {
             let block: Vec<_> = pcm[*offset..end].chunks_exact(2)
@@ -57,7 +57,7 @@ fn replay(backend: Backend, rolling: bool, repeats: usize) {
             *offset = end;
             if end == pcm.len() {
                 stop_ms.set(Some(started.elapsed().as_millis()));
-                stop.send(()).unwrap();
+                stop.send(None).unwrap();
             }
         }
         Ok(())
@@ -128,14 +128,14 @@ fn edges() {
         let drops = Cell::new(0);
         let mut ticks = 0;
         let mut seen = Vec::new();
-        let result = dictate(control, Backend::Local, true, || {
+        let result = dictate(control, Backend::Local, CaptureMode::Rolling, || {
             if case == Refused { Err("Device refused".into()) }
             else { Ok(Guard(&drops)) }
         }, |_, h| {
             ticks += 1;
             match (case, ticks) {
                 (Unplugged, 2) => return Err("Input disconnected".into()),
-                (Early, 1) => lease.take().unwrap().send(()).unwrap(),
+                (Early, 1) => lease.take().unwrap().send(None).unwrap(),
                 (Cancel, 1) => drop(lease.take()),
                 (Muted, 85) => drop(lease.take()),
                 (NoFrames, _) | (Early, _) => return Ok(()),
@@ -165,4 +165,93 @@ fn edges() {
         }
         println!("ok {case:?}");
     }
+}
+
+#[test]
+#[ignore = "private loopback fixture in research/dictation-admission.mjs --word-test"]
+fn word_test() {
+    assert_eq!(std::env::var("KKS_WORD_FIXTURE").as_deref(), Ok("1"));
+    assert!(std::env::var_os("KKS_VOICE_PORT").is_some());
+    let (stop, control) = mpsc::sync_channel(1);
+    let mut drafts = Vec::new();
+    let mut timed = false;
+    let mut settled = String::new();
+    let started = Instant::now();
+    dictate(
+        control,
+        Backend::Local,
+        CaptureMode::WordTest,
+        || Ok(()),
+        |_, history| {
+            assert!(started.elapsed() < Duration::from_secs(6), "draft never arrived");
+            history.push(&[0.05; 640], Instant::now(), SystemTime::now());
+            Ok(())
+        },
+        |kind, _, raw, _| {
+            match kind {
+                "pcm" => panic!("unexpected audio export in word test"),
+                "signal" => { assert_eq!(raw,"words"); timed = true; }
+                "draft" => {
+                    drafts.push(raw.to_owned());
+                    if drafts.len() == 2 { stop.send(None).unwrap(); }
+                }
+                "final" => settled = raw.to_owned(),
+                _ => {}
+            }
+            Ok(())
+        },
+    ).unwrap();
+    assert!(timed);
+    assert_eq!(drafts, ["Ferry", "Ferry at noon"]);
+    assert_eq!(settled, "Ferry at noon.");
+}
+
+#[test]
+#[ignore = "generated foreground samples on research/dictation-admission.mjs --overrun-test"]
+fn live_overrun() {
+    assert_eq!(std::env::var("KKS_OVERRUN_FIXTURE").as_deref(), Ok("1"));
+    assert!(std::env::var_os("KKS_VOICE_PORT").is_some());
+    let (stop, control) = mpsc::sync_channel(1);
+    let opens = Cell::new(0);
+    let mut blocks = 0;
+    let mut retries = 0;
+    let mut finals = Vec::new();
+    let mut recovered = 0;
+    dictate(
+        control,
+        Backend::Local,
+        CaptureMode::Dictation,
+        || {
+            opens.set(opens.get() + 1);
+            Ok(())
+        },
+        |_, history| {
+            if blocks < 15 {
+                blocks += 1;
+                history.push(&[blocks as f32 / 32.0; 1600], Instant::now(), SystemTime::now());
+                if blocks == 15 {
+                    stop.send(None).unwrap();
+                }
+            }
+            Ok(())
+        },
+        |kind, _, raw, at| {
+            match kind {
+                "retry" => {
+                    assert_eq!(at, 0);
+                    assert!((1..15).contains(&recovered));
+                    retries += 1;
+                }
+                "pcm" => {
+                    assert_eq!(at, recovered * 1600);
+                    recovered += 1;
+                }
+                "final" => finals.push(raw.to_owned()),
+                _ => {}
+            }
+            Ok(())
+        },
+    ).unwrap();
+    assert_eq!((opens.get(), retries, recovered), (1, 1, 15));
+    assert_eq!(finals, ["Ferry"]);
 }

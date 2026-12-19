@@ -126,8 +126,21 @@ final class Trial: NSObject, NSApplicationDelegate {
         reader.dockAt(2)
         precondition(reader.frame == corner)
         let editor = children(reader.body).compactMap { $0 as? NSTextView }.first { $0.string == phrase }!
+        var replies = [TakeReference]()
+        workspace.respond = { replies.append($0) }
+        let reply = children(reader.body).compactMap { $0 as? ActionButton }
+            .first { $0.toolTip == "Dictate a reply to selection" }!
+        reply.performClick(nil)
+        precondition(replies.isEmpty)
+        precondition(workspace.references().map(\.text) == [phrase])
         let selection = (phrase as NSString).range(of: "yellow bicycle")
         editor.setSelectedRange(selection)
+        reply.performClick(nil)
+        precondition(replies.count == 1 && replies[0].text == "yellow bicycle")
+        precondition(!replies[0].title.contains("umbrella"))
+        precondition(replies[0].offset == selection.location && replies[0].length == selection.length)
+        precondition(replies[0].origin == "reader:\(primary.id)")
+        precondition(workspace.references().map(\.text) == ["yellow bicycle", phrase])
         let notes = panel("Notes & links")
         let field = children(notes.body).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "Comment or #tag" }!
         field.stringValue = "Check the route #travel"
@@ -157,15 +170,32 @@ final class Trial: NSObject, NSApplicationDelegate {
         let buttons = children(reader.body).compactMap { $0 as? ActionButton }
         let play = buttons.first { $0.toolTip == "Read or pause" }!
         var markers = [NSRange]()
+        var accented = [NSRange]()
+        let originalLight = editor.layoutManager as! ReadingLight
         let previous = workspace.reader.position
         workspace.reader.position = { event, span in
             if let span { markers.append(span) }
             previous?(event, span)
+            if let word = originalLight.word, let span {
+                precondition(event.exactWord == true && event.sourceWord == true && span == word)
+                precondition(originalLight.passages == [selection])
+                precondition(originalLight.temporaryAttribute(.foregroundColor, atCharacterIndex: word.location,
+                    effectiveRange: nil) as? NSColor == NSColor.controlAccentColor)
+                precondition(originalLight.temporaryAttribute(.underlineStyle, atCharacterIndex: word.location,
+                    effectiveRange: nil) == nil)
+                accented.append(word)
+            }
         }
         play.performClick(nil)
         for _ in 0..<160 where workspace.reader.reading != nil { try await Task.sleep(for: .milliseconds(60)) }
         log("Spoken ranges \(markers)")
         precondition(Set(markers) == Set(["yellow", "bicycle"].map { (phrase as NSString).range(of: $0) }))
+        precondition(Set(accented) == Set(markers))
+        precondition(originalLight.word == nil && originalLight.passages.isEmpty)
+        workspace.reader.position = { event, span in
+            if let span { markers.append(span) }
+            previous?(event, span)
+        }
         precondition(workspace.reader.reading == nil)
         reader.dismiss()
         workspace.toggle()
@@ -232,6 +262,19 @@ final class Trial: NSObject, NSApplicationDelegate {
         guard modes.contains(where: { $0.itemTitles.contains("Claude · Abridged") }) else {
             throw WorkspaceError("No abridged choice in Reader")
         }
+        let library = UserDefaults.standard.data(forKey:TakePresets.key)
+        defer { UserDefaults.standard.set(library,forKey:TakePresets.key) }
+        let selector = modes.first!
+        precondition(selector.itemTitles.contains("Claude · Walk through"))
+        var task = TakeRule(name:"Trial read",system:"Read for a visitor.",scope:.reader)
+        TakePresets.save(task,replacing:nil)
+        selector.selectItem(withTitle:"Claude · Trial read")
+        task.name = "Renamed visitor"
+        TakePresets.save(task,replacing:"Trial read")
+        precondition(selector.titleOfSelectedItem == "Claude · Renamed visitor")
+        TakePresets.remove(task.name)
+        precondition(selector.indexOfSelectedItem == 0)
+        log("Reader updates on add, follows identity on rename and selects local on deletion")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setString("stale", forType: .string)
@@ -294,7 +337,9 @@ final class Trial: NSObject, NSApplicationDelegate {
                 try await Task.sleep(for: .milliseconds(25))
             }
             guard spokenView.string.contains(expected), editor.string == display else { throw WorkspaceError("Mode \(index) failed") }
-            precondition(editor.selectedRange() == yellow && UserDefaults.standard.string(forKey: "speechMode") == "direct")
+            precondition(editor.selectedRange() == yellow)
+            // An explicit Reader menu choice becomes the default. Shortcut overrides below must leave it intact.
+            precondition(ReadingMode.preferred == ReadingMode.allCases[index])
             if index != 0 {
                 precondition((editor as! CopyingTextView).citations.contains(integersIn: yellow.location..<NSMaxRange(yellow)))
                 precondition(!(editor as! CopyingTextView).citations.contains(garden.location))
@@ -341,18 +386,39 @@ final class Trial: NSObject, NSApplicationDelegate {
         }
         for mode in ["summary", "key-points", "full"] {
             let before = try starts()
-            UserDefaults.standard.set(mode, forKey: "speechMode")
-            trigger("Read clipboard")
+            switch mode {
+            case "summary":
+                workspace.readClipboard(mode:.summary)
+                precondition(ReadingMode.preferred == .direct)
+            case "key-points":
+                workspace.selectionSource = { (route, "Selection fixture") }
+                workspace.selection(read:true,mode:.points)
+                precondition(ReadingMode.preferred == .direct)
+            default:
+                UserDefaults.standard.set(mode, forKey: "speechMode")
+                trigger("Read clipboard")
+            }
             let source = editor as! CopyingTextView
             let ranges = ["ferry", "harbour", "bus"].map { (source.string as NSString).range(of: $0) }
             func lit() -> [Bool] {
-                ranges.map { source.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: $0.location, effectiveRange: nil) != nil }
+                ranges.map { sourceRange in
+                    originalLight.passages.contains { NSIntersectionRange($0, sourceRange).length > 0 }
+                }
             }
             var played = Set<Int>()
+            var timedSpoken = false
+            let spokenLight = spokenView.layoutManager as! ReadingLight
             var inspectedWhilePlaying = false
             let expected = [[true,false,false], [true,false,true], [false,false,true]]
             workspace.reader.position = { event, span in
                 previous?(event, span)
+                precondition(originalLight.word == nil)
+                if let word = spokenLight.word {
+                    precondition(event.exactWord == true)
+                    precondition(spokenLight.temporaryAttribute(.foregroundColor, atCharacterIndex: word.location,
+                        effectiveRange: nil) as? NSColor == NSColor.controlAccentColor)
+                    timedSpoken = true
+                }
                 if let i = event.sentence, expected.indices.contains(i), lit() == expected[i] { played.insert(i) }
             }
             for _ in 0..<480 where workspace.reader.reading != nil {
@@ -375,7 +441,7 @@ final class Trial: NSObject, NSApplicationDelegate {
                 }
             }
             workspace.reader.position = previous
-            guard (mode == "full" || inspectedWhilePlaying), workspace.reader.reading == nil, played == [0,1,2] else {
+            guard timedSpoken, (mode == "full" || inspectedWhilePlaying), workspace.reader.reading == nil, played == [0,1,2] else {
                 throw WorkspaceError("\(mode) source highlights followed only \(played.sorted())")
             }
             tabs.selectedSegment = 2
@@ -387,6 +453,10 @@ final class Trial: NSObject, NSApplicationDelegate {
                 try await Task.sleep(for: .milliseconds(40))
                 guard lit() == expected[i] && editor.selectedRange().length == 0 else {
                     throw WorkspaceError("\(mode) lost the reference for \(phrase) after playback")
+                }
+                guard let ref = workspace.references().first, ref.origin.hasPrefix("reader-spoken:"),
+                      ref.text == phrase, ref.offset == r.location, ref.length == r.length else {
+                    throw WorkspaceError("Reply resolved to the wrong side of the paired reading")
                 }
                 if i == 1 { try snapshot(reader, name: "Linked-" + mode) }
             }
@@ -456,6 +526,11 @@ final class Trial: NSObject, NSApplicationDelegate {
             onClick?(i)
         }
         let expectedWord = ("# Mainland 🐟\n\nThe red bicycle goes to the **station**." as NSString).range(of: "station")
+        editor.setSelectedRange((editor.string as NSString).range(of: "station"))
+        trigger("Dictate a reply to selection")
+        precondition(replies.count == 2 && replies[1].text == "station")
+        precondition(replies[1].offset == expectedWord.location && replies[1].length == expectedWord.length)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
         for attempt in 1...5 {
             var direct: NSRange?
             workspace.reader.position = { event, span in
@@ -480,6 +555,15 @@ final class Trial: NSObject, NSApplicationDelegate {
         (editor as! CopyingTextView).listenAtCharacter = onClick
         log("Direct source click through Markdown and UTF-16 passed")
         workspace.reader.position = previous
+        let version = "# Update\n\nFirst stop. Last stop."
+        workspace.readVersion(version, origin: "Dictation · revised")
+        guard let versionID = workspace.reader.reading else { throw WorkspaceError("Version did not start") }
+        for _ in 0..<200 where workspace.reader.reading != nil { try await Task.sleep(for: .milliseconds(30)) }
+        precondition(workspace.reader.reading == nil && workspace.reader.loaded == versionID)
+        precondition(workspace.references().contains { $0.text == version && $0.origin == "reader:\(versionID)" })
+        workspace.readVersion(version, origin: "Dictation · revised")
+        precondition(workspace.reader.reading == versionID)
+        log("Selected passage replies, Markdown source ranges and dictation version replay passed")
         workspace.close()
         log("Missing selection, single clipboard read, live toggle and new selection passed")
         guard !tookFocus else { throw WorkspaceError("Trial activated") }

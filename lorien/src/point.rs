@@ -61,6 +61,11 @@ pub struct Frame {
 pub const MAX_ERROR: f64 = 1e-6;
 
 impl Frame {
+    pub(crate) fn spans(self) -> Point {
+        let zero = Point::default();
+        Point::new(self.across.distance(zero), self.down.distance(zero))
+    }
+
     pub(crate) fn tolerance(self) -> Point {
         // Carry coordinate error through the absolute inverse basis. Offsets
         // matter. A tiny frame far from the origin can lose an entire column.

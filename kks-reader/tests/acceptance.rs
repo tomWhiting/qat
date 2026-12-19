@@ -422,7 +422,8 @@ fn in05_six_blocks_no_block_from_code_and_stable_identities() {
 
 #[test]
 fn sp01_modes_send_distinct_instructions_and_direct_sends_none() {
-    let dir = scratch("sp01");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sp01-{}", std::process::id()));
+    fs::create_dir(&dir).expect("create command recording directory");
     let model = stub(&dir, "claude");
     fs::copy(fix("full.jsonl"), dir.join("reply.jsonl")).expect("reply");
     let doc = Document::new("source.md", bytes("source.md"), &Markdown);
@@ -430,6 +431,14 @@ fn sp01_modes_send_distinct_instructions_and_direct_sends_none() {
         Model(ClaudeCommand::new(&model))
             .transform(&doc, mode, &mut |_| Ok(()))
             .expect("stand-in model");
+    }
+    for i in 0..3 {
+        let args = lines(&dir.join(format!("claude-args-{i}")));
+        assert!(args.iter().any(|arg| arg == "--safe-mode"));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--setting-sources" && pair[1].is_empty())
+        );
     }
     let sent: Vec<String> = (0..3)
         .map(|i| fs::read_to_string(dir.join(format!("claude-stdin-{i}"))).expect("recorded"))

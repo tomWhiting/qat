@@ -162,6 +162,59 @@ final class CursorInput {
         clicks = Self.clickCounts()
     }
 
+    static func insertAtCursor(_ text: String) -> Bool {
+        destination()?(text) == true
+    }
+
+    // Bind at the key press. Do not refocus, or fall through to keystrokes
+    // after a failed field write. A terminal may expose no caret at all.
+    static func destination(report: @escaping @MainActor (String) -> Void = { _ in }) -> (@MainActor (String) -> Bool)? {
+        guard !IsSecureEventInputEnabled(),
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let clicks = clickCounts()
+        let keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        let write: @MainActor (String) -> Bool
+        if let target = Target.capture(onlyIn: pid), target.writable {
+            write = { text in
+                guard target.insert(text) else { report("Field changed or refused insertion. Draft kept."); return false }
+                return true
+            }
+        } else if let cursor = CursorInput(onlyIn: pid) {
+            write = { text in
+                // Only explicit draft/history insertion may invoke Paste.
+                // Keep live keystrokes free of Return, Tab and escape codes.
+                guard DraftPaste.requiresPaste(text) else {
+                    guard cursor.update(text, final:true) else {
+                        report("Typing stopped. Check the field before retrying.")
+                        return false
+                    }
+                    return true
+                }
+                let board = NSPasteboard.general
+                return DraftPaste.perform(text, board:board, report:report, current: {
+                    cursor.stillHere() && keys == CGEventSource.counterForEventType(.combinedSessionState, eventType:.keyDown)
+                }, paste: {
+                    let version = board.changeCount
+                    guard let item = SelectionCopy.editItem(pid,title:"Paste",key:"V"), cursor.stillHere(),
+                          keys == CGEventSource.counterForEventType(.combinedSessionState, eventType:.keyDown),
+                          board.changeCount == version else { return false }
+                    return AXUIElementPerformAction(item,kAXPressAction as CFString) == .success
+                })
+            }
+        } else { return nil }
+        return { text in
+            guard !text.isEmpty else { report("This view has no text. Choose Transcript or Original."); return false }
+            guard !IsSecureEventInputEnabled() else { report("Secure input is active. Draft kept."); return false }
+            guard clicks == clickCounts(),
+                  keys == CGEventSource.counterForEventType(.combinedSessionState, eventType:.keyDown) else {
+                report("Keyboard or pointer input changed. Press Dictate at the intended cursor.")
+                return false
+            }
+            return write(text)
+        }
+    }
+
     func stillHere() -> Bool {
         guard !detached, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               clicks == Self.clickCounts(), let current = Target.focus(), CFEqual(current, element),
@@ -198,5 +251,67 @@ final class CursorInput {
             part.append(contentsOf: units)
         }
         return send()
+    }
+}
+
+/// Ask the host to paste plain text as one operation so terminal paste
+/// protection can handle line breaks. Never simulate Return or send escapes.
+@MainActor
+enum DraftPaste {
+    static func requiresPaste(_ text: String) -> Bool {
+        text.utf16.count > 8192 || text.contains { $0.isNewline || $0 == "\t" || $0.utf16.count > 20 }
+    }
+
+    static func perform(_ text:String, board:NSPasteboard, report:(String) -> Void = { _ in },
+                        current:() -> Bool, paste:() -> Bool) -> Bool {
+        func reject(_ reason:String) -> Bool { report(reason); return false }
+        guard current() else { return reject("Destination changed. Draft kept.") }
+        guard !text.isEmpty, text.utf8.count <= 1_048_576,
+              !text.unicodeScalars.contains(where: {
+                  ($0.value < 32 && ![9,10,13].contains($0.value)) || (127...159).contains($0.value)
+              }) else { return reject("Paste needs plain text under 1 MiB without terminal controls.") }
+        let initial = board.changeCount
+        guard !ClipboardPolicy.protectedCopy(board) else { return reject("Clipboard is protected. Use Copy transcript to replace it yourself.") }
+        let unavailable = "Cannot preserve the current clipboard. Use Copy transcript and paste manually."
+        guard let items = board.pasteboardItems, items.count <= 16 else { return reject(unavailable) }
+        var previous = [NSPasteboardItem]()
+        var remaining = 4 * 1024 * 1024
+        for item in items {
+            let saved = NSPasteboardItem()
+            guard !item.types.isEmpty, item.types.count <= 32 else { return reject(unavailable) }
+            for type in item.types {
+                guard let bytes = item.data(forType:type), bytes.count <= remaining,
+                      saved.setData(bytes,forType:type) else { return reject(unavailable) }
+                remaining -= bytes.count
+            }
+            previous.append(saved)
+        }
+        let payload = NSPasteboardItem()
+        guard payload.setString(text,forType:.string),
+              payload.setData(Data(),forType:.init("org.nspasteboard.TransientType")),
+              current(), board.changeCount == initial else { return reject("Destination or clipboard changed. Draft kept.") }
+        board.clearContents()
+        let written = board.writeObjects([payload])
+        let generation = board.changeCount
+        func restore() {
+            guard board.changeCount == generation else { return }
+            board.clearContents()
+            if !previous.isEmpty { board.writeObjects(previous) }
+        }
+        guard written, current(), board.changeCount == generation,
+              board.string(forType:.string) == text, board.changeCount == generation else {
+            restore()
+            return reject("Destination or clipboard changed. Draft kept.")
+        }
+        guard paste() else {
+            restore()
+            return reject("Paste unavailable. Use Copy transcript and paste manually.")
+        }
+        // AXPress can return just before the application reads the pasteboard.
+        Task { @MainActor in
+            try? await Task.sleep(for:.milliseconds(500))
+            restore()
+        }
+        return true
     }
 }

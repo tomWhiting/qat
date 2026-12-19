@@ -1,7 +1,15 @@
 // Run with node research/coast.mjs. Synthetic input, in normalised CSS pixels.
 // Check the stop independently of animation frame rate and physical hardware.
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { wheelLanding } from '../web/travel.mjs'
+import { landings } from '../web/travel.mjs'
+const { instance: { exports: viewport } } = await WebAssembly.instantiate(
+  readFileSync(
+    new URL('../target/wasm32-unknown-unknown/release/lorien_web.wasm', import.meta.url),
+  ),
+)
+const wheelLanding = landings(viewport)
+
 let total = 0, leak = 0, blocked = 0
 for (const hz of [30, 60, 90, 120, 240]) {
   for (const peak of [10, 20, 40, 80, 160]) {
@@ -88,3 +96,17 @@ for (const coast of [true, false]) {
   }
 }
 console.log('Irregular event timing and paired deliveries', cases)
+
+// A deliberate slower roll can follow a stronger initial impulse.
+for (const [peak, speed] of [[40, 40], [40, 36], [60, 40]]) {
+  const roll = wheelLanding(1, 0, peak)
+  let first = 0
+  for (let t = 16; t <= 4800; t += 16) {
+    if (roll(speed, t, t < 320)) {
+      first = t
+      break
+    }
+  }
+  console.log('Continued', peak, speed, first)
+  assert(first > 320 && first <= 800)
+}

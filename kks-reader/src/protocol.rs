@@ -1,7 +1,7 @@
 //! The tag contract between the reader and a rewriting model.
 //!
 //! Outbound: each block as `<b id="3">escaped text</b>`. Inbound: spoken
-//! text wrapped as `<s id="3">..</s>` or `<s refs="3 4">..</s>`. The stream
+//! text in `<p from="3 4">..</p>`, exact reuse as `<p from="3"/>`, or legacy `<s>`. The stream
 //! parser accepts any cut between deltas, never lets markup through as
 //! speech and never keeps a reference it cannot verify.
 
@@ -37,6 +37,7 @@ pub fn tagged_source(doc: &Document) -> String {
 pub enum Event {
     /// A reference opened. Only verified ids are listed.
     Open(Vec<BlockId>),
+    Reuse(BlockId),
     Text(String),
     Close,
     /// A visible problem. The offending markup has been dropped.
@@ -53,7 +54,7 @@ pub struct TagStream {
     known: Vec<BlockId>,
     tagged: bool,
     state: State,
-    open: bool,
+    open: Option<char>,
     outside: bool,
     text: String,
 }
@@ -66,7 +67,7 @@ impl TagStream {
             known,
             tagged,
             state: State::Text,
-            open: false,
+            open: None,
             outside: false,
             text: String::new(),
         }
@@ -98,7 +99,7 @@ impl TagStream {
             State::Entity(buf) => self.push_str(&format!("&{buf}"), out),
         }
         self.flush(out);
-        if self.open {
+        if self.open.is_some() {
             out.push(Event::Flag(
                 "reply ended inside an open reference: remaining text left unmapped".into(),
             ));
@@ -114,7 +115,7 @@ impl TagStream {
     }
 
     fn push(&mut self, c: char, out: &mut Vec<Event>) {
-        if !self.open {
+        if self.open.is_none() {
             if !self.outside {
                 if c.is_whitespace() {
                     return;
@@ -176,13 +177,27 @@ impl TagStream {
     }
 
     fn tag(&mut self, tag: &str, out: &mut Vec<Event>) {
-        if tag == "/s" {
-            if self.open {
+        if matches!(tag, "/s" | "/p") {
+            if self.open == tag.chars().nth(1) {
                 self.flush(out);
-                self.open = false;
+                self.open = None;
                 out.push(Event::Close);
             } else {
-                out.push(Event::Flag("closing tag without an open reference".into()));
+                out.push(Event::Flag("closing tag without a matching open reference".into()));
+            }
+            return;
+        }
+        if let Some(open) = tag.strip_suffix('/') {
+            let id = open_tag(open).and_then(|ids| match ids.as_slice() {
+                [token] if open.starts_with('p') => BlockId::parse(token),
+                _ => None,
+            });
+            self.flush(out);
+            if let Some(id) = id.filter(|id| self.open.is_none() && self.known.contains(id)) {
+                self.outside = false;
+                out.push(Event::Reuse(id));
+            } else {
+                out.push(Event::Flag("reuse needs one known source outside a passage".into()));
             }
             return;
         }
@@ -194,7 +209,7 @@ impl TagStream {
             return;
         };
         self.flush(out);
-        if self.open {
+        if self.open.is_some() {
             out.push(Event::Flag(
                 "reference opened before the previous one closed".into(),
             ));
@@ -216,21 +231,21 @@ impl TagStream {
                 ))),
             }
         }
-        self.open = true;
+        self.open = tag.chars().next();
         self.outside = false;
         out.push(Event::Open(valid));
         out.append(&mut notes);
     }
 }
 
-/// `s id="3"`, `s ref="3"` or `s refs="3 4"`, with either quote.
+/// Passage sources or the original sentence protocol, with either quote.
 fn open_tag(tag: &str) -> Option<Vec<&str>> {
-    let rest = tag.strip_prefix('s')?;
+    let (kind, rest) = tag.split_at_checked(1)?;
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }
     let (name, value) = rest.trim().split_once('=')?;
-    if !matches!(name.trim(), "id" | "ref" | "refs") {
+    if !matches!((kind, name.trim()), ("p", "from") | ("s", "id" | "ref" | "refs")) {
         return None;
     }
     let value = value.trim();

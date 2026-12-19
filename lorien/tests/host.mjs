@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import test from 'node:test'
-import { approach, scrollIntent, travel, wheelLanding } from '../web/travel.mjs'
 import { combine, track } from '../web/voice.mjs'
+import test from 'node:test'
+import { approach, division, landings, scrollIntent, travel } from '../web/travel.mjs'
+const { instance: { exports: viewport } } = await WebAssembly.instantiate(
+  readFileSync(
+    new URL('../target/wasm32-unknown-unknown/release/lorien_web.wasm', import.meta.url),
+  ),
+)
+const wheelLanding = landings(viewport)
 
 test('reversal starts with the current position and velocity and respects the bounds', () => {
   const t = travel([0, 1, 0], [0, 0, -1])
@@ -116,6 +122,13 @@ test('Wasm keeps the old view on refusal, including mixed audio profile', async 
   const { instance: { exports: g } } = await WebAssembly.instantiate(bin)
   assert.equal(g.lorien_anchor(0, 0), 0)
   assert.equal(g.lorien_nearest(1, 0, 0), -1)
+  for (const ends of [[-6, 0, 5, 0], [5, 0, -6, 0]]) {
+    assert.equal(g.lorien_distance(4.999999999999999, 0, ...ends), 0)
+    assert.equal(g.lorien_distance(5, 0, ...ends), 0)
+  }
+  assert.equal(g.lorien_distance(-1e-15, 0, -100, 0, 0, 0), Infinity)
+  assert.equal(g.lorien_distance(2 ** -670, 0, 0, 0, 2 ** -460, 0), 0)
+  assert.equal(g.lorien_distance(2 ** -670, 0, 2 ** -460, 0, 0, 0), Infinity)
   const n = g.lorien_count()
   const pose = [1280, 720, .55, .35, 1, 0, 1, .56, 0, 0, 0]
   const address = g.lorien_pose(...pose)
@@ -220,4 +233,88 @@ test('the three source envelopes measure the sounding notes, including wrap and 
   assert(all.sources[2][0] > 0)
   assert(all.change(1, notes))
   assert(!all.change(1, notes))
+})
+
+test('the chosen row gathers before dividing, without losing its extent', () => {
+  for (let i = 0; i <= 100; i++) {
+    const [gather, spread] = division(i / 100)
+    assert.ok(gather >= 0 && gather <= 1 && spread >= 0 && spread <= 1)
+    assert.ok(spread === 0 || gather === 1)
+    const reverse = division(1 - i / 100)
+    assert.ok(Math.abs(1 - reverse[1] - gather) < 1e-14)
+    assert.ok(Math.abs(1 - reverse[0] - spread) < 1e-14)
+  }
+  assert.deepEqual(division(.5), [1, 0])
+})
+
+test('Station carries activity from the dot to the console and back through the same join', async () => {
+  const { instance: { exports: g } } = await WebAssembly.instantiate(
+    readFileSync('target/wasm32-unknown-unknown/release/lorien_web.wasm'),
+  )
+  const sample = (progress) => {
+    const ptr = g.lorien_station(progress)
+    assert.ok(ptr)
+    return [...new Float64Array(g.memory.buffer, ptr, 30)]
+  }
+  const frames = Array.from({ length: 129 }, (_, i) => sample(i / 128))
+  assert.deepEqual(frames[0].slice(0, 6), [.5, .5, 1, .5, .5, 0])
+  assert.deepEqual(frames[64].slice(0, 6), [.14, .5, 1, .49, .2, 1])
+  assert.deepEqual(frames[64].slice(21), [.83, .2, 1, .83, .5, 1, .83, .8, 1])
+  assert.deepEqual(frames[128].slice(21), [.83, .1, 1, .83, .224, 1, .83, .348, 1])
+  assert.equal(frames[96][12], .385)
+  assert.ok(Math.abs(frames[96][13] - .3525) < Number.EPSILON)
+  assert.equal(frames[96][14], .5)
+  for (let i = 0; i <= 64; i++) {
+    for (let j = 3; j <= 9; j += 3) {
+      assert.deepEqual(frames[i].slice(j + 9, j + 12), [...frames[i].slice(j, j + 2), 0])
+    }
+  }
+  const last = g.lorien_station(1)
+  assert.equal(g.lorien_station(NaN), 0)
+  assert.deepEqual([...new Float64Array(g.memory.buffer, last, 30)], frames[128])
+  for (let i = 128; i >= 0; i--) assert.deepEqual(sample(i / 128), frames[i])
+})
+
+test('Station captures only visible subjects in its own accepted Wasm frame', async () => {
+  const wasm = await WebAssembly.compile(
+    readFileSync('target/wasm32-unknown-unknown/release/lorien_web.wasm'),
+  )
+  const { exports: g } = await WebAssembly.instantiate(wasm)
+  const { exports: other } = await WebAssembly.instantiate(wasm)
+  const press = g.lorien_station_press, release = g.lorien_station_release
+  assert.equal(press(0), 0)
+  g.lorien_station(0)
+  assert.equal(press(8), 0)
+  g.lorien_station(.5)
+  assert.equal(press(8), 1)
+  assert.equal(other.lorien_station_release(8), 0)
+  assert.equal(g.lorien_station(NaN), 0)
+  g.lorien_station(1)
+  assert.equal(release(8), 1)
+  assert.equal(release(8), 0)
+  press(8)
+  assert.equal(release(9), 0)
+  assert.equal(release(8), 0)
+  press(8)
+  assert.equal(press(256), 0)
+  assert.equal(release(8), 0)
+  press(8)
+  g.lorien_station_cancel()
+  assert.equal(release(8), 0)
+  press(8)
+  g.lorien_station(0)
+  g.lorien_station(.5)
+  assert.equal(release(8), 0)
+})
+
+test('superseded, malformed and firmly held wheel streams stay put', () => {
+  const first = wheelLanding(1, 0, 32)
+  const next = wheelLanding(1, 10, 32)
+  assert.equal(first(-30, 15, false), 0)
+  assert.equal(next(NaN, 20, false), 0)
+  assert.equal(next(-30, 5, false), 0)
+  assert.equal(next(-30, 15, false), -30)
+  const held = landings(viewport, 0, 1)(1, 0, 32)
+  assert.equal(held(500, 500, false), 0)
+  assert.equal(held(-500, 600, false), 0)
 })

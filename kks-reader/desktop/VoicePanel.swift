@@ -5,6 +5,8 @@ import AVFoundation
 final class VoicePanel {
     let panel = WorkspacePanel("voice", "Voice timeline", "waveform",
                                       NSSize(width: 466, height: 424), 3)
+    private let names = NSPopUpButton()
+    private let nameRow = NSStackView()
     private let sources = NSPopUpButton()
     private let display = CopyingTextView()
     private let info = caption("")
@@ -45,6 +47,13 @@ final class VoicePanel {
         mode.target = self
         mode.action = #selector(refresh)
         panel.add(mode)
+        names.controlSize = .small
+        nameRow.orientation = .horizontal
+        nameRow.addArrangedSubview(names)
+        nameRow.addArrangedSubview(ActionButton("Name & remember…") { [weak self] in self?.nameVoice() })
+        nameRow.addArrangedSubview(ActionButton("Remember clip…") { [weak self] in self?.rememberVoice() })
+        nameRow.isHidden = true
+        panel.add(nameRow)
         panel.add(textPane(display))
         ruler.setRange = { [weak self] span in
             guard let self else { return }
@@ -220,6 +229,23 @@ final class VoicePanel {
         ruler.update(history, selection)
         let marks = clip?.marks ?? []
         dismiss.isHidden = !marks.contains(where: \.inferred)
+        nameRow.isHidden = mode.selectedSegment != 1
+        if !nameRow.isHidden {
+            let selected = names.selectedItem?.representedObject as? String
+            names.removeAllItems()
+            var present = Set<String>()
+            let tracks = marks.filter { $0.voiceKey != nil }.sorted { $0.label.contains(" · Voice ") && !$1.label.contains(" · Voice ") }
+            for mark in tracks {
+                guard let key = mark.voiceKey, present.insert(key).inserted else { continue }
+                let entry = NSMenuItem(title:history?.title(mark) ?? mark.label, action:nil,keyEquivalent:"")
+                entry.representedObject = key
+                names.menu?.addItem(entry)
+                if selected == key { names.select(entry) }
+            }
+            if present.isEmpty { names.addItem(withTitle:"No voice tracks here") }
+            names.isEnabled = !present.isEmpty
+            (nameRow.arrangedSubviews[1] as? NSButton)?.isEnabled = !present.isEmpty
+        }
         var value = words
         if mode.selectedSegment == 0 {
             if latest, let draft = history?.pending, !draft.isEmpty {
@@ -233,13 +259,69 @@ final class VoicePanel {
                 case 3: return ["words", "timing", "pitch"].contains(mark.channel)
                 default: return !["words", "timing", "pitch", "speakers"].contains(mark.channel)
                 }
-            }.map { "\(stamp($0.start))–\(stamp($0.end))   \($0.channel)   \($0.label)" }.joined(separator: "\n")
+            }.map { "\(stamp($0.start))–\(stamp($0.end))   \($0.channel)   \(history?.title($0) ?? $0.label)" }.joined(separator: "\n")
             if value.isEmpty { value = "No measurements in this interval" }
         }
         if display.string != value {
             display.string = value
             if latest { display.scrollToEndOfDocument(nil) }
         }
+    }
+
+    private func nameVoice() {
+        guard let key = names.selectedItem?.representedObject as? String, let history else { return }
+        let alert = NSAlert()
+        let canRemember = history.reference(key) != nil
+        alert.messageText = "Who is " + (names.selectedItem?.title ?? "this voice") + "?"
+        alert.informativeText = canRemember
+            ? "Name & remember saves 2–3 seconds from this voice on this Mac for future local matching. Use it with the speaker’s agreement. Name only labels this recording."
+            : "You can label this recording. Remembering needs two seconds of continuous speech from one voice with available audio."
+        let name = NSTextField(frame:NSRect(x:0,y:0,width:260,height:24))
+        name.placeholderString = "Name"
+        name.stringValue = history.alias(key)
+        alert.accessoryView = name
+        alert.window.initialFirstResponder = name
+        if canRemember { alert.addButton(withTitle:"Name & remember") }
+        alert.addButton(withTitle:"Name only")
+        alert.addButton(withTitle:"Cancel")
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn || (canRemember && response == .alertSecondButtonReturn) else { return }
+        let label = String(name.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).prefix(64))
+        if canRemember && response == .alertFirstButtonReturn {
+            do {
+                guard let clip = history.reference(key) else { throw VoiceLibrary.Issue("Voice audio expired.") }
+                try VoiceLibrary.save(clip,name:label)
+            } catch { NSAlert(error:error).runModal() }
+        }
+        history.name(key,as:label)
+        refresh()
+    }
+
+    private func rememberVoice() {
+        guard let history, history.rolling, (32000...48000).contains(selection.count) else {
+            let alert = NSAlert()
+            alert.messageText = "Select 2–3 seconds of one voice from audio in the timeline."
+            alert.informativeText = "Use the two time controls to trim the clip, then play it back to check."
+            alert.runModal()
+            return
+        }
+        let span = selection
+        let alert = NSAlert()
+        alert.messageText = "Remember this voice on this Mac?"
+        alert.informativeText = "Only if the speaker agrees. This saves the selected audio and name for matching by the local listener on future takes. Remove it in Speakers settings."
+        let name = NSTextField(frame:NSRect(x:0,y:0,width:260,height:24))
+        name.placeholderString = "Speaker’s name"
+        alert.accessoryView = name
+        alert.window.initialFirstResponder = name
+        alert.addButton(withTitle:"Yes, with permission")
+        alert.addButton(withTitle:"Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        history.expire()
+        do {
+            guard let clip = history.clip(span) else { throw VoiceLibrary.Issue("Clip expired.") }
+            try VoiceLibrary.save(clip,name:name.stringValue)
+            info.stringValue = "Saved for local matching"
+        } catch { NSAlert(error:error).runModal() }
     }
 
     private func stopPlayback() { player?.stop(); player = nil; playingFrom = nil }

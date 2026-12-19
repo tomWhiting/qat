@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ribbon · Lorien</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0a121f;color:#c3cfdf;font:15px/1.4 system-ui,sans-serif;color-scheme:dark}
+main{height:100dvh;min-height:210px;display:grid;grid-template-rows:1fr auto;padding-bottom:12px}
+section{position:relative;touch-action:none;cursor:ns-resize;min-width:120px;min-height:120px}
+section[data-vertical=true]{cursor:ew-resize}
+canvas{display:block;width:100%;height:100%;position:absolute}
+#bend{position:absolute;top:-22px;left:-22px;width:44px;height:44px;cursor:grab;border-radius:50%}
+#bend:active{cursor:grabbing}
+#bend::after{content:"";position:absolute;inset:5px;border:1px solid #7fffe2;border-radius:100%;transform:scale(.6);opacity:0;transition:transform .18s,opacity .18s}
+#bend:is(:hover,:focus-visible)::after{opacity:1;transform:scale(1)}
+:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+footer{margin:0 6vw;display:flex;align-items:center;gap:1em}
+span{flex:1;font-size:14px}
+button{font:inherit;min-height:44px;background:none;color:#75ebcf;border:0;cursor:pointer;padding:0}
+button:hover{color:white}
+@media(prefers-reduced-motion:reduce){#bend::after{transition:none}}
+@media(forced-colors:active){section{forced-color-adjust:none;background:#0a121f}}
+</style>
+<main>
+<section aria-label="One line and three attachments">
+<canvas aria-hidden="true"></canvas>
+<div id="bend" tabindex="0" role="slider" aria-keyshortcuts="0 R" aria-valuemin="-100" aria-valuemax="100"></div>
+</section>
+<footer><span id="guide">Drag the centre</span><button></button></footer>
+</main>
+<script type="module">/* host */</script>
+</html>

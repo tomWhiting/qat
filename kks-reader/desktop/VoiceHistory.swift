@@ -3,6 +3,7 @@ import Foundation
 struct VoiceMark: Codable, Sendable {
     let start, end: Int
     let channel, label: String
+    var voiceKey: String?
     var inferred: Bool { ["emotions", "scores", "mood"].contains(channel) }
 }
 
@@ -62,6 +63,45 @@ final class VoiceHistory {
     private var settled = 0
     private var marks = [VoiceMark]()
     private var dismissed = false
+    var referenceAudio: ((Range<Int>) -> Data?)?
+    func alias(_ key:String) -> String { voiceNames[key] ?? "" }
+    func reference(_ key:String) -> VoiceClip? {
+        expire()
+        // Use only contiguous, unambiguous settled speech from this item.
+        let turns = marks.filter { $0.voiceKey != nil }.sorted { $0.start < $1.start }
+        var ranges = [Range<Int>]()
+        var blocked = first
+        for mark in turns {
+            if mark.voiceKey != key {
+                blocked = max(blocked,mark.end)
+                if let last = ranges.last, last.upperBound > mark.start {
+                    ranges[ranges.count-1] = last.lowerBound..<max(last.lowerBound,mark.start)
+                }
+            } else if mark.end > blocked {
+                let lo = max(blocked,mark.start)
+                if let last = ranges.last, last.upperBound >= lo {
+                    ranges[ranges.count-1] = last.lowerBound..<max(last.upperBound,mark.end)
+                } else { ranges.append(lo..<mark.end) }
+            }
+        }
+        guard let best = ranges.max(by:{ $0.count < $1.count }), best.count >= 32000 else { return nil }
+        let span = best.lowerBound..<(best.lowerBound + min(best.count,48000))
+        if rolling { return clip(span) }
+        guard let data = referenceAudio?(span) else { return nil }
+        return VoiceClip(start:span.lowerBound,end:span.upperBound,raw:"",marks:[],samples:data)
+    }
+    private var tracksRequested = false
+    private var voiceNames = [String:String]()
+    private var voiceNumbers = [String:Int]()
+    func name(_ key:String,as name:String) {
+        guard marks.contains(where:{ $0.voiceKey == key }) else { return }
+        voiceNames[key] = name.isEmpty ? nil : name
+    }
+    func title(_ mark: VoiceMark) -> String {
+        guard let key = mark.voiceKey else { return mark.label }
+        if let name = voiceNames[key] { return name + " · " + mark.label }
+        return mark.label
+    }
     private(set) var restored = false
     private(set) var closed = false
     func close() { closed = true }
@@ -128,6 +168,11 @@ final class VoiceHistory {
         first = min(through, end)
         sentences.removeAll { $0.start < first }
         marks.removeAll { $0.start < first }
+        if !voiceNames.isEmpty || !voiceNumbers.isEmpty {
+            let retained = Set(marks.compactMap(\.voiceKey))
+            voiceNames = voiceNames.filter { retained.contains($0.key) }
+            voiceNumbers = voiceNumbers.filter { retained.contains($0.key) }
+        }
         if base < first { pending = "" }
     }
 
@@ -139,6 +184,10 @@ final class VoiceHistory {
     func accept(_ event: Reading) throws {
         guard event.level >= 0 && event.level <= 3602 * Self.rate else { throw Failure.clock }
         switch event.kind {
+        case "channels":
+            if let names = try? JSONDecoder().decode(VoiceDelivery.self,from:Data(event.text.utf8)).confirmed {
+                tracksRequested = names.contains("voice_tracks")
+            }
         case "model":
             base = event.level
             model = event.text
@@ -155,6 +204,10 @@ final class VoiceHistory {
             // words, confidence or speaker labels into its replacement.
             guard event.level >= settled else { throw Failure.clock }
             marks.removeAll { $0.start >= event.level }
+            // The retry can assign the same numeric track to someone else.
+            let prefix = "\(event.level)/"
+            voiceNames = voiceNames.filter { !$0.key.hasPrefix(prefix) }
+            voiceNumbers = voiceNumbers.filter { !$0.key.hasPrefix(prefix) }
             base = event.level
             model = "Recovering transcript…"
         case "signal":
@@ -200,7 +253,51 @@ final class VoiceHistory {
                   cluster >= 0, cluster < Int.max else { return nil }
             return cluster + 1
         }
-        if channel == "scores" {
+        func cluster(_ n:Int,_ lo:Int,_ hi:Int,_ detail:String) {
+            guard lo >= 0, hi > lo, hi <= 181 * Self.rate, base+lo >= first else { return }
+            // Keep weak, provisional labels and ambiguous tracks out of enrolment.
+            if tracksRequested || detail.lowercased().contains("partial") || detail.contains("provisional") {
+                add(lo,hi,"Speaker \(n)" + detail)
+                return
+            }
+            let key = "\(base)/cluster/\(n)"
+            if voiceNumbers[key] == nil { voiceNumbers[key] = (voiceNumbers.values.max() ?? 0)+1 }
+            add(lo,hi,"Voice \(voiceNumbers[key]!)" + detail)
+            marks[marks.count-1].voiceKey = key
+        }
+        if channel == "unavailable" {
+            if let reader = fields["reader"] as? String, let status = fields["status"] as? String {
+                add(a,b,reader + " · " + status)
+            }
+        } else if channel == "emotions", let batch = data as? Object, let readings = batch["readings"] as? [Object] {
+            for reading in readings {
+                let source = reading["reader"] as? String ?? "Emotion"
+                let late = batch["late"] as? Bool == true ? " · late" : ""
+                let verdict = reading["word"] as? Object
+                let estimate: String
+                if let label = (verdict?["label"] as? Object)?["label"] as? String {
+                    estimate = label + "?"
+                } else if verdict?["abstained"] != nil {
+                    estimate = "Inconclusive"
+                } else {
+                    estimate = "Scores only"
+                }
+                add(a,b,estimate + " · " + source + late)
+            }
+        } else if channel == "sounds", let output = (data as? Object)?["output"] as? Object {
+            if let sounds = output["Sounds"] as? [Object] {
+                for sound in sounds {
+                    guard let lo = sound["start"] as? Int, let hi = sound["end"] as? Int,
+                          let label = sound["label"] as? String else { continue }
+                    let confidence = (sound["confidence"] as? Double).map { String(format:" · %.0f%%",$0 * 100) } ?? ""
+                    add(lo,hi,label + confidence)
+                }
+            } else if let labels = output["Labels"] as? [Any] {
+                for value in labels {
+                    if let label = value as? String ?? (value as? Object)?["label"] as? String { add(a,b,label) }
+                }
+            }
+        } else if channel == "scores" {
             guard let obj = data as? Object, let output = obj["output"] as? Object,
                   let scores = output["Scores"] as? [Object] else { return }
             let values = scores.compactMap { score -> (String, Double)? in
@@ -220,17 +317,37 @@ final class VoiceHistory {
                 add(a, b, channel == "rate" ? String(format: "%.0f wpm", value * 60) : String(format: "%.1f dB", value))
             }
         } else if channel == "turns", let obj = data as? Object,
-                  let turns = obj["turns"] as? [Object], !turns.isEmpty {
+                  let turns = obj["turns"] as? [Object] {
+            marks.removeAll { $0.channel == channel && $0.start >= base + a && $0.start < base + b }
             for turn in turns {
                 if let lo = turn["start"] as? Int, let hi = turn["end"] as? Int,
                    let speaker = speakerNumber(turn) {
-                    add(lo, hi, "Speaker \(speaker) · " + (obj["coverage"] as? String ?? ""))
+                    cluster(speaker,lo,hi,(obj["coverage"] as? String).map { " · " + $0 } ?? "")
                 }
             }
         } else if channel == "diarization" {
             if let obj = data as? Object, let source = obj["reader"] as? String {
                 add(a, b, source + (obj["late"] as? Bool == true ? " · late" : ""))
             }
+        } else if channel == "voice_tracks", let track = (data as? Object)?["track"] as? Int, track >= 0 {
+            tracksRequested = true
+            // Track IDs restart on item rotation. Labels never carry across it.
+            let key = "\(base)/\(track)"
+            if voiceNumbers[key] == nil { voiceNumbers[key] = (voiceNumbers.values.max() ?? 0) + 1 }
+            if base + a >= first {
+                add(a,b,"Voice \(voiceNumbers[key]!)")
+                marks[marks.count-1].voiceKey = key
+            }
+        } else if channel == "recognition", let name = (data as? Object)?["name"] as? String, !name.isEmpty {
+            // Recognition applies only to the exact timed turn. Never infer
+            // that another item (or the whole cluster) has this identity.
+            if let i = marks.lastIndex(where:{ $0.channel == "voice_tracks" && $0.start == base+a && $0.end == base+b }) {
+                let old = marks[i]
+                marks[i] = VoiceMark(start:old.start,end:old.end,channel:old.channel,
+                    label:String(name.prefix(64)) + " · " + old.label,voiceKey:old.voiceKey)
+            } else { add(a,b,name) }
+        } else if channel == "cleaned" {
+            add(a,b,(data as? Object)?["text"] as? String ?? "No suggestion")
         } else if channel == "words" {
             // The word clock already includes the window's offset.
             marks.removeAll {
@@ -244,7 +361,7 @@ final class VoiceHistory {
             }
         } else if channel == "speakers" {
             for window in data as? [Object] ?? [] {
-                guard let labels = window["labels"] as? [Object], !labels.isEmpty else { continue }
+                guard let labels = window["labels"] as? [Object] else { continue }
                 if let lo = window["start"] as? Int, let hi = window["end"] as? Int,
                    lo >= 0, hi <= 181 * Self.rate {
                     marks.removeAll { $0.channel == channel && $0.start >= base + lo && $0.start < base + hi }
@@ -252,7 +369,8 @@ final class VoiceHistory {
                 for label in labels {
                     guard let lo = label["start"] as? Int, let hi = label["end"] as? Int,
                           let n = speakerNumber(label) else { continue }
-                    add(lo, hi, "Speaker \(n) · from \(base / Self.rate)s")
+                    let partial = (window["coverage"] as? String)?.lowercased() == "partial" ? " · provisional" : ""
+                    cluster(n,lo,hi,partial)
                 }
             }
         } else {

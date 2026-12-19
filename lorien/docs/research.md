@@ -156,13 +156,17 @@ Use `node tests/browser.mjs "$CHROME" coast` and `coastQuiet` for the actual pag
 
 Final pack 320,225 bytes, SHA-256 `52b69ac7c76550735fecd47b3fda8f59a15e0c66539e6b975c6bf0d84d836611`. The 35 Rust and 12 host tests passed. All 32 journeys passed with each renderer. The [browser driver](../research/browser.mjs) measured p95 Divide / Enter callback times of 1.60 / 1.00 ms for Canvas and 1.00 / 0.60 ms for WebGPU. Both stopped drawing for all 15 idle opportunities. The first `just bench` geometry sample set had p95 175.46 µs and maximum 1,179.04 µs, beyond the 1 ms aim. Two subsequent isolated `node research/frame.mjs` runs had p95 119.00 and 119.08 µs and maxima 199.71 and 189.17 µs. Each comprised 5,000 samples. The cause of the outlier is unknown. Geometry sampling excludes browser input.
 
+19 December 2026, working tree on `41a6290162f8`, arm64 macOS. The sweep above now runs through [Rust compiled to Wasm](../web/src/abi.rs). All 1,500 fading, 180 sustained and 800 irregular cases passed. After `just check`, run `node tests/studies.mjs "$CHROME" webgpu 390 sound` and repeat for `pulse`, then both at 1200. Both widths passed the same fixed-pointer sequence through two levels and back. Duet passed `wheel`, `through`, `continuousWheel`, `coast`, `coastQuiet` and `smallWheel` on WebGPU. Relay passed at 390. The isolated headless profiles used the build directory. Display-link warnings preclude conclusions about physical cadence. The [500-module case](../web/tests/bank.rs) checks the public Rust score and dock choices without running 500 audio engines or measuring GPU throughput.
+
+A 16 ms input stream with 320 ms of flight exposed a stuck landing. The first implementation required 92% of the peak forever. After 40 → 36 or 60 → 40 pixels per event, nothing passed in 4.8 seconds. Resetting the reference every 260 ms leaked 36 of 1,500 flicks and blocked 6 of 180 sustained rolls. A 280 ms falling reference leaked two flicks. With a 400 ms falling reference the [compiled sweep](../research/coast.mjs) admitted 40 → 40 at 352 ms, 40 → 36 at 352 ms and 60 → 40 at 736 ms. All previous schedules passed. These are synthetic event timestamps.
+
 ## Do the same margin landmarks survive extraction?
 
 On the host and parent revision above, preserved the packed page and release Wasm before extracting the margin. The reference Wasm SHA-256 was `e7736224aa2888ac25611b6448f3da1f338a1bebe4ba295097a4fb59a4c5cd53`. The new release Wasm was `61f5d4d6e29dda68310d304284d9361c7ab390fb5b0ec32f62de8ff4159b8264`.
 
-Run `just check` for the [native caller](../research/margin.rs) against the [Wasm entry point](../tests/portable.mjs). With the saved module available, `node tests/portable.mjs target/evidence/duet-before-foundation.wasm` also compares the two Wasm builds. Seven viewport sizes cover both limits and the 740 px width and 580 px height decisions. Each has 33 positions on six paths including simultaneous changes. All 18 fields matched the earlier Wasm exactly in 1,386 layouts. Native debug vs release Wasm gave identical flags and a maximum coordinate difference of 2.85 × 10⁻¹⁴ logical pixels rounded up. Seven malformed inputs were refused. As a negative control, swapping the returned x coordinates of Mark and Write before the comparison failed at width 280, height 320, with 158 in place of 202.
+Run `just check` for the [native caller](../research/margin.rs) against the [Wasm entry point](../tests/portable.mjs). The optional `node tests/portable.mjs target/evidence/duet-before-foundation.wasm` required exact equality at extraction. The [later tuck correction](#returning-to-the-intended-mark) intentionally changes intermediate positions. Seven viewport sizes cover both limits and the 740 px width and 580 px height decisions. Each has 33 positions on six paths including simultaneous changes. All 18 fields matched the earlier Wasm exactly in 1,386 layouts. Native debug vs release Wasm gave identical flags and a maximum coordinate difference of 2.85 × 10⁻¹⁴ logical pixels rounded up. Seven malformed inputs were refused. As a negative control, swapping the returned x coordinates of Mark and Write before the comparison failed at width 280, height 320, with 158 in place of 202.
 
-Ran `node tests/browser.mjs "$CHROME" "$journey"` for margin, phone, selection, reload and blocked on Canvas and WebGPU. All ten passed. Also rendered the output of `just dial` in headless Chromium at 320 × 320. The twelve major marks, shorter ticks and hand at two were visible. The dial is a static public caller. The margin checks exercise native positions and browser interaction. They leave desktop input, focus and drawing open.
+Ran `node tests/browser.mjs "$CHROME" "$journey"` for margin, phone, selection, reload and blocked on Canvas and WebGPU. All ten passed. A separate 320 × 320 still showed the expected ticks and hand position. That check covered drawing alone. The static example was retired on 19 December. The margin checks exercise native positions and browser interaction. They leave desktop input, focus and drawing open.
 
 ## Precision at the public boundary
 
@@ -218,3 +222,196 @@ Can an edited division move with two ancestors without disturbing its own route?
 - A pointer rounded beside the middle vertex gave `Precision` at 272 × 216. On the [six-size sweep](../research/weave.mjs), 87 of 19,584 placements were refused, all at the midpoint. With the caller's coincident vertex rule, all returned within one pixel in normalised horizontal address multiplied by width. The largest sampled horizontal difference between the true junction and its drawn chord was 0.313 logical pixels at 3,840 × 1,600. The closest sampled branch and fork centres were 29.18 pixels apart. The 44-pixel targets can overlap. Actual touch remains open.
 - After one warm-up batch, ten batches of 300 complete layouts at 1,920 × 1,080 took 0.330–0.338 ms per frame across batch means, median 0.332 ms. Each layout reconstructs three divisions and samples 75 strokes of 65 points into 78,000 bytes. Wasm linear memory stayed at 1,179,648 bytes. This excludes projection, canvas paint, input latency and presentation. There is no geometry cache.
 - [Headless Chromium 1248](../tests/weave.mjs) at 1,080 × 680 with motion and 390 × 740 and 320 × 320 with reduced motion exercised all three mouse drags, focus, Escape, Reset and a keyboard edit. A second off-centre drag and cancellation returned to the edited canvas byte for byte. The controls stayed still over two further frames. Chromium reported display-link warnings. No claim about physical refresh, screen readers, a native window or graphics acceleration follows.
+
+## Ribbon
+
+Can the same local drawing inherit position, orientation or deformation, stay smooth in motion and render on web and desktop?
+
+Uncommitted Lorien on parent `2b87b90c4c7e`, Apple M5 Pro, macOS arm64, rustc 1.100.1 and Node 26.13.1. Release settings as above. The Wasm example is 33,123 bytes, SHA-256 `3be5195bbedad3d506dde1609c2e57039d846f85b318362df23be862cab4002a`. The offline page is 60,797 bytes.
+
+### Where the drawing ends
+
+Inspected the Iridium checkout at `22d9d4a`, under `crates/iridium-editor/src/render/`. Its `compositor/frame.rs` keeps viewport work and shaping together. The target in `compositor/target.rs` supplies the view, device, queue and dimensions. Its `quad.rs` submits buffered geometry. Ribbon has no text shaping or retained document. It borrows the separation of composition from target and reuses the [existing web painter](../../ops-bench/examples/atoms/strokes.js). No editor code or dependency was imported.
+
+The [Rust example](../components/examples/ribbon/main.rs) emits 2,422 ordered strokes. Each row contains two endpoints, a radius and three colour channels as eight f32 values. Matching endpoints draw a dot. The last dot is the centre of the browser slider. The bridge lends 77,504 active bytes from an 81,920-byte per-thread buffer until the next draw attempt. The web host copies that prefix to the existing painter. The [Mac host](../components/examples/ribbon/macos.m) gives Metal an immutable copy per submitted frame. Each GPU draws one instanced strip per segment in a single draw call. This small format has no text, clip stack or general fill representation.
+
+### Failures that distinguish the choices
+
+- With a sampled corner at the exact centre, rounding put the two builds on opposite sides at 1,000 × 600 and bend 0.95. The maximum discrepancy was 0.5251465 logical pixels. Using 512 samples hid that corner and matched both builds, but moved the centre off its intended position in the [size sweep](../components/examples/ribbon/tests.rs).
+- Run `just ribbon` and `node research/ribbon.mjs`. The [driver](../research/ribbon.mjs) checks the three centre strands at flat and opposite bends, then takes 1,001 equal steps from zero to full bend at 1,440 × 900. The largest absolute change between consecutive endpoint displacements on either axis must stay below 0.01 logical pixels on this trace. This measures geometric jumps independently of frame timing.
+- After that sweep, measure ten batch means of 250 full drawings each over the same input range from −1 to 1. All variants used the same visible output count. The final caller projects the two ends of each straight cross-section using the original cosine's tangent, then interpolates the other ribs. Both the direction calculation and the repeated work changed, so these timings do not isolate either change.
+
+| Source for direction | Samples | Knot scratch | Largest step change (px) | Median ms per drawing |
+|---|---:|---:|---:|---:|
+| Measured segments | 512 | 12,288 B | 0.53021 | 0.316 |
+| Measured segments | 4,096 | 98,304 B | 0.06854 | 0.539 |
+| Curve tangent | 513 | 12,312 B | 0.00037 | 0.143 |
+
+Final batch means ranged from 0.142 to 0.144 ms. Wasm linear memory stayed at 1,179,648 bytes. These costs exclude the host copy, paint, GPU completion and presentation.
+
+### Host checks
+
+- `just ribbon-compare` on macOS runs the [native and Wasm comparison](../tests/ribbon-parity.mjs) and [offscreen Metal check](../components/examples/ribbon/check.inc). Five sizes × 41 bends, 3,972,080 scalar comparisons, maximum difference zero and four matching refusals. The native check exercised drag, cancellation, 0, an accessibility increment, rest and GPU pixel readback at three grip positions on the M5 Pro. The sandbox exposed no Metal device. The offscreen run with device access passed.
+- `just ribbon-browser "$CHROME" canvas` used Chromium headless shell 1248 with WebGPU withheld. `just ribbon-browser "$CHROME" webgpu` used Chrome 159.0.8154.108 with WebGPU required. The [journeys](../tests/ribbon.mjs) exercised off-centre pickup, Escape, keyboard motion, reversal, straightening, emulated touch in portrait with reduced motion, cancellation and settled controls. Destroying the test page's own WebGPU device returned to Canvas with the same focused grip and allowed a further edit. Browser logs included display-link warnings and Chrome's allocator diagnostic. There were no uncaught page exceptions.
+- Equal drawing commands do not establish identical rasterisation, motion timing or display latency. The web and native hosts own their timing. Physical touch, VoiceOver, the interactive native window on a display, continuous resize through square and the cost of a large network remain unverified.
+
+### Ribbon interaction
+
+19 December 2026, working tree on the same parent and host as the drawing check. Before the change the browser reversal check reported 72 instead of 67. With the [shared edit](../components/examples/ribbon/bend.rs), the caller keeps two doubles per view. The bridge lends one 16-byte result per thread until the next successful edit query or initialisation. The release Wasm grew from 33,123 to 34,264 bytes. Linear memory stayed at 1,179,648 bytes on the drawing sweep.
+
+- `just check` includes [a caller without pixels](../tests/bend.mjs). It interleaves two edits, reads help, previews Restore, rejects invalid input and a stale Restore on a newer bend, and submits zero strokes.
+- The browser journeys above recovered 67% on reversal and the precise touched position after a round trip. The [gallery](../tests/gallery.mjs) left Ribbon straight, changed Weave, played Duet, selected draft text backwards, returned and restored 67%. The draft selection survived. Chrome required WebGPU in both GPU examples.
+- The offscreen Mac check invoked the native button, keyboard and accessibility actions, reversed during travel when motion was enabled and read back three grip positions. The 205-pose drawing comparison remained exact. Direct method calls do not verify physical input, native window appearance or actual VoiceOver announcements.
+
+## Returning to the intended mark
+
+19 December 2026. Uncommitted Lorien on parent `2b87b90c4c7e`, Apple M5 Pro, macOS 26.6.2, Rust 1.100.1, Node 26.13.1. Run from Lorien. Browsers were headless Chromium 156.0.8078.4 for Canvas and Chrome 159.0.8154.108 for WebGPU with isolated profiles.
+
+### What broke
+
+- [Follow and retrace](../tests/browser.mjs) entered the third note but Escape went to the voice name. The old test checked only the next re-entry. Enter through note three, inspect two and edit one. Turn to 390 × 844 and return through two to three. A new entry by name must return to the name. The through journey separately checks a wheel held at the original position.
+- In sourceCancel a 10 ms nudge moved the onset from x = 364.80 to 436.05 in a 1,140 px view. Cancelling a source edit returned the right time at the wrong x = 364.80. Undo reproduced the fault independently. Now compare the projected onset and a 500 × 240 crop of actual waveform ink. A committed timing edit follows the onset. Pitch leaves the window alone. On a fresh visit, undoing a 20 ms edit retains the newer window. Undoing 100 ms puts the old onset back in reach.
+- At 1,920 × 740, a frame 409.975 ms into a 410 ms tuck returned `Precision`. That stopped the browser from scheduling the next frame. Halfway through, gaps were 6 px on desktop and 52.5 px on the phone. [The sweep](../research/margin-edge.mjs) checks 4,310 poses over ten sizes against direct arithmetic. Run `node research/margin-edge.mjs`. Supplying the pre-change Wasm (SHA-256 prefix `bbc8e43e549c`) failed on five refused poses and 4,258 gaps exceeding 10⁻⁹ px. The revised maximum gap and travel error were both 1.82 × 10⁻¹² px or less. No refusals.
+- [AppKit](../tests/macos/return.m) and the browser both restored a stale selection after a newer caret move without typing. A separate focus change to another editor or to Help was also lost. Run `just native` and the browser cases resume and multiline. Both kept the new caret at 2 and respected a later focus choice. With no intervention, the backwards range 5…19 across lines became 6…19 on Shift+Right. AppKit preserves direction in the live text view. This leaves recreation and input methods open.
+
+### One page, two callers
+
+[Rows](../components/src/rows.rs) uses the constant-boundary error estimate of a region. A direct product rounded the representable number just below 9/22 into row 9. Giving each row its start then chose a different owner from an ordinary division at the halfway line. [The checks](../components/tests/rows.rs) cover both sides of the final tie band, the maximum count, a rotated page and two children of a bent division.
+
+Run `cargo bench --locked --offline -p lorien-components --bench rows`. The [driver](../research/rows.rs) uses the same 1,024 deterministic world positions in a bent region and checks every result against a scan. Seven alternating trials, median nanoseconds per pick. Both borrow the same region, with no per-row array. The rows handle occupied 16 bytes on this host.
+
+| Rows | Scan | Pick |
+|---:|---:|---:|
+| 3 | 9.14 | 9.78 |
+| 256 | 55.50 | 14.49 |
+| 4,096 | 553.53 | 25.49 |
+| 65,535 | 8,379.43 | 39.27 |
+
+Three repeat runs put the 65,535-row pick between 38.74 and 39.55 ns. The scan won at three on every run, by less than a nanosecond. Kept one algorithm. This measures identifying a row only. The [revision caller](../components/tests/revision.rs) shows the separate cost and responsibility of resolving an identity. Inserting a change made both a stored ordinal and a repeated hit select file A instead of B. The file and revision still resolved to B at the third position. A hidden relationship gave the same list and count as an absent one. Revocation, disappearance and an ambiguous key refused a write. This is a local fixture over three records. Live permissions, independent sessions, paging and speech are untested.
+
+### Geometry and hosts
+
+`just check` compares [native and Wasm callers](../tests/portable.mjs). The 1,386 margin layouts were within 2.85 × 10⁻¹⁴ px. The earlier exact Wasm comparison above describes a historical extraction. A full tuck now intentionally travels less. In the same inputs, all 441 changes over 10⁻⁹ px from the pre-change module are explained by removing the extra inset times expansion times tuck. The remaining difference was at most 2.28 × 10⁻¹³ px. Keep the optional exact comparison for builds expected to be identical.
+
+For [the three contributors](../web/src/sources.rs), 1,725 layouts differed by at most 2.92 × 10⁻¹¹ px between native Rust and release Wasm and 5.83 × 10⁻¹¹ px from the earlier browser formula. Six invalid calls left the prior result intact. The Duet module grew from 141,858 to 147,336 bytes. `just bench` measured 110.67 µs median, 116.59 µs p95 and 213.25 µs maximum over 5,000 warmed geometry frames. Wasm memory stayed at 1,179,648 bytes. That workload excludes source separation and painting.
+
+`just browser "$CHROME"` passed 37 journeys per renderer. Repeated through and sourceCancel with the extra return assertions on both. Ran `node research/browser.mjs "$CHROME" "$renderer"` at 1,440 × 900. Across 43 source separation frames per renderer, the median and p95 drawing callback were 0.90 and 1.00 ms for Canvas, 1.00 and 1.50 ms for WebGPU. Both scheduled zero drawing callbacks over the next 15 idle display opportunities. These are script and submission times. Headless display-link diagnostics preclude a claim about presentation cadence.
+
+The gallery, Ribbon and Weave checks ran in both browsers. In the 320 px gallery with reduced motion, enter on the third note, inspect the second, move the first by 100 ms and visit Ribbon. On return, reselect that source and press Escape three times. The position, inspected note and original entry survived. Simulated GPU loss in Duet kept focus and the next edit on Canvas. `just ribbon-compare` matched 3,972,080 scalars in 205 poses with four refusals and exercised offscreen Metal. The complete instrument has no native UI here. Physical trackpad, touch, screen reader and subjective motion remain unmeasured.
+
+## Five journeys
+
+19 December 2026. Can the same host move between five kinds of work without changing the geometry vocabulary? Build with `just gallery`. Run `just studies "$CHROME" webgpu`, then `node tests/gallery.mjs "$CHROME" webgpu` for the independent builds. The [driver](../tests/studies.mjs) accepts width and group after the renderer. Set `LORIEN_FRAMES=1` to keep selected frames under target.
+
+The first narrow run left focus in the parent during pointer capture. Escape reached the wrong document and the cancelled cell read 54 instead of 47. The study now focuses its own surface at pickup. The first desktop run with screenshots reached the shared 18 second deadline on the last return. The data and sound journeys now each have their own bounded browser. The deadline is unchanged.
+
+The final journeys passed in headless Chrome with WebGPU required at 390 and 1200 pixels and in a Chromium shell without an adapter at 320 and 1200. The small runs requested reduced motion. The caller dragged and cancelled a point, edited the cell, pulled the margin, visited another revision and recovered the original backward selection. It pressed the last frame, moved across the graph and checked the released frame ID. It edited a harmonic, started muted audio, switched away, verified suspension, followed the drawn route and queried the sample console. The older gallery journeys passed on both hosts. The [projection test](../tests/portable.mjs) checked every page size through 64, seven refusals and retention of the previous output.
+
+The sample history has one local reader. The station performs no service calls. Pulse records elapsed callback intervals, including time outside the measured work. No claim about GPU execution, memory use, physical input, display cadence, assistive output, sound quality or native operation follows from these runs.
+
+### Following marks between stops
+
+19 December 2026. The earlier endpoint checks missed detached labels. Run `node tests/continuity.mjs` after changing a study. Run `just studies "$CHROME" webgpu` after changing a control or its host. The browser journeys run in three independent groups, data, pulse and sound, under the unchanged deadline.
+
+| Journey | Break observed or found in the score | Change to check on the way back |
+|---|---|---|
+| Plot | The guide shrank to a tick while a new bar grew beside it. Three rings then grew from one point. | Follow the endpoints of one guide through the quarter turn. The reading divides the scale at the same fraction throughout. Follow each lake’s share of the filled and empty intervals into its ring, edit and return. |
+| Pulse | Duration labels, shares and the frame callout formed at their destinations. The live trace could advance under an entry. | Sample between journeys. Follow the two ends of each section to the operation and duration. Hold the newest column, release elsewhere and verify its identity. |
+| History | The grip depended on the direction of travel. Text and draft scaled in place. | The margin anchors split into the question and editor. Follow them to the two banks. Return with a backward selection while 18 is available. |
+| Mixer | One slot changed names as the rows met. Gain labels started in empty space. | The selected voice and note retain their own names above their children. Follow a gain back to its waveform. |
+| Station | Route reasons and command controls lacked an origin. Choosing a collaborator substituted names immediately. | Trace the name along the chosen rail, then the console from the root. Verify the command destination. |
+
+The [score check](../tests/continuity.mjs) exercises 13 legs at two sizes with fixed data. It compares forward and inverse coordinates, checks small labels near drawn ink and probes for sudden geometric excursions near the endpoints and the middle. It uses a simple row reference and a recording host. Proximity alone passed the earlier Plot. The first of 31 interior samples failed when the test instead followed each day’s scale through its reading. The second leg checks coverage at division and samples 100 positions for the shares, reach of each branch, stroke bounds and budget. The first day lost its label at 294 × 316. At 940 × 450 the lower arc left the viewport at 80% even though the ring fit. The fold now moves toward the centre and the bend accounts for its open bounds. The compact case exercises all seven days.
+
+The same check rejected riverbanks growing from points and a timeline with no source. Restoring the disconnected branches, starting the Pulse connector at zero length and switching colours at the Mixer split each failed its own check in isolation. The [browser check](../tests/studies.mjs) adds real form fields, reversals during both Plot moves, a route pickup and both new spaces. An intermediate frame exposed overlapping old and new headings. They now share one grid cell sized for both lines.
+
+Lorien's check passed. The gallery and all three groups passed in headless WebGPU at 390 and 1200 pixels and the Canvas fallback at 320 and 1200. Narrow runs used reduced motion. These are samples. The score check does not cover live audio, every frame of a changing feed, platform input or the subjective feel of a transition.
+
+## Agent workstation
+
+Can someone run a check while following a second job and return to a half-written command? Build with `just gallery`. Run `node tests/agents.mjs` for the six WebAssembly probes, command errors and retention limits. Run `node tests/workstation.mjs "$CHROME" webgpu 390` for the [browser journey](../tests/workstation.mjs). Substitute `canvas` for fallback drawing.
+
+Replacing the whole reference transcript cleared a selected `#1` at the next result. Appending rows preserved it. With reduced motion, Escape could leave focus inside the departing terminal. The return now recognises an inert descendant. The browser journey passed in WebGPU at 320, 390, 760 and 1200 pixels and Canvas at 320, 390 and 1200. It also checks a 32-step run while paused, a backward selection across switches, unpinning and keyboard return. Output is bounded to 80 rows per session. Clearing the log or retiring a selected row ends that guarantee. These local jobs exercise no remote authority, transport or operating system terminal.
+
+At 1200 pixels the opening terminal printed across two names on their way into the lower strip. An animation-frame check of the output rectangle against the moving names failed on that transition. The rule now opens into the transcript after the names have cleared. The check covers the first paired entry into the workstation.
+
+## Desk · withdrawn
+
+The two-pane experiment passed its endpoint checks but failed the journey. An entire document scaled from a sidebar initial. No part of the activity became its working surface, and the reading and question were substitutions. The study and its tests were removed. Keep the separate gallery loader. Test the next passage on the marks themselves, including the first quarter and reversal.
+
+## Relay · 19 December 2026
+
+Can someone follow a late sample into the work that produced it, keep that reading nearby, and return to the exact place they stopped typing? The first attempt used separate widgets and passed its endpoint tests. The reference journey exposed the gap. In the revision the camera moves into a station and its centre becomes a working region. A second entry follows the seven points into their individual measurements. A third follows one measurement into its contributors.
+
+The first browser check caught the kept trace reporting the maximum instead of the selected sample. A later run exposed a stale variable in the glyph pass despite passing the build. Intermediate captures exposed crossing labels, strokes running into the footer and a border travelling over the terminal. The current checks include a reversal, a retained backward selection, device loss and a comparison of the displayed pixels with and without native controls.
+
+The previous opening failed the [four-corner test](../components/tests/passage.rs). With the new contour, both sides agreed with the width used for placement to within 0.25 logical pixels at 129 sampled rows and five opening positions for each of 390 × 580, 1280 × 666 and 3840 × 2160. The [Wasm caller](../tests/relay.mjs) checks the pointer projection in both directions, the returned count, the preserved buffer on failure and all 42 readings before and after prefetch. The browser journey checks the outer samples and the terminal margins against the actual working view.
+
+Returning to Kite put an underline through the second line of its label. A wheel over the transcript stopped at the station. The [browser journey](../tests/relay-browser.mjs) reproduced both. It now compares the caption pixels before and after blur, sends a decaying flick, makes a fresh push at the same coordinates and follows the line to Vale. [Line checks](../tests/relay.mjs) compare the original turns and the moving endpoint’s distance from its station. Real trackpad momentum remains an open check.
+
+The first station view dropped two outer relationships and Playback dropped all five. Keeping every station on screen passed the previous checks but left no way out. The [line test](../tests/relay.mjs) now checks local destinations and both moving rims in both directions along nine relationships at 101 fractions on three viewport sizes. The browser follows block 2 four pixels from the edge to the read comparison and the output deadline, checks the sample on arrival and retraces both routes. The first output capture showed the limit through three readings at 320. Nearby values now sit clear of the rule.
+
+The [frame driver](../research/relay-frames.mjs) ran the same four moves into the playback station, into the trace and back twice. Run `node research/relay-frames.mjs "$CHROME"` on the [release gallery and host](rendering-review.md#repeat-the-checks) at 1280 × 830 and device scale 2. Each pack ran four trips without captures. The first trip warmed the renderer. The previous pack (`567ad0692978996e`) took 1,967 ms from the first to the last draw timestamp, with median callback time 0.8 ms and 95th percentile 0.9–1.0 ms across the three warm trips. The revised pack (`051bbe279a8ce592`) took 1,433 ms with median 0.7 ms and 95th percentile 0.9 ms. The movement duration changed from 470 to 355 ms. Captions now reuse their projected positions, the three layouts are cached by viewport and glyphs write directly to the bounded buffer. The measurements cover those changes together.
+
+Both packs got one callback every 33.3 ms, also observed in the idle control on the revised pack. Callback time includes command submission and excludes GPU completion and presentation. The shorter journey establishes no improvement in display cadence. A physical display and trackpad remain necessary to investigate the reported stutter.
+
+On the same four-move driver with the outward routes packaged (`925450afbabbe5ba`), the three warm trips each took 1,450 ms across 88 callbacks. Median callback time was 0.6 ms and the 95th percentile was 0.8 ms. The idle interval here was 16.7 ms. The different baseline prevents a display-rate comparison. This driver does not time lateral crossings.
+
+See the [rendering review](rendering-review.md) for the abstract, outcomes by study, repeatable commands, negative cases and remaining limits. This supersedes the earlier Relay result with a Canvas fallback.
+
+## Returning to the same place
+
+An interrupted Back could restore an obsolete selection on retry. The [route check](../components/tests/navigation_trial.rs) reproduced it. A deliberate edit or focus change now retires the stale bookmark for that visit. Cancelling a preview leaves it intact.
+
+At a fixed height of 610, the [Relay sweep](../tests/relay.mjs) follows both ends of five lines for every width from 390 through 780. The old layout switched sides of a breakpoint in one pixel. Interpolating the station centres alone still left a jump at the rim when the bend changed. With both moving continuously the largest measured endpoint step was 0.961 px or less. A separate approach check failed at 500 × 450 before the elbow moved. It checks the ordering of two lines entering the same station every four pixels from 320 through 1920 at four heights. Run `just check` here. These bounds cover the sampled geometry only.
+
+[Lines](../research/rendering-trial/README.md#lines) exercises all five trials on a timetable. Its packaged [gallery journey](../tests/gallery.mjs) opens the local, advances a stop, leaves the study and returns before retracing the entry. Run `node tests/gallery.mjs "$CHROME" webgpu` after building the gallery.
+
+## Spatial exit and direct movement
+
+The [Relay browser check](../tests/relay-browser.mjs) originally entered Vale on a wheel tick aimed at a line. After the change it stays at the current station. Click to cross, roll out to the map and check focus on Vale. Repeat the crossing and use Escape to retrace it. The 1280 case also reverses a short outward preview. See [drawing checks](rendering-review.md) for commands and limits.
+
+The [Lines driver](../research/rendering-trial/browser.mjs) failed on an unchanged frame during a drag. With pointer capture a crop centred on the stop travels exactly 37 × 31 pixels. The first cancellation comparison caught a keyboard focus colour change, so compare the same focus state on both sides. A separate 53 × 68 move commits without opening a stop. A fresh press there opens the expected timetable. [Native and browser evidence](../research/rendering-trial/README.md#lines).
+
+## Following the same branch · 19 December 2026
+
+On the [release configuration](rendering-review.md#repeat-the-checks), the first browser run at 390 entered the investigation after pressing the buffer line and releasing over the read line. At 320 a cancelled press still took focus from the editor. [The repeated journey](../tests/relay-browser.mjs) kept focus, the backward selection and the station at all three widths. A fresh press still crossed. Four runs of `node research/relay-frames.mjs "$CHROME"` at 1280 × 830 and scale 2 gave 88 callbacks each. Median draw time was 0.70 ms and the largest callback took 6.40 ms. No observed interval exceeded 20 ms. This headless measurement cannot establish physical display smoothness.
+
+The [two-host test](../research/rendering-trial/ink.rs) initially accepted a fresh point placed exactly on the tip of the previous stroke. Both builds now refuse that point and accept the real tip. [Repeat parity and drawing](../research/rendering-trial/README.md) for each. Native and Wasm agreed on all 574 poses, 4,018 picks and ten refusals per build. The 10,000-call runs averaged 5.49 µs for Playback and 11.15 µs for Lines in Node, excluding GPU work. Both reported 1,114,112 bytes of Wasm memory. These figures describe one fixed workload.
+
+## Redirecting a split · 19 December 2026
+
+On the [same checkout and host](rendering-review.md#repeat-the-checks), run `cargo test --locked --offline -p lorien --test motion` and `cargo test --locked --offline -p lorien --doc`. At a quarter turn the next leg used (4, 16) at full extent instead of (1, 4) at one quarter. Refusing the first draw also promoted its unseen destination. A third case lost a visible extent to underflow. Each failed before correction. The [bounded sweep](../tests/motion.rs) uses three slots, two coordinates and 38 direct arrangements. All 940 legal ordered pairs continued and reversed at five fractions, checking start, midpoint and end. The [foreign placement](../API.md#move-divide-and-gather) fails to compile with E0521.
+
+Repeat the [two host checks](../research/rendering-trial/README.md) for Playback and Lines. Each agreed on 574 poses, 4,018 picks and ten refusals. Offscreen Metal and headless WebGPU exercised 390 × 640 and 1280 × 720. Both were idle after settling. The Node runs averaged 5.38 and 11.24 µs per drawing respectively, excluding rendering. Both used 1,114,112 bytes of Wasm linear memory. Packing the empty frame beside the optional root raised Lines to 445,321 bytes. Separating their storage brought the same gallery build to 423,817 bytes. Before retention it measured 418,777 bytes. These results cover one root per trial thread. They cannot establish subject identity, human perception of motion or the continuity of arbitrary host drawing.
+
+## One Relay submission
+
+19 December 2026, [release build and host](rendering-review.md#repeat-the-checks). Run `just check`, then `node tests/relay-browser.mjs "$CHROME" 320 webgpu`. The [packet check](../tests/relay.mjs) changes one field at a time, replays a submission and exhausts the site, stroke, triangle, glyph and input budgets. The previous packet survives. In Chrome a stale caption prevented all draw and submission counters from advancing. A click during the refusal left the route unchanged. Restoring measurement resumed submission. The 390 and 1280 runs exercised normal motion.
+
+`node research/relay-frames.mjs "$CHROME"` sampled four trips from the overview through the station and Playback and back at 1280 × 830, device scale 2. Each had 88 callbacks. Median draw time ranged from 0.8 to 1.2 ms and the 95th percentile from 1.4 to 2.3 ms. No measured interval within a trip exceeded 20 ms. This includes browser work through submission and excludes GPU completion. The headless callback interval at rest was 16.67 ms. These timings cannot establish physical display cadence. The separate drawing module adds 28,602 Wasm bytes. Its linear memory stayed at 3,276,800 bytes. The composition still chooses the parent of each mark and how far to move it.
+
+## Retained overview and projection · 19 December 2026
+
+Working tree on `2b87b90`, arm64 macOS, rustc 1.100.1 and Node 26.13.1. Run `just check`, `just bench` and `node research/nearest.mjs`. On three poses, 300 queries each, the largest difference from the exhaustive distance was 1.14 × 10⁻¹³ logical pixels. The 5,000 warmed geometry frames used a fixed 1,179,648 byte Wasm buffer. Median was 114 µs, p95 127 µs, maximum 336 µs. This measures the instrument geometry only.
+
+The [packet test](../tests/relay.mjs) refuses a fresh child at 290 after 30, accepts 32.6 at 1% and rejects a misplaced centre while retaining the prior motion. It reorders the strokes and reverses a redirected leg. The Relay instance held 3,276,800 bytes without growth. Run `node tests/relay-browser.mjs "$CHROME" 390 webgpu` and repeat at 320 and 1280. All three passed in isolated headless Chrome. A profile under the build directory was used. The sandboxed launch stalled before context creation. The isolated retry emitted display-link warnings, so these journeys establish interaction and WebGPU submission only. Physical gesture feel, refresh rate and continuity across separate layouts remain unverified.
+
+## Dock and destination checks
+
+19 December 2026. On the same working tree, [a child dock](../components/tests/dock.rs) reported 40 × 150 instead of 220 × 150 before clipping the parent edge to the occupied interval. [Decimal zoom ratios](../components/tests/navigation.rs) previously returned `Fraction` at arrival. All four corners now enter a strict child dock across eight ratios and three attraction curves.
+
+To challenge the [bank test](../web/tests/bank.rs), change the sign of entry in the visit, then separately substitute 0.75 for the camera address. The previous round trip accepted both. The original pick must reach (256, 225) in the inspection view. The wrong track landed near (−339, 175), the wrong time near (−7244, 225). Both altered callers now fail.
+
+## Journey storage
+
+19 December 2026. Working tree on `41a6290162f8`, arm64 macOS 26.6.2, rustc 1.100.1. Run `cargo run --release --locked --offline -p lorien-components --example journey-size`. The [driver](../research/journey-size.rs) uses `size_of` with one-byte subject IDs. Release executable SHA-256 `e0c155a4e82fcdc35cce56303260e9716a7e14e0479bab74be2044e215db0679`.
+
+| Slots | Reserved legs | Journey bytes | Composition bytes including journey | Candidate leg array bytes |
+|---:|---:|---:|---:|---:|
+| 7 | 2 | 888 | 1,088 | 848 |
+| 10 | 2 | 1,224 | 1,504 | 1,184 |
+| 10 | 8 | 4,776 | 5,056 | 4,736 |
+| 100 | 2 | 11,304 | 13,832 | 11,264 |
+
+Protecting a pair while open adds 24 bytes per journey on this host. Adding the three rail endpoints to Station costs 416 bytes per native composition. The candidate array grows by 336 bytes. It lets a refused plan preserve the old route. Reserve only the legs needed for the reversible journey. Revisit storage if callers need many mostly empty routes. These are inline type sizes. They exclude packets and say nothing about peak stack, WebAssembly layout or process memory.

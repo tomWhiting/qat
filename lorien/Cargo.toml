@@ -51,10 +51,6 @@ path = "research/batch.rs"
 harness = false
 
 [[example]]
-name = "dial"
-test = true
-
-[[example]]
 name = "weave"
 path = "examples/weave/main.rs"
 crate-type = ["cdylib"]

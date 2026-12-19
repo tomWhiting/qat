@@ -5,6 +5,9 @@
 use lorien::{Area, Error, Knot, Line, Point, Trace};
 use one_path::{Mode, Path, sample_between};
 
+mod sources;
+pub use sources::Sources;
+
 #[cfg(target_arch = "wasm32")]
 #[expect(
     unsafe_code,
@@ -187,13 +190,8 @@ impl Pose {
         if zoom == 0.0 {
             return Ok((points, centre));
         }
-        // Once the path is straight, enter 160 ms of the four-second phrase.
-        // The selected onset sits at 32% of the viewport, with room for decay.
-        let lens = Area::rect(
-            Point::new(self.width * 25.0f64.mul_add(-self.address, 0.32), 0.),
-            25. * self.width,
-            self.height,
-        )?;
+        let (left, width) = sources::inspection(self.width, self.address);
+        let lens = Area::rect(Point::new(left, 0.), width, self.height)?;
         for (i, p) in (0..=STEPS).zip(&mut points) {
             *p = p.toward(lens.at(f64::from(i) / f64::from(STEPS), 0.5)?, zoom);
         }

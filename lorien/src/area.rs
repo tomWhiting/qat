@@ -29,8 +29,8 @@ struct Cut<'a> {
     head: Point,
     tail: Point,
     reversed: bool,
-    // Minimum share across the full curve, for each child.
-    shares: [f64; 2],
+    // Full extent of the divider in its oriented parent.
+    range: [f64; 2],
     slope: f64,
 }
 
@@ -57,14 +57,14 @@ impl<'a> Cut<'a> {
         let tail = axis.orient(line.at(1.0)?.point);
         let mut prev = Point::new(head.x, -1.);
         let mut slope = 0.0_f64;
-        let mut shares = [1.0_f64, 1.0];
+        let mut range = [1.0_f64, 0.0_f64];
         let mut valid = true;
         line.walk(|p, _| {
             let p = axis.orient(p);
             valid &= p.y > prev.y && p.x > 0.0 && p.x < 1.0;
             slope = slope.max(((p.x - prev.x) / (p.y - prev.y)).abs());
-            shares[0] = shares[0].min(p.x);
-            shares[1] = shares[1].min(1. - p.x);
+            range[0] = range[0].min(p.x);
+            range[1] = range[1].max(p.x);
             prev = p;
         });
         if !valid {
@@ -83,9 +83,38 @@ impl<'a> Cut<'a> {
             axis,
             inside: &line.knots[lo..hi],
             reversed: line.start > line.end,
-            shares,
+            range,
             slope,
         })
+    }
+
+    // Only the part of the divider reached by this descendant contributes.
+    // Extrema of a clipped polyline occur at its ends or an interior knot.
+    fn range_between(self, start: f64, end: f64) -> [f64; 2] {
+        if start <= 0. && end >= 1. {
+            return self.range;
+        }
+        let ordinate = |k: &Knot| self.axis.orient(k.p).y;
+        let (first, last) = if self.reversed {
+            (
+                self.inside.partition_point(|k| ordinate(k) > end),
+                self.inside.partition_point(|k| ordinate(k) > start),
+            )
+        } else {
+            (
+                self.inside.partition_point(|k| ordinate(k) < start),
+                self.inside.partition_point(|k| ordinate(k) < end),
+            )
+        };
+        let a = self.width(start);
+        let b = self.width(end);
+        let (mut min, mut max) = (a.min(b), a.max(b));
+        for knot in &self.inside[first..last] {
+            let x = self.axis.orient(knot.p).x;
+            min = min.min(x);
+            max = max.max(x);
+        }
+        [min, max]
     }
 
     fn width(self, y: f64) -> f64 {
@@ -213,6 +242,37 @@ impl Area<'_> {
         Frame::new(origin, Point::new(width, 0.0), Point::new(0.0, height)).map(Self::Root)
     }
 
+    /// Logical room on each axis. Carry the occupied interval back through
+    /// each cut. Products of minimum shares are conservative for successive
+    /// bends. These are local scales, not an inscribed rectangle.
+    #[must_use]
+    pub fn spans(&self) -> Point {
+        self.room(Point::default(), Point::new(1., 1.))
+    }
+
+    fn room(&self, low: Point, high: Point) -> Point {
+        match self {
+            Self::Root(frame) => frame.spans(),
+            Self::Part { division, second } => {
+                let cut = division.cut;
+                let orient = |p| cut.axis.orient(p);
+                let (mut lo, mut hi) = (orient(low), orient(high));
+                let [min, max] = cut.range_between(lo.y, hi.y);
+                let share = if *second {
+                    lo.x = mix(min, 1., lo.x);
+                    hi.x = mix(max, 1., hi.x);
+                    1. - max
+                } else {
+                    lo.x *= min;
+                    hi.x *= max;
+                    min
+                };
+                let size = orient(division.parent.room(orient(lo), orient(hi)));
+                orient(Point::new(size.x * share, size.y))
+            }
+        }
+    }
+
     #[must_use]
     pub const fn depth(&self) -> u8 {
         match self {
@@ -225,13 +285,33 @@ impl Area<'_> {
         match self {
             Self::Root(frame) => frame.tolerance(),
             Self::Part { division, second } => {
-                let share = division.cut.shares[usize::from(*second)];
+                let [min, max] = division.cut.range;
+                let share = if *second { 1. - max } else { min };
                 division
                     .cut
                     .axis
                     .orient(Point::new(division.error.x / share, division.error.y))
             }
         }
+    }
+
+    /// Local rounding allowance at a boundary of constant x ([`Axis::Across`])
+    /// or y ([`Axis::Down`]). Use an inclusive comparison against the boundary
+    /// plus this value to match the first child's ownership in [`Division::pick`].
+    /// This is numerical uncertainty, independent of a control's hit radius.
+    #[must_use]
+    pub fn boundary_tolerance(&self, axis: Axis) -> f64 {
+        self.crossing_error(axis, 0.).x
+    }
+
+    fn crossing_error(&self, axis: Axis, slope: f64) -> Point {
+        let local = axis.orient(self.tolerance());
+        // In the worst direction a small error along the line also moves
+        // the crossing by slope × error. Normalising a child amplifies both.
+        Point::new(
+            4.0_f64.mul_add(f64::EPSILON, slope.mul_add(local.y, local.x)),
+            local.y,
+        )
     }
 
     /// Divide across either pair of opposite edges in *local* coordinates.
@@ -242,14 +322,8 @@ impl Area<'_> {
             return Err(Error::Depth);
         }
         let cut = Cut::new(line)?;
-        let local = cut.axis.orient(self.tolerance());
-        // In the worst direction a small error along the line also moves
-        // the crossing by slope × error. Normalising a child amplifies both.
-        let error = Point::new(
-            4.0_f64.mul_add(f64::EPSILON, cut.slope.mul_add(local.y, local.x)),
-            local.y,
-        );
-        if error.x > MAX_ERROR * cut.shares[0].min(cut.shares[1]) {
+        let error = self.crossing_error(cut.axis, cut.slope);
+        if error.x > MAX_ERROR * cut.range[0].min(1. - cut.range[1]) {
             return Err(Error::Precision);
         }
         Ok(Division {

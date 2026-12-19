@@ -1,0 +1,19 @@
+[package]
+name = "pip-motion"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+path = "Motion/lib.rs"
+
+[dependencies]
+lorien = { path = "../lorien" }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1

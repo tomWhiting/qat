@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en" data-study="STUDY_NAME">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lorien</title>
+<style>
+:root{color-scheme:dark;background:#09111e;color:#e4eefb;font:15px/1.4 system-ui,sans-serif;
+ --mint:#80ebd1;--dim:#a3b6cd;--rule:#293d53}
+*{box-sizing:border-box}
+body{margin:0;display:grid;place-items:center;min-height:100dvh;background:radial-gradient(ellipse at 47% 48%,#101f32,transparent 74%)}
+article{width:min(100%,1100px);height:clamp(480px,94dvh,820px);padding:0 clamp(12px,4vw,62px);display:grid;grid-template-rows:auto 1fr auto}
+header,footer{display:flex;align-items:center;gap:12px;min-height:58px}
+header{margin-top:10px;height:76px}footer{height:66px}header>div{min-width:0}footer{justify-content:space-between;margin-bottom:10px}
+main{position:relative;isolation:isolate}
+canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+h1{font-size:clamp(19px,3vw,29px);letter-spacing:-.035em;font-weight:480;line-height:1.16;margin:0}
+#context{margin-bottom:4px;color:var(--dim);font-size:13px}
+output{font-size:14px;color:#bacce1;font-variant-numeric:tabular-nums}
+input,textarea,button{font:inherit;letter-spacing:inherit;background:transparent;color:inherit;border:0;padding:0;min-width:0}
+button{min-height:40px;color:var(--mint);cursor:pointer;transition:color .15s,background-color .15s}
+button:hover{color:white}button:disabled{color:var(--dim);cursor:default}
+#back{overflow:hidden;transform-origin:right;width:38px;font-size:24px;flex:none}
+#action{margin-left:auto;line-height:1.2;transform-origin:right;transition:transform .35s;flex:none}
+#action.stowed{transform:scaleX(0)}
+.incoming{display:grid;overflow:hidden}
+.incoming>span,.incoming::before{grid-area:1/1;min-width:0;align-self:stretch}
+.incoming>span{display:block;animation:feed .32s ease-in-out both}
+.incoming::before{content:attr(data-was) / "";animation:roll .32s ease-in-out both;pointer-events:none}
+@keyframes feed{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes roll{from{transform:translateY(0)}to{transform:translateY(-100%)}}
+#back:focus-visible{outline-offset:-3px}
+input[type=number]::-webkit-inner-spin-button{appearance:none}
+[id^=cell-],[id^=store-]{padding-right:20px;text-shadow:0 0 4px #09111e,0 0 6px #09111e}
+[id^=cell-]{appearance:textfield;text-align:right!important;font-size:15px!important;font-variant-numeric:tabular-nums}
+[id^=amount-]{text-align:left}
+main .value{color:var(--mint)}
+
+#next{flex:none;max-width:50%;text-align:right}
+main>:not(canvas){position:absolute;left:0;top:0;transform-origin:center;white-space:pre-line;line-height:1.36;font-variant-numeric:tabular-nums}
+main:focus{outline:0}
+[id^=amount-]{text-shadow:0 0 3px #0a1523,0 0 5px #0a1523}
+main span,main p{pointer-events:none;margin:0}
+main button{touch-action:none;min-width:38px}
+main button:hover{background:#adcbea10;border-radius:6px}
+input,textarea{min-height:38px;font-size:16px;border-bottom:1px solid #5f829e;border-radius:0;resize:none}
+input[type=number]{text-align:right;color:var(--mint);font-size:18px}
+textarea{height:74px;padding:4px}
+::placeholder{color:#aabaca}
+:focus-visible{outline:2px solid #ffc580;outline-offset:2px;border-radius:4px}
+.mono{font:14px/1.55 ui-monospace,monospace}
+.dim{color:var(--dim);font-size:13px}
+.mid{text-align:center}
+.prose{font:clamp(17px,2vw,24px)/1.45 Georgia,serif;letter-spacing:-.015em}
+@media(max-width:600px){header,footer{gap:7px}button,output{font-size:13px}#context,.dim{font-size:12px}#action{max-width:110px}main .prose{font-size:17px}}
+@media(prefers-reduced-motion:reduce){button,#action{transition:none}.incoming::before{display:none}.incoming>span{animation:none}}
+@media(forced-colors:active){canvas{background:#09111e;forced-color-adjust:none}}
+</style>
+<article>
+<header><button id="back" aria-label="Back" title="Back (Escape)">←</button>
+<div><div id="context"></div><h1></h1></div><button id="action"></button></header>
+<main aria-label="Study"><canvas aria-hidden="true"></canvas></main>
+<footer><output></output><button id="next"></button></footer>
+</article>
+<script type="module">/* host */</script>
+</html>

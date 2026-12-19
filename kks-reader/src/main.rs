@@ -1,5 +1,8 @@
 //! kks-reader: listen to a long answer, keep the original in reach.
 
+#[cfg(feature = "mouth-client")]
+#[path = "../recent/src/mouth.rs"]
+mod mouth;
 mod desktop;
 mod history;
 mod tui;
@@ -157,6 +160,10 @@ fn engine(args: &Args) -> io::Result<Box<dyn SpeechEngine>> {
              its own audio",
         ));
     }
+    #[cfg(feature = "mouth-client")]
+    if name == "voicecore" {
+        return mouth::engine();
+    }
     if name == "exec" {
         // Any program: no Kokoro model is looked for.
         let program = choice(args, "speech-cmd", "KKS_SPEECH_CMD").ok_or_else(|| {
@@ -214,6 +221,28 @@ fn player(args: &Args) -> io::Result<Box<dyn PlaybackClock>> {
 /// rewriting command at once, as kks-live does: no question and nothing
 /// printed. `--mode direct` and `--consent no` keep everything local.
 fn job(args: &Args, mode: PromptMode) -> io::Result<Job> {
+    configured_job(args, mode, None)
+}
+
+fn configured_job(
+    args: &Args,
+    mode: PromptMode,
+    instructions: Option<kks_reader::transform::Instructions>,
+) -> io::Result<Job> {
+    let transformer = transformer(args, mode, instructions)?;
+    let local = mode == PromptMode::Direct || args.get("consent") == Some("no");
+    Ok(Job {
+        mode: if local { PromptMode::Direct } else { mode },
+        transformer,
+        engine: engine(args)?,
+    })
+}
+
+fn transformer(
+    args: &Args,
+    mode: PromptMode,
+    instructions: Option<kks_reader::transform::Instructions>,
+) -> io::Result<Box<dyn Transformer>> {
     let local = mode == PromptMode::Direct || args.get("consent") == Some("no");
     let transformer: Box<dyn Transformer> = if local {
         Box::new(Direct)
@@ -228,13 +257,10 @@ fn job(args: &Args, mode: PromptMode) -> io::Result<Job> {
         if let Some(model) = choice(args, "rewrite-model", "KKS_REWRITE_MODEL") {
             rewriter.model = model;
         }
+        rewriter.instructions = instructions;
         Box::new(Model(rewriter))
     };
-    Ok(Job {
-        mode: if local { PromptMode::Direct } else { mode },
-        transformer,
-        engine: engine(args)?,
-    })
+    Ok(transformer)
 }
 
 fn mode(args: &Args, name: &str, default: PromptMode) -> io::Result<PromptMode> {
@@ -403,6 +429,11 @@ fn inspect(args: &Args) -> io::Result<ExitCode> {
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "mouth-client")]
+    if !matches!(raw.first().map(String::as_str), Some("mouth-voices" | "desktop-read")) {
+        eprintln!("Use the Voicecore helper through Reader.");
+        return ExitCode::FAILURE;
+    }
     let args = Args::parse(&raw);
     let help = args.get("help").is_some() || raw.iter().any(|a| a == "-h");
     let result = match args.positional.first().map(String::as_str) {
@@ -415,6 +446,9 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("check") => run_check(&args),
+        #[cfg(feature = "mouth-client")]
+        Some("mouth-voices") => mouth::discover(&raw),
+        Some("desktop-prompts") => desktop::prompts(),
         Some("desktop-read") => desktop::read(&args),
         Some("desktop-history") => desktop::history(),
         Some("recent") if raw.first().is_some_and(|arg| arg == "recent") => recent(&raw[1..]),

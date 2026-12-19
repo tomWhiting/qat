@@ -16,6 +16,8 @@ fn arrange_on_an_ellipse_and_use_that_same_ellipse_for_input() {
         let f = f64::from(n) / 24.;
         let position = boundary.at(f).expect("position").point;
         assert!(region.contains(position, 0.).expect("perimeter"));
+        let picked = boundary.nearest(position).expect("pick the attachment");
+        assert!(picked.point.distance(position) < 1e-10);
         let original = curve.along(f, 24.).expect("curve sample").0;
         assert!(position.distance(Point::from(original)) < 0.02);
     }

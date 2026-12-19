@@ -122,6 +122,11 @@ pub fn cancel_jobs() {
     }
 }
 
+/// A network engine also has to stop when the reader closes.
+pub fn jobs_cancelled() -> bool {
+    locked(&JOBS).closed
+}
+
 /// Kokoro's timestamped model through the `koko` command. One run per
 /// sentence, so word times arrive with the audio they describe.
 pub struct Kokoro {
@@ -195,17 +200,35 @@ pub fn word_times(sentence: &str, tsv: &str, duration_ms: u64) -> io::Result<Vec
     if rows.next().map(str::trim_end) != Some("word\tstart_sec\tend_sec") {
         return Err(io::Error::other("Kokoro word timing header is missing"));
     }
+    align_words(
+        sentence,
+        rows.filter(|row| !row.trim().is_empty()).map(|row| {
+            let mut fields = row.rsplitn(3, '\t');
+            let end = word_ms(fields.next())?;
+            let start = word_ms(fields.next())?;
+            Ok((fields.next().unwrap_or(""), start, end))
+        }),
+        duration_ms,
+    )
+}
+
+/// Match timestamped tokens to the exact spoken sentence, in source order.
+/// # Errors
+/// Reject reversed or out-of-bounds times.
+pub fn align_words<'a>(
+    sentence: &str,
+    rows: impl Iterator<Item = io::Result<(&'a str, u64, u64)>>,
+    duration_ms: u64,
+) -> io::Result<Vec<Word>> {
     let mut at = 0;
     let mut clock = 0;
     let mut words = Vec::new();
-    for row in rows.filter(|row| !row.trim().is_empty()) {
-        let mut fields = row.rsplitn(3, '\t');
-        let end = word_ms(fields.next())?;
-        let start = word_ms(fields.next())?;
-        let spelling = fields.next().unwrap_or("").trim();
+    for row in rows {
+        let (spelling, start, end) = row?;
+        let spelling = spelling.trim();
         if start < clock || end < start || end > duration_ms + SLACK_MS {
             return Err(io::Error::other(
-                "Kokoro word times do not fit the audio they came with",
+                "Word times do not fit the audio they came with",
             ));
         }
         clock = start;
@@ -299,6 +322,7 @@ impl SpeechEngine for Kokoro {
         let wav = dir.0.join("speech.wav");
         let log = dir.0.join("koko.log");
         let mut koko = Command::new(&self.program);
+        koko.env_remove("KKS_MOUTH_TOKEN");
         koko.env("PIPER_ESPEAKNG_DATA_DIRECTORY", &self.home)
             .env("RUST_LOG", "off")
             .arg("--model")
@@ -379,6 +403,7 @@ impl SpeechEngine for ExecSpeech {
         let wav = dir.0.join("speech.wav");
         let log = dir.0.join("speech.log");
         let mut program = Command::new(&self.program);
+        program.env_remove("KKS_MOUTH_TOKEN");
         program
             .arg(&wav)
             .stdin(Stdio::piped())
@@ -464,6 +489,7 @@ impl Queue {
         drop(ours.set_read_timeout(Some(PATIENCE)));
         drop(ours.set_write_timeout(Some(PATIENCE)));
         let child = Command::new(&self.program)
+            .env_remove("KKS_MOUTH_TOKEN")
             // The user's mpv scripts and settings stay out of this player.
             .args(["--no-config", "--idle=yes", "--no-video", "--no-terminal"])
             // Wait at the end of what exists and carry on when more arrives.
@@ -567,6 +593,17 @@ impl Queue {
         dir.join(format!("{index}.wav")).display().to_string()
     }
 
+    // mpv can still report a packet before the target on the first polls
+    // after unpausing. A new seek, including a backward one, sets its own
+    // target. EOF below remains authoritative even for a short final word.
+    fn observe_position(&mut self, ms: u64) {
+        if self.sought.is_some_and(|target| ms < target) {
+            return;
+        }
+        self.sought = None;
+        self.position = ms;
+    }
+
     /// Make file `index` current at rendition time `ms`, keeping the pause
     /// state the listener chose.
     fn jump(&mut self, index: usize, ms: u64) -> Result<(), String> {
@@ -620,7 +657,6 @@ impl PlaybackClock for Queue {
         if let (true, Some(ms)) = (self.paused, self.sought) {
             return Ok(ms);
         }
-        self.sought = None;
         let index = self.prop("playlist-pos")?.u64().map(|i| i as usize);
         self.playable()?;
         let Some((index, (base, end))) = index.and_then(|i| Some((i, *self.chunks.get(i)?))) else {
@@ -643,8 +679,9 @@ impl PlaybackClock for Queue {
         {
             return Ok(self.position);
         }
-        self.position = (base + (seconds.max(0.0) * 1000.0).round() as u64).min(end);
+        self.observe_position((base + (seconds.max(0.0) * 1000.0).round() as u64).min(end));
         if self.prop("eof-reached")? == Json::Bool(true) {
+            self.sought = None;
             self.position = end;
             // mpv moves on by itself when a file is appended. This covers
             // the append that lands just as it reaches the end.
@@ -728,6 +765,7 @@ impl PlaybackClock for Queue {
         self.chunks.clear();
         self.buffer.clear();
         self.refused = None;
+        self.sought = None;
         self.position = 0;
     }
 }
@@ -741,6 +779,22 @@ impl Drop for Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_does_not_publish_the_old_packet_after_a_seek() {
+        let mut queue = Queue::new("unused", Vec::new());
+        queue.position = 2_540;
+        queue.sought = Some(queue.position);
+        queue.observe_position(9);
+        assert_eq!(queue.position, 2_540);
+        queue.observe_position(2_551);
+        assert_eq!(queue.position, 2_551);
+        assert_eq!(queue.sought, None);
+        queue.position = 100;
+        queue.sought = Some(100);
+        queue.observe_position(101);
+        assert_eq!(queue.position, 101);
+    }
 
     // Rows as the local koko 0.1 wrote them for these sentences.
     const LIST: &str = "word\tstart_sec\tend_sec\n1\t0.000\t0.293\n.\t0.293\t0.522\nSet\t0.522\t0.714\n\

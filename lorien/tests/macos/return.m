@@ -1,16 +1,7 @@
 // Native caller of the same Rust margin as Duet. A real window and text
 // system, driven one frame at a time without activating the application.
 #import <AppKit/AppKit.h>
-#include <stdbool.h>
-#include <stdint.h>
-
-extern const double *lorien_margin(double, double, double, double, double, double, double);
-extern bool lorien_tuck(uint32_t, uint32_t, uint32_t, double);
-extern bool lorien_parked(void);
-extern bool lorien_reveal(void);
-extern const double *lorien_landing(void);
-extern void lorien_intervene(void);
-extern void lorien_close_margin(void);
+#include "../../bridge/margin.h"
 
 static void check(bool ok, const char *what) {
     if (!ok) {
@@ -18,6 +9,20 @@ static void check(bool ok, const char *what) {
         exit(1);
     }
 }
+
+@interface MarginWindow : NSWindow
+@end
+
+@implementation MarginWindow
+- (BOOL)makeFirstResponder:(NSResponder *)next {
+    NSResponder *previous = self.firstResponder;
+    BOOL accepted = [super makeFirstResponder:next];
+    // During a tuck the bookmark is parked. A normal landing has already
+    // consumed it. Only a newer focus choice during return can retire it.
+    if (accepted && self.firstResponder != previous) lorien_intervene();
+    return accepted;
+}
+@end
 
 @interface Host : NSObject <NSTextViewDelegate>
 @property(strong) NSWindow *window;
@@ -29,7 +34,7 @@ static void check(bool ok, const char *what) {
 @implementation Host
 - (instancetype)init {
     if ((self = [super init])) {
-        _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1140, 740)
+        _window = [[MarginWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1140, 740)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         _draft = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 120)];
         _draft.richText = NO;
@@ -56,6 +61,10 @@ static void check(bool ok, const char *what) {
 }
 - (void)textDidChange:(NSNotification *)notification {
     lorien_intervene();
+}
+- (void)textViewDidChangeSelection:(NSNotification *)notification {
+    // Keyboard selection and caret moves need not change any text.
+    if (_window.firstResponder == _draft) lorien_intervene();
 }
 - (void)frame:(double)t {
     NSSize size = _window.contentView.bounds.size;
@@ -122,8 +131,46 @@ int main(void) {
         check([d.string isEqual:@"!Keep this backwards."], "fresh edit");
         check(NSEqualRanges(d.selectedRange, NSMakeRange(1, 0)), "fresh caret");
         check(host.window.firstResponder == d, "fresh focus");
+        [host.tuck performClick:nil];
+        [host settle];
+        [host.peek performClick:nil];
+        [host frame:0.5];
+        check([host.window makeFirstResponder:d], "caret-only focus");
+        [d moveRight:nil];
+        check(NSEqualRanges(d.selectedRange, NSMakeRange(2, 0)), "moved without typing");
+        [host settle];
+        check(NSEqualRanges(d.selectedRange, NSMakeRange(2, 0)), "caret-only intervention wins");
+        check(host.window.firstResponder == d, "focus after caret move");
+        NSString *lines = @"First line.\nSecond line.\nLast line.";
+        [d insertText:lines replacementRange:NSMakeRange(0, d.string.length)];
+        d.selectedRange = NSMakeRange(19, 0);
+        for (int i = 0; i < 14; i++) [d moveLeftAndModifySelection:nil];
+        check(NSEqualRanges(d.selectedRange, NSMakeRange(5, 14)), "multiline selection");
+        [host.tuck performClick:nil];
+        [host settle];
+        [host.peek performClick:nil];
+        [host frame:0.5];
+        [host.tuck performClick:nil];
+        [host frame:0.75];
+        [host.peek performClick:nil];
+        [host settle];
+        check([d.string isEqual:lines] && host.window.firstResponder == d, "multiline draft and focus");
+        check(NSEqualRanges(d.selectedRange, NSMakeRange(5, 14)), "return across lines");
+        [d moveRightAndModifySelection:nil];
+        check(NSEqualRanges(d.selectedRange, NSMakeRange(6, 13)), "multiline moving end");
+        // Another surface can take focus without editing the parked draft.
+        NSTextView *other = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 20, 160, 40)];
+        [host.window.contentView addSubview:other];
+        [host.tuck performClick:nil];
+        [host settle];
+        [host.peek performClick:nil];
+        [host frame:0.5];
+        check([host.window makeFirstResponder:other], "second editor available");
+        [host settle];
+        check(host.window.firstResponder == other, "new focus wins without a text edit");
+        check(lorien_landing() == NULL, "no stale return after focus change");
         lorien_close_margin();
-        printf("AppKit: x %.1f -> %.1f -> %.1f, backwards 5..9 -> 6..9, edit caret 1\n",
+        printf("AppKit: x %.1f -> %.1f -> %.1f, backwards 5..9 -> 6..9, edit caret 1, moved caret 2, multiline 5..19 -> 6..19, second editor kept focus\n",
                initial.origin.x, mid.origin.x, d.frame.origin.x);
     }
     return 0;

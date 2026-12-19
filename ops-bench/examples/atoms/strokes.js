@@ -58,7 +58,7 @@ struct Out {
   let margin = vec2f(ink.x + view.z);
   let p = mix(-margin,vec2f(len,0.)+margin,corner);
   let xy = ends.xy + along*p.x + vec2f(-along.y,along.x)*p.y;
-  let pos = xy/view.xy*vec2f(2.,-2.)+vec2f(-1.,1.);
+  let pos = (xy+vec2f(0.,view.w))/view.xy*vec2f(2.,-2.)+vec2f(-1.,1.);
   return Out(vec4f(pos,0.,1.),p,vec2f(len,ink.x),ink.yzw);
 }
 @fragment fn fs(in:Out)->@location(0) vec4f {
@@ -66,9 +66,9 @@ struct Out {
   let a = clamp(0.5+(in.size.y-d)/view.z,0.,1.);
   return vec4f(in.rgb*a,a);
 }`
-export async function accelerate(install) {
+export async function accelerate(install, layers) {
   const adapter = await navigator.gpu?.requestAdapter()
-  if (!adapter) return
+  if (!adapter) return layers?.unavailable()
   const device = await adapter.requestDevice()
   const gpu = document.createElement('canvas')
   const context = gpu.getContext('webgpu')
@@ -105,14 +105,20 @@ export async function accelerate(install) {
     entries: [{ binding: 0, resource: { buffer: viewport } }],
   })
   context.configure({ device, format, alphaMode: 'premultiplied' })
+  const extra = await layers?.prepare(device, format, viewport)
   const cpu = surface
+  let retired = false
   const fallback = () => {
-    if (surface === gpu) install(cpu, paper(cpu), 'canvas')
+    if (surface !== gpu || retired) return
+    retired = true
+    if (layers) layers.unavailable()
+    else install(cpu, paper(cpu), 'canvas')
   }
   device.lost.then(fallback)
   device.onuncapturederror = fallback
   install(gpu, () => {
-    device.queue.writeBuffer(viewport, 0, new Float32Array([W, H, 1 / dpr, 0]))
+    const [width, height, top] = extra?.view() ?? [W, H, 0]
+    device.queue.writeBuffer(viewport, 0, new Float32Array([width, height, 1 / dpr, top]))
     device.queue.writeBuffer(vertices, 0, strokes.buffer, 0, used * 32)
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass({
@@ -120,13 +126,32 @@ export async function accelerate(install) {
         view: context.getCurrentTexture().createView(),
         loadOp: 'clear',
         storeOp: 'store',
-        clearValue: [0, 0, 0, 0],
+        clearValue: extra ? [0.043, 0.071, 0.11, 1] : [0, 0, 0, 0],
       }],
     })
-    pass.setPipeline(pipeline)
-    pass.setBindGroup(0, bind)
-    pass.setVertexBuffer(0, vertices)
-    pass.draw(4, used)
+    if (extra) {
+      pass.setScissorRect(
+        0,
+        Math.round(top * dpr),
+        gpu.width,
+        Math.min(Math.round(H * dpr), gpu.height - Math.round(top * dpr)),
+      )
+    }
+    function draw(first, count) {
+      if (!count) return
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, bind)
+      pass.setVertexBuffer(0, vertices)
+      pass.draw(4, count, 0, first)
+    }
+    const behind = extra?.behind() ?? 0
+    draw(0, behind)
+    extra?.under(pass)
+    draw(behind, used - behind)
+    if (extra) {
+      pass.setScissorRect(0, 0, gpu.width, gpu.height)
+      extra.over(pass)
+    }
     pass.end()
     device.queue.submit([encoder.finish()])
   }, 'webgpu')

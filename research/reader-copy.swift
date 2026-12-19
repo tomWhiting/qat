@@ -28,6 +28,7 @@ final class CopyTrial: NSObject, NSApplicationDelegate {
             menu.autoenablesItems = false
             let item = menu.addItem(withTitle: "Copy", action: #selector(exchange), keyEquivalent: "c")
             item.target = self
+            menu.addItem(withTitle:"Paste",action:#selector(receive),keyEquivalent:"v").target = self
             edit.submenu = menu
             bar.addItem(edit)
             NSApp.mainMenu = bar
@@ -38,6 +39,14 @@ final class CopyTrial: NSObject, NSApplicationDelegate {
             do { try await probe(); exit(0) }
             catch { print(error.localizedDescription); exit(1) }
         }
+    }
+
+    static let checklist = "### Test\n\n- [ ] First item\n- [x] Second item\n\tMore"
+
+    @objc private func receive() {
+        let board = NSPasteboard(name:.init(CommandLine.arguments[1]))
+        guard board.string(forType:.string) == Self.checklist, ClipboardPolicy.protectedCopy(board) else { exit(2) }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { exit(0) }
     }
 
     @objc private func exchange() {
@@ -67,5 +76,14 @@ final class CopyTrial: NSObject, NSApplicationDelegate {
         })
         guard await copy.capture()?.0 == "Fresh 🪐 selection" else { throw Failure("No fresh selection") }
         print("AX Edit > Copy received the exact new selection on the private board")
+        guard let paste = SelectionCopy.editItem(child.processIdentifier,title:"Paste",key:"V"),
+              DraftPaste.perform(Self.checklist,board:board,current:{ child.isRunning },paste:{
+                  AXUIElementPerformAction(paste,kAXPressAction as CFString) == .success
+              }) else { throw Failure("Paste unavailable") }
+        for _ in 0..<40 where child.isRunning { try await Task.sleep(for:.milliseconds(40)) }
+        guard !child.isRunning, child.terminationStatus == 0 else { throw Failure("Checklist not received intact") }
+        try await Task.sleep(for:.milliseconds(600))
+        guard board.string(forType:.string) == "Fresh 🪐 selection" else { throw Failure("Clipboard not restored") }
+        print("AX Edit > Paste received the multiline checklist and restored the private board")
     }
 }
