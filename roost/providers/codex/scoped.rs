@@ -1,13 +1,12 @@
 //! One text-only RPC per assignment. No parent turn, transcript or tool state.
 use super::*;
-use crate::model::PROMPT;
 
 pub(super) const METHOD: &str = "thread/sampleText";
 const RECENT: usize = 64;
 
 #[expect(
     clippy::disallowed_types,
-    reason = "only the IDs and final sender for up to eight private calls"
+    reason = "only the IDs and final sender per private call"
 )]
 pub(super) struct Sample {
     thread: String,
@@ -99,8 +98,8 @@ fn result(frame: rpc::Frame<'_>, usage: &mut String) -> Result<String, String> {
         return Err("Codex did not return a final text sample".into());
     }
     let text = body.text("text");
-    if text.len() > 64 * 1024 || text.trim().is_empty() || text.contains('\0') {
-        return Err("Invalid or oversized Codex text sample".into());
+    if text.trim().is_empty() || text.contains('\0') {
+        return Err("Invalid Codex text sample".into());
     }
     Ok(text)
 }
@@ -173,7 +172,6 @@ impl Codex {
             || assignment.is_empty()
             || assignment.len() > 128
             || !assignment.bytes().all(|b| b.is_ascii_hexdigit())
-            || prompt.len() > PROMPT
             || prompt.trim().is_empty()
             || prompt.contains('\0')
         {
@@ -190,11 +188,10 @@ impl Codex {
             let sample = self.samples.remove(&id).expect("expired sample");
             self.remember(sample.finish(id, None));
         }
-        if self.samples.len() >= 8
-            || self.samples.values().any(|s| s.assignment == assignment)
+        if self.samples.values().any(|s| s.assignment == assignment)
             || self.receipts.iter().any(|r| r.assignment == assignment)
         {
-            return Err("Duplicate assignment or eight scoped calls pending".into());
+            return Err("Duplicate assignment".into());
         }
         self.serial += 1;
         let id = self.serial;

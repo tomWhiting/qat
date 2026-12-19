@@ -159,20 +159,31 @@ space, then paste the ID alone.
 
 ## Touchstone
 
+Run `roost --provider touchstone` or select **New Touchstone session**.
+Open `/model` to search models from both providers. Pick one with Enter
+or use `/model ID` with an ID from the list. Touchstone routes the next
+turn to the provider that advertised the model. See
+[provider selection and switching](../touchstone/tools/README.md#from-roost).
+**Touchstone Shell runs under your account without a permission prompt.**
+The native Agent tool works in the project and inherits the root tools.
+Roost displays the conversation. Touchstone records it, even before
+anything is selected. For slot 1 use
+`roost --provider touchstone touchstone 1 path` to find its checkout.
+
 Drag over an earlier message, press **Ctrl-W c** and choose **Keep as
 Touchstone**. With no drag, Roost uses the selected message or last reply.
 The result is an ID you can keep and share within this history. Keeping a
-passage sends nothing to a model. A selection can span up to 16 complete
-messages within 128 KiB. Use plain text if formatting obscures the range.
+passage sends nothing to a model. A selection can span multiple complete
+messages. Use plain text if formatting obscures the range.
 
-**Touchstone history** or `/touchstone` shows the latest 16 references and
+**Touchstone history** or `/touchstone` lists references and
 assignments. Choose a row to inspect it. When the host supports scoped work,
 choose **Assign from …** and describe what you need. You can ask for a
 critique of a proposal before deciding whether to keep it. Only this request
 receives the task instructions. **Esc** stops waiting. The host continues for
 up to two minutes. You can keep working on your draft.
 
-Choose **Start agent from …** for a working Codex session. It opens a
+On the separate Codex integration, choose **Start agent from …** for a working Codex session. It opens a
 new slot with the usual tools and approval policy. Its working directory
 is a linked checkout of the conversation. Use **Ctrl-P** to switch to the
 slot shown on launch. The checkout shares Git history with the parent.
@@ -240,8 +251,9 @@ scoped work default on. Set `ROOST_CODEX_TOUCHSTONE` before host startup.
 `on` requests both and `off` disables both. Scoped work requires provider
 support. Explicit keeps and local history remain available.
 
-Open the conversation directory under `.roost/touchstone-*/` with any
-editor or shell. Messages appear automatically. Use `messages` to identify
+Open the Touchstone checkout under `~/.touchstone/sessions/<id>/prime/`
+with any editor or shell. An absolute `TOUCHSTONE_HOME` overrides the home.
+Existing project-local checkouts remain accessible in place. Messages appear automatically. Use `messages` to identify
 the exact path for a slot. Inside that directory you can run
 
 ```sh

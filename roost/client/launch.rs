@@ -59,6 +59,12 @@ pub const BUILTINS: &[Builtin] = &[
         resume_on_send: false,
         lane: "codex.sock",
     },
+    Builtin {
+        key: "touchstone",
+        name: "Touchstone",
+        resume_on_send: true,
+        lane: "touchstone.sock",
+    },
 ];
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.key == name)
@@ -66,6 +72,58 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 pub fn can_route(caps: &str) -> bool {
     let mut words = caps.split_whitespace();
     words.next().and_then(builtin).is_some() && !words.any(|s| s == "observe")
+}
+
+// Resolve beside the running binary or its sibling Cargo workspace.
+// Never search the caller's project or accidentally launch a PATH utility called ts.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one executable path per cold launch"
+)]
+fn touchstone() -> io::Result<PathBuf> {
+    let invalid = || {
+        io::Error::other(
+            "Build touchstone-tools alongside Roost or set ROOST_TOUCHSTONE to the absolute ts binary",
+        )
+    };
+    let path = if let Some(explicit) = env::var_os("ROOST_TOUCHSTONE") {
+        PathBuf::from(explicit)
+    } else {
+        let exe = env::current_exe()?.canonicalize()?;
+        let sibling = exe.with_file_name("roost-touchstone");
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+        let profile = exe.parent().and_then(Path::file_name).ok_or_else(invalid)?;
+        let project = exe
+            .ancestors()
+            .nth(3)
+            .filter(|p| p.ends_with("roost"))
+            .ok_or_else(invalid)?;
+        if !exe.ends_with(Path::new("target").join(profile).join("roost")) {
+            return Err(invalid());
+        }
+        project
+            .with_file_name("touchstone")
+            .join("target")
+            .join(profile)
+            .join("ts")
+    };
+    if !path.is_absolute() || !path.is_file() {
+        return Err(invalid());
+    }
+    Ok(path)
+}
+
+/// A project host must check the same client identity as a device runtime.
+pub fn local_touchstone() -> io::Result<(Command, u64)> {
+    let ts = touchstone()?;
+    let mut cmd = Command::new(&ts);
+    cmd.arg("--stdio")
+        .envs(env::vars_os())
+        .env("ROOST_PROVIDER", &ts)
+        .env("ROOST_TOUCHSTONE", &ts);
+    Ok((cmd, managed::identity("touchstone")))
 }
 
 fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Result<UnixStream> {
@@ -79,7 +137,12 @@ fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Re
         return Ok(conn);
     }
     let mut cmd = Command::new(env::current_exe()?);
+    let mut argument = count;
     match provider {
+        Some("touchstone") => {
+            touchstone()?;
+            argument = "touchstone";
+        }
         Some("claude") => {
             let adapter = env::current_exe()?
                 .canonicalize()?
@@ -102,7 +165,7 @@ fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Re
     let mut child = cmd
         .arg("--lane")
         .arg(path.file_name().unwrap())
-        .args(["serve", count])
+        .args(["serve", argument])
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

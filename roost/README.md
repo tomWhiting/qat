@@ -69,6 +69,16 @@ uses no model account. Speech and clipboard shortcuts still use local helpers.
 
 ## Real conversations
 
+For [native Touchstone sessions](../touchstone/tools/README.md#from-roost),
+run `roost --provider touchstone`. Use `/model` to choose a model from the
+installed Codex and Claude Code catalogs. Touchstone uses `cdx` by default.
+Choose a different executable with `codex_command` in `~/.touchstone/settings.json`
+or set `TOUCHSTONE_CODEX` for an individual launch.
+Touchstone owns the session files and tools. Its Shell executes directly
+with your account permissions. Start it only in trusted projects.
+For a source build, also run `cargo build --release --offline --locked -p touchstone-tools`
+in `../touchstone`. Roost discovers the sibling release binary automatically.
+
 Change to the project where the provider should work. Run `"$roost"` to type
 interactively. To start headless and join later, use the same directory.
 
@@ -78,7 +88,7 @@ slot=$("$roost" ask 'Read the README and summarise this project. Make no edits.'
 "$roost" attach "$slot"
 ```
 
-By default the host launches `codex-channels app-server` on stdio. Set
+By default the host launches `cdx app-server` on stdio. Set
 `ROOST_CODEX` to a compatible executable or `ROOST_PROVIDER` to a
 [provider adapter](plugins/README.md#provider) before starting the host.
 A running host keeps its provider. The provider's login, model, sandbox and
@@ -418,16 +428,15 @@ answer to the current request is accepted across all views. Bracketed paste
 fills a draft. Type approval commands directly. Use `//` to escape a leading
 slash when typing a message.
 
-A slot keeps up to 32 stashes per pane within 128 KiB. A full stash leaves
-the current draft intact. If you recall a prompt while writing, sending that
+Each pane keeps its own draft stack. If you recall a prompt while writing, sending that
 prompt restores the interrupted draft first. A rejected command preserves
 your text. The insertion cursor uses the terminal’s own shape.
 
-The host holds up to eight queued prompts totalling 128 KiB per slot.
+Touchstone accepts queued prompts without a count or byte cutoff.
+Other providers retain the eight-prompt, 128 KiB queue per slot.
 A failed or interrupted turn pauses pending work. Use `/dequeue` to resume
 or `/unqueue` to clear waiting prompts. Queues and model overrides survive
-detaching and end with the host. Catalog discovery reads up to 256 skills
-and the first 128 models, within 128 KiB per list.
+detaching and end with the host. Touchstone follows Codex model catalogue pages and reads the Claude model list.
 
 Click the model in the header, use **Ctrl-W** then **c** → **Choose model**
 or type `/model`. Claude Code supplies the choices. Before a first turn,
@@ -529,14 +538,15 @@ for QAT, Roost and KKS Reader. All six QAT libraries have zero normal or
 build dependencies. The checks include inactive targets, renamed packages,
 optional features and explicit test-only exceptions.
 
-- Local Unix sockets. Up to 128 slots and 64 connections per host, including
+- Local Unix sockets. Hosts accept 64 connections, including
   transient commands. Each visible pane occupies a connection. The second
-  pane stays connected when hidden.
+  pane stays connected when hidden. The 128-slot ceiling applies only to other providers.
 - Each slot retains up to 512 items and 256 KiB of display text. Assistant
-  and tool items clip at 32 KiB. Prompts and single-message lookup cap at
-  128 KiB. A view keeps up to 32 submitted prompts per slot within 128 KiB.
-- Local frames cap at 2 MiB. An incomplete or oversized provider line
-  (16 MiB including a whole RPC page) disconnects that provider. Restart the
+  and tool items clip at 32 KiB. The prompt preview and single-message lookup show up to
+  128 KiB. Touchstone records full messages in Git. A view recalls the most
+  recent prompt plus older ones that fit within 32 entries and 128 KiB.
+- Local frames use a four-byte length. An incomplete provider line
+  disconnects that provider. Restart the
   host if disconnected. JSONL export also limits each record to 16 MiB.
   Streaming search over stdin or a history adapter avoids both record limits.
   Queries cap at 4096 bytes.

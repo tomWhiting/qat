@@ -86,7 +86,7 @@ stream_max_retries=0
             cli("send", 1, "parent-continues")
             wait(cli, "ready")
             cli("touchstone",1,"messages")
-            repo, = (work / ".roost").glob("touchstone-*")
+            repo, = (work.parent / ".touchstone/sessions").glob("*/prime")
             bodies = sorted(p.read_text() for p in repo.glob("*/*/*/*.md"))
             assert bodies == ["OK","OK","parent-continues","parent-only-marker"], bodies
             parent, child, later = server.calls

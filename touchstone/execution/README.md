@@ -50,8 +50,7 @@ the exact pins in dispatch order. Supply the authoring skill as a separate
 instruction pin for the A → B job only. A B → D selection of bytes
 `[15..44)` includes just that line. If the whole plan is needed, include
 the full B pin separately. A reachable file is not an input. History owns
-the byte lookup and UTF-8 boundaries. Execution checks lengths and rejects
-a prompt over 128 KiB including labels and the return contract.
+the byte lookup and UTF-8 boundaries. Execution checks that the resolved text matches the assigned byte range.
 
 Use the host's unique hexadecimal assignment ID for dispatch and cancellation.
 The adapter allocates a numeric request ID per call on the connection. The host records the
@@ -78,7 +77,7 @@ skill lookup, tool declarations, turn hooks or tool dispatcher. It requires
 a provider supporting HTTP Responses. This is a new request with selected
 historical text. No claim of replaying hidden context or a cache hit.
 
-The adapter holds up to eight assignments. The server allows 30 seconds
+The separate Codex sample server allows 30 seconds
 for sampling and 64 KiB of output. Only a final successful reply with
 a response ID and nonblank text can propose a document. Null text after
 a tool attempt fails. Structured output enforcement is unavailable.

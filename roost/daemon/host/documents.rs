@@ -4,9 +4,10 @@ use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use touchstone::{Assignment, Source};
-use touchstone_history::{History, Pin};
+use touchstone_history::{History, Pin, stamp};
 
 pub(super) mod capture;
 mod review;
@@ -22,6 +23,7 @@ const STALE: &str = "Conversation or selection changed · select again";
 #[derive(Clone)]
 pub(super) struct Scope {
     name: Arc<str>,
+    home: Option<Arc<Path>>,
     legacy: Option<u64>,
     gate: Arc<Mutex<Vec<Archive>>>,
 }
@@ -39,10 +41,33 @@ impl Scope {
             .or_else(|| get("HOME").map(|p| Path::new(&p).join(".codex").into_os_string()));
         let names = ["ROOST_IDENTITY", "LYX_IDENTITY", "LYX_AGENT"].map(get);
         Self {
+            home: touchstone_history::home(get).ok().map(Into::into),
             name: format!("{home:?} {names:?}").into(),
             legacy: launch.map(|l| l.identity),
             gate: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+}
+
+#[derive(Clone)]
+struct Roots {
+    sessions: PathBuf,
+    legacy: PathBuf,
+}
+
+impl Scope {
+    fn roots(&self, socket: &Path) -> io::Result<Roots> {
+        let home = self
+            .home
+            .as_deref()
+            .ok_or_else(|| io::Error::other("Expected an absolute TOUCHSTONE_HOME or HOME"))?;
+        Ok(Roots {
+            sessions: touchstone_history::sessions(home)?,
+            legacy: socket
+                .parent()
+                .ok_or_else(|| io::Error::other("Missing project"))?
+                .canonicalize()?,
+        })
     }
 }
 
@@ -54,6 +79,7 @@ struct Target {
     old: Box<str>,
     cwd: Box<str>,
     bind: bool,
+    native: bool,
 }
 
 // Cache the verified checkout, never its moving tip or its message bodies.
@@ -89,6 +115,7 @@ impl Target {
             old: old.into(),
             cwd: r.cwd.as_str().into(),
             bind: false,
+            native: provider == "touchstone",
         }
     }
     fn room<'a>(&self, rooms: &'a [Room]) -> io::Result<&'a Room> {
@@ -98,38 +125,63 @@ impl Target {
             .ok_or_else(|| io::Error::other(STALE))
     }
 
-    fn directory(&self, dir: &Path) -> std::path::PathBuf {
+    fn key(&self) -> String {
+        // A locator, never authority. Compare the complete owner on open.
+        let key = self.owner.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        format!("{key:016x}")
+    }
+
+    fn directory(&self, dir: &Roots) -> io::Result<PathBuf> {
         let cwd = Path::new(self.cwd.as_ref());
-        if cwd.parent() == Some(dir)
+        if (cwd.parent() == Some(dir.legacy.as_path())
+            || cwd.ancestors().nth(2) == Some(dir.sessions.as_path()))
             && cwd
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("job-"))
         {
-            return cwd.to_owned();
+            return Ok(cwd.to_owned());
         }
-        // The directory key is a locator. Compare the complete recorded identity too.
-        let key = self.owner.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        });
-        dir.join(format!("touchstone-{key:016x}"))
+        // Linked worktrees keep reciprocal, absolute Git paths. Never relocate
+        // an existing checkout or silently split its history at an upgrade.
+        let key = self.key();
+        let legacy = dir.legacy.join(format!("touchstone-{key}"));
+        let mut hash = DefaultHasher::new();
+        self.old.hash(&mut hash);
+        let earlier = dir
+            .legacy
+            .join(format!("touchstone-{:016x}", hash.finish()));
+        if legacy.try_exists()? || earlier.try_exists()? {
+            if dir.sessions.join(&key).join("prime").try_exists()? {
+                return Err(io::Error::other("Ambiguous conversation history"));
+            }
+            return Ok(legacy);
+        }
+        touchstone_history::session(&dir.sessions, &key)
     }
 
-    fn rescue(&self, dir: &Path) -> std::path::PathBuf {
-        let path = self.directory(dir);
-        dir.join(format!(
-            ".{}.unsent",
-            path.file_name().unwrap().to_string_lossy()
-        ))
+    fn rescue(&self, dir: &Roots) -> PathBuf {
+        dir.sessions.join(format!(".{}.unsent", self.key()))
     }
 
     fn repository(
         &self,
         active: &mut Vec<Archive>,
-        dir: &Path,
+        dir: &Roots,
         create: bool,
     ) -> io::Result<(Arc<History>, std::path::PathBuf)> {
-        let path = self.directory(dir);
+        if self.native {
+            let project = dir
+                .legacy
+                .parent()
+                .ok_or_else(|| io::Error::other("Missing project"))?;
+            let repo = touchstone_history::resume(&dir.sessions, &self.thread, project)?;
+            let path = repo.root().to_owned();
+            return Ok((Arc::new(repo), path));
+        }
+        let path = self.directory(dir)?;
         if let Some(cached) = active
             .iter()
             .find(|a| a.target.owner == self.owner && a.target.slot == self.slot)
@@ -162,7 +214,7 @@ impl Target {
             if self.bind {
                 return Err(io::Error::other("Unexpected assignment directory"));
             }
-            self.primary(&path, dir, create)?
+            self.primary(&path, &dir.legacy, create)?
         };
         let repo = Arc::new(repo);
         active.retain(|a| a.target.slot != self.slot);
@@ -199,7 +251,10 @@ impl Target {
             History::open(path)?
         } else if create {
             // Publish a complete repository, never a partially initialised owner.
-            let stage = dir.join(format!(".starting-{}", unique()?));
+            let stage = path
+                .parent()
+                .unwrap()
+                .join(format!(".starting-{}", unique()?));
             let h = History::create(&stage)?;
             h.fork("owner", &h.tip(MAIN)?)?;
             h.event("owner", &h.tip("owner")?, &self.owner)?;
@@ -245,7 +300,7 @@ pub(super) fn request(
 }
 
 fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<String> {
-    if arg.len() > PROMPT || arg.contains('\0') {
+    if arg.contains('\0') {
         return Err(io::Error::other("Invalid Touchstone request"));
     }
     let slot = n
@@ -255,7 +310,7 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
         .split_once('\t')
         .map_or((None, arg), |(g, a)| (Some(g), a));
     let (op, args) = arg.split_once(' ').unwrap_or((arg, ""));
-    let (target, selected, writer, gate) = {
+    let (target, selected, writer, scope) = {
         let h = shared.lock().unwrap();
         let r = h
             .rooms
@@ -304,26 +359,34 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
         } else {
             vec![]
         };
-        (target, selected, h.writer.clone(), h.history.gate.clone())
+        (target, selected, h.writer.clone(), h.history.clone())
     };
     if op == "cancel" {
         target.cancel(shared, args)?;
         return Ok(format!("Requested cancellation · {args}"));
     }
-    let dir = socket
-        .parent()
-        .ok_or_else(|| io::Error::other("Missing project"))?
-        .canonicalize()?;
+    let dir = scope.roots(socket)?;
+    let gate = scope.gate;
 
+    if op == "draft" && target.native {
+        return Err(io::Error::other("No unsent recording draft"));
+    }
     if op == "draft" {
         let mut path = target.rescue(&dir);
         if !path.try_exists()? {
-            path = target.directory(&dir).join(".git/unsent");
+            let root = target.directory(&dir)?;
+            path = dir.legacy.join(format!(
+                ".{}.unsent",
+                root.file_name().unwrap().to_string_lossy()
+            ));
+            if !path.try_exists()? {
+                path = root.join(".git/unsent");
+            }
         }
         let meta = path
             .symlink_metadata()
             .map_err(|_| io::Error::other("No unsent recording draft"))?;
-        if !meta.is_file() || meta.len() > PROMPT as u64 + 4096 {
+        if !meta.is_file() {
             return Err(io::Error::other("Invalid draft"));
         }
         return Ok(format!(
@@ -371,7 +434,7 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
             {
                 let pin = match capture::lookup(&repo, &key)? {
                     Some(pin) => pin,
-                    None if writer.is_none() => repo.observed(
+                    None if writer.is_none() && !target.native => repo.observed(
                         repo.branch(),
                         &repo.tip(repo.branch())?,
                         &stamp(0)?,
@@ -409,8 +472,12 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
                 Some(task)
             }
         }
-        _ => return review(&repo, &root, op, args, shared, slot),
+        _ => return review(&repo, &root, op, args, shared, slot, target.native),
     };
+    if target.native && op == "keep" {
+        let sources = inputs.iter().map(review::source).collect::<Vec<_>>();
+        return Ok(format!("Kept {}", repo.keep(&sources)?));
+    }
     let id = unique()?;
     let origin = origin.as_deref().unwrap_or(&inputs[0].0.revision);
     let mut job = Job::start(&repo, &id, &inputs, origin)?;
@@ -463,7 +530,7 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
         return Err(e);
     }
     if op == "agent" {
-        let cwd = fs::canonicalize(dir.join(&job.branch))?
+        let cwd = fs::canonicalize(root.parent().unwrap().join(&job.branch))?
             .into_os_string()
             .into_string()
             .map_err(|_| io::Error::other("Invalid worktree path"))?;
@@ -487,8 +554,8 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
             ..
         } = &mut *host;
         let room = target.room(rooms)?;
-        if stopping.is_some() || offline.is_some() || scoped.len() >= 8 {
-            Err("Host offline or eight assignments already active".into())
+        if stopping.is_some() || offline.is_some() {
+            Err("Host offline".into())
         } else {
             provider
                 .scoped(room, &id, &prompt, tx)
@@ -513,11 +580,9 @@ fn handle(shared: &Shared, socket: &Path, n: usize, arg: &str) -> io::Result<Str
     let outcome = (|| {
         let (repo, _) = target.repository(&mut guard, &dir, false)?;
         match result {
-            Ok(Ok(text))
-                if !text.trim().is_empty() && text.len() <= PROMPT && !text.contains('\0') =>
-            {
+            Ok(Ok(text)) if !text.trim().is_empty() && !text.contains('\0') => {
                 job.propose(&repo, &text)?;
-                review(&repo, &root, "preview", &id, shared, slot)
+                review(&repo, &root, "preview", &id, shared, slot, target.native)
             }
             Err(_) => Err(io::Error::other(format!(
                 "Delivery unknown · {id} · no automatic retry"
@@ -577,25 +642,6 @@ fn unique() -> io::Result<String> {
     ))
 }
 
-fn stamp(at: u64) -> io::Result<String> {
-    let mut cmd = std::process::Command::new("/bin/date");
-    cmd.arg("-u");
-    if at != 0 {
-        #[cfg(target_os = "linux")]
-        cmd.arg("-d").arg(format!("@{at}"));
-        #[cfg(not(target_os = "linux"))]
-        cmd.arg("-r").arg(at.to_string());
-    }
-    let date = cmd.arg("+%Y/%m/%d/%H%M%S").output()?;
-    if !date.status.success() {
-        return Err(io::Error::other("Cannot date message"));
-    }
-    Ok(String::from_utf8(date.stdout)
-        .map_err(io::Error::other)?
-        .trim()
-        .into())
-}
-
 fn range(text: &str) -> io::Result<Range<usize>> {
     let invalid = || io::Error::other("Expected a nonempty byte range START..END");
     let (a, b) = text.split_once("..").ok_or_else(invalid)?;
@@ -621,7 +667,7 @@ fn selections(r: &Room, arg: &str) -> io::Result<Vec<Selection>> {
         arg
     };
     let mut out = vec![];
-    let mut size = 0;
+
     let mut last = 0;
     for part in arg.split(',') {
         let msg;
@@ -641,10 +687,8 @@ fn selections(r: &Room, arg: &str) -> io::Result<Vec<Selection>> {
                 span = Some(range(bytes)?);
             }
         }
-        size += msg.body.len();
+
         if msg.id <= last
-            || out.len() >= 16
-            || size > PROMPT
             || msg.clipped
             || msg
                 .body
@@ -656,9 +700,7 @@ fn selections(r: &Room, arg: &str) -> io::Result<Vec<Selection>> {
                 .as_ref()
                 .is_some_and(|s| msg.body.get(s.clone()).is_none())
         {
-            return Err(io::Error::other(
-                "Select up to 16 complete text messages within 128 KiB",
-            ));
+            return Err(io::Error::other("Select complete text messages in order"));
         }
         last = msg.id;
         out.push(Selection {

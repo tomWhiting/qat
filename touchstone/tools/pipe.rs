@@ -11,7 +11,7 @@ fn refs(value: Value<'_>) -> Result<Vec<String>> {
     if value.raw()[0] != b'[' {
         return Err(bad("expected a reference array"));
     }
-    value.children().take(65).map(|c| decode(c.value)).collect()
+    value.children().map(|c| decode(c.value)).collect()
 }
 
 // A shell can project refs using jq. Never interpret an object from a
@@ -60,25 +60,18 @@ pub fn selection(
                     } else {
                         ids.push(row.value.need("ref")?);
                     }
-                    if ids.len() > 64 {
-                        return Err(bad("at most 64 references"));
-                    }
                 }
             }
             ids
         }
         _ => return Err(bad("supply references or pipe a receipt")),
     };
-    if ids.len() > 64
-        || (ids.is_empty() && !follow)
+    if (ids.is_empty() && !follow)
         || ids.iter().any(|id| {
-            id.is_empty()
-                || id.len() > 128
-                || id.contains(char::is_whitespace)
-                || id.contains(char::is_control)
+            id.is_empty() || id.contains(char::is_whitespace) || id.contains(char::is_control)
         })
     {
-        return Err(bad("expected up to 64 valid references"));
+        return Err(bad("expected valid references"));
     }
     Ok(ids)
 }
@@ -104,7 +97,7 @@ fn sources(h: &History, input: &str) -> Result<Vec<String>> {
     if v.raw()[0] == b'{' {
         return Ok(vec![receipt(h, v)?]);
     }
-    if v.raw()[0] != b'[' || !(1..=64).contains(&v.children().take(65).count()) {
+    if v.raw()[0] != b'[' || v.children().next().is_none() {
         return Err(bad("expected receipt or array of receipts"));
     }
     v.children().map(|c| receipt(h, c.value)).collect()
@@ -138,18 +131,16 @@ fn stage<'a>(v: Value<'a>, verb: Option<&str>) -> Result<(String, String, Option
     ))
 }
 
-fn pipeline(
+pub fn pipeline(
     h: &History,
     verb: Option<&str>,
     mut v: Value<'_>,
     sources: &[String],
+    origin: &str,
 ) -> Result<String> {
     let mut steps = Vec::new();
     let mut name = verb;
     loop {
-        if steps.len() == 16 {
-            return Err(bad("at most 16 stages"));
-        }
         let (tool, args, next) = stage(v, name)?;
         if !matches!(tool.as_str(), "follow" | "bind" | "shell" | "agent") {
             return Err(bad("unknown tool"));
@@ -163,7 +154,7 @@ fn pipeline(
     let mut pipes = sources.to_vec();
     let mut output = String::new();
     for (tool, args) in steps {
-        output = call(h, &tool, object(&args)?, &pipes)?;
+        output = call(h, &tool, object(&args)?, &pipes, origin)?;
         pipes = vec![object(&output)?.need("ref")?];
     }
     Ok(output)
@@ -172,13 +163,13 @@ fn pipeline(
 pub fn dispatch(h: &History, tool: &str, v: Value<'_>, input: &str) -> Result<String> {
     let pipes = sources(h, input)?;
     if tool != "run" {
-        return pipeline(h, Some(tool), v, &pipes);
+        return pipeline(h, Some(tool), v, &pipes, "");
     }
     if v.raw()[0] == b'{' {
-        return pipeline(h, None, v, &pipes);
+        return pipeline(h, None, v, &pipes, "");
     }
-    if v.raw()[0] != b'[' || !(1..=4).contains(&v.children().take(5).count()) {
-        return Err(bad("run expects one call or 1 to 4 independent calls"));
+    if v.raw()[0] != b'[' || v.children().next().is_none() {
+        return Err(bad("run expects one call or an array of independent calls"));
     }
     let results = thread::scope(|scope| {
         #[expect(
@@ -189,13 +180,13 @@ pub fn dispatch(h: &History, tool: &str, v: Value<'_>, input: &str) -> Result<St
             .children()
             .map(|c| {
                 let inputs = &pipes;
-                scope.spawn(move || pipeline(h, None, c.value, inputs))
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || pipeline(h, None, c.value, inputs, ""))
             })
             .collect::<Vec<_>>();
         jobs.into_iter()
             .map(|job| {
-                job.join()
-                    .expect("pipeline thread")
+                job.and_then(|handle| handle.join().expect("pipeline thread"))
                     .unwrap_or_else(|e| format!("{{\"error\":{}}}", quote(&e.to_string())))
             })
             .collect::<Vec<_>>()

@@ -86,14 +86,31 @@ hosts.
 
 ## Working from earlier messages
 
-[Touchstone](../touchstone/SPEC.md) records on writable Codex runtimes
+[Touchstone](../touchstone/SPEC.md) owns session storage, source identity,
+instructions and tool inheritance. Roost is a client. The native route
+starts `ts --stdio` as an external provider, using the client's launch
+environment. Touchstone gives the launcher the project directory, selected
+history checkout and pinned system prompt. Roost uses the same bridge
+regardless of Touchstone's inference provider. Touchstone starts its own
+ephemeral Codex app server or Claude Code CLI on demand. It can also use
+a custom launcher. Existing Roost provider sessions stay independent.
+The client can pin a displayed
+message via its recorded turn and item identity. It never captures another
+copy. The [terminal check](tests/touchstone_native.py) drives this route
+through both the device daemon and a project host. During an upgrade,
+an [older daemon](tests/touchstone_upgrade.py) can reject the Touchstone
+provider or socket name before launch. In those two cases the client
+starts a project host with the same identity checks and device registration.
+Other failures propagate. Existing sessions keep running.
+
+The separate Codex integration records on writable Codex runtimes
 advertising `recording`. Scoped inference is a separate capability.
 The adapter freezes the request and supplies observations before display
 truncation. A file writer checks ownership, syncs the prompt and exposes
 it as dated Markdown before delivery. An ordered Git writer commits the
 frozen prompt, delivery status, replies and native events independently
-of the provider. Both queues are bounded at 64 entries each and share
-an 8 MiB payload budget. Saturation is visible. A new checkout can require
+of the provider. The queues each hold 64 pending observations, with no per-item
+or aggregate byte cutoff. Saturation is visible. A new checkout can require
 Git setup before its first send.
 
 Requests for original messages wait for earlier commits. On macOS file
@@ -117,7 +134,7 @@ index locks belong to the individual worktree. All branches share Git
 objects. The latest assignment receipt on the first-parent chain remains
 readable after independent edits. The scoped text request stays tool-free.
 
-The archive key includes provider, native thread, project, Codex home
+New imported sessions live in the same Touchstone home. The import key includes provider, native thread, project, Codex home
 and explicitly named Roost or Lyx identities. Runtime flags, model settings
 and credential rotation stay outside the archive key. The locator is a
 fixed hash. Reopening compares the full owner record. An older repository

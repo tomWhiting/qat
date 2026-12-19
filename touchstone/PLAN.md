@@ -110,6 +110,59 @@ Coordinate the number of contributors and usage before launching agents.
 Use local fixtures first. Agree separately on live inference and load tests.
 Each owner runs focused checks. The integrator runs shared checks once.
 
+## Session ownership and inheritance
+
+- [x] [Embed defaults and read settings](tools/tests/profiles.rs). Verify the
+  fixed runtime plus optional preferences, profile lookup, overrides,
+  malformed files and recovery from a pre-pin root message.
+- [x] [Pin one system prompt](history/tests/history.rs) across concurrent
+  starts. [Compare the bytes](../roost/tests/touchstone_native.py) at the
+  root, on a profiled fork from a binding and after a settings edit and
+  restart. Check the child message and the parent's separate history.
+- [x] Run Shell from **both** built-in profiles. Preserve a restriction
+  explicitly chosen by the caller. Verify the project working directory,
+  the linked checkout and the two new Markdown messages on the child.
+- [x] Keep new sessions under the [Touchstone home](tools/README.md#home-and-profiles).
+  Check project ownership on resume. [Reopen an older project-local
+  recording](../roost/tests/touchstone.py) in place.
+- [x] [Use Roost as a native client](../roost/tests/touchstone_native.py).
+  Launch via the device daemon, delegate a review, check its shell and
+  branch, read the reply in a terminal and keep it without duplication.
+  Resume through a fresh host and follow the earlier messages. Round-trip
+  a passage through Keep, Follow, Bind and Roost open across a restart.
+- [x] [Redeliver a turn](tools/tests/redelivery.rs) without launching work twice.
+  Check mismatched input, lost replies and blocked Git publication.
+- [x] [Record rejected and uncertain delivery](tools/tests/codex.rs). Reopen
+  the failed attempts and exclude them from reconstructed provider input.
+- [x] [Launch beside a pre-Touchstone daemon](../roost/tests/touchstone_upgrade.py).
+  Check both socket names, reconnect from another invocation, reject a
+  different history home and respect device capacity errors.
+- [x] [Discover models through Roost](../roost/tests/touchstone_providers.py).
+  Exercise unfamiliar model IDs, hidden and disabled entries, duplicate
+  aliases and the exact model sent to each provider across a switch.
+- [x] [Route native inference](../roost/tests/touchstone_providers.py)
+  from Codex to Claude in place after 34 messages exceeding 64 KiB.
+  Verify the original message after a
+  working-tree edit and the ordered context references in Git. Send again
+  after a cold restart and verify the Claude route and resolved model.
+- [x] [Delegate from a binding and an empty selection](../roost/tests/touchstone_providers.py).
+  Verify on-demand recovery via Follow, including when nothing was supplied.
+  Dispatch again without a profile. The new worker receives the selection
+  and task without the earlier skill or unrelated ancestry. Each worker's final
+  Markdown edits reach its own Git tip and leave the root unchanged.
+- [x] [Exercise both installed CLIs](../roost/tests/touchstone_loopback.py)
+  against local endpoints. Verify exactly four declarations, the supplied
+  prompt, isolation from project instructions and the previous Shell result
+  on the second turn. Check Claude with and without bare mode.
+- [ ] Claude still supplies an SDK identity line in both modes and environment
+  guidance in ordinary mode. Recheck after CLI changes.
+- [x] Earlier live smoke test with approval.
+  On 2026-12-19 one live GPT-6 Luna and one live Claude Haiku turn each
+  produced one Shell receipt and returned the marker through Roost.
+- [ ] Before relying on restricted profiles, verify a real provider's
+  zero-tool behaviour with an agreed budget. Codex rejects this request.
+  Full native replay and model cache hits remain unverified.
+
 ## Independent tools
 
 - [x] [Exercise the CLI](tools/tests/pipes.rs) against a private checkout.
@@ -131,5 +184,3 @@ Each owner runs focused checks. The integrator runs shared checks once.
   explicit input and reject input applied to multiple references.
 - [x] Verify actual overlap, request order at the join, and partial errors
   in [parallel pipelines](tools/tests/pipes.rs).
-- [ ] Before using a live launcher, agree on the provider and budget.
-  Check that it applies the supplied prompt and respects the tools policy.

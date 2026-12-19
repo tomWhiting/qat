@@ -8,6 +8,11 @@ verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no
 
 # Must pass before every commit.
 check: lint test check-roost check-touchstone
+    cd touchstone && cargo build --offline --locked -p touchstone-tools
+    python3 -IB roost/tests/touchstone_native.py touchstone/target/debug/ts
+    cd touchstone && cargo build --release --offline --locked -p touchstone-tools
+    python3 -IB roost/tests/touchstone_upgrade.py touchstone/target/release/ts
+    python3 -IB roost/tests/touchstone_providers.py
 
 # Listen to the clipboard through Haiku, or use "just listen read FILE" locally.
 [positional-arguments]

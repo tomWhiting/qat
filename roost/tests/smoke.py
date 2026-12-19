@@ -16,7 +16,7 @@ binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).res
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
-env.update(ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
+env.update(TOUCHSTONE_HOME=str(directory/".touchstone"),ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
 
 def cli(*args,ok=True,stdin=None):
     p=subprocess.run([binary,*args],cwd=directory,env=env,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)

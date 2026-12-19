@@ -74,7 +74,7 @@ impl Picker {
             return None;
         }
         if let Some((host, beside)) = self.opening.take() {
-            let n = text.trim().parse().ok().filter(|n| (1..=128).contains(n))?;
+            let n = text.trim().parse().ok().filter(|n| *n > 0)?;
             self.ready = Some(palette::Jump {
                 host,
                 beside,

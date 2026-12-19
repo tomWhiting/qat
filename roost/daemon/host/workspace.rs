@@ -4,7 +4,7 @@ use super::*;
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "opt-in snapshot of at most 128 provider IDs and short names"
+    reason = "one opt-in snapshot of provider IDs and short names"
 )]
 pub(super) fn workspace(shared: &Shared, save: bool, dir: &Path) -> Result<String, String> {
     use crate::json::{Json, quote};
@@ -60,9 +60,9 @@ pub(super) fn workspace(shared: &Shared, save: bool, dir: &Path) -> Result<Strin
     }
     let mut text = String::new();
     File::open(path)
-        .and_then(|f| f.take(262145).read_to_string(&mut text))
+        .and_then(|mut f| f.read_to_string(&mut text))
         .map_err(|e| e.to_string())?;
-    if text.len() > 262144 || text.lines().count() > SLOTS {
+    if key != "touchstone" && (text.len() > 262144 || text.lines().count() > SLOTS) {
         return Err("oversized workspace".into());
     }
     let mut entries = Vec::new();

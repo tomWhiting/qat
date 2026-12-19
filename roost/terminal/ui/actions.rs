@@ -33,17 +33,12 @@ impl Hit {
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "one helper per task, 48 search excerpts, one 128 KiB draft per slot"
+    reason = "one helper per task, 48 search excerpts, one draft per slot"
 )]
 impl View {
     // A private page uses the existing scroll and copy controls. No item IDs,
     // transcript insertion, automatic speech, or ability to fork from a result.
-    fn private_page(&mut self, title: &str, mut text: String) {
-        const PREVIEW: usize = 32 * 1024;
-        if text.len() > PREVIEW {
-            text.truncate(text.floor_char_boundary(PREVIEW));
-            text.push_str("\n[preview clipped at 32 KiB · use the CLI for large responses]");
-        }
+    fn private_page(&mut self, title: &str, text: String) {
         self.query.clear();
         self.notice.clear();
         self.hits.clear();
@@ -311,7 +306,7 @@ impl View {
                         // Only a complete, unchanged proposal gets an action.
                         let review = data.split_once('\n').and_then(|(head, body)| {
                             let token = head.strip_prefix("Review ")?;
-                            (body.len() <= 32 * 1024).then(|| (token.to_owned(), body.to_owned()))
+                            Some((token.to_owned(), body.to_owned()))
                         });
                         if let Some((token, body)) = review {
                             self.private_page("Review Touchstone", body);

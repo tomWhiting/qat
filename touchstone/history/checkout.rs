@@ -4,9 +4,9 @@
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "One checkout, bounded file contents, path arguments and recovery diagnostics"
+    reason = "One checkout, selected file contents, path arguments and recovery diagnostics"
 )]
-use super::{Edit, History, MAX_BYTES, Pin, Source, git, invalid};
+use super::{Edit, History, Pin, Source, git, invalid};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -52,14 +52,14 @@ impl Drop for Scratch {
 
 fn read_file(path: &Path) -> io::Result<String> {
     let before = path.symlink_metadata()?;
-    if !before.is_file() || before.len() > MAX_BYTES as u64 {
-        return Err(invalid("expected a regular file up to 1 MiB"));
+    if !before.is_file() {
+        return Err(invalid("expected a regular file"));
     }
     let mut body = String::new();
-    let file = File::open(path)?;
+    let mut file = File::open(path)?;
     #[cfg(unix)]
     let opened = file.metadata()?;
-    file.take(MAX_BYTES as u64 + 1).read_to_string(&mut body)?;
+    file.read_to_string(&mut body)?;
     let after = path.symlink_metadata()?;
     #[cfg(unix)]
     if before.ino() != opened.ino()
@@ -104,7 +104,6 @@ impl History {
     /// # Errors
     /// Fails on an unsafe path, name collision or write error.
     pub fn post(&self, stamp: &str, body: &str) -> io::Result<String> {
-        super::bounded(body)?;
         let name = format!("{stamp}-{:016x}.md", git::nonce());
         let path = self.location(&name, true)?;
         let draft = path.with_extension("pending");
@@ -126,7 +125,6 @@ impl History {
         body: &str,
         facts: &str,
     ) -> io::Result<Pin> {
-        super::bounded(facts)?;
         if facts.contains('\0') {
             return Err(invalid("invalid message facts"));
         }
@@ -218,7 +216,6 @@ impl History {
         submitted: &str,
         edit: Edit<'_>,
     ) -> io::Result<Pin> {
-        super::bounded(submitted)?;
         git::path(current.path)?;
         if current.bytes.is_some() {
             return Err(invalid("expected a whole target document"));

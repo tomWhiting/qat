@@ -2,13 +2,11 @@
 //! on a separate thread. Never wait for Git while holding the host lock.
 use super::*;
 use crate::model::{Observation, Recorder};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub(in crate::host) struct Writer {
     tx: mpsc::SyncSender<Work>,
-    bytes: Arc<AtomicUsize>,
     scope: Scope,
 }
 
@@ -16,7 +14,6 @@ struct Event {
     target: Target,
     turn: String,
     at: u64,
-    size: usize,
     item: Observation,
     posted: String,
     index_lock: std::path::PathBuf,
@@ -35,24 +32,21 @@ enum Work {
 
 impl Writer {
     pub(in crate::host) fn start(shared: &Shared, socket: &Path, scope: Scope) -> io::Result<Self> {
-        let dir = socket.parent().unwrap().canonicalize()?;
+        let dir = scope.roots(socket)?;
         let host = Arc::downgrade(shared);
         let (tx, rx) = mpsc::sync_channel(64);
-        let bytes = Arc::new(AtomicUsize::new(0));
         let gate = scope.gate.clone();
-        let worker = Self {
-            tx,
-            bytes: bytes.clone(),
-            scope,
-        };
+        let worker = Self { tx, scope };
         // Keep Git subprocesses off the path to the provider, including when
         // earlier results are still being committed. A barrier follows the
         // same two queues as the observations it orders.
         let (commits, jobs) = mpsc::sync_channel(64);
         let commits = Arc::new(commits);
         #[cfg(target_os = "macos")]
-        let watch = watch::Watch::start(&dir, Arc::downgrade(&commits))?;
-        let writes = bytes.clone();
+        let watch = [
+            watch::Watch::start(&dir.sessions, Arc::downgrade(&commits))?,
+            watch::Watch::start(&dir.legacy, Arc::downgrade(&commits))?,
+        ];
         let state = host.clone();
         let root = dir.clone();
         let archives = gate.clone();
@@ -65,7 +59,6 @@ impl Writer {
                         let prepared = event.prepare(&mut opened, &archives, &root, &state);
                         if let Some(shared) = state.upgrade() {
                             if let Err(e) = prepared {
-                                writes.fetch_sub(event.size, Ordering::Relaxed);
                                 if let Observation::Submit { text, .. } = &event.item
                                     && let Ok(mut file) =
                                         File::create_new(event.target.rescue(&root))
@@ -100,15 +93,15 @@ impl Writer {
                                 .lock()
                                 .unwrap()
                                 .iter()
-                                .filter(|a| a.target.directory(&dir) == root)
+                                .filter(|a| a.repo.root() == root)
                             {
-                                a.edits(&dir, &host);
+                                a.edits(&host);
                             }
                         }
                         Work::Flush(finish, done) => {
                             if finish {
                                 for a in gate.lock().unwrap().iter() {
-                                    if a.edits(&dir, &host)
+                                    if a.edits(&host)
                                         && let Some(file) = &a.recording
                                         && let Some(h) = host.upgrade()
                                         && a.target
@@ -140,7 +133,6 @@ impl Writer {
                                     .repository(&mut active, &dir, false)
                                     .and_then(|(repo, _)| event.publish(&repo))
                             };
-                            bytes.fetch_sub(event.size, Ordering::Relaxed);
                             if let Err(e) = result
                                 && let Some(h) = host.upgrade()
                             {
@@ -175,33 +167,18 @@ impl Writer {
         let writer = self.clone();
         let provider = provider.to_owned();
         Box::new(move |room, item| {
-            if let Observation::Item { turn, id, .. } = &item
-                && (turn.len() > 256 || id.len() > 256 || id.is_empty())
+            if let Observation::Item { id, .. } = &item
+                && id.is_empty()
             {
-                return Err("History omission · missing or oversized item identity".into());
+                return Err("History omission · missing item identity".into());
             }
-            let size = match &item {
-                Observation::Submit { text, packet } => text.len() + packet.len(),
-                Observation::Delivery { source, .. } => source.len(),
-                Observation::Item { body, .. } => body.len(),
-            };
             let busy = "Conversation recording full or unavailable · pause and reopen";
-            if room.thread.is_empty()
-                || room.thread.len() > 128
-                || room.turn.len() > 256
-                || writer
-                    .bytes
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                        n.checked_add(size).filter(|&b| b <= 8 << 20)
-                    })
-                    .is_err()
-            {
-                return Err(busy.into());
+            if room.thread.is_empty() {
+                return Err("History omission · missing thread identity".into());
             }
             let mut target = Target::new(room, slot, &provider, &writer.scope);
             if let Some(expected) = &checkout {
                 if expected != &room.cwd {
-                    writer.bytes.fetch_sub(size, Ordering::Relaxed);
                     return Err("Provider changed the assignment directory".into());
                 }
                 target.bind = true;
@@ -213,13 +190,11 @@ impl Writer {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs(),
-                size,
                 item,
                 posted: String::new(),
                 index_lock: std::path::PathBuf::new(),
             };
             if writer.tx.try_send(Work::Put(event)).is_err() {
-                writer.bytes.fetch_sub(size, Ordering::Relaxed);
                 return Err(busy.into());
             }
             Ok(())
@@ -302,10 +277,10 @@ impl Event {
         &mut self,
         opened: &mut Vec<(Target, Arc<History>, (u64, u64))>,
         gate: &Mutex<Vec<Archive>>,
-        dir: &Path,
+        dir: &Roots,
         host: &Weak<Mutex<Host>>,
     ) -> io::Result<()> {
-        let root = self.target.directory(dir);
+        let root = self.target.directory(dir)?;
         let repo = if let Some((_, repo, id)) =
             opened.iter().find(|(t, _, _)| t.owner == self.target.owner)
         {
@@ -431,22 +406,7 @@ impl Event {
     }
 }
 
-pub(super) fn key(turn: &str, id: &str, phase: &str) -> io::Result<String> {
-    if turn.len() > 256
-        || id.len() > 256
-        || (id.is_empty() && !matches!(phase, "acknowledged" | "rejected"))
-    {
-        return Err(io::Error::other("Missing or oversized item identity"));
-    }
-    let mut key = phase.to_owned();
-    for part in [turn, id] {
-        key.push('-');
-        for b in part.bytes() {
-            write!(key, "{b:02x}").unwrap();
-        }
-    }
-    Ok(key)
-}
+pub(super) use touchstone_history::item_key as key;
 
 fn field<'a>(event: &'a str, name: &str) -> io::Result<&'a str> {
     event
@@ -540,8 +500,8 @@ impl Archive {
         Ok(())
     }
 
-    fn edits(&self, dir: &Path, host: &Weak<Mutex<Host>>) -> bool {
-        let result = directory_id(&self.target.directory(dir)).and_then(|id| {
+    fn edits(&self, host: &Weak<Mutex<Host>>) -> bool {
+        let result = directory_id(self.repo.root()).and_then(|id| {
             if id != self.git {
                 return Err(io::Error::other(STALE));
             }
@@ -575,7 +535,6 @@ fn saturated_queue_rejects_visibly_without_losing_accepted_work() {
     let (tx, rx) = mpsc::sync_channel(1);
     let writer = Writer {
         tx,
-        bytes: Arc::new(AtomicUsize::new(0)),
         scope: Scope::new(None),
     };
     let mut room = Room::default();
@@ -596,7 +555,6 @@ fn saturated_queue_rejects_visibly_without_losing_accepted_work() {
             .as_deref()
             .is_some_and(|s| s.contains("recording full"))
     );
-    assert_eq!(writer.bytes.load(Ordering::Relaxed), 5);
     assert!(
         matches!(rx.try_recv(),Ok(Work::Put(Event{item:Observation::Item{body,..},..})) if body=="first")
     );

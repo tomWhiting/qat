@@ -42,13 +42,14 @@ pub(super) fn builtin(provider: Option<&str>) -> Option<&'static str> {
     clippy::disallowed_types,
     reason = "one sorted set of process-bounded provider execution settings"
 )]
-fn identity(provider: &str) -> u64 {
+pub(super) fn identity(provider: &str) -> u64 {
     let mut settings: Vec<_> = env::vars_os()
         .filter(|(k, _)| {
             let key = k.to_string_lossy();
             matches!(
                 &*key,
                 "HOME"
+                    | "TOUCHSTONE_HOME"
                     | "XDG_CONFIG_HOME"
                     | "ROOST_IDENTITY"
                     | "LYX_HOME"
@@ -57,6 +58,15 @@ fn identity(provider: &str) -> u64 {
                     | "AWS_PROFILE"
                     | "GOOGLE_APPLICATION_CREDENTIALS"
             ) || match provider {
+                "touchstone" => {
+                    key.starts_with("TOUCHSTONE_")
+                        || key == "ROOST_TOUCHSTONE"
+                        // Changes on every invocation from the same client.
+                        || (key.starts_with("CODEX_") && key != "CODEX_TOOL_CALL_ID")
+                        || key.starts_with("CLAUDE_")
+                        || key.starts_with("OPENAI_")
+                        || key.starts_with("ANTHROPIC_")
+                }
                 "claude" => {
                     key.starts_with("CLAUDE_")
                         || key.starts_with("ANTHROPIC_")
@@ -80,7 +90,7 @@ fn identity(provider: &str) -> u64 {
 
 pub(crate) fn verify(s: &mut UnixStream, caps: &str) -> io::Result<()> {
     let mut words = caps.split_whitespace();
-    if let Some(key @ ("codex" | "claude")) = words.next()
+    if let Some(key @ ("codex" | "claude" | "touchstone")) = words.next()
         && words.any(|s| s == "managed")
     {
         let stamp = identity(key);
@@ -151,8 +161,23 @@ pub(super) fn start(path: &Path, key: &str) -> io::Result<Option<UnixStream>> {
             .to_str()
             .ok_or_else(|| io::Error::other("non-UTF8 project"))?
     );
+    // A device daemon can outlive a client upgrade. Pass the client's default.
+    if key == "codex" && env::var_os("ROOST_CODEX").is_none() {
+        frame.push_str("ROOST_CODEX=");
+        frame.push_str(crate::model::DEFAULT_CODEX);
+        frame.push('\0');
+    }
+    if key == "touchstone" {
+        frame.push_str("ROOST_TOUCHSTONE=");
+        frame.push_str(
+            super::touchstone()?
+                .to_str()
+                .ok_or_else(|| io::Error::other("non-UTF8 ts path"))?,
+        );
+        frame.push('\0');
+    }
     for (name, value) in env::vars_os() {
-        if name == "ROOST_PROVIDER" {
+        if name == "ROOST_PROVIDER" || (key == "touchstone" && name == "ROOST_TOUCHSTONE") {
             continue;
         }
         let (Some(k), Some(v)) = (name.to_str(), value.to_str()) else {
@@ -208,6 +233,15 @@ pub(super) fn start(path: &Path, key: &str) -> io::Result<Option<UnixStream>> {
     wire::write(&s, &frame)?;
     drop(frame);
     let reply = wire::read(&mut s)?;
+    // Older v1 daemons reject the new provider or its socket name before
+    // launching anything. Leave their live projects alone. Never retry an
+    // ambiguous launch, identity rejection or resource limit.
+    if key == "touchstone"
+        && (reply == "invalid runtime request"
+            || (reply == "invalid host address" && path.ends_with("touchstone.sock")))
+    {
+        return Ok(None);
+    }
     if reply != "ready" {
         return Err(io::Error::other(wire::safe(&reply)));
     }

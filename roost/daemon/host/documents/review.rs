@@ -4,6 +4,16 @@ use super::*;
 
 pub(super) type Input = (Pin, Option<Range<usize>>);
 
+fn input(src: Source<'_>) -> Input {
+    (
+        Pin {
+            revision: src.revision.into(),
+            path: src.path.into(),
+        },
+        src.bytes,
+    )
+}
+
 pub(super) fn source((pin, span): &Input) -> Source<'_> {
     Source {
         bytes: span.clone(),
@@ -134,23 +144,7 @@ impl Job {
                 .details
                 .lines()
                 .filter_map(|l| l.strip_prefix("Input: "))
-                .map(|value| {
-                    let (revision, rest) = value
-                        .split_once(':')
-                        .ok_or_else(|| io::Error::other("Bad pin"))?;
-                    let (path, bytes) = rest.split_once(':').unwrap_or((rest, ""));
-                    Ok((
-                        Pin {
-                            revision: revision.into(),
-                            path: path.into(),
-                        },
-                        if bytes.is_empty() {
-                            None
-                        } else {
-                            Some(range(bytes)?)
-                        },
-                    ))
-                })
+                .map(|value| History::passage(value).map(input))
                 .collect();
         }
         let revision = if self.status == "accepted" {
@@ -171,29 +165,31 @@ impl Job {
     }
 }
 
+fn members(repo: &History, id: &str) -> io::Result<Vec<String>> {
+    let event = repo.description(id)?;
+    let refs = event
+        .lines()
+        .skip(1)
+        .find_map(|l| l.strip_prefix("Members: "))
+        .unwrap_or(id);
+    let refs = refs
+        .split_whitespace()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    if refs.is_empty() {
+        return Err(io::Error::other("Invalid binding"));
+    }
+    Ok(refs)
+}
+
 pub(super) fn resolve(repo: &History, reference: &str) -> io::Result<Vec<Input>> {
     // Git already supplies a portable address. Accept it without creating a pin.
     if reference.contains('/') {
-        let (revision, rest) = reference
-            .split_once(':')
-            .filter(|(v, _)| v.len() == 40)
-            .map_or((None, reference), |(v, r)| (Some(v), r));
-        let (path, bytes) = rest.split_once(':').unwrap_or((rest, ""));
-        let pin = match revision {
-            Some(revision) => Pin {
-                revision: revision.into(),
-                path: path.into(),
-            },
-            None => repo.original(path)?,
+        let item = match reference.split_once(':') {
+            Some((revision, _)) if revision.len() == 40 => input(History::passage(reference)?),
+            Some((path, span)) => (repo.original(path)?, Some(range(span)?)),
+            None => (repo.original(reference)?, None),
         };
-        let item = (
-            pin,
-            if bytes.is_empty() {
-                None
-            } else {
-                Some(range(bytes)?)
-            },
-        );
         repo.read(&source(&item))?;
         return Ok(vec![item]);
     }
@@ -201,14 +197,28 @@ pub(super) fn resolve(repo: &History, reference: &str) -> io::Result<Vec<Input>>
     let (id, current) = id
         .strip_suffix("@current")
         .map_or((id, false), |s| (s, true));
-    let job = Job::load(repo, id)?;
-    let mut inputs = job.inputs()?;
+    let (mut inputs, editable) = if id.len() == 40 {
+        let mut inputs = Vec::new();
+        for member in members(repo, id)? {
+            let event = repo.description(&member)?;
+            let doc = History::document(&member, &event)?
+                .ok_or_else(|| io::Error::other("Select a Markdown reference"))?;
+            inputs.push(input(doc));
+        }
+        (inputs, true)
+    } else {
+        let job = Job::load(repo, id)?;
+        (
+            job.inputs()?,
+            matches!(job.status.as_str(), "pinned" | "accepted"),
+        )
+    };
     if current || !bytes.is_empty() {
         let [(pin, span @ None)] = inputs.as_mut_slice() else {
             return Err(io::Error::other("Select one whole document first"));
         };
         if current {
-            if !matches!(job.status.as_str(), "pinned" | "accepted") {
+            if !editable {
                 return Err(io::Error::other("No editable main document"));
             }
             pin.revision = repo.tip(repo.branch())?;
@@ -227,11 +237,23 @@ pub(super) fn review(
     args: &str,
     shared: &Shared,
     slot: usize,
+    native: bool,
 ) -> io::Result<String> {
+    let bindings = if native && (matches!(op, "" | "list") || (op == "preview" && args.is_empty()))
+    {
+        repo.recent_bindings()?
+    } else {
+        String::new()
+    };
     if matches!(op, "" | "list") {
         let mut out = String::from("Touchstones · open ID · work ID TASK\n");
         if !args.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(io::Error::other("Use list [ID prefix]"));
+        }
+        for line in bindings.lines().filter(|l| l.starts_with(args)) {
+            if let Some((id, title)) = line.split_once(' ') {
+                writeln!(out, "{id}  pinned  {}", title.trim()).unwrap();
+            }
         }
         let page = repo.recent(&format!("job-{args}"))?;
         let mut fields = page.split_terminator('\0');
@@ -240,6 +262,9 @@ pub(super) fn review(
             let Some(id) = name.strip_prefix("job-") else {
                 continue;
             };
+            if id.len() == 40 {
+                continue; // Native worker branches have no legacy job receipt.
+            }
             let fallback;
             let body = if body.lines().any(|l| l.trim_start().starts_with(name)) {
                 body
@@ -300,14 +325,43 @@ pub(super) fn review(
     }
     let page;
     let id = if op == "preview" && args.is_empty() {
-        page = repo.recent("job-")?;
-        page.split('\0')
-            .next()
-            .and_then(|n| n.strip_prefix("job-"))
-            .ok_or_else(|| io::Error::other("No Touchstones yet"))?
+        if let Some(id) = bindings.split_whitespace().next() {
+            id
+        } else {
+            page = repo.recent("job-")?;
+            page.split('\0')
+                .next()
+                .and_then(|n| n.strip_prefix("job-"))
+                .ok_or_else(|| io::Error::other("No Touchstones yet"))?
+        }
     } else {
         args
     };
+    if matches!(op, "open" | "preview")
+        && id.len() == 40
+        && id.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        use crate::json::Json;
+        let mut out = format!("Touchstone {id}");
+        for member in members(repo, id)? {
+            let event = repo.description(&member)?;
+            out.push('\n');
+            if let Some(src) = History::document(&member, &event)? {
+                out.push_str(&repo.read(&src)?);
+            } else if let Some(raw) = event.lines().find_map(|line| line.strip_prefix("Output: ")) {
+                let v = harness_wire::object(raw).map_err(io::Error::other)?;
+                out.push_str(&v.text("text"));
+            } else {
+                write!(
+                    out,
+                    "{member}  {}",
+                    event.lines().next().unwrap_or_default()
+                )
+                .unwrap();
+            }
+        }
+        return Ok(out);
+    }
     if op == "open" {
         let mut out = format!("Touchstone {id}");
         for input in resolve(repo, id)? {

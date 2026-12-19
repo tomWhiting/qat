@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D91 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D95 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1573,7 +1573,7 @@ Report the interruption. See [capture limits](../touchstone/history/README.md#ob
 
 ## 2026-12-19 · D88 · Choose the working directory separately from the prompt
 
-D87 restored shell access. A tool-free sample still cannot use its checkout.
+For the native runtime see [D92](#2026-12-19--d92--touchstone-owns-its-sessions). D87 restored shell access. A tool-free sample still cannot use its checkout.
 Keep it for isolated tasks. For interactive work use a normal Codex slot
 with its own linked worktree and recorder. A Git reference selects bytes.
 An optional origin selects ancestry. Neither selection replays a transcript.
@@ -1611,3 +1611,65 @@ requires the second command to start before the first can finish.
 Serialise publication on each history branch and preserve request order
 at the join. Reconsider deferred execution if an actual workflow needs to
 continue automatically when background work finishes.
+
+## 2026-12-19 · D92 · Touchstone owns its sessions
+
+See [D93](#2026-12-19--d93--one-system-prompt-per-conversation) for prompt inheritance.
+
+The earlier recorder located histories beside the client socket. The
+four-tool CLI separately required a caller-supplied checkout. Neither
+choice gave a second client a reliable home for new sessions. Keep that
+location in Touchstone. Resolve the home from the requesting environment,
+retain existing private checkouts and verify the owner before reuse.
+
+Both built-in profiles previously removed tools. A reviewer could no
+longer check its sources with Shell. Profiles now scope instructions and
+inherit tools by default. [Tests](../touchstone/tools/tests/profiles.rs)
+run Shell through each built-in and exercise explicit restrictions.
+[The native client](../roost/tests/touchstone_native.py) keeps and reopens
+one recorded reply without starting a second recorder. Reconsider the
+launcher contract if a real provider cannot honour the selected instructions,
+tool access or session identity.
+
+## 2026-12-19 · D93 · One system prompt per conversation
+
+Resolving settings on each turn let a restart change an existing session.
+A profile could also replace the runtime explanation. The [launcher
+checks](../touchstone/tools/tests/profiles.rs) reproduced both replacements.
+Append preferences once and keep the bytes in a shared Git ref. A file in
+the current working tree could change or be absent at an older binding.
+Give the child its skill in its next message. Keep the checkout path in
+the environment. The [client check](../roost/tests/touchstone_native.py)
+compares launch inputs across a settings edit, dispatch and restart.
+Cache reuse remains provider dependent. Revisit the adapter contract if
+a provider changes these inputs or injects other instructions.
+See [D94](#2026-12-19--d94--touchstone-chooses-inference) for native providers.
+
+## 2026-12-19 · D94 · Touchstone chooses inference
+
+Keeping a provider thread alive would leave a second history to reconcile
+when switching providers. Requiring a custom launcher left a new installation
+unable to send. Start Codex app-server or Claude Code per turn and retain
+the optional launcher. Roost can resume one Touchstone session through
+either provider. Git records the material selected for a turn.
+
+The [client test](../roost/tests/touchstone_providers.py) exposed two
+unwanted transfers. An empty selection admitted recent messages and a
+second delegation carried the first worker's skill. Respect an empty
+selection and carry only the task into subsequent context. The complete
+messages remain available through Follow and Git. The [CLI checks](../roost/tests/touchstone_loopback.py)
+exercise the provider boundary. Codex can add tools of its own. Revisit
+the adapter when exact provider replay, tighter tool control or measured
+startup costs justify it.
+
+Superseded for interactive sessions by [D95](#2026-12-19--d95--keep-the-conversation-open).
+
+## 2026-12-19 · D95 · Keep the conversation open
+
+Starting over each turn lost native tool context and imposed a history
+cutoff. Keep a provider stream per active Touchstone conversation. Roost
+already sends a model choice with the next prompt. Use that choice to
+switch in place and rebuild from Git only on a cold start or switch.
+[Two-turn checks](../roost/tests/touchstone_loopback.py) recover the
+previous tool result in both installed CLIs. Revisit idle resource usage
+if measurements warrant a user-controlled release policy.

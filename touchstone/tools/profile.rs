@@ -1,48 +1,114 @@
-//! The launcher receives one frozen Markdown profile. It owns enforcement
-//! of the tool policy and any harness-specific metadata.
-use super::{Result, bad};
-use std::{env, fs, io::Read, path::PathBuf, process::Command};
+//! Defaults travel with the executable. A named profile changes the child's
+//! instructions. Only an explicit restriction can narrow inherited tools.
+use super::{Fields, History, Result, bad, field, json, object};
+use std::{
+    env, fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-const LIMIT: usize = 16 * 1024;
-
-pub fn load(name: &str) -> Result<String> {
-    let text = match name {
-        "author" => include_str!("profiles/author.md").into(),
-        "reviewer" => include_str!("profiles/reviewer.md").into(),
-        _ => local(name)?,
-    };
-    parts(&text)?;
-    Ok(text)
+fn home() -> Result<PathBuf> {
+    touchstone_history::home(|k| env::var_os(k))
 }
 
-fn local(name: &str) -> Result<String> {
+const RUNTIME: &str = include_str!("system.md");
+
+pub fn session(h: &History, pin: bool) -> Result<String> {
+    if let Some(system) = h.pinned_system()? {
+        return Ok(system);
+    }
+    let system = if let Some(event) = h.last_system_event()? {
+        let encoded = field(&event, "System: ").ok_or_else(|| bad("missing recorded prompt"))?;
+        json::decode(json::parse(encoded)?)?
+    } else {
+        system()?
+    };
+    if pin {
+        h.pin_system(&system)
+    } else {
+        Ok(system)
+    }
+}
+
+pub fn setting(key: &str) -> Result<Option<String>> {
+    let Some(text) = optional(&home()?.join("settings.json"))? else {
+        return Ok(None);
+    };
+    let settings = object(&text)?;
+    settings.check(&["system_prompt", "codex_command"])?;
+    if settings.get(key).is_none() {
+        return Ok(None);
+    }
+    let value = settings.need(key)?;
+    if value.contains('\0') {
+        return Err(bad("NUL in setting"));
+    }
+    Ok(Some(value))
+}
+
+pub fn system() -> Result<String> {
+    Ok(setting("system_prompt")?.map_or_else(
+        || RUNTIME.into(),
+        |prompt| format!("{RUNTIME}\n---\n\n{prompt}"),
+    ))
+}
+
+pub fn load(name: &str) -> Result<String> {
     if name.is_empty()
-        || name.len() > 64
         || !name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
     {
         return Err(bad(
-            "expected a profile name of 1–64 letters, digits, '-' or '_'",
+            "expected a profile name of letters, digits, '-' or '_'",
         ));
     }
-    let root = if let Some(path) = env::var_os("TOUCHSTONE_PROFILES") {
+    let text = resolve(name)?;
+    parts(&text)?;
+    Ok(text)
+}
+
+fn resolve(name: &str) -> Result<String> {
+    let file = format!("{name}.md");
+    let local = if let Some(path) = env::var_os("TOUCHSTONE_PROFILES") {
         PathBuf::from(path)
     } else {
-        if !fs::symlink_metadata(".touchstone")?.is_dir() {
-            return Err(bad("expected a local .touchstone directory"));
-        }
+        check_dir(Path::new(".touchstone"))?;
         PathBuf::from(".touchstone/profiles")
     };
-    if !root.symlink_metadata()?.is_dir() {
-        return Err(bad("expected a profile directory"));
+    for root in [local, home()?.join("profiles")] {
+        check_dir(&root)?;
+        if let Some(text) = optional(&root.join(&file))? {
+            return Ok(text);
+        }
     }
-    let path = root.join(format!("{name}.md"));
-    let before = path.symlink_metadata()?;
+    match name {
+        "author" => Ok(include_str!("profiles/author.md").into()),
+        "reviewer" => Ok(include_str!("profiles/reviewer.md").into()),
+        _ => Err(bad("unknown profile")),
+    }
+}
+
+fn check_dir(path: &Path) -> Result<()> {
+    match path.symlink_metadata() {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(bad("expected a profile directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn optional(path: &Path) -> Result<Option<String>> {
+    let before = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
     if !before.is_file() {
         return Err(bad("expected a regular profile file"));
     }
-    let file = fs::File::open(path)?;
+    let mut file = fs::File::open(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -52,15 +118,16 @@ fn local(name: &str) -> Result<String> {
         }
     }
     let mut text = String::new();
-    file.take(LIMIT as u64 + 1).read_to_string(&mut text)?;
-    Ok(text)
+    file.read_to_string(&mut text)?;
+
+    Ok(Some(text))
 }
 
 // Only the plain top-level tools key has meaning here. Leave the rest
 // of the front matter intact for launchers that understand it.
 fn parts(text: &str) -> Result<(&str, bool)> {
-    if text.len() > LIMIT || text.contains('\0') {
-        return Err(bad("expected at most 16 KiB of profile text without NUL"));
+    if text.contains('\0') {
+        return Err(bad("expected profile text without NUL"));
     }
     let mut body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut disabled = false;
@@ -94,15 +161,12 @@ fn parts(text: &str) -> Result<(&str, bool)> {
     Ok((body, disabled))
 }
 
-pub fn apply(cmd: &mut Command, markdown: &str) -> Result<()> {
+pub fn apply(cmd: &mut Command, markdown: &str, task: &str) -> Result<String> {
     let (body, disabled) = parts(markdown)?;
-    cmd.env("TOUCHSTONE_PROFILE", markdown)
-        .env("TOUCHSTONE_SYSTEM_PROMPT", body);
+    cmd.env("TOUCHSTONE_PROFILE", markdown);
     if disabled {
         cmd.env("TOUCHSTONE_PROFILE_TOOLS", "[]")
             .env_remove("TOUCHSTONE_TOOLS");
-    } else {
-        cmd.env_remove("TOUCHSTONE_PROFILE_TOOLS");
     }
-    Ok(())
+    Ok(format!("{body}\n\n---\n\n{task}"))
 }

@@ -3,21 +3,64 @@
 The [four tools](../SPEC.md#four-tools) share one Git history. Each call
 takes a JSON object with a brief `description`. The executable runs locally.
 Shell commands and configured launchers have your account's permissions.
-Use a private history for the experiment. Keep it separate from running
-Roost sessions and from the project's own Git repository.
+The project and the session checkout are separate.
+
+## Home and profiles
+
+Touchstone uses `~/.touchstone` or an absolute `TOUCHSTONE_HOME`. Its
+`sessions/<id>/prime/` holds the Git repository with dated Markdown.
+`job-<id>/` directories beside `prime/` are linked checkouts of that
+same repository. Leave existing imported histories in place. Moving a
+checkout can break Git's links to its worktrees.
+
+The [system prompt](system.md), [author](profiles/author.md) and
+[reviewer](profiles/reviewer.md) ship in the executable. No setup files
+are required. To add preferences for new conversations, write UTF-8 JSON in
+`~/.touchstone/settings.json`, for example
+
+```json
+{"system_prompt":"Use Australian spelling."}
+```
+
+Touchstone appends these preferences after a Markdown divider below the
+compiled runtime instructions. The first launch pins the exact result as
+a Git blob shared by the entire conversation. Forks, including work from
+older bindings, and resumed sessions keep those bytes across settings
+and binary changes. Existing native conversations without a pin use the
+last recorded root prompt, including any old full override.
+
+Run `ts --prompt` to preview the default or inspect the session selected
+by `TOUCHSTONE_HISTORY` without pinning anything. To read the exact bytes
+after launch, use `git -C "$TOUCHSTONE_HISTORY" cat-file blob refs/touchstone/system`.
+
+A profile is an ordinary
+Markdown file. Write `~/.touchstone/profiles/reviewer.md` to replace the
+built-in reviewer, or `~/.touchstone/profiles/critic.md` to add a new name.
+Lookup uses the first matching file in this order.
+
+1. The project's `.touchstone/profiles/` or its explicit replacement `TOUCHSTONE_PROFILES`.
+2. The Touchstone home's `profiles/`.
+3. Compiled defaults.
+
+Use trusted project profiles. Invalid overrides fail before dispatch.
+Removing an override reveals the next definition. Profile names use
+ASCII letters, digits,
+underscores or hyphens. Optional front matter uses `---` delimiters.
 
 ## Try it
 
-From `qat/touchstone`, build once and create an empty history. Keep the
-same two exports on subsequent visits and skip `init`.
+From `qat/touchstone`, build once. Run `init` from the project where the
+work should happen. With no existing selection it creates a new session
+and prints the checkout. A client passes this path automatically.
 
 ```sh
 cargo build --release --offline --locked -p touchstone-tools
 export TS="$PWD/target/release/ts"
-export TOUCHSTONE_HISTORY="$PWD/target/inquiry/prime"
-mkdir -p "$PWD/target/inquiry"
-"$TS" init
+export TOUCHSTONE_HISTORY="$(env -u TOUCHSTONE_HISTORY "$TS" init)"
 ```
+
+To reopen it, set `TOUCHSTONE_HISTORY` to that same path. Calling `init`
+with an explicit path initialises a new or empty directory there.
 
 Run two independent commands and give the results a single name.
 This works offline. Open the group again in another process by following
@@ -48,7 +91,7 @@ following in the same shell after the first example.
 | Tool | Beyond description | Behaviour |
 | --- | --- | --- |
 | `shell` | `command`, optional `background` | Run Bash in the current project directory. Piped items arrive as JSON Lines on stdin. |
-| `agent` | `prompt`, optional `anchor` and `profile` | Commission a background task through the selected executable. |
+| `agent` | `prompt`, optional `anchor` and `profile` | Commission background work through the same provider. |
 | `bind` | `refs` array or pipe, optional `name` | Keep an ordered association of pinned commits. No inference or rewriting. |
 | `follow` | `ref` string, array or pipe, optional `input` | Inspect. Only explicit input to a single advertised action can launch work. |
 
@@ -56,7 +99,7 @@ A receipt has a `ref`, `links`, `actions` and `items`. Items retain their own
 references, links and actions. Only relevant items carry status. Follow
 `messages`, `actions`, `agents` or `bindings` individually for a page of up to
 32 summaries. Use the last item's `next` reference for another page. Follow
-up to 64 individual references in one call to inspect them in order.
+individual references in one call to inspect them in order.
 `member_of` links show bindings on this branch. Where `more_bindings` appears,
 follow it to inspect older bindings.
 
@@ -81,8 +124,8 @@ retry=$(printf '%s' "$receipt" | jq -r '.actions[0].ref')
 ## Pipes and parallel work
 
 Use Unix pipes between processes or put the next call in `pipe`.
-`run` is the CLI wrapper for one call or an array of up to four independent
-pipelines. Each can have up to 16 stages. Results keep request order.
+`run` is the CLI wrapper for one call or an array of independent
+pipelines. Results keep request order.
 Only publication to the same branch is serialised. An invalid branch gives
 an error in its slot and a nonzero CLI exit. Other branches retain their
 receipts. Check shell `status` separately because command failures are data.
@@ -106,8 +149,9 @@ for background jobs to finish. There is no deferred pipeline scheduler.
 
 ## Agent launchers and profiles
 
-Set `TOUCHSTONE_AGENT` to a trusted executable path. It runs in the project
-directory with the prompt as its sole argument. The child has a separate
+Agent runs in the project using the same provider as the root.
+For a custom launcher, set `TOUCHSTONE_AGENT` to a trusted executable path.
+It takes precedence over the built-ins and receives the prompt as its sole argument. The child has a separate
 history checkout at `TOUCHSTONE_HISTORY` on a retained branch. The explicit
 anchor sets the branch origin, otherwise a single piped reference or the
 current tip supplies it. Piped rows supply stdin. With only an anchor, the
@@ -117,28 +161,120 @@ launcher receives its contents. The launcher returns text on stdout.
 "$TS" agent '{"description":"Review the decision","prompt":"What evidence is missing?","profile":"reviewer","anchor":"REPLACE_WITH_BINDING_ID"}'
 ```
 
-Read the default [system prompt](system.md) with `"$TS" --prompt`.
-The built-ins [author](profiles/author.md) and [reviewer](profiles/reviewer.md)
-request no tools. Add a local profile as `.touchstone/profiles/NAME.md` or
-choose a directory with `TOUCHSTONE_PROFILES`. Names use up to 64 ASCII letters,
-digits, underscores or hyphens. Files are UTF-8 Markdown up to 16 KiB.
-Optional front matter uses `---` delimiters. The only interpreted header
-is a plain top-level `tools: []`. Other metadata passes through verbatim.
+Both built-ins inherit the parent's tools. Only an explicit `tools: []`
+in custom front matter requests no tools. This restriction passes to
+descendants. Other metadata passes through verbatim.
 
 The harness freezes the selected profile at dispatch and records it on
-the child branch. The launcher receives `TOUCHSTONE_PROFILE` (verbatim file)
-and `TOUCHSTONE_SYSTEM_PROMPT` (body replacing the default). With tools
+the child branch. The child's first user message contains the profile
+body, a Markdown divider and the assignment. A custom launcher gets this
+assembled message as its single argument. Use it once. The verbatim
+`TOUCHSTONE_PROFILE` is metadata. Keep `TOUCHSTONE_SYSTEM_PROMPT` unchanged
+and leave the literal `$TOUCHSTONE_HISTORY` in it. Each subprocess gets
+the path to its own checkout in its environment. With tools
 enabled, `TOUCHSTONE_TOOLS` points to this executable. With `tools: []` it
 is withheld and `TOUCHSTONE_PROFILE_TOOLS` is set to `[]`. **The launcher
 must enforce the policy** when configuring its model. These variables
-provide no filesystem sandbox. No provider is configured by default.
+provide no filesystem sandbox.
+
+## From Roost
+
+Run `roost --provider touchstone` from a trusted project. Open `/model`
+before sending or between turns. Search by name or ID and press Enter.
+The picker asks Codex app-server for `model/list` and Claude Code for
+the models in its initialization reply. It combines the results, resolves
+Claude aliases and displays each model's provider. A working provider
+remains usable if the other is unavailable. A complete listing is reused
+for 30 seconds. Discovery sends no prompt. Without a selection, a new
+conversation uses the configured default (normally Codex).
+
+Sign in through the relevant CLI. The session starts
+without a model call. Sending text or dispatching Agent uses that account.
+**Touchstone Shell runs commands under your account without a confirmation
+dialog.** Use only trusted projects, profiles and inputs.
+
+Roost starts `ts --stdio` automatically. It looks for `roost-touchstone`
+beside the Roost binary, then for the matching debug or release build
+of `ts` in the sibling Touchstone workspace. Set `ROOST_TOUCHSTONE` to
+an absolute executable path for another layout. No separate launcher is
+required. The ordinary Roost Codex and Claude modes remain independent.
+
+- Run `roost --provider touchstone catalog 1` for the available model IDs.
+  Select one with `roost --provider touchstone model 1 ID`.
+- Use `roost --provider touchstone touchstone 1 path` for slot 1 and
+  `roost --provider touchstone list --json` for IDs. Resume in the original
+  project with `roost --provider touchstone open ID`. The checkout survives
+  a change of provider.
+
+Roost Keep and Bind both return Git references. Follow a binding to see
+its member links. Follow a member for the exact message or passage. Roost
+can list, open and preview those bindings. Older short job IDs still open
+in Roost.
+
+A conversation keeps its provider process and native thread between turns.
+Only the next prompt is sent. After a restart, Touchstone recovers the
+provider and requested model from the conversation unless you select another.
+It records the provider’s resolved model separately.
+On a provider change or cold resume, Touchstone reconstructs the conversation from pinned user and assistant messages in
+order, subject to provider context capacity. The prompt commit records
+those revisions in `Context-Refs`. Continued turns record `Context: continued`.
+For earlier assignments the task comes from the recorded call so its skill
+stays local. An explicit selection (`Context: selected`) supplies the child's
+input instead, even when empty. Further delegation without a new anchor
+starts from that same selection and carries forward the intervening tasks.
+Follow the assignment's `Input` references for the selection. Older material
+remains in Git and reachable through Follow. The provider sees reconstructed
+text, with no guarantee of exact native replay or cache reuse.
+Roost shows [Codex reply text as it arrives](tests/codex.rs). The completed
+answer replaces the preview. Only that answer enters history and replay.
+Other providers send the final reply only. Interruption, approval prompts
+and saved-session enumeration are outside this bridge today.
+
+Touchstone runs `cdx` by default. Set `codex_command` in `~/.touchstone/settings.json`
+to a command name or an absolute executable path. For example, `{"codex_command":"codex"}`
+selects the stock CLI. `TOUCHSTONE_CODEX` overrides this setting. Model discovery,
+catalogue export and agent launches use the same selection. Start a new
+runtime to apply the change to existing connections.
+
+At Codex startup, Touchstone reads `cdx debug models` once, keeping model
+IDs, reasoning options and context limits. A private catalogue under Git’s
+metadata directory selects direct tools and drops provider instructions and
+tool declarations. Touchstone disables configured MCP servers for its thread.
+Ordinary Codex configuration stays unchanged. The adapter declines native
+approvals and refuses profiles requiring a tool-free Codex session.
+
+Claude uses a private MCP server and checks its tool list. With an API key,
+Touchstone uses [bare mode](https://code.claude.com/docs/en/headless#start-faster-with-bare-mode).
+Subscription login requires ordinary mode. Both receive Touchstone's prompt
+and tools. The installed Claude CLI adds its SDK identity even in bare mode
+and sends environment guidance in ordinary mode. Keep secrets out of
+preferences because the CLI receives the system prompt as an argument.
+
+Touchstone writes the user prompt before launch and the captured reply
+on return. Both root and child turns use ordinary Markdown and Git.
+The prompt commit runs alongside the native launcher. Tool calls wait
+for a committed reference. Receipts preserve the Codex call ID or Claude
+MCP request ID. The latter identifies a request within one connection.
+For the same session and run ID, a repeated send returns the recorded result.
+Missing completion reports uncertainty. Start a new attempt explicitly.
+The history retains reported failures and omits those exchanges from automatic
+reconstruction. Workers commit observed edits to tracked Markdown on their own branch
+before reporting completion. The separate Codex recorder also queues
+commits. Neither can recover unseen provider events. Inspect the branch
+before retrying an interrupted turn.
 
 ## Limits
 
 Use a private checkout. Prompts, commands and captured results can contain
-sensitive information. Keep input and encoded events within 1 MiB. Large
-or non-UTF-8 output can produce an incomplete receipt. Unknown means no
-completion was observed, including after interruption. Inspect before
+sensitive information. Shell drains stdout and stderr through EOF. Follow can reopen
+the complete text. Background workers are reaped as they finish. Stray non-UTF-8
+bytes display as replacement characters. For binary data or output too
+large to hold in memory, redirect it to a file in the command. Tool calls,
+receipts and provider frames use memory proportional to their contents.
+The OS still governs process creation, argument and environment sizes.
+A provider can reject a request that exceeds its context window.
+
+Unknown means no completion was observed, including after interruption. Inspect before
 retrying. The CLI has no command timeout or automatic retry of execution.
 
 Run `cargo test --offline --locked -p touchstone-tools` to exercise the

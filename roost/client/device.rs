@@ -99,7 +99,7 @@ fn socket(path: &Path, user: u32) -> io::Result<Metadata> {
         || dir.file_name().is_none_or(|s| s != ".roost")
         || !matches!(
             path.file_name().and_then(|s| s.to_str()),
-            Some("host.sock" | "claude.sock" | "codex.sock")
+            Some("host.sock" | "claude.sock" | "codex.sock" | "touchstone.sock")
         )
     {
         return Err(io::Error::other("not a Roost host socket"));
@@ -152,6 +152,7 @@ impl Drop for Registration {
 pub fn register(path: &Path, provider: &str) -> io::Result<Registration> {
     let builtin = match (provider, env::var_os("ROOST_PROVIDER")) {
         ("codex", None) => true,
+        ("touchstone", Some(p)) => env::var_os("ROOST_TOUCHSTONE") == Some(p),
         ("claude", Some(p)) => {
             fs::canonicalize(p)?
                 == env::current_exe()?
@@ -206,7 +207,10 @@ fn roster(
     let provider = row.text("provider");
     let slots = row
         .get("slots")
-        .filter(|v| v.raw().starts_with(b"[") && v.children().take(129).count() <= 128)
+        .filter(|v| {
+            v.raw().starts_with(b"[")
+                && (provider == "touchstone" || v.children().take(129).count() <= 128)
+        })
         .ok_or_else(|| io::Error::other("invalid host slots"))?;
     if crate::launch::builtin(&provider).is_none()
         || expected.is_some_and(|name| name != provider)
@@ -380,7 +384,7 @@ pub fn project(path: &Path) -> io::Result<PathBuf> {
     if dir.file_name().is_none_or(|s| s != ".roost")
         || !matches!(
             path.file_name().and_then(|s| s.to_str()),
-            Some("host.sock" | "claude.sock" | "codex.sock")
+            Some("host.sock" | "claude.sock" | "codex.sock" | "touchstone.sock")
         )
     {
         return Err(io::Error::other("invalid host address"));

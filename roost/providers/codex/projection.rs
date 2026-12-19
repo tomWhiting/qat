@@ -493,7 +493,6 @@ pub(super) fn restore_turns(r: &mut Room, turns: Value<'_>, descending: bool) {
         }
     }
 }
-#[expect(clippy::disallowed_macros, reason = "one bounded omission notice")]
 pub(super) fn record(
     r: &mut Room,
     turn: &str,
@@ -502,23 +501,12 @@ pub(super) fn record(
     restored: Option<(u64, bool)>,
 ) {
     let key = item.text("id");
-    if key.len() > 256 {
-        if r.recorder.is_some() {
-            r.error("History omission · oversized item identity");
-            r.recording_error = Some("Oversized item identity".into());
-        }
-        return;
-    }
     let at = restored.map_or(0, |s| s.0);
     if r.recorder.is_some() && !matches!(item.text("type").as_str(), "agentMessage" | "userMessage")
     {
         // Preserve native action IDs, arguments and outcomes before display formatting.
         let raw = harness_wire::token(item);
-        let body = if raw.len() > 1_000_000 {
-            format!("Omitted: {} bytes (recording limit)", raw.len())
-        } else {
-            raw.into()
-        };
+        let body = raw.into();
         r.observe(Observation::Item {
             turn: turn.into(),
             id: key.clone(),

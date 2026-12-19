@@ -2,12 +2,15 @@ Touchstone    ts TOOL '{"description":"Why this call", ...}'
               ts run  '[{"tool":"follow","description":"Find work","ref":"actions"}, ...]'
 
 shell         command, background?
-agent         prompt, anchor?, profile?       background via TOUCHSTONE_AGENT
+agent         prompt, anchor?, profile?       background via the active provider
 bind          refs (array), name?
 follow        ref (one or many), input?       input requires a single advertised action
 
 Follow messages, actions, agents or bindings to start. Pipe receipts with |
-or put the next call in "pipe". Run up to four pipelines concurrently.
+or put the next call in "pipe". Use an array to run pipelines concurrently.
 Results keep request order.
-Use ts --prompt to read the default instructions. Set TOUCHSTONE_HISTORY
-to a private checkout. ts init creates one in a new or empty directory.
+Use ts --prompt for the selected session or default. ts init prints a checkout
+under ~/.touchstone/sessions if TOUCHSTONE_HISTORY is unset. Select that
+path with TOUCHSTONE_HISTORY. ts --stdio serves client turns.
+In Roost, use /model to pick a model by name or ID for this conversation.
+Shell runs directly under your account. Use trusted inputs.

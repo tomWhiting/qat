@@ -55,10 +55,19 @@ fn prepare(s: &mut UnixStream, validate: Project) -> io::Result<(PathBuf, PathBu
         .ok_or_else(invalid)?;
     let external = match provider {
         "codex" => false,
-        "claude" => true,
+        "claude" | "touchstone" => true,
         _ => return Err(invalid()),
     };
-    let mut cmd = if external {
+    let mut cmd = if provider == "touchstone" {
+        let path = fields
+            .clone()
+            .find_map(|s| s.strip_prefix("ROOST_TOUCHSTONE="))
+            .filter(|p| Path::new(p).is_absolute())
+            .ok_or_else(invalid)?;
+        let mut c = Command::new(path);
+        c.env_clear().env("ROOST_PROVIDER", path).arg("--stdio");
+        c
+    } else if external {
         let adapter = env::current_exe()?
             .canonicalize()?
             .with_file_name("roost-claude");
@@ -74,7 +83,7 @@ fn prepare(s: &mut UnixStream, validate: Project) -> io::Result<(PathBuf, PathBu
         let exe = fields
             .clone()
             .find_map(|s| s.strip_prefix("ROOST_CODEX="))
-            .unwrap_or("codex-channels");
+            .unwrap_or(crate::model::DEFAULT_CODEX);
         let mut c = Command::new(exe);
         c.env_clear().arg("app-server");
         c

@@ -18,8 +18,7 @@ pub fn start(
     let agent = tool == "agent";
     let task = if agent {
         args.check(&["description", "prompt", "anchor", "profile"])?;
-        let launcher = env::var("TOUCHSTONE_AGENT")
-            .map_err(|_| bad("set TOUCHSTONE_AGENT to a local executable"))?;
+        let launcher = super::provider::name()?;
         let origin = match args.text("anchor")? {
             Some(id) => id,
             None if pipes.len() == 1 => pipes[0].clone(),
@@ -52,21 +51,31 @@ pub fn start(
         pipes
     };
     for source in inputs {
-        let _ = writeln!(meta, "Input: {source}");
-        let response = records::inspect(h, source)?;
-        if object(&response)?.text("status")?.as_deref() == Some("unknown") {
+        let receipt = records::inspect(h, source)?;
+        let response = object(&receipt)?;
+        if response.text("status")?.as_deref() == Some("unknown") {
             return Err(bad("no result yet, follow the receipt first"));
         }
+        // A result can be reopened on another branch without the caller's index.
+        let result = response.text("result")?;
+        let _ = writeln!(meta, "Input: {}", result.as_deref().unwrap_or(source));
     }
     meta.push_str(if agent {
         "Run: prompt\n"
     } else {
         "Run: command\n"
     });
+    let system = if agent {
+        super::profile::session(h, true)?
+    } else {
+        String::new()
+    };
     let id = save(h, &meta)?;
     if background {
         let mut child = Command::new(env::current_exe()?);
-        child.env_remove("TS_PENDING_PROFILE");
+        child
+            .env_remove("TS_PENDING_PROFILE")
+            .env("TS_PENDING_SYSTEM", system);
         if let Some(body) = profile {
             child.env("TS_PENDING_PROFILE", body);
         }
@@ -75,20 +84,31 @@ pub fn start(
             use std::os::unix::process::CommandExt;
             child.process_group(0);
         }
-        child
-            .args(["--worker", &id, &task])
-            .stdin(Stdio::null())
+        let mut worker = child
+            .args(["--worker", &id])
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| bad(&format!("worker launch failed for {id}: {e}")))?;
+        let mut input = worker.stdin.take().expect("worker pipe");
+        thread::spawn(move || {
+            let _ = worker.wait();
+        });
+        input.write_all(task.as_bytes())?;
     } else {
         worker(h, &id, &task)?;
     }
     records::inspect(h, &id)
 }
 
-pub fn again(h: &History, id: &str, input: Value<'_>, description: &str) -> Result<String> {
+pub fn again(
+    h: &History,
+    id: &str,
+    input: Value<'_>,
+    description: &str,
+    origin: &str,
+) -> Result<String> {
     let prior = h.description(id)?;
     let kind = field(&prior, "Run: ").ok_or_else(|| bad("no follow-up input offered"))?;
     if !matches!(kind, "command" | "prompt") || input.raw()[0] != b'{' {
@@ -116,7 +136,8 @@ pub fn again(h: &History, id: &str, input: Value<'_>, description: &str) -> Resu
         .filter_map(|l| l.strip_prefix("Pipe: "))
         .map(String::from)
         .collect::<Vec<_>>();
-    let mut meta = format!("Action: {description}\nTool: {tool}\nCall: {args}\nPrevious: {id}\n");
+    let mut meta =
+        format!("Action: {description}\nTool: {tool}\nCall: {args}\nPrevious: {id}\n{origin}");
     for pipe in &pipes {
         let _ = writeln!(meta, "Pipe: {pipe}");
     }
@@ -146,8 +167,21 @@ pub fn worker(h: &History, id: &str, task: &str) -> Result<String> {
     Ok(String::new())
 }
 
+pub fn selection(h: &History, event: &str) -> Result<String> {
+    let mut data = String::new();
+    for source in event.lines().filter_map(|l| l.strip_prefix("Input: ")) {
+        let receipt = records::inspect(h, source)?;
+        for item in records::items(&receipt)?.children() {
+            data.push_str(raw(item.value));
+            data.push('\n');
+        }
+    }
+    Ok(data)
+}
+
 fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
-    let mut command = if let Some(origin) = field(event, "Origin: ") {
+    let mut history = None;
+    let (mut command, mut stdin) = if let Some(origin) = field(event, "Origin: ") {
         let branch = format!("job-{id}");
         h.fork(&branch, origin)?;
         h.worktree(&branch)?;
@@ -156,49 +190,119 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
             .parent()
             .ok_or_else(|| bad("missing history parent"))?
             .join(branch);
-        let mut cmd =
-            Command::new(env::var_os("TOUCHSTONE_AGENT").ok_or_else(|| bad("missing launcher"))?);
-        cmd.arg(task)
-            .env("TOUCHSTONE_TOOLS", env::current_exe()?)
-            .env("TOUCHSTONE_HISTORY", &root)
-            .env_remove("TOUCHSTONE_PROFILE")
-            .env_remove("TOUCHSTONE_PROFILE_TOOLS")
-            .env("TOUCHSTONE_SYSTEM_PROMPT", include_str!("system.md"));
-        if let Some(name) =
-            object(field(event, "Call: ").ok_or_else(|| bad("missing agent args"))?)?
-                .text("profile")?
-        {
-            let body =
-                env::var("TS_PENDING_PROFILE").map_err(|_| bad("missing assigned profile"))?;
-            super::profile::apply(&mut cmd, &body)?;
-            let linked = History::linked(&root)?;
-            save(
-                &linked,
-                &format!("Assignment: {id}\nName: {name}\nProfile: {}", quote(&body)),
-            )?;
-        }
+        let linked = History::linked(&root)?;
+        let name = object(field(event, "Call: ").ok_or_else(|| bad("missing agent args"))?)?
+            .text("profile")?;
+        let cmd = super::agent::assignment(
+            &linked,
+            id,
+            task,
+            name.as_deref(),
+            field(event, "Input: ").is_some(),
+        )?;
+        history = Some(linked);
         cmd
     } else {
         let mut cmd = Command::new("bash");
-        cmd.env("TOUCHSTONE_TOOLS", env::current_exe()?)
+        cmd.env("TOUCHSTONE_HISTORY", h.root())
+            .env("TOUCHSTONE_TOOLS", env::current_exe()?)
             .args(["-c", task]);
-        cmd
+        (cmd, String::new())
     };
-    let mut data = String::new();
-    for source in event.lines().filter_map(|l| l.strip_prefix("Input: ")) {
-        let receipt = records::inspect(h, source)?;
-        for item in records::items(&receipt)?.children() {
-            data.push_str(raw(item.value));
-            data.push('\n');
-            if data.len() > super::LIMIT {
-                return Err(bad("joined input exceeds 1 MiB"));
-            }
-        }
-    }
+    let data = selection(h, event)?;
     // Only unchanged source rows may retain their identity through a filter.
-    let input = data.lines().map(String::from).collect::<Vec<_>>();
+    let input = data.lines().collect::<std::collections::HashSet<_>>();
+    stdin.push_str(&data);
+    let (status, out, err) = capture(&mut command, stdin)?;
+    if let Some(linked) = history {
+        super::agent::message(
+            &linked,
+            "assistant",
+            &out,
+            &format!("Result-For: {id}\nExit: {status}\n"),
+        )?;
+    }
+    let filtered = status.success()
+        && !input.is_empty()
+        && !out.is_empty()
+        && out.lines().all(|line| input.contains(line));
+    let exit = quote(&status.to_string());
+    let status = if status.success() { "done" } else { "failed" };
+    let output = format!(
+        "{{\"status\":\"{status}\",\"exit\":{exit},\"filtered\":{filtered},\"text\":{},\"stderr\":{}}}",
+        quote(&out),
+        quote(&err?)
+    );
+    Ok(output)
+}
+
+pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
+    let action = action(id, event)?;
+    let found = h.find_event(&format!("tool-{id}"))?;
+    let result = if let Some((_, body)) = &found {
+        field(body, "Output: ").ok_or_else(|| bad("missing result"))?
+    } else {
+        r#"{"status":"unknown"}"#
+    };
+    let output = object(result)?;
+    let status = quote(&output.need("status")?);
+    let result_id = found.as_ref().map_or(id, |(rev, _)| rev);
+    let items = result_items(result_id, id, output)?;
+    let mut links = records::links(event);
+    if let Some((id, _)) = &found {
+        records::push_edge(&mut links, "result", id);
+    }
+    let complete = found
+        .as_ref()
+        .map_or_else(|| String::from("null"), |(rev, _)| quote(rev));
+    Ok(format!(
+        r#"{{"ref":"{id}","links":{links},"result":{complete},"status":{status},"items":{items},"actions":[{action}]}}"#
+    ))
+}
+
+pub fn result_items(result_id: &str, action: &str, output: Value<'_>) -> Result<String> {
+    let text = output.text("text")?.unwrap_or_default();
+    // A filter may return a subset of the original JSON lines. Leave all other
+    // output intact as text, including diagnostics, whitespace and final LF.
+    Ok(
+        if output.get("filtered").is_some_and(|v| raw(v) == "true")
+            && !text.is_empty()
+            && text
+                .lines()
+                .all(|s| object(s).is_ok_and(|v| v.get("ref").is_some()))
+        {
+            format!("[{}]", text.lines().collect::<Vec<_>>().join(","))
+        } else {
+            let links = if result_id == action {
+                String::from("[]")
+            } else {
+                format!(r#"[{{"relation":"result_of","ref":{}}}]"#, quote(action))
+            };
+            format!(
+                "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
+                &raw(output)[1..]
+            )
+        },
+    )
+}
+
+pub fn action(id: &str, event: &str) -> Result<String> {
+    let kind = field(event, "Run: ").ok_or_else(|| bad("no action offered"))?;
+    if !matches!(kind, "command" | "prompt") {
+        return Err(bad("unknown action kind"));
+    }
+    Ok(format!(
+        r#"{{"ref":"retry:{id}","description":"Start a new attempt with a replacement {kind}","input":{{"type":"object","properties":{{"{kind}":{{"type":"string","minLength":1}}}},"required":["{kind}"],"additionalProperties":false}}}}"#
+    ))
+}
+
+pub fn capture(
+    command: &mut Command,
+    data: String,
+) -> Result<(std::process::ExitStatus, String, Result<String>)> {
     let mut child = command
         .env_remove("TS_PENDING_PROFILE")
+        .env_remove("TS_PENDING_SYSTEM")
         .stdin(if data.is_empty() {
             Stdio::null()
         } else {
@@ -221,75 +325,5 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
     {
         return Err(e);
     }
-    let out = out?;
-    let filtered = status.success()
-        && !input.is_empty()
-        && !out.is_empty()
-        && out.lines().take(65).count() <= 64
-        && out.lines().all(|line| input.iter().any(|row| row == line));
-    let exit = quote(&status.to_string());
-    let status = if status.success() { "done" } else { "failed" };
-    let output = format!(
-        "{{\"status\":\"{status}\",\"exit\":{exit},\"filtered\":{filtered},\"text\":{},\"stderr\":{}}}",
-        quote(&out),
-        quote(&err?)
-    );
-    if output.len() > super::LIMIT - 256 {
-        return Err(bad("encoded result exceeds receipt budget"));
-    }
-    Ok(output)
-}
-
-pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
-    let action = action(id, event)?;
-    let found = h.find_event(&format!("tool-{id}"))?;
-    let result = if let Some((_, body)) = &found {
-        field(body, "Output: ").ok_or_else(|| bad("missing result"))?
-    } else {
-        r#"{"status":"unknown"}"#
-    };
-    let output = object(result)?;
-    let status = quote(&output.need("status")?);
-    let text = output.text("text")?.unwrap_or_default();
-    // A filter may return a subset of the original JSON lines. Leave all other
-    // output intact as text, including diagnostics, whitespace and final LF.
-    let result_id = found.as_ref().map_or(id, |(revision, _)| revision);
-    let items = if output.get("filtered").is_some_and(|v| raw(v) == "true")
-        && !text.is_empty()
-        && text
-            .lines()
-            .all(|s| object(s).is_ok_and(|v| v.get("ref").is_some()))
-    {
-        format!("[{}]", text.lines().collect::<Vec<_>>().join(","))
-    } else {
-        let links = if found.is_some() {
-            format!(r#"[{{"relation":"result_of","ref":"{id}"}}]"#)
-        } else {
-            String::from("[]")
-        };
-        format!(
-            "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
-            &result[1..]
-        )
-    };
-    let mut links = records::links(event);
-    if let Some((id, _)) = &found {
-        records::push_edge(&mut links, "result", id);
-    }
-    let complete = found
-        .as_ref()
-        .map_or_else(|| String::from("null"), |(rev, _)| quote(rev));
-    Ok(format!(
-        r#"{{"ref":"{id}","links":{links},"result":{complete},"status":{status},"items":{items},"actions":[{action}]}}"#
-    ))
-}
-
-pub fn action(id: &str, event: &str) -> Result<String> {
-    let kind = field(event, "Run: ").ok_or_else(|| bad("no action offered"))?;
-    if !matches!(kind, "command" | "prompt") {
-        return Err(bad("unknown action kind"));
-    }
-    Ok(format!(
-        r#"{{"ref":"retry:{id}","description":"Start a new attempt with a replacement {kind}","input":{{"type":"object","properties":{{"{kind}":{{"type":"string","minLength":1}}}},"required":["{kind}"],"additionalProperties":false}}}}"#
-    ))
+    Ok((status, out?, err))
 }

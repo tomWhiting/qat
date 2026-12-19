@@ -301,22 +301,15 @@ impl Menu {
         *self = Self::default();
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "up to 256 bounded skill names or 128 model names"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "one provider catalogue")]
     pub(super) fn catalog(&mut self, data: &str) {
         let Some(topic) = self.browsing else { return };
-        let (kind, limit) = if topic == "skills" {
-            ("skill", 256)
-        } else {
-            ("model", 128)
-        };
+        let kind = if topic == "skills" { "skill" } else { "model" };
         self.failure = data.lines().find_map(|line| {
             let (topic, why) = line.strip_prefix("error\t")?.split_once('\t')?;
             (topic == kind && !why.is_empty()).then(|| wire::label(why))
         });
-        let rows = |tag: &str, limit| {
+        let rows = |tag: &str| {
             data.lines()
                 .filter_map(|line| {
                     let mut row = line.splitn(3, '\t');
@@ -326,23 +319,20 @@ impl Menu {
                     let name = row.next()?;
                     let about = row.next()?;
                     if name.is_empty()
-                        || name.len() > 128
                         || name.chars().any(|c| c.is_control() || c.is_whitespace())
-                        || about.chars().count() > 128
                         || about.chars().any(char::is_control)
                     {
                         return None;
                     }
                     Some((name.to_owned(), about.to_owned()))
                 })
-                .take(limit)
                 .collect()
         };
-        self.entries = Some(rows(kind, limit));
+        self.entries = Some(rows(kind));
         self.unavailable = if topic == "skills" {
-            rows("unavailable-skill", 256)
+            rows("unavailable-skill")
         } else {
-            rows("unavailable-model", 128)
+            rows("unavailable-model")
         };
         self.index = 0;
         self.drawn = false;
@@ -906,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_and_excess_provider_rows_do_not_become_completions() {
+    fn malformed_rows_are_skipped_without_clipping_catalogues() {
         let mut menu = Menu {
             browsing: Some("skills"),
             ..Menu::default()
@@ -916,6 +906,6 @@ mod tests {
         menu.catalog("skill\tx\tbad\tfield\nskill\tbad name\ty\nskill\t\tx\nskill\tbad\t\x1b");
         assert_eq!(menu.entries.as_ref().unwrap().len(), 0);
         menu.catalog(&"skill\tgood\tdescription\n".repeat(257));
-        assert_eq!(menu.entries.as_ref().unwrap().len(), 256);
+        assert_eq!(menu.entries.as_ref().unwrap().len(), 257);
     }
 }

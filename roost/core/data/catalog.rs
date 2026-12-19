@@ -30,7 +30,7 @@ pub struct Choice {
 #[derive(Default, Clone)]
 #[expect(
     clippy::disallowed_types,
-    reason = "up to 256 skills or 128 models plus 256 informational rows within 128 KiB"
+    reason = "one model catalogue or a bounded list of skills and notes"
 )]
 pub struct Choices {
     rows: Vec<Choice>,
@@ -42,7 +42,7 @@ pub struct Choices {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "one bounded listing and its wire representation"
+    reason = "one listing and its wire representation"
 )]
 impl Choices {
     pub fn skills(raw: &str) -> Result<Self, String> {
@@ -55,7 +55,10 @@ impl Choices {
         let mut out = Self::default();
         // A restriction wins over a duplicate enabled name. Do not let an
         // oversized label or exhausted display budget turn a refusal into a grant.
-        let blocked = restrictions(rows, |item| item.text("name"))?;
+        if rows.children().nth(512).is_some() {
+            return Err("too many provider choices".into());
+        }
+        let blocked = restrictions(rows, |item| item.text("name"));
         for item in rows.children().take(512).map(|r| r.value) {
             let id = if item.raw().starts_with(b"\"") {
                 crate::json::decode(item)
@@ -99,7 +102,6 @@ impl Choices {
     fn note(&mut self, tag: &'static str, id: String, about: &str) {
         if self.notes.len() >= 256
             || id.is_empty()
-            || id.len() > 128
             || id.chars().any(char::is_control)
             || self.notes.iter().any(|(t, n, _)| *t == tag && *n == id)
         {
@@ -127,8 +129,8 @@ impl Choices {
                 item.text("id")
             }
         };
-        let blocked = restrictions(rows, model_id)?;
-        for row in rows.children().take(128) {
+        let blocked = restrictions(rows, model_id);
+        for row in rows.children() {
             let item = row.value;
             let id = model_id(item);
             if !choice_id(&id) || blocked.contains_key(&id) {
@@ -280,13 +282,8 @@ impl Choices {
         self.rows.iter().find(|c| c.id == id)
     }
     pub fn push(&mut self, kind: Kind, id: String, path: String, description: &str) {
-        let limit = match kind {
-            Kind::Skill => 256,
-            Kind::Model => 128,
-        };
-        if self.rows.len() >= limit
+        if matches!(kind, Kind::Skill) && self.rows.len() >= 256
             || id.is_empty()
-            || id.len() > 128
             || id.chars().any(|c| c.is_control() || c.is_whitespace())
             || path.len() > 4096
             || path.chars().any(char::is_control)
@@ -296,7 +293,7 @@ impl Choices {
         }
         let description = label(description);
         let bytes = id.len() + path.len() + description.len();
-        if self.bytes + bytes <= 128 * 1024 {
+        if matches!(kind, Kind::Model) || self.bytes + bytes <= 128 * 1024 {
             self.bytes += bytes;
             self.rows.push(Choice {
                 id,
@@ -325,17 +322,14 @@ impl Choices {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "up to 512 short identifiers with one bounded restriction label each"
+    reason = "one restriction per unavailable identifier"
 )]
 fn restrictions(
     rows: Value<'_>,
     key: impl Fn(Value<'_>) -> String,
-) -> Result<std::collections::BTreeMap<String, String>, String> {
+) -> std::collections::BTreeMap<String, String> {
     let mut denied = std::collections::BTreeMap::new();
-    for (index, row) in rows.children().enumerate() {
-        if index >= 512 {
-            return Err("too many provider choices".into());
-        }
+    for row in rows.children() {
         if let Some(why) = restriction(row.value) {
             let name = key(row.value);
             if choice_id(&name) {
@@ -345,14 +339,11 @@ fn restrictions(
             }
         }
     }
-    Ok(denied)
+    denied
 }
 
 fn choice_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128
-        && !s.starts_with('/')
-        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+    !s.is_empty() && !s.starts_with('/') && !s.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 #[expect(

@@ -29,6 +29,7 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ts"));
         command
             .current_dir(&self.0)
+            .env("TOUCHSTONE_HOME", self.0.join("home"))
             .env("TOUCHSTONE_HISTORY", self.1.root())
             .env("TOUCHSTONE_AGENT", self.0.join("fixture"))
             .args([tool, args])
@@ -294,12 +295,24 @@ fn project_and_history_are_independent() {
         );
         assert!(result.contains(&format!("{}\\nRead it", f.0.display())));
         let h = History::linked(&path).expect("linked");
-        assert_eq!(h.tip(h.branch()).expect("tip"), id(&style));
+        let messages = h.messages(0).expect("child messages");
+        assert_eq!(messages.lines().count(), 3);
+        assert!(messages.contains("assistant · ") && messages.contains("user · Read it"));
+        assert_eq!(f.1.messages(0).expect("parent messages").lines().count(), 1);
+        assert_eq!(
+            Command::new("git")
+                .current_dir(&path)
+                .args(["rev-parse", "HEAD~2"])
+                .output()
+                .expect("git")
+                .stdout,
+            format!("{}\n", id(&style)).as_bytes()
+        );
     }
 }
 
 #[test]
-fn refuse_ambiguous_or_unbounded_input() {
+fn refuse_ambiguous_input() {
     let f = Fixture::new("bad");
     for (tool, args) in [
         ("shell", r#"{"command":"touch should-not-run"}"#),
@@ -332,12 +345,22 @@ fn refuse_ambiguous_or_unbounded_input() {
         .success()
     );
     assert!(!f.0.join("should-not-run").exists());
+}
+
+#[test]
+fn shell_drains_both_streams_and_follow_keeps_the_tail() {
+    let f = Fixture::new("large");
     let large = f.call(
         "shell",
-        r#"{"description":"Exceed budget","command":"head -c 1050000 /dev/zero"}"#,
+        r#"{"description":"Drain both streams","command":"printf '%1500000sEND' x && printf '%1100000sERR' y >&2 && touch finished"}"#,
         "",
     );
-    assert!(large.contains("incomplete") && large.contains("exceeds"));
+    assert!(f.0.join("finished").exists());
+    let saved = f.wait(id(&large));
+    for receipt in [large, saved] {
+        assert!(receipt.contains(&format!("{}xEND", " ".repeat(1_499_999))));
+        assert!(receipt.contains(&format!("{}yERR", " ".repeat(1_099_999))));
+    }
 }
 
 #[test]

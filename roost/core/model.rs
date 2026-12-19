@@ -11,6 +11,7 @@ use std::fmt::Write;
 pub(crate) const ITEM: usize = 32 * 1024;
 pub(crate) const ITEM_CLIPPED: &str = "\n… [item clipped]";
 pub(crate) const HISTORY: usize = 256 * 1024;
+pub const DEFAULT_CODEX: &str = "cdx";
 pub const PROMPT: usize = 128 * 1024;
 pub const SLOTS: usize = 128;
 pub const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);

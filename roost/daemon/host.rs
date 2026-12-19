@@ -15,7 +15,7 @@ use std::time::Duration;
 
 #[expect(
     clippy::disallowed_types,
-    reason = "one provider, at most 128 rooms and 64 connected views"
+    reason = "one provider, per-room state and connected views"
 )]
 struct Host {
     provider: Box<dyn Provider>,
@@ -354,7 +354,8 @@ impl Host {
         if let Some(error) = &self.offline {
             return Err(error.clone());
         }
-        if arg.len() > PROMPT {
+        let native = self.provider.key() == "touchstone";
+        if !native && arg.len() > PROMPT {
             return Err("prompt exceeds 128 KiB".into());
         }
         if arg.trim().is_empty()
@@ -367,7 +368,7 @@ impl Host {
         }
         let create = matches!(op, "new" | "ask" | "resume" | "fork" | "before");
         let index = if create {
-            if self.rooms.len() >= SLOTS {
+            if !native && self.rooms.len() >= SLOTS {
                 return Err("slot limit reached".into());
             }
             if op == "resume" && self.rooms.iter().any(|r| r.thread == arg) {
@@ -395,8 +396,9 @@ impl Host {
                 None
             }
             "queue" => {
-                if r.queue.len() >= 8
-                    || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT
+                if !native
+                    && (r.queue.len() >= 8
+                        || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT)
                 {
                     return Err("queue full (8 messages or 128 KiB)".into());
                 }
@@ -460,7 +462,7 @@ type Shared = Arc<Mutex<Host>>;
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "64 observations within 8 MiB and eight scoped jobs with a 128 KiB prompt per job"
+    reason = "bounded recording queues and one prompt per active scoped job"
 )]
 mod documents;
 mod requests;

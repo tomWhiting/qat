@@ -388,7 +388,14 @@ impl Provider for Bridge {
             {
                 fields.push_str(&format!(r#","permission":{}"#, quote(policy)));
             }
-            format!("r{}-{}", std::process::id(), self.serial)
+            if self.name == "touchstone" {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| "invalid clock")?;
+                format!("r{}-{}-{}", std::process::id(), self.serial, at.as_nanos())
+            } else {
+                format!("r{}-{}", std::process::id(), self.serial)
+            }
         } else {
             r.turn.clone()
         };
@@ -408,7 +415,12 @@ impl Provider for Bridge {
         if op != "interrupt" {
             r.failed = false;
             let text = if display.is_empty() { text } else { &display };
-            r.put_at(&run, &format!("prompt-{}", self.serial), "you", text, false);
+            let key = if self.name == "touchstone" {
+                "prompt-user".into()
+            } else {
+                format!("prompt-{}", self.serial)
+            };
+            r.put_at(&run, &key, "you", text, false);
         }
         Ok(())
     }
@@ -418,9 +430,15 @@ impl Provider for Bridge {
         if run.starts_with('c') && v.get("event").is_some_and(|e| e.equals_str("control")) {
             if let Some(reply) = self.controls.resolve(&run, Instant::now(), |_| {}) {
                 let result = match (v.get("result"), v.get("error")) {
-                    (Some(data), None) if data.raw().len() <= CONTROL_LIMIT => Ok(data.raw_id()),
+                    (Some(data), None)
+                        if self.name == "touchstone" || data.raw().len() <= CONTROL_LIMIT =>
+                    {
+                        Ok(data.raw_id())
+                    }
                     (Some(_), None) => Err("control result exceeds 1 MiB".into()),
-                    (None, Some(error)) if error.raw().len() <= CONTROL_LIMIT => {
+                    (None, Some(error))
+                        if self.name == "touchstone" || error.raw().len() <= CONTROL_LIMIT =>
+                    {
                         Err(crate::json::decode(error))
                     }
                     _ => Err("invalid control reply".into()),

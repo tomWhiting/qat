@@ -10,11 +10,18 @@ and a link to its source.
 
 [Specification](SPEC.md) · [Plan](PLAN.md) · [Discussion](guiding-light-context.md) · [Shared example](fixtures/README.md)
 
+## Sessions
+
+Touchstone owns the history. [Home and profiles](tools/README.md#home-and-profiles)
+covers settings, embedded defaults, overrides and the Git worktrees.
+[Use Roost as a client](tools/README.md#from-roost) with Codex or Claude Code
+as the inference provider, or use the same tools directly.
+
 ## Try the tools independently
 
 [Try Shell, Agent, Bind and Follow](tools/README.md) with JSON and Unix pipes.
 Run independent pipelines and follow their shared links. Shell, Bind and
-Follow work offline. Agent uses a launcher you select. The [default
+Follow work offline. Agent inherits the active provider. The [default
 prompt](tools/system.md) and [profiles](tools/profiles) stay outside the reader.
 
 ## Hand out the work
@@ -40,13 +47,13 @@ Take the Roost integration assignment in /Users/deanwhiting/Developer/seats/astr
 | [Execution](execution/BRIEF.md) | `touchstone/execution/`, Roost's Codex adapter and its focused tests, necessary Codex fork changes | Compare the child request with the next parent request. |
 | [Roost](roost/BRIEF.md) | `touchstone/roost/`, shared files at this level, workspace integration and Roost outside the adapter | Select B, preview a proposal, accept it and return to the draft. |
 
-## Try the first loop
+## Try the existing Codex recording integration
 
 Start with a shell in the project. With recording enabled, you can find
 an ordinary message before anyone chooses to keep it.
 
 ```sh
-find .roost -name '*.md'
+find "${TOUCHSTONE_HOME:-$HOME/.touchstone}/sessions" -name '*.md'
 ```
 
 Choose **Keep as Touchstone** on selected text. In **Touchstone history**,

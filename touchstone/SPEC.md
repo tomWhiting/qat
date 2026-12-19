@@ -29,8 +29,7 @@ It can become important long after it was written.
 
 These are independent choices. The [Roost commands](../roost/COMMANDS.md#touchstone)
 describe what works today. The [plan](PLAN.md) tracks verification.
-Further ideas below, including mentions, a general action log and a native
-tool, remain design possibilities.
+Mentions and richer action queries remain design possibilities.
 
 ## A file can change. A past observation cannot.
 
@@ -83,6 +82,27 @@ Opening, including, asking a question and dispatching are distinct choices.
 Search and backlinks are derived views and can be rebuilt.
 
 ## The conversation checkout
+
+**Touchstone owns sessions. Roost is a client.** Launch in the project.
+Touchstone chooses the history checkout and passes its absolute path to
+the launcher as `$TOUCHSTONE_HISTORY`. Its [home](tools/README.md#home-and-profiles)
+defaults to `~/.touchstone/`. An absolute `TOUCHSTONE_HOME` selects another
+home. Clients use the initiating user's configuration, even under a
+shared daemon. New histories use this layout.
+
+```text
+~/.touchstone/
+  settings.json                 optional system_prompt preferences
+  profiles/<name>.md            personal additions and overrides
+  sessions/<id>/
+    prime/                      root conversation Git checkout
+    job-<id>/                   linked assignment checkout
+```
+
+Each checkout has the same dated Markdown layout. An existing project-local
+history can reopen in place. A change in client, profile or system prompt
+must never rewrite the historical instructions or create a second copy
+of a recorded message. Confirm ownership before attaching a session.
 
 Keep one private Git repository for the conversation tree, separate from
 the source repository. Give each assignment a branch at its originating
@@ -179,6 +199,14 @@ Choose separately where work branches and what the worker receives. The
 Git branch records where the work started. The provider request records
 what went into context. A worktree is just a place to edit files.
 
+The Touchstone Agent tool always starts background work **in the project**.
+It inherits the root tool access. Its history worktree follows the anchor.
+A profile changes the instructions for that assignment only. The compiled
+author and reviewer profiles inherit all available tools. A user can
+explicitly narrow a custom profile. A descendant cannot restore access
+with a different profile. A launcher must honour these restrictions.
+
+Separately, the Codex client integration has two optional operations.
 With `work`, Roost sends an isolated text request. With `agent`, it opens
 a fresh Codex thread in the linked checkout. The shell can follow Git
 references and edit the working files. Both accept a pinned source and
@@ -223,10 +251,23 @@ files from a terminal, an editor or Roost. Keep the model-facing choices small.
 
 ### Four tools
 
-The [standalone CLI](tools/README.md) implements these calls independently
-of Roost. The [plan](PLAN.md#independent-tools) tracks verification.
-The [default prompt](tools/system.md) stays small. Only a selected child
-receives the body of its profile.
+The [Touchstone executable](tools/README.md) implements these calls for
+shell use and serves client turns over standard I/O. The [plan](PLAN.md#independent-tools) tracks verification.
+The [default prompt](tools/system.md) and [built-in profiles](tools/profiles)
+are compiled into the executable. Keep the runtime explanation fixed. Append
+optional preferences after a divider and pin the result at first launch.
+Every fork and resumed turn uses the same system bytes, even at a binding
+that predates the launch. Pass the checkout path in the process environment
+so it can vary without changing the prompt. Settings changes affect new
+conversations. Reject invalid preferences when first resolving them.
+
+Put the selected skill body once in the child's first user message alongside
+its task. Keep front matter out of the message. Preserve the exact assignment
+and profile on that child branch. Reject invalid profiles before dispatch.
+When assembling recent context, carry forward the task without its skill.
+An explicit selection replaces recent context even when empty. An unanchored
+descendant inherits that selection and the tasks since it. Either way,
+the worker can still follow references into the history it can access.
 
 Every call carries a short `description` of intent. Each tool accepts piped
 input and can send its output onward through an optional `pipe`. A trailing
@@ -324,8 +365,19 @@ Sharing a result must not publish the repository or unrelated credentials.
 ## Roost and Codex
 
 Follow [Roost's ownership boundaries](../roost/ARCHITECTURE.md). Keep the
-history usable without a renderer. The daemon coordinates recording and
-dispatch. Adapters translate native events. The terminal and GUI follow the
+history usable without a renderer. Roost is the client. Touchstone is the
+harness. It owns the conversation, prompt, tools and dispatch. Codex app
+server and Claude Code via the Agent SDK or CLI belong behind Touchstone
+as inference providers. The [built-in adapters](tools/README.md#from-roost)
+use app-server dynamic functions and a local stdio MCP server respectively.
+Keep custom launchers optional. A provider must preserve the supplied
+instructions and tool surface or disclose any difference. Native session identity stays with
+Touchstone regardless of the provider. Restore the recorded provider and model
+on resume unless the caller explicitly chooses a different route. Repeating
+a run ID in the same session must never dispatch the same work again.
+
+For existing provider imports the daemon coordinates recording and dispatch
+through Touchstone. Adapters translate native events. The terminal and GUI follow the
 same references. No provider or Git library dependencies flow into qat,
 Lodestone or the rendering primitives. Keep production Rust free of external
 crates.

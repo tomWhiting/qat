@@ -32,6 +32,7 @@ pub fn lane(name: &str) -> io::Result<&'static str> {
         "host.sock" => Ok("host.sock"),
         "demo.sock" => Ok("demo.sock"),
         "claude.sock" => Ok("claude.sock"),
+        "touchstone.sock" => Ok("touchstone.sock"),
         "codex.sock" => Ok("codex.sock"),
         _ => Err(io::Error::other("invalid Roost endpoint")),
     }

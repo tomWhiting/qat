@@ -1,7 +1,7 @@
 //! One bounded stdio connection shared by all conversations in a host.
 use crate::{bridge, codex, model::Provider};
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     process::{Child, ChildStdout, Command, Stdio},
     sync::mpsc::sync_channel,
     time::Duration,
@@ -29,10 +29,14 @@ impl Drop for Process {
 pub fn launch() -> io::Result<(Box<dyn Provider>, Process, BufReader<ChildStdout>)> {
     let external = std::env::var_os("ROOST_PROVIDER");
     let cmd = if let Some(path) = &external {
-        Command::new(path)
+        let mut cmd = Command::new(path);
+        if std::env::var_os("ROOST_TOUCHSTONE").as_ref() == Some(path) {
+            cmd.arg("--stdio");
+        }
+        cmd
     } else {
         let mut cmd = Command::new(
-            std::env::var_os("ROOST_CODEX").unwrap_or_else(|| "codex-channels".into()),
+            std::env::var_os("ROOST_CODEX").unwrap_or_else(|| crate::model::DEFAULT_CODEX.into()),
         );
         cmd.arg("app-server");
         codex::context::inherit(&mut cmd);
@@ -110,7 +114,7 @@ pub fn launch_in(
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_methods,
-    reason = "reuse one line, capped at 16 MiB, releasing large buffers"
+    reason = "reuse one line, releasing large buffers"
 )]
 pub fn read(
     mut output: BufReader<ChildStdout>,
@@ -119,16 +123,12 @@ pub fn read(
     let mut buf = String::new();
     loop {
         buf.clear();
-        let n = output
-            .by_ref()
-            .take(MAX_LINE as u64)
-            .read_line(&mut buf)
-            .map_err(|e| e.to_string())?;
+        let n = output.read_line(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             return Ok(());
         }
         if !buf.ends_with('\n') {
-            return Err("Oversized or incomplete provider event (16 MiB limit)".into());
+            return Err("Incomplete provider event".into());
         }
         dispatch(&buf)?;
         if buf.capacity() > 512 * 1024 {

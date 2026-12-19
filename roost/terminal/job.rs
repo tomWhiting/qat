@@ -271,7 +271,7 @@ impl Job {
         let (revised, revisions) = mpsc::sync_channel(1);
         let (tx, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let max = if matches!(task, Task::Call | Task::Touchstone) {
+            let max = if task == Task::Call {
                 crate::model::CONTROL_LIMIT + 1
             } else if task == Task::Recent {
                 // Two saved pages, two rosters and a device snapshot.
@@ -293,6 +293,8 @@ impl Job {
                     revised.send(draft).map_err(|_| io::ErrorKind::BrokenPipe)?;
                     ready.as_mut().unwrap().write_all(b"u")
                 })
+            } else if matches!(task, Task::Touchstone | Task::Catalog) {
+                output.read_to_string(&mut s).map(|_| s)
             } else {
                 output
                     .by_ref()

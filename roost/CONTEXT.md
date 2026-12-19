@@ -69,7 +69,7 @@ a private project and a loopback Responses endpoint that returns a fixed reply.
 
 ```sh
 python3 -IB tests/context_codex.py target/debug/roost
-python3 -IB tests/context_codex.py target/debug/roost "$(command -v codex-channels)"
+python3 -IB tests/context_codex.py target/debug/roost "$(command -v cdx)"
 ```
 
 On codex-channels 0.177.2 with the bundled catalogue, the GPT-5.5 fixture

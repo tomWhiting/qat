@@ -1,7 +1,6 @@
 //! All IDs are commit IDs in one conversation. An item can always be reopened.
-use super::{Fields, History, LIMIT, Result, Value, bad, object, quote, raw};
+use super::{Fields, History, Result, Value, bad, object, quote, raw};
 use std::fmt::Write as _;
-use touchstone::Source;
 
 pub fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
     event
@@ -10,23 +9,20 @@ pub fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|line| line.strip_prefix(key))
 }
 
+pub fn lock(h: &History) -> Result<std::fs::File> {
+    h.publication_lock()
+}
+
 pub fn save(h: &History, meta: &str) -> Result<String> {
-    // Keep concurrent Git writers out of each other's way. No lock across
-    // a process invocation other than the short Git publication itself.
-    let writer = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(h.git_dir().join("ts-publish"))?;
-    writer.lock()?;
+    let _guard = lock(h)?;
     // Retrying a same-tree receipt cannot repeat the operation it describes.
-    for _ in 0..4 {
+    loop {
         let base = h.tip(h.branch())?;
         match h.event(h.branch(), &base, meta) {
             Err(_) if h.tip(h.branch())? != base => (),
             result => return result,
         }
     }
-    Err(bad("busy conversation, receipt not confirmed"))
 }
 
 pub fn items(response: &str) -> Result<Value<'_>> {
@@ -62,16 +58,13 @@ pub fn links(event: &str) -> String {
     for line in event.lines().skip(1) {
         if let Some((key, value)) = line.split_once(": ") {
             match key {
-                "Members" => edges.extend(
-                    value
-                        .split_whitespace()
-                        .take(64)
-                        .map(|id| edge("member", id)),
-                ),
+                "Members" => edges.extend(value.split_whitespace().map(|id| edge("member", id))),
                 "Result" => edges.push(edge("result_of", value)),
                 "Origin" => edges.push(edge("anchor", value)),
                 "Pipe" | "Previous" | "Target" => edges.push(edge(&key.to_lowercase(), value)),
-                "Source" => edges.push(edge("source", value.split(':').next().unwrap_or_default())),
+                "Source" | "Passage" => {
+                    edges.push(edge("source", value.split(':').next().unwrap_or_default()));
+                }
                 _ => (),
             }
         }
@@ -83,9 +76,6 @@ fn rows(iter: impl Iterator<Item = Result<String>>) -> Result<String> {
     let mut out = String::from("[");
     for (n, item) in iter.enumerate() {
         let item = item?;
-        if n >= 64 || out.len() + item.len() + 2 > LIMIT {
-            return Err(bad("narrow selection to 64 rows and 1 MiB"));
-        }
         if n > 0 {
             out.push(',');
         }
@@ -130,12 +120,9 @@ fn row(h: &History, id: &str, event: &str, view: View, mut links: String) -> Res
             }
         }
     } else if view != View::Summary {
-        if let Some(path) = field(event, "Body: ") {
-            let text = h.read(&Source {
-                revision: id,
-                path,
-                bytes: None,
-            })?;
+        if let Some(source) = History::document(id, event)? {
+            let text = h.read(&source)?;
+            let path = source.path;
             extra = format!(",\"path\":{},\"text\":{}", quote(path), quote(&text));
         } else if let Some(output) = field(event, "Output: ") {
             let data = object(output)?;
@@ -174,6 +161,9 @@ pub fn inspect(h: &History, id: &str) -> Result<String> {
             return Err(bad("expected stored rows"));
         }
         data.into()
+    } else if let Some(result) = field(&event, "Output: ") {
+        let action = field(&event, "Result: ").ok_or_else(|| bad("missing action"))?;
+        super::run::result_items(id, action, object(result)?)?
     } else if let Some(members) = field(&event, "Members: ") {
         expand(h, members.split_whitespace())?
     } else if let Some(target) = field(&event, "Target: ") {
@@ -232,9 +222,6 @@ pub fn follow(h: &History, refs: &[String]) -> Result<String> {
     if refs.is_empty() {
         return Ok("[]".into());
     }
-    if refs.len() > 64 {
-        return Err(bad("expected 1 to 64 references"));
-    }
     let tip = h.tip(h.branch())?;
     if let [single] = refs {
         let (name, start) = single.split_once(':').unwrap_or((single, &tip));
@@ -261,7 +248,7 @@ pub fn follow(h: &History, refs: &[String]) -> Result<String> {
         for binding in ids.lines().take(32) {
             let event = h.description(binding)?;
             let members = field(&event, "Members: ").ok_or_else(|| bad("missing members"))?;
-            for member in members.split_whitespace().take(64) {
+            for member in members.split_whitespace() {
                 if targets.contains(&member) {
                     reverse.push((String::from(member), String::from(binding)));
                 }

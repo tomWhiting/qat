@@ -39,7 +39,8 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost before N TURN_ID        branch before a turn, leaving it out
   roost open THREAD_ID          attach to a live slot or resume and attach
   roost device                  list live project hosts and slots as JSON
-  roost --provider claude|codex COMMAND   target a provider in this directory
+  roost --provider claude|codex|touchstone COMMAND   target a provider in this directory
+  roost --provider touchstone   use /model to switch Codex or Claude
   roost browse [codex|claude]   browse saved sessions, Ctrl-P for live slots
   roost sessions [--all] [--cursor TOKEN] [TITLE]  one saved page as JSON
   roost recent [TITLE]          list or filter saved sessions here
@@ -64,7 +65,7 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost --demo list | ...       same commands on the simulator
 
   ^P switch   ^G waiting   ^N new   ^D detach   ^C interrupt   ^O newline   F1 help
-  One device daemon with independent project and provider runtimes. ROOST_CODEX overrides codex-channels.";
+  One device daemon with independent project and provider runtimes. ROOST_CODEX overrides cdx.";
 
 #[expect(
     clippy::disallowed_types,
@@ -85,7 +86,9 @@ fn main() -> io::Result<()> {
         selected = Some(
             args.next()
                 .filter(|s| !demo && launch::builtin(s).is_some())
-                .ok_or_else(|| io::Error::other("expected --provider codex or claude"))?,
+                .ok_or_else(|| {
+                    io::Error::other("expected --provider codex, claude or touchstone")
+                })?,
         );
     } else if args.next_if(|s| s == "--lane").is_some() {
         lane = Some(endpoint::lane(&args.next().unwrap_or_default())?);
@@ -200,6 +203,18 @@ fn main() -> io::Result<()> {
         if demo { "60".into() } else { "0".into() }
     };
     if op == "serve" {
+        if !demo && lane.is_some() && args.peek().is_some_and(|s| s == "touchstone") {
+            let (cmd, identity) = launch::local_touchstone()?;
+            let spec = host::Launch {
+                cmd,
+                identity,
+                external: true,
+            };
+            let address = env::current_dir()?.join(&path);
+            return host::serve_with(&path, 0, Some(spec), |key| {
+                device::register_runtime(&address, key).ok()
+            });
+        }
         return host::serve(
             &path,
             if demo {
@@ -276,7 +291,7 @@ fn main() -> io::Result<()> {
                 .as_deref()
                 .is_some_and(|name| launch::builtin(name).is_none())
         {
-            return Err(io::Error::other("expected codex or claude"));
+            return Err(io::Error::other("expected codex, claude or touchstone"));
         }
         provider.or(selected)
     } else {
@@ -405,12 +420,10 @@ fn main() -> io::Result<()> {
     }
     if matches!(op.as_str(), "send" | "ask" | "queue" | "touchstone") && body == "-" {
         body.clear();
-        io::stdin()
-            .lock()
-            .take((model::PROMPT + 1) as u64)
-            .read_to_string(&mut body)?;
+        io::stdin().read_to_string(&mut body)?;
     }
-    if body.len() > model::PROMPT {
+    if body.len() > model::PROMPT && !matches!(op.as_str(), "send" | "ask" | "queue" | "touchstone")
+    {
         return Err(io::Error::other("prompt exceeds 128 KiB"));
     }
     if matches!(op.as_str(), "export" | "search" | "hits" | "get") {

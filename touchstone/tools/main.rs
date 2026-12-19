@@ -4,13 +4,16 @@
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "One CLI invocation owns bounded JSON fields, process arguments and Git receipts"
+    reason = "One CLI invocation owns JSON fields, process arguments and Git receipts"
 )]
+mod agent;
 mod json;
 mod pipe;
 mod profile;
+mod provider;
 mod records;
 mod run;
+mod stdio;
 
 use json::{Fields, object, quote, raw};
 use lodestone_json::Value;
@@ -25,30 +28,31 @@ use std::{
 use touchstone_history::History;
 
 type Result<T> = io::Result<T>;
-const LIMIT: usize = 1 << 20;
+
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
 }
 
 fn read(mut stream: impl Read) -> Result<String> {
-    let mut data = String::new();
-    stream
-        .by_ref()
-        .take(LIMIT as u64 + 1)
-        .read_to_string(&mut data)?;
-    if data.len() > LIMIT {
-        return Err(bad("input exceeds 1 MiB"));
-    }
-    Ok(data)
+    // A command may print anything. Keep the readable text around stray bytes.
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data)?;
+    Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-fn call(h: &History, tool: &str, args: Value<'_>, pipes: &[String]) -> Result<String> {
+fn call(
+    h: &History,
+    tool: &str,
+    args: Value<'_>,
+    pipes: &[String],
+    origin: &str,
+) -> Result<String> {
     let description = args.need("description")?;
-    if description.len() > 512 || description.contains(char::is_control) {
+    if description.contains(char::is_control) {
         return Err(bad("use a short one-line description"));
     }
     let mut meta = format!(
-        "Action: {description}\nTool: {tool}\nCall: {}\n",
+        "Action: {description}\nTool: {tool}\nCall: {}\n{origin}",
         raw(args).replace(['\n', '\r'], " ")
     );
     for source in pipes {
@@ -59,7 +63,7 @@ fn call(h: &History, tool: &str, args: Value<'_>, pipes: &[String]) -> Result<St
             args.check(&["description", "name", "refs"])?;
             let refs = pipe::selection(h, args.get("refs"), pipes, false)?;
             if let Some(name) = args.text("name")? {
-                if name.trim().is_empty() || name.contains(char::is_control) || name.len() > 512 {
+                if name.trim().is_empty() || name.contains(char::is_control) {
                     return Err(bad("expected a short one-line name"));
                 }
                 let _ = writeln!(meta, "Name: {name}");
@@ -77,7 +81,7 @@ fn call(h: &History, tool: &str, args: Value<'_>, pipes: &[String]) -> Result<St
                 let id = action
                     .strip_prefix("retry:")
                     .ok_or_else(|| bad("expected an advertised action ref"))?;
-                return run::again(h, id, input, &description);
+                return run::again(h, id, input, &description, origin);
             }
             let refs = pipe::selection(h, args.get("ref"), pipes, true)?;
             let rows = records::follow(h, &refs)?;
@@ -112,22 +116,65 @@ fn main() -> ExitCode {
         }
     }
 }
+fn open(root: &std::path::Path) -> Result<History> {
+    if root.join(".git").symlink_metadata()?.is_file() {
+        History::linked(root)
+    } else {
+        History::open(root)
+    }
+}
+fn history() -> Result<History> {
+    let path = env::var_os("TOUCHSTONE_HISTORY").ok_or_else(|| bad("missing session history"))?;
+    open(std::path::Path::new(&path))
+}
+
 fn invoke() -> Result<String> {
     let mut args = env::args().skip(1);
     let tool = args.next().unwrap_or_default();
     if matches!(tool.as_str(), "" | "--help" | "-h") {
         return Ok(include_str!("usage.txt").into());
     }
-    if tool == "--prompt" {
-        return Ok(include_str!("system.md").into());
+    if tool == "--infer" {
+        let size = args.next().unwrap_or_default();
+        let len = args.next();
+        let persistent = len.is_some();
+        match provider::infer(&size, len.as_deref()) {
+            Ok(answer) if !persistent => print!("{answer}"),
+            Err(e) if persistent => println!(
+                r#"{{"error":{},"rejected":{}}}"#,
+                quote(&e.to_string()),
+                e.kind() == io::ErrorKind::ConnectionRefused
+            ),
+            Err(e) => return Err(e),
+            _ => (),
+        }
+        return Ok(String::new());
+    }
+    if tool == "--mcp" {
+        provider::serve()?;
+        return Ok(String::new());
+    }
+    if tool == "--stdio" {
+        stdio::serve()?;
+        return Ok(String::new());
+    }
+    if tool == "--prompt" && env::var_os("TOUCHSTONE_HISTORY").is_none() {
+        return profile::system();
+    }
+    if tool == "init" && env::var_os("TOUCHSTONE_HISTORY").is_none() {
+        return Ok(touchstone_history::begin()?.root().display().to_string());
     }
     let root = PathBuf::from(
         env::var_os("TOUCHSTONE_HISTORY")
-            .ok_or_else(|| bad("set TOUCHSTONE_HISTORY to a private conversation checkout"))?,
+            .ok_or_else(|| bad("select a session with TOUCHSTONE_HISTORY or run ts init"))?,
     );
     if tool == "init" {
         History::create(&root)?;
         return Ok(String::new());
+    }
+    let h = open(&root)?;
+    if tool == "--prompt" {
+        return profile::session(&h, false);
     }
     let input = if io::stdin().is_terminal() {
         String::new()
@@ -143,20 +190,14 @@ fn invoke() -> Result<String> {
             return Err(bad("empty input pipe"));
         }
     }
-    let h = if root.join(".git").symlink_metadata()?.is_file() {
-        History::linked(&root)?
-    } else {
-        History::open(&root)?
-    };
     if tool == "--worker" {
-        return run::worker(
-            &h,
-            &args.next().ok_or_else(|| bad("missing ID"))?,
-            &args.next().ok_or_else(|| bad("missing task"))?,
-        );
+        return run::worker(&h, &args.next().ok_or_else(|| bad("missing ID"))?, &input);
     }
+    // Join any pending prompt publication before choosing a branch origin
+    // or looking up messages. Never hold the lock across tool execution.
+    drop(records::lock(&h)?);
     let arg = args.next().ok_or_else(|| bad("expected JSON arguments"))?;
-    if args.next().is_some() || arg.len() > LIMIT {
+    if args.next().is_some() {
         return Err(bad("expected one JSON argument object"));
     }
     pipe::dispatch(&h, &tool, json::parse(&arg)?, &input)

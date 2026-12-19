@@ -36,9 +36,12 @@ if test "${TOUCHSTONE_PROFILE_TOOLS-}" = "[]"; then
   test -z "${TOUCHSTONE_TOOLS-}"
 else
   test -x "$TOUCHSTONE_TOOLS"
+  "$TOUCHSTONE_TOOLS" shell '{"description":"Check the inherited shell","command":"test -f \"$TOUCHSTONE_HISTORY/.git\""}' | grep -q '"status":"done"'
+
 fi
 printf %s "${TOUCHSTONE_PROFILE-}" > markdown
 printf %s "$TOUCHSTONE_SYSTEM_PROMPT" > prompt
+printf %s "$1" > input
 printf %s "${TOUCHSTONE_PROFILE_TOOLS-}" > tools
 printf %s "$TOUCHSTONE_HISTORY" > location
 printf received
@@ -51,6 +54,7 @@ printf received
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ts"));
         cmd.current_dir(&self.0)
             .env("TOUCHSTONE_HISTORY", self.0.join("prime"))
+            .env("TOUCHSTONE_HOME", self.0.join("home"))
             .env("TOUCHSTONE_AGENT", self.0.join("launcher"))
             .env_remove("TOUCHSTONE_PROFILES")
             .env("TOUCHSTONE_PROFILE", "inherited instructions")
@@ -74,6 +78,24 @@ fn response(cmd: &mut Command) -> io::Result<String> {
     Ok(text)
 }
 
+fn completed<'a>(h: &History, receipt: &'a str) -> io::Result<&'a str> {
+    let id = Value::parse(receipt.as_bytes())
+        .expect("receipt")
+        .children()
+        .find(|e| e.key.expect("key").equals_str("ref"))
+        .expect("reference")
+        .value;
+    let id = std::str::from_utf8(id.raw())
+        .expect("ref")
+        .trim_matches('"');
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.find_event(&format!("tool-{id}"))?.is_none() {
+        assert!(Instant::now() < deadline, "missing outcome {id}");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    Ok(id)
+}
+
 #[test]
 fn profile_stays_with_the_child() -> io::Result<()> {
     let case = Case::new("scoped")?;
@@ -81,6 +103,14 @@ fn profile_stays_with_the_child() -> io::Result<()> {
     let text = "---\r\nname: editor\r\ntools: []\r\n---\r\nprivate instructions\r\n";
     fs::write(&file, text)?;
     let h = History::open(&case.0.join("prime"))?;
+    let central = case.0.join("home/profiles");
+    fs::create_dir_all(&central)?;
+    fs::write(
+        case.0.join("home/settings.json"),
+        r#"{"system_prompt":"From settings"}"#,
+    )?;
+    let long = "Global critic".repeat(1500);
+    fs::write(central.join("critic.md"), &long)?;
     for (name, expected, body, tools) in [
         ("editor", text, "private instructions\r\n", "[]"),
         ("plain", "Just words.", "Just words.", ""),
@@ -88,20 +118,23 @@ fn profile_stays_with_the_child() -> io::Result<()> {
             "author",
             include_str!("../profiles/author.md"),
             "Write the requested document",
-            "[]",
+            "",
         ),
         (
             "reviewer",
             include_str!("../profiles/reviewer.md"),
             "Compare the supplied work",
-            "[]",
+            "",
         ),
-        ("", "", "", ""),
+        ("critic", long.as_str(), long.as_str(), ""),
+        ("author", "Global author", "Global author", ""),
+        ("author", "Project author", "Project author", ""),
+        ("reviewer", "Restricted", "Restricted", "[]"),
+        ("", "", "Inspect the evidence", ""),
     ] {
-        let profile = if name.is_empty() {
-            String::new()
-        } else {
-            format!(r#","profile":"{name}""#)
+        let profile = match name {
+            "" => String::new(),
+            _ => format!(r#","profile":"{name}""#),
         };
         let args = format!(
             r#"{{"description":"Run local fixture","prompt":"Inspect the evidence"{profile}}}"#
@@ -111,24 +144,21 @@ fn profile_stays_with_the_child() -> io::Result<()> {
             fs::write(case.0.join("plain.md"), expected)?;
             cmd.env("TOUCHSTONE_PROFILES", &case.0);
         }
+        match expected {
+            "Global author" => fs::write(central.join("author.md"), expected)?,
+            "Project author" => fs::write(case.0.join(".touchstone/profiles/author.md"), expected)?,
+            "Restricted" => {
+                fs::write(central.join("reviewer.md"), expected)?;
+                cmd.env("TOUCHSTONE_PROFILE_TOOLS", "[]");
+            }
+            _ => (),
+        }
         let receipt = response(&mut cmd)?;
         if name == "editor" {
             fs::write(&file, "New instructions")?;
+            fs::write(case.0.join("home/settings.json"), "invalid after launch")?;
         }
-        let id = Value::parse(receipt.as_bytes())
-            .expect("receipt")
-            .children()
-            .find(|e| e.key.expect("key").equals_str("ref"))
-            .expect("reference")
-            .value;
-        let id = std::str::from_utf8(id.raw())
-            .expect("ref")
-            .trim_matches('"');
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while h.find_event(&format!("tool-{id}"))?.is_none() {
-            assert!(Instant::now() < deadline, "missing outcome {id}");
-            std::thread::sleep(Duration::from_millis(15));
-        }
+        let id = completed(&h, &receipt)?;
         let visit = response(&mut case.command(
             "follow",
             &format!(r#"{{"description":"Read the outcome","ref":"{id}"}}"#),
@@ -137,16 +167,31 @@ fn profile_stays_with_the_child() -> io::Result<()> {
         let read = |path: &str| fs::read_to_string(case.0.join(path));
         assert_eq!(read("markdown")?, expected);
         assert_eq!(read("tools")?, tools);
-        let prompt = read("prompt")?;
-        assert!(
-            !prompt.trim().is_empty() && prompt.starts_with(body) && !prompt.contains("inherited")
+        assert_eq!(
+            read("prompt")?,
+            format!("{}\n---\n\nFrom settings", include_str!("../system.md"))
         );
+        let input = read("input")?;
+        assert!(input.starts_with(body));
+        if name.is_empty() {
+            assert_eq!(input, "Inspect the evidence");
+        } else {
+            assert!(input.ends_with("\n\n---\n\nInspect the evidence"));
+        }
         if name == "editor" {
-            assert_eq!(prompt, body);
             let linked = History::linked(&PathBuf::from(read("location")?))?;
             assert!(
                 linked
-                    .description(&linked.tip(linked.branch())?)?
+                    .description(
+                        linked
+                            .messages(0)?
+                            .lines()
+                            .nth(1)
+                            .expect("task")
+                            .split_once(':')
+                            .expect("pin")
+                            .0
+                    )?
                     .contains("private instructions")
             );
             assert!(!h.description(id)?.contains("private instructions"));
@@ -161,7 +206,7 @@ fn reject_unsafe_or_malformed_before_launch() -> io::Result<()> {
     let root = case.0.join(".touchstone/profiles");
     fs::write(case.0.join(".touchstone/outside.md"), "not a profile")?;
     symlink("../outside.md", root.join("link.md"))?;
-    fs::write(root.join("large.md"), "a".repeat(16385))?;
+
     fs::write(root.join("broken.md"), "---\ntools: []\nNo delimiter")?;
     fs::write(root.join("empty.md"), "---\nname: empty\n---\n  ")?;
     fs::write(
@@ -171,7 +216,6 @@ fn reject_unsafe_or_malformed_before_launch() -> io::Result<()> {
     for name in [
         "../outside",
         "link",
-        "large",
         "broken",
         "empty",
         "duplicate",
@@ -186,5 +230,78 @@ fn reject_unsafe_or_malformed_before_launch() -> io::Result<()> {
         );
     }
     assert!(!case.0.join("markdown").exists());
+    Ok(())
+}
+
+#[test]
+fn settings_and_session_home_are_independent_of_the_client() -> io::Result<()> {
+    let case = Case::new("home")?;
+    let run = |op: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ts"))
+            .current_dir(&case.0)
+            .env("HOME", &case.0)
+            .env_remove("TOUCHSTONE_HOME")
+            .env_remove("TOUCHSTONE_HISTORY")
+            .arg(op)
+            .output()
+    };
+    let root = case.0.join(".touchstone");
+    assert_eq!(
+        String::from_utf8_lossy(&run("--prompt")?.stdout).trim(),
+        include_str!("../system.md").trim()
+    );
+    let file = root.join("settings.json");
+    for invalid in [
+        r#"{"system_prompt":null}"#,
+        r#"{"system_prompt":""}"#,
+        r#"{"system_prompt":"a","system_prompt":"b"}"#,
+        "{",
+    ] {
+        fs::write(&file, invalid)?;
+        assert!(!run("--prompt")?.status.success());
+    }
+    fs::write(&file, r#"{"system_prompt":"Root override"}"#)?;
+    assert_eq!(
+        run("--prompt")?.stdout,
+        format!("{}\n---\n\nRoot override\n", include_str!("../system.md")).as_bytes()
+    );
+    let first = run("init")?;
+    assert!(first.status.success());
+    let path = PathBuf::from(String::from_utf8_lossy(&first.stdout).trim());
+    assert!(path.starts_with(root.join("sessions")));
+    let id = path
+        .parent()
+        .expect("session ID in checkout path")
+        .file_name()
+        .expect("session ID in checkout path")
+        .to_str()
+        .expect("session ID in checkout path");
+    let history = touchstone_history::resume(&root.join("sessions"), id, &case.0)?;
+    assert_eq!(history.root(), path);
+    assert!(touchstone_history::resume(&root.join("sessions"), id, &root).is_err());
+    assert_ne!(first.stdout, run("init")?.stdout);
+    Ok(())
+}
+
+#[test]
+fn recover_pre_pin_session_without_reading_new_settings() -> io::Result<()> {
+    let case = Case::new("older")?;
+    let h = History::open(&case.0.join("prime"))?;
+    h.observed(
+        "main",
+        &h.tip("main")?,
+        "2026/12/19/120001",
+        "first",
+        "Role: user\nObservation: complete-01-02\nSystem: \"old\\nroot\"\n",
+    )?;
+    h.event("main", &h.tip("main")?, "System: \"unrelated\"\n")?;
+    let preview = case.command("--prompt", "").output()?;
+    assert!(preview.status.success());
+    assert_eq!(preview.stdout, b"old\nroot\n");
+    assert_eq!(h.pinned_system()?, None);
+    let receipt=response(&mut case.command("agent",r#"{"description":"Review from old session","prompt":"Inspect the evidence","profile":"reviewer"}"#))?;
+    completed(&h, &receipt)?;
+    assert_eq!(fs::read_to_string(case.0.join("prompt"))?, "old\nroot");
+    assert_eq!(h.pinned_system()?.as_deref(), Some("old\nroot"));
     Ok(())
 }

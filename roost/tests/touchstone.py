@@ -69,7 +69,7 @@ def peer():
             assert params["input"][0]["text"] == "continue"
             if not Path("old").exists():
                 # An ordinary shell can read the prompt even while Git is blocked.
-                repo, = Path(".roost").glob("touchstone-*")
+                repo, = Path(".touchstone/sessions").glob("*/prime")
                 assert any(p.read_text()=="continue" for p in repo.glob("*/*/*/*.md"))
             emit(id=ident, result=dict(turn=dict(id="next", status="inProgress")))
             def item(phase, **details):
@@ -118,6 +118,8 @@ def ticket(text):
 
 
 def test():
+    env.pop("TOUCHSTONE_HOME",None)
+    sessions = directory / ".touchstone/sessions"
     env.update(ROOST_CODEX=str(Path(__file__).resolve()), HOME=str(directory))
     cli("start")
     slot = cli("resume", "saved-1")
@@ -133,7 +135,7 @@ def test():
     ts("keep", "99999", ok=False)
     # No selection yet. The original must already exist, independently of a view.
     deadline = time.monotonic() + 6
-    while not any(p.read_text()==fixture("A") for p in (directory/".roost").glob("touchstone-*/*/*/*/*.md")):
+    while not any(p.read_text()==fixture("A") for p in sessions.glob("*/prime/*/*/*/*.md")):
         assert time.monotonic()<deadline, "no shell-readable reply before selection"
         time.sleep(.03)
     assert not list((directory/".roost").glob(".*.events"))
@@ -150,7 +152,9 @@ def test():
     slot=cli("resume","saved-1")
     check(slot,"Can we open")
     ts("messages")
-    repo, = (directory / ".roost").glob("touchstone-*")
+    repo, = sessions.glob("*/prime")
+    assert not list((directory/".roost").glob("touchstone-*"))
+    assert ts("path") == str(repo)
     first, = repo.glob("*/*/*/*.md")
     a = git("log","-1","--format=%H","--",str(first.relative_to(repo))).strip()
     assert git("show", f"{a}:{first.relative_to(repo)}") == fixture("A")
@@ -181,7 +185,9 @@ def test():
     view.expect(b"Declined")
     view.send(b"\x1b")
     view.expect(b"draft still here")
-    repo, = (directory / ".roost").glob("touchstone-*")
+    repo, = sessions.glob("*/prime")
+    assert not list((directory/".roost").glob("touchstone-*"))
+    assert ts("path") == str(repo)
     first, = repo.glob("*/*/*/*.md")
     assert first.read_text() == fixture("A")
     view.send(b"\x17ctouchstone history\r")
@@ -438,6 +444,15 @@ def test():
     check(slot,"recovered 3")
     assert not ts("messages").startswith(str(repo))
     ts("open",kept,ok=False)
+    # Simulate a previous installation, using only the isolated second identity.
+    other = Path(ts("path"))
+    cli("stop")
+    old = directory / ".roost" / ("touchstone-" + other.parent.name)
+    other.rename(old)
+    cli("start")
+    slot = cli("resume", "saved-1")
+    check(slot, "recovered 3")
+    assert ts("messages").startswith(str(old)) and not other.exists()
     print("Touchstone selection, review, scoped B after C, Git F, independent E and restart OK")
 
 

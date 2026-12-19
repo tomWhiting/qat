@@ -186,10 +186,10 @@ fn rediscover_jobs_and_recover_exact_metadata() -> std::io::Result<()> {
     let full = h.event("owner", &expected, &max)?;
     assert_eq!(h.metadata(&full)?, max);
     let over = format!("{max}x");
-    assert!(h.event("owner", &full, &over).is_err());
-    assert!(h.message("main", &root, STAMP, &over).is_err());
-    let a = h.message("main", &root, STAMP, &max)?;
-    assert_eq!(h.read(&a.source())?, max);
+    let next = h.event("owner", &full, &over)?;
+    assert_eq!(h.metadata(&next)?, over);
+    let a = h.message("main", &root, STAMP, &over)?;
+    assert_eq!(h.read(&a.source())?, over);
     Ok(())
 }
 
@@ -533,5 +533,27 @@ fn shell_sees_prompt_before_commit_and_edit_survives() -> std::io::Result<()> {
     h.saves()?;
     assert_eq!(repo.git(&["show", &format!("main:{path}")]), B);
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
+    Ok(())
+}
+
+#[test]
+fn concurrent_first_launch_has_one_prompt_and_rejects_wrong_object() -> std::io::Result<()> {
+    let repo = Repo::new();
+    let h = History::create(&repo.0)?;
+    let before = h.tip("main")?;
+    assert!(h.pin_system("").is_err());
+    assert!(h.pin_system("broken\0input").is_err());
+    let (a, b) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| h.pin_system("one\n"));
+        let second = h.pin_system("two\n");
+        (first.join().expect("first starter"), second)
+    });
+    let winner = a?;
+    assert_eq!(winner, b?);
+    assert!(matches!(winner.as_str(), "one\n" | "two\n"));
+    assert_eq!(History::open(&repo.0)?.pinned_system()?, Some(winner));
+    assert_eq!(h.tip("main")?, before);
+    repo.git(&["update-ref", "refs/touchstone/system", &before]);
+    assert!(h.pinned_system().is_err());
     Ok(())
 }

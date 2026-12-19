@@ -148,7 +148,12 @@ Where no candidate dominates, keep the trade-off visible in the
   and require an explicit decision for an interactive approval. The reader
   and its terminal libraries stay independent of provider code.
 
-- **H2 · Revisitable messages.** In a Touchstone-enabled Roost session,
+- **H2 · Revisitable messages.** Touchstone owns the session history.
+  Roost is a client. Start in the project and give each background agent
+  a separate conversation checkout. Inherit tool access across profiles.
+  Append personal preferences once. Preserve the system prompt across
+  forks and restarts. Put profile instructions in the child's first message.
+  In Roost,
   read prompts and replies as ordinary Markdown from the shell before
   anyone selects them. Send without waiting for a Git commit. Explore each
   assignment in its linked worktree. Let a working agent use the shell

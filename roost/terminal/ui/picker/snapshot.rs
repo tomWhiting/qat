@@ -132,12 +132,12 @@ impl Saved {
         for (index, (endpoint, host)) in sources.iter().enumerate() {
             let provider = host.text("provider");
             let local = here.as_ref() == Some(&endpoint.cwd);
-            for entry in host.get("slots")?.children().take(128) {
+            for entry in host.get("slots")?.children() {
                 let r = entry.value;
                 let Some(slot) = r
                     .get("slot")
                     .and_then(|v| v.raw_id().parse::<usize>().ok())
-                    .filter(|n| (1..=128).contains(n))
+                    .filter(|n| *n > 0)
                 else {
                     continue;
                 };

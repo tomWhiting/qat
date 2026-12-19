@@ -3,9 +3,9 @@
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "One capped subprocess output plus bounded object IDs, arguments and error context"
+    reason = "One Git result, arguments and error context"
 )]
-use super::{History, MAX_BYTES, invalid};
+use super::{History, invalid};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
@@ -26,10 +26,9 @@ pub fn revision(id: &str) -> io::Result<()> {
 }
 
 pub fn prefix(branch: &str) -> io::Result<()> {
-    if branch.len() > 128
-        || !branch
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+    if !branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
     {
         return Err(invalid("invalid branch prefix"));
     }
@@ -93,7 +92,7 @@ pub fn path(value: &str) -> io::Result<()> {
         }
         if suffix.starts_with('0')
             || !suffix.bytes().all(|b| b.is_ascii_digit())
-            || !matches!(suffix.parse::<usize>(), Ok(2..=1024))
+            || !matches!(suffix.parse::<usize>(), Ok(2..))
         {
             return Err(bad());
         }
@@ -107,7 +106,6 @@ pub fn path(value: &str) -> io::Result<()> {
 // components without hashing so that a collision cannot retarget a read.
 pub fn observation(key: &str) -> io::Result<String> {
     if key.is_empty()
-        || key.len() > 2048
         || !key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
@@ -165,6 +163,74 @@ impl History {
                 "core.fsync=all",
             ]);
         command
+    }
+
+    /// Read the shared runtime prompt, independent of the selected worktree.
+    /// # Errors
+    /// Reject indirect, malformed or damaged prompt objects.
+    pub fn pinned_system(&self) -> io::Result<Option<String>> {
+        let row = self.git(&[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname) %(symref) %(objecttype) %(objectname)",
+            "refs/touchstone/system",
+        ])?;
+        if row.is_empty() {
+            return Ok(None);
+        }
+        let id = row
+            .trim_end()
+            .strip_prefix("refs/touchstone/system  blob ")
+            .ok_or_else(|| invalid("invalid session prompt reference"))?;
+        revision(id)?;
+        let text = self.git(&["cat-file", "blob", id])?;
+        if self.object(&["hash-object", "--stdin"], &text)? != id {
+            return Err(invalid("damaged session prompt"));
+        }
+        Ok(Some(text))
+    }
+
+    /// Publish once for the entire conversation. Concurrent starters share the winner.
+    /// # Errors
+    /// Refuse empty or unpublishable prompts.
+    pub fn pin_system(&self, text: &str) -> io::Result<String> {
+        if text.trim().is_empty() || text.contains('\0') {
+            return Err(invalid("invalid session prompt"));
+        }
+        let id = self.object(&["hash-object", "-w", "--stdin"], text)?;
+        match self.git(&[
+            "update-ref",
+            "--no-deref",
+            "refs/touchstone/system",
+            &id,
+            "",
+        ]) {
+            Ok(_) => Ok(text.to_owned()),
+            Err(e) => self.pinned_system()?.ok_or(e),
+        }
+    }
+
+    /// Recover the most recent native root instructions from pre-pin histories.
+    /// # Errors
+    /// Requires a readable main branch and intact evidence.
+    pub fn last_system_event(&self) -> io::Result<Option<String>> {
+        let id = self.git(&[
+            "log",
+            "--first-parent",
+            "-1",
+            "--format=%H",
+            "--all-match",
+            "--grep=^Event: message$",
+            "--grep=^Role: user$",
+            "--grep=^Observation: complete-",
+            "--grep=^System: ",
+            "refs/heads/main",
+        ])?;
+        if id.is_empty() {
+            Ok(None)
+        } else {
+            self.description(id.trim_end()).map(Some)
+        }
     }
 
     /// Give a worker its own ordinary checkout, adjacent to the primary one.
@@ -295,14 +361,12 @@ impl History {
         stamp(date)?;
         let refs = self.git(&[
             "for-each-ref",
-            "--count=1024",
             "--format=%(refname)",
             &format!("refs/touchstone/messages/{date}*"),
         ])?;
         match refs.lines().count() {
             0 => Ok(format!("{date}.md")),
-            n @ 1..=1023 => Ok(format!("{date}-{}.md", n + 1)),
-            _ => Err(invalid("1024 messages already recorded at this timestamp")),
+            n => Ok(format!("{date}-{}.md", n + 1)),
         }
     }
 
@@ -402,10 +466,8 @@ impl History {
     }
 }
 
-// Git reads this one input before emitting its one output. Close a capped
-// reader before waiting, including on malformed UTF-8, and always reap.
+// Git reads this one input before emitting its one output. Always reap, even on malformed UTF-8.
 fn run(mut command: Command, args: &[&str], data: &str) -> io::Result<String> {
-    const LIMIT: usize = MAX_BYTES + 4096; // allow commit headers around a full metadata payload
     let mut child = command
         .args(args)
         .stdin(Stdio::piped())
@@ -422,14 +484,10 @@ fn run(mut command: Command, args: &[&str], data: &str) -> io::Result<String> {
         .stdout
         .take()
         .expect("piped stdout")
-        .take(LIMIT as u64 + 1)
         .read_to_string(&mut output);
     let status = child.wait()?;
     written?;
     read?;
-    if output.len() > LIMIT {
-        return Err(invalid("Git output exceeds history limit"));
-    }
     if !status.success() {
         return Err(io::Error::other(format!(
             "git {} failed ({status})",

@@ -1,5 +1,5 @@
 use touchstone::{Assignment, Outcome, Report, Source};
-use touchstone_execution::{PROMPT_LIMIT, prompt, proposal_for};
+use touchstone_execution::{prompt, proposal_for};
 
 const A: &str = include_str!("../../fixtures/A.md");
 const B: &str = include_str!("../../fixtures/B.md");
@@ -117,16 +117,12 @@ fn fail_closed_on_missing_clipped_or_unsafe_evidence() {
 }
 
 #[test]
-fn budget_includes_labels_and_return_contract() {
+fn large_sources_and_contracts_remain_complete() {
     let mut job = job(&[PRIMARY]);
-    job.return_contract = "x";
-    let used = prompt(&job, |_| Ok(A.into())).expect("small prompt").len();
-    let contract = "y".repeat(PROMPT_LIMIT - used + 2);
-    job.return_contract = &contract[1..];
-    assert_eq!(
-        prompt(&job, |_| Ok(A.into())).expect("exact budget").len(),
-        PROMPT_LIMIT
-    );
+    let contract = "y".repeat(150_000);
+    let body = "x".repeat(150_000);
     job.return_contract = &contract;
-    assert!(prompt(&job, |_| Ok(A.into())).is_err());
+    let result = prompt(&job, |_| Ok(body.clone())).expect("large prompt");
+    assert!(result.contains(&body));
+    assert!(result.ends_with(&contract));
 }

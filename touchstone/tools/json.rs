@@ -1,4 +1,4 @@
-//! One bounded argument object and one receipt per invocation.
+//! One argument object and one receipt per invocation.
 use super::{Result, Value, bad};
 use std::fmt::Write;
 

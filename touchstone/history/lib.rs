@@ -28,6 +28,8 @@ impl<'a> Snapshot<'a> {
 
 mod checkout;
 mod git;
+mod home;
+pub use home::{begin, home, item_key, resume, session, sessions, stamp};
 
 #[derive(Clone, Copy)]
 enum Edit<'a> {
@@ -42,7 +44,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: usize = 1 << 20;
 const EVENT: &str = "\nEvent: metadata\n\n";
 
 #[expect(clippy::disallowed_types, reason = "Brief single-line Git subject")]
@@ -52,13 +53,6 @@ fn subject(text: &str) -> String {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
-}
-
-fn bounded(body: &str) -> io::Result<()> {
-    if body.len() > MAX_BYTES {
-        return Err(invalid("history input exceeds 1 MiB"));
-    }
-    Ok(())
 }
 
 /// Private Git checkout. All calls block and belong off the render thread.
@@ -101,7 +95,7 @@ impl Pin {
 #[derive(Debug)]
 #[expect(
     clippy::disallowed_types,
-    reason = "Three independently bounded UTF-8 snapshots"
+    reason = "Three UTF-8 snapshots for comparison"
 )]
 pub struct Comparison {
     pub base: String,
@@ -113,7 +107,7 @@ pub struct Comparison {
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "Owned results and Git arguments are bounded by source, ref and listing limits"
+    reason = "Git arguments and owned results for the requested sources or listing"
 )]
 impl History {
     /// Initialise a new conversation in a new or empty directory.
@@ -266,23 +260,19 @@ impl History {
         Ok(id.to_owned())
     }
 
-    /// Return up to 1024 matching short names, sorted by refname.
+    /// Return matching short names, sorted by refname.
     ///
     /// # Errors
-    /// Rejects unsafe patterns, incomplete listings and excess matches.
+    /// Rejects unsafe patterns and incomplete listings.
     pub fn branches(&self, prefix: &str) -> io::Result<Vec<String>> {
         git::prefix(prefix)?;
         let refs = self.git(&[
             "for-each-ref",
             "--sort=refname",
-            "--count=1025",
             "--format=%(refname:lstrip=2)",
             &format!("refs/heads/{prefix}*"),
             &format!("refs/heads/{prefix}*/**"),
         ])?;
-        if refs.lines().count() > 1024 {
-            return Err(invalid("too many matching branches"));
-        }
         refs.lines()
             .map(|name| {
                 git::head(name)?;
@@ -310,9 +300,8 @@ impl History {
     /// Record caller-supplied evidence verbatim in a same-tree commit.
     ///
     /// # Errors
-    /// Refuses NUL, over 1 MiB, a stale tip or failed publication.
+    /// Refuses NUL, a stale tip or failed publication.
     pub fn event(&self, branch: &str, expected: &str, metadata: &str) -> io::Result<String> {
-        bounded(metadata)?;
         if metadata.contains('\0') {
             return Err(invalid("NUL in metadata"));
         }
@@ -339,21 +328,20 @@ impl History {
     /// Retrieve one metadata event by full revision, including final newlines.
     ///
     /// # Errors
-    /// Refuses missing, oversized or non-metadata commits.
+    /// Refuses missing or non-metadata commits.
     pub fn metadata(&self, revision: &str) -> io::Result<String> {
         let event = self.description(revision)?;
         let data = event
             .split_once('\n')
             .and_then(|(_, rest)| rest.strip_prefix(EVENT))
             .ok_or_else(|| invalid("expected a metadata event"))?;
-        bounded(data)?;
         Ok(data.to_owned())
     }
 
     /// Read verified event evidence independently of the event type.
     ///
     /// # Errors
-    /// Rejects missing, damaged and oversized evidence.
+    /// Rejects missing or damaged evidence.
     pub fn description(&self, revision: &str) -> io::Result<String> {
         let commit = self.contents(revision, None)?;
         if self.object(&["hash-object", "-t", "commit", "--stdin"], &commit)? != revision {
@@ -396,7 +384,6 @@ impl History {
             .blob(revision, path)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing pinned document"))?;
         let body = self.contents(revision, Some(&id))?;
-        bounded(&body)?;
         Ok((id, body))
     }
 
@@ -441,7 +428,7 @@ impl History {
     /// Keep event facts in the same commit as the original, outside the Markdown.
     ///
     /// # Errors
-    /// Same as message. Rejects oversized trailers and embedded NULs.
+    /// Same as message. Rejects embedded NULs.
     pub fn observed(
         &self,
         branch: &str,
@@ -450,13 +437,11 @@ impl History {
         body: &str,
         facts: &str,
     ) -> io::Result<Pin> {
-        bounded(body)?;
-        if facts.len() > 8192 || facts.contains('\0') {
+        if facts.contains('\0') {
             return Err(invalid("invalid message facts"));
         }
         let mut path = self.allocate(stamp)?;
-        // Each retry requires another published name (at most 1024 per
-        // stamp). Never rebase a stale submission onto a moving branch.
+        // Each retry requires another published name. Never rebase a stale submission onto a moving branch.
         loop {
             let current = Source {
                 revision: expected,
@@ -523,16 +508,132 @@ impl History {
         Ok(Some((id.to_owned(), body)))
     }
 
-    /// One bounded read for the newest receipts, including a branch still being written.
+    /// Resolve a recorded Markdown event or a passage without consulting the worktree.
     ///
     /// # Errors
-    /// Refuses invalid prefixes or excessive output.
+    /// Reject malformed source locations and ranges. Use `read` to verify the bytes.
+    pub fn document<'a>(revision: &'a str, event: &'a str) -> io::Result<Option<Source<'a>>> {
+        let field = |key: &str| {
+            event
+                .lines()
+                .skip(1)
+                .find_map(|line| line.strip_prefix(key))
+        };
+        if let Some(path) = field("Body: ") {
+            return Ok(Some(Source {
+                revision,
+                path,
+                bytes: None,
+            }));
+        }
+        field("Passage: ").map(Self::passage).transpose()
+    }
+
+    /// Parse a pinned revision, dated path and optional half-open byte range.
+    ///
+    /// # Errors
+    /// Reject malformed locations. Call `read` before relying on the selection.
+    pub fn passage(location: &str) -> io::Result<Source<'_>> {
+        let bad = || invalid("invalid passage");
+        let (revision, rest) = location.split_once(':').ok_or_else(bad)?;
+        let (path, bytes) = if let Some((path, span)) = rest.split_once(':') {
+            let (start, end) = span.split_once("..").ok_or_else(bad)?;
+            let start = start.parse().map_err(|_| bad())?;
+            let end = end.parse().map_err(|_| bad())?;
+            (
+                path,
+                Some((start < end).then_some(start..end).ok_or_else(bad)?),
+            )
+        } else {
+            (rest, None)
+        };
+        git::revision(revision)?;
+        git::path(path)?;
+        Ok(Source {
+            revision,
+            path,
+            bytes,
+        })
+    }
+
+    /// Serialize local writers sharing a checkout, including client selections.
+    ///
+    /// # Errors
+    /// The checkout's publication lock could not be acquired.
+    pub fn publication_lock(&self) -> io::Result<fs::File> {
+        let writer = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.git_dir.join("ts-publish"))?;
+        writer.lock()?;
+        Ok(writer)
+    }
+
+    /// Keep an ordered selection as an ordinary binding. Give a passage its own
+    /// reference so a later Bind cannot silently expand it to the whole message.
+    ///
+    /// # Errors
+    /// Reject invalid selections and report publication failures.
+    pub fn keep(&self, sources: &[Source<'_>]) -> io::Result<String> {
+        if sources.is_empty() {
+            return Err(invalid("expected at least one source"));
+        }
+        for src in sources {
+            self.read(src)?;
+        }
+        let _guard = self.publication_lock()?;
+        let mut tip = self.tip(self.branch())?;
+        let mut members = Vec::new();
+        for src in sources {
+            if src.bytes.is_none()
+                && Self::document(src.revision, &self.description(src.revision)?)?.as_ref()
+                    == Some(src)
+            {
+                members.push(src.revision.to_owned());
+            } else {
+                let span = src
+                    .bytes
+                    .as_ref()
+                    .map_or_else(String::new, |r| format!(":{}..{}", r.start, r.end));
+                let meta = format!("Passage: {}:{}{span}", src.revision, src.path);
+                tip = self.event(self.branch(), &tip, &meta)?;
+                members.push(tip.clone());
+            }
+        }
+        self.event(
+            self.branch(),
+            &tip,
+            &format!(
+                "Action: Keep selection\nTool: bind\nMembers: {}\n",
+                members.join(" ")
+            ),
+        )
+    }
+
+    /// Binding labels for client navigation.
+    ///
+    /// # Errors
+    /// Fails on unreadable history.
+    pub fn recent_bindings(&self) -> io::Result<String> {
+        self.git(&[
+            "log",
+            "--first-parent",
+            "--grep=^Members: ",
+            "--format=%H %(trailers:key=Name,valueonly,separator=) %s",
+            &git::head(self.branch())?,
+            "--",
+        ])
+    }
+
+    /// Read receipts newest first, including a branch still being written.
+    ///
+    /// # Errors
+    /// Refuses invalid prefixes or unreadable history.
     pub fn recent(&self, prefix: &str) -> io::Result<String> {
         git::prefix(prefix)?;
         self.git(&[
             "for-each-ref",
             "--sort=-refname",
-            "--count=16",
             "--format=%(refname:lstrip=2)%00%(contents:lines=8)%00",
             &format!("refs/heads/{prefix}*"),
         ])
@@ -580,15 +681,11 @@ impl History {
     pub fn event_page(&self, tip: &str, prefix: &str, targets: &[&str]) -> io::Result<String> {
         git::revision(tip)?;
         if prefix.is_empty()
-            || prefix.len() > 128
             || !prefix
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b" :-_".contains(&b))
         {
             return Err(invalid("expected a literal event prefix"));
-        }
-        if targets.len() > 64 {
-            return Err(invalid("too many event targets"));
         }
         for target in targets {
             git::revision(target)?;
@@ -630,7 +727,7 @@ impl History {
     /// Never include untracked files or unrelated staged paths.
     ///
     /// # Errors
-    /// Stop on missing or racing tracked documents and excessive pending changes.
+    /// Capture what can be captured, then report the first document that could not.
     pub fn saves(&self) -> io::Result<()> {
         let changed = self.git(&[
             "diff",
@@ -641,23 +738,25 @@ impl History {
             &git::head(&self.branch)?,
             "--",
         ])?;
-        let mut paths = changed
+        let paths = changed
             .split_terminator('\0')
             .filter(|p| git::path(p).is_ok());
-        for path in paths.by_ref().take(64) {
-            self.capture(
-                &self.branch,
-                &Source {
-                    revision: &self.tip(&self.branch)?,
-                    path,
-                    bytes: None,
-                },
-            )?;
+        // One document that cannot be captured must not hide the saves beside it.
+        let mut outcome = Ok(());
+        for path in paths {
+            let tip = self.tip(&self.branch)?;
+            let current = Source {
+                revision: &tip,
+                path,
+                bytes: None,
+            };
+            if let Err(error) = self.capture(&self.branch, &current)
+                && outcome.is_ok()
+            {
+                outcome = Err(error);
+            }
         }
-        if paths.next().is_some() {
-            return Err(invalid("more than 64 pending editor saves"));
-        }
-        Ok(())
+        outcome
     }
 
     /// Record a submission, independent of later working-copy bytes.
@@ -687,7 +786,7 @@ impl History {
     /// the supplied pin. The caller decides when a save is complete.
     ///
     /// # Errors
-    /// Refuses missing, changing, oversized or stale working documents.
+    /// Refuses missing, changing or stale working documents.
     pub fn capture(&self, branch: &str, current: &Source<'_>) -> io::Result<Pin> {
         if branch != self.branch || current.bytes.is_some() {
             return Err(invalid("capture requires a whole tracked document"));

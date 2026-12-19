@@ -16,7 +16,7 @@ check. Paths are relative to this package or absolute.
 ```sh
 harness/check ../../capability-map \
   ../../claude-catalog-352/inputs/node_modules/@anthropic-ai/claude-agent-sdk \
-  "$(command -v codex-channels)" "$(command -v claude)"
+  "$(command -v cdx)" "$(command -v claude)"
 ```
 
 The full check also reconstructs both descriptor tables and compares the
@@ -302,7 +302,7 @@ or personal conversation was used.
 ## Repeat
 
 From the Roost directory with Rust, Python 3.11+, local sockets and PTYs.
-The last command also needs `codex-channels` or a compatible `ROOST_CODEX`.
+The last command also needs `cdx` or a compatible `ROOST_CODEX`.
 Each driver keeps any files in the checkout's default target. Successful
 runs remove their private fixture directories. The loopback driver supplies a
 fresh home, a read-only Codex configuration and a scripted localhost Responses

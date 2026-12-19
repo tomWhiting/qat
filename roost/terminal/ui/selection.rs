@@ -91,7 +91,7 @@ impl Selection {
     #[expect(
         clippy::disallowed_types,
         clippy::disallowed_macros,
-        reason = "One bounded selection, at most 16 references"
+        reason = "One reference per selected message"
     )]
     pub(super) fn references(
         &self,
@@ -119,8 +119,8 @@ impl Selection {
             let Some(mut span) = self.range(Some(id), data.len()) else {
                 continue;
             };
-            if !matches!(msg.kind.as_str(), "agent" | "you") || ids.len() >= 16 {
-                return Err("Select up to 16 text messages");
+            if !matches!(msg.kind.as_str(), "agent" | "you") {
+                return Err("Select text messages");
             }
             if !msg.styled.is_empty() {
                 let strip = |raw: &[u8]| -> Result<String, &'static str> {

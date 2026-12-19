@@ -135,6 +135,10 @@ impl Palette {
             }
             if let Launch(goal, path) = action {
                 for b in launch::BUILTINS {
+                    // Native Touchstone supports opening a known ID, not saved-session enumeration.
+                    if b.key == "touchstone" && matches!(goal, Goal::Saved) {
+                        continue;
+                    }
                     p.add(
                         title.replace("{}", b.name),
                         hint,
@@ -244,7 +248,7 @@ impl Palette {
         panel.empty = "No matching documents".into();
         let scoped = provider.split_whitespace().any(|c| c == "scoped");
         let interactive = provider.split_whitespace().any(|c| c == "worktree-agent");
-        for line in page.lines().skip(1).take(16) {
+        for line in page.lines().skip(1) {
             let mut fields = line.split_whitespace();
             let (Some(id), Some(status), Some(path)) =
                 (fields.next(), fields.next(), fields.next())
@@ -551,12 +555,12 @@ impl Palette {
             let project = format!("{}", endpoint.cwd.display());
             let key = self.hosts.len();
             self.hosts.push(endpoint);
-            for item in slots.children().take(128) {
+            for item in slots.children() {
                 let row = item.value;
                 let Some(n) = row
                     .get("slot")
                     .and_then(|v| v.raw_id().parse::<usize>().ok())
-                    .filter(|i| (1..=128).contains(i))
+                    .filter(|i| *i > 0)
                 else {
                     continue;
                 };
@@ -972,6 +976,7 @@ mod tests {
         for (query, title) in [
             ("new claude", "New Claude session"),
             ("new codex", "New Codex session"),
+            ("new touchstone", "New Touchstone session"),
             ("device", "Device sessions"),
             ("MODEL", "Choose model"),
             ("/skills", "Browse skills"),

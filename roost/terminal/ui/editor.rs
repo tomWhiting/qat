@@ -2,8 +2,6 @@
 use super::*;
 use bindings::BACKSPACE_WORD;
 
-const MAX_STASH: usize = 32;
-
 #[derive(Clone, Copy, Default)]
 pub(super) enum AfterSpeech {
     #[default]
@@ -17,7 +15,7 @@ pub(super) enum AfterSpeech {
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "current and last edited recognition snapshots, each at most 128 KiB"
+    reason = "current and last edited recognition snapshots"
 )]
 struct Take {
     after: AfterSpeech,
@@ -102,16 +100,10 @@ struct Stashed {
     recall: Option<Recall>,
 }
 
-impl Stashed {
-    fn bytes(&self) -> usize {
-        self.prompt.text.len() + self.recall.as_ref().map_or(0, |r| r.original.text.len())
-    }
-}
-
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "one prompt and recall scratch, plus history and stash each capped at 32 entries and 128 KiB per slot"
+    reason = "one draft, explicit stashes and a rolling recall cache per slot"
 )]
 pub(super) struct Draft {
     pub(super) text: Vec<u8>,
@@ -164,9 +156,7 @@ impl Draft {
         let take = self.take.as_mut().ok_or("Dictation no longer active")?;
         let start = take.end - take.tail;
         let rest = take.suffix(&text);
-        if self.text.len() - take.tail + rest.len() > PROMPT {
-            return Err("Dictation exceeds remaining draft space");
-        }
+
         let same = self.text[start..take.end]
             .iter()
             .zip(rest.bytes())
@@ -229,7 +219,7 @@ impl Draft {
 
     /// Replace a typed command or prefill an empty editor after a stash.
     pub(super) fn replace_command(&mut self, prefix: &str) -> bool {
-        if self.listening() || self.overflow || self.pasted || prefix.len() > PROMPT {
+        if self.listening() || self.overflow || self.pasted {
             return false;
         }
         self.text.clear();
@@ -253,12 +243,6 @@ impl Draft {
             }
             self.accepted();
             return "Prompt restored";
-        }
-        let used = self.stash.iter().map(Stashed::bytes).sum::<usize>()
-            + self.text.len()
-            + self.recall.as_ref().map_or(0, |r| r.original.text.len());
-        if self.stash.len() >= MAX_STASH || used > PROMPT {
-            return "Stash full · draft unchanged";
         }
         // A heavily edited prompt can retain far more capacity than its text.
         self.text.shrink_to_fit();
@@ -288,7 +272,8 @@ impl Draft {
         let mut sent = std::mem::take(&mut self.text);
         if self.history.last() != Some(&sent) {
             while self.history.len() >= 32
-                || self.history.iter().map(|s| s.len()).sum::<usize>() + sent.len() > PROMPT
+                || (!self.history.is_empty()
+                    && self.history.iter().map(|s| s.len()).sum::<usize>() + sent.len() > PROMPT)
             {
                 self.history.remove(0);
             }
@@ -553,10 +538,6 @@ impl Draft {
         }
     }
     fn insert(&mut self, b: u8) {
-        if self.text.len() == PROMPT {
-            self.overflow = true;
-            return;
-        }
         self.changed(self.caret, self.caret, 1);
         self.text.insert(self.caret, b);
         self.caret += 1;
@@ -627,8 +608,8 @@ mod tests {
         type_text(&mut d, "ok");
         d.listen();
         d.recognise(" preview".into()).unwrap();
-        assert!(d.recognise("x".repeat(PROMPT)).is_err());
-        assert_eq!(d.text, b"ok preview");
+        d.recognise("x".repeat(PROMPT)).unwrap();
+        assert_eq!(d.text.len(), PROMPT + 2);
         assert!(!d.stop_listening(true));
         assert_eq!(d.text, b"ok");
         assert_eq!(d.caret, 2);
@@ -700,27 +681,23 @@ mod tests {
     }
 
     #[test]
-    fn overflow_is_preserved_and_byte_limit_never_evicts() {
+    fn large_draft_survives_stash_and_recall() {
         let mut d = Draft::default();
         d.text.resize(PROMPT, b'x');
         d.caret = PROMPT;
         d.edit(Input::Pasted(b'!'));
         d.stash();
+        d.accepted();
         assert!(!d.overflow);
-        type_text(&mut d, "y");
-        d.stash();
-        assert_eq!(d.text, b"y");
-        assert_eq!(d.caret, 1);
-        assert_eq!(d.stash_len(), 1);
-        d.edit(Input::Byte(21));
-        d.stash();
-        assert!(d.overflow);
-        assert_eq!(d.text.len(), PROMPT);
-        assert_eq!(d.caret, PROMPT);
+        assert_eq!(d.caret, PROMPT + 1);
+        d.remember();
+        d.edit(Input::Byte(18));
+        assert_eq!(d.text.len(), PROMPT + 1);
+        assert_eq!(d.text.last(), Some(&b'!'));
     }
 
     #[test]
-    fn count_limit_preserves_both_active_and_oldest_draft() {
+    fn stashes_restore_in_reverse_order() {
         let mut d = Draft::default();
         for byte in b'A'..b'A' + 32 {
             d.edit(Input::Byte(byte));
@@ -728,6 +705,7 @@ mod tests {
         }
         type_text(&mut d, "keep");
         d.stash();
+        d.accepted();
         assert_eq!(d.text, b"keep");
         for byte in (b'A'..b'A' + 32).rev() {
             d.accepted();
@@ -755,14 +733,15 @@ mod tests {
     }
 
     #[test]
-    fn suspended_recall_counts_its_original_in_the_stash_budget() {
+    fn suspended_recall_preserves_a_large_original() {
         let mut d = Draft::default();
         type_text(&mut d, "hi");
         d.remember();
         d.text.resize(PROMPT - 1, b'x');
         d.edit(Input::Byte(18));
         d.stash();
-        assert_eq!(d.stash_len(), 0);
+        assert_eq!(d.stash_len(), 1);
+        d.accepted();
         assert_eq!(d.text, b"hi");
         d.edit(Input::Byte(20));
         assert_eq!(d.text.len(), PROMPT - 1);

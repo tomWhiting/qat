@@ -24,10 +24,9 @@ assert_eq!(history.read(&revised.source())?, "Revised reply\n");
 Use the current branch tip as the revision of the target document, even
 after a metadata event. Keep the original input pins separately. A fork
 establishes ancestry. Only the caller can record what was supplied, which
-actions ran and which facts remain unknown. For the latest 16 summaries use
+actions ran and which facts remain unknown. For summaries in reverse name order use
 `recent("job-")`. It reads branch names and receipt excerpts in one call.
-Use `tip` and `description` to verify a chosen event. The separate
-`branches` helper requires a complete result within 1,024 names.
+Use `tip` and `description` to verify a chosen event. The `branches` helper lists all matching names.
 Each status event should
 contain the complete receipt needed at that point. A tip without a receipt
 requires inspection. Reading never dispatches work.
@@ -76,8 +75,8 @@ as private conversation data too.
   snapshots and results. Interrupted streams can supply only the display
   fragments available at observed turn end or shutdown. Older unseen pages,
   hidden context and output discarded upstream remain outside capture.
-- Native items over 1,000,000 bytes get an omission record. Git bodies
-  are limited to 1 MiB. Queue refusal and storage failures are reported.
+- Native items are recorded before display formatting. Queue refusal
+  and storage failures are reported.
   Protect the plaintext files and Git metadata, including tool output.
 
 ### Interrupted delivery
@@ -138,13 +137,10 @@ through an already displaced file descriptor remain outside this proof.
 - Use a private local checkout with hard links and file locking. Tests use
   Git 2.50.1. The reader needs Git's `cat-file --batch-command`.
 - Fresh SHA-1 repositories, full lowercase IDs, dated Markdown paths and
-  128-byte ASCII branch names. Up to 1,024 messages per timestamp and
-  1,024 names per complete `branches` result. Roost uses the separate
-  bounded `recent` query even in a larger history.
-- Up to 1 MiB of UTF-8 per body or metadata event. Metadata excludes NUL
-  and retains whitespace. Git output allows another 4 KiB for headers.
-  An oversized or unavailable source fails closed. The bound applies per
-  response. Git's own memory and the index still grow with tracked files.
+  ASCII branch names. Repeated timestamps use distinct filenames.
+- Bodies and metadata use UTF-8. Metadata excludes NUL and retains
+  whitespace. Reads allocate for the returned text. Git's own memory
+  and the index grow with tracked files.
 - Trust the private repository, its configuration and directory structure.
   Static symlink paths are rejected. Hostile directory swaps and arbitrary
   in-place writers are outside this editor-save experiment.
