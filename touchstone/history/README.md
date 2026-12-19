@@ -75,7 +75,9 @@ history.copy_output(&output, "stdout", len - 100..len, &mut std::io::stdout())?;
 With the plain copy it seeks. Without it, Git streams the object and the
 bytes before the range are discarded as they pass, so the time grows with
 the offset while memory stays fixed. A committed output never changes, so
-the copy needs no change detection and is not rehashed on read. Git writes
+the copy needs no change detection and is not rehashed on read. A link,
+a directory or a linked directory in its place is refused without being
+followed, and the read falls back to Git. Git writes
 any blob above 1 MiB straight into a pack. See the [measurements](research/output.md).
 
 ```sh

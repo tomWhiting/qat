@@ -209,3 +209,114 @@ fn an_output_is_committed_once_and_read_by_position() {
     );
     assert_eq!(history.tip("main").expect("tip"), now);
 }
+
+// One committed output with its plain copies in place.
+fn kept(repo: &Repo, out: &[u8]) -> (History, String, PathBuf) {
+    let history = History::create(&repo.0.join("prime")).expect("history");
+    let action = history
+        .event(
+            "main",
+            &history.tip("main").expect("tip"),
+            "Action: Print\n",
+        )
+        .expect("action");
+    let spool = history.spool(&action).expect("spool");
+    fs::write(spool.join("stdout"), out).expect("stdout");
+    fs::write(spool.join("stderr"), b"warned").expect("stderr");
+    let output = history.keep_output(&spool, &action).expect("keep");
+    let file = history
+        .output_file(&output, "stdout")
+        .expect("lookup")
+        .expect("plain copy");
+    (history, output, file)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_plain_copy_never_redirects_a_read() {
+    use std::os::unix::fs::symlink;
+    let repo = Repo::new("links");
+    let out = pattern(70_000);
+    let (history, output, file) = kept(&repo, &out);
+    let len = out.len() as u64;
+    let committed = |history: &History| {
+        assert_eq!(
+            history.output_file(&output, "stdout").expect("lookup"),
+            None
+        );
+        assert_eq!(history.output_len(&output, "stdout").expect("len"), len);
+        assert!(
+            history
+                .read_output(&output, "stdout", 0..len)
+                .expect("read")
+                == out
+        );
+        assert_eq!(
+            history
+                .read_output(&output, "stdout", 65_500..65_600)
+                .expect("read"),
+            out[65_500..65_600]
+        );
+    };
+
+    // A link to an unrelated file of the same length is not the output.
+    let unrelated = repo.0.join("unrelated");
+    fs::write(&unrelated, vec![b'!'; out.len()]).expect("unrelated");
+    fs::remove_file(&file).expect("drop copy");
+    symlink(&unrelated, &file).expect("link");
+    committed(&history);
+    // The untouched stream beside it is still read from its copy.
+    assert!(
+        history
+            .output_file(&output, "stderr")
+            .expect("lookup")
+            .is_some()
+    );
+
+    // Nor is a directory in the stream's place.
+    fs::remove_file(&file).expect("drop link");
+    fs::create_dir(&file).expect("directory");
+    committed(&history);
+
+    // Nor a regular file reached through a linked directory.
+    let copies = file.parent().expect("directory").to_path_buf();
+    let elsewhere = repo.0.join("elsewhere");
+    fs::create_dir(&elsewhere).expect("elsewhere");
+    fs::write(elsewhere.join("stdout"), vec![b'!'; out.len()]).expect("stdout");
+    fs::write(elsewhere.join("stderr"), b"!!!!!!").expect("stderr");
+    fs::remove_dir_all(&copies).expect("drop copies");
+    symlink(&elsewhere, &copies).expect("link");
+    committed(&history);
+    assert_eq!(
+        history.output_file(&output, "stderr").expect("lookup"),
+        None
+    );
+    assert_eq!(
+        history.read_output(&output, "stderr", 0..6).expect("read"),
+        b"warned"
+    );
+    fs::remove_file(&copies).expect("drop link");
+}
+
+#[test]
+fn copies_stay_in_the_git_directory_the_history_verified() {
+    let repo = Repo::new("common");
+    let (history, _, file) = kept(&repo, b"short");
+    let git_dir = fs::canonicalize(repo.0.join("prime"))
+        .expect("root")
+        .join(".git");
+    assert!(file.starts_with(&git_dir), "{}", file.display());
+    // A stray marker in the primary directory names that same directory to
+    // Git. It must not move where copies are written or looked for.
+    fs::write(git_dir.join("commondir"), ".\n").expect("marker");
+    assert_eq!(
+        history
+            .output_file(&history.tip("main").expect("tip"), "stdout")
+            .expect("lookup"),
+        None
+    );
+    let action = history.tip("main").expect("tip");
+    let spool = history.spool(&action).expect("spool");
+    assert!(spool.starts_with(&git_dir), "{}", spool.display());
+    fs::remove_dir_all(spool).expect("drop spool");
+}

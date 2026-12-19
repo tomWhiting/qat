@@ -48,6 +48,27 @@ impl Fixture {
         );
         String::from_utf8(out.stdout).expect("text")
     }
+    fn piped(&self, tool: &str, args: &str, input: &str) -> String {
+        use std::io::Write;
+        let mut child = self
+            .child(tool, args)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ts");
+        child
+            .stdin
+            .take()
+            .expect("pipe")
+            .write_all(input.as_bytes())
+            .expect("write input");
+        let out = child.wait_with_output().expect("collect");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("text")
+    }
     // The first item of a receipt, with its fields decoded on request.
     fn shell(&self, command: &str) -> String {
         let args = format!(r#"{{"description":"Print","command":{}}}"#, quoted(command));
@@ -298,6 +319,66 @@ fn text_that_fits_is_recorded_with_the_event_and_larger_is_committed() {
     let reference = text(get(stdout, "ref").expect("ref"));
     let out = fixture.child("read", &reference).output().expect("read");
     assert_eq!(out.stdout, b"a\xffb");
+}
+
+fn rows(receipt: &str) -> Vec<String> {
+    let receipt = Value::parse(receipt.as_bytes()).expect("JSON");
+    get(receipt, "items")
+        .expect("items")
+        .children()
+        .map(|row| text(get(row.value, "ref").expect("ref")))
+        .collect()
+}
+
+#[test]
+fn a_prefix_never_stands_in_for_the_whole_result() {
+    let fixture = Fixture::new("filter-output");
+    // Twenty rows of about 2 KiB each, well past what is shown inline.
+    let calls = (0..20)
+        .map(|n| {
+            format!(
+                r#"{{"tool":"shell","description":"Row {n}","command":"printf '%02000d' {n}"}}"#
+            )
+        })
+        .collect::<Vec<_>>();
+    let batch = fixture.call("run", &format!("[{}]", calls.join(",")));
+    let sources = Value::parse(batch.as_bytes())
+        .expect("JSON")
+        .children()
+        .map(|receipt| text(get(receipt.value, "result").expect("result")))
+        .collect::<Vec<_>>();
+    assert_eq!(sources.len(), 20);
+
+    // A filter passes every row through. Its stderr alone is too large to
+    // record with the event, which must not cost the result any row.
+    for noise in [
+        "head -c 40000 /dev/zero | tr '\\\\0' e >&2",
+        "printf '\\\\377' >&2",
+    ] {
+        let filtered = fixture.piped(
+            "shell",
+            &format!(r#"{{"description":"Pass every row","command":"cat; {noise}"}}"#),
+            &batch,
+        );
+        assert_eq!(rows(&filtered), sources, "{noise}");
+    }
+
+    // A reference array is taken from complete output only. Here the first
+    // line alone would parse as one, and the rest says otherwise.
+    let partial = fixture.shell(&format!(
+        "printf '[\"{}\"]\\n'; head -c 40000 /dev/zero | tr '\\0' x",
+        sources[0]
+    ));
+    let followed = fixture.piped(
+        "follow",
+        r#"{"description":"Follow what was printed"}"#,
+        &partial,
+    );
+    let partial = Value::parse(partial.as_bytes()).expect("JSON");
+    assert_eq!(
+        rows(&followed),
+        [text(get(partial, "result").expect("result"))]
+    );
 }
 
 // The peak resident size of the largest process in the tree, in bytes.

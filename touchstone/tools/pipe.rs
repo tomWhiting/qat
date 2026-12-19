@@ -20,6 +20,10 @@ fn projected(row: Value<'_>) -> Result<Option<Vec<String>>> {
     if !row.get("status").is_some_and(|s| s.equals_str("done")) {
         return Ok(None);
     }
+    // Text shown in part is not the output. Only all of it can name references.
+    if row.get("tail").is_some() {
+        return Ok(None);
+    }
     let Some(text) = row.text("text")? else {
         return Ok(None);
     };

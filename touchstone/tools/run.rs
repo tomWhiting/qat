@@ -418,7 +418,7 @@ pub fn expanded(h: &History, action: &str, stored: Value<'_>) -> Result<String> 
                     files,
                     "{}\"{name}\":{{\"bytes\":{},\"file\":{}}}",
                     if files.is_empty() { "" } else { "," },
-                    std::fs::metadata(&path)?.len(),
+                    h.output_len(action, name)?,
                     quote(&path.to_string_lossy())
                 );
             }
@@ -588,31 +588,41 @@ pub fn result_items(
     action: &str,
     stored: Value<'_>,
 ) -> Result<String> {
-    let expanded = expanded(h, action, stored)?;
-    let output = object(&expanded)?;
-    let text = output.text("text")?.unwrap_or_default();
-    // A filter may return a subset of the original JSON lines. Leave all other
-    // output intact as text, including diagnostics, whitespace and final LF.
-    Ok(
-        if output.get("filtered").is_some_and(|v| raw(v) == "true")
+    // A filter may return a subset of the original JSON lines. Its rows are
+    // the result, so take them from the whole stream however the streams
+    // were stored. Text shown in part never stands in for them.
+    if stored.get("filtered").is_some_and(|v| raw(v) == "true") {
+        let whole = match stored.text("output")? {
+            Some(output) => {
+                let bytes = stored
+                    .get("bytes")
+                    .and_then(|v| raw(v).parse::<u64>().ok())
+                    .ok_or_else(|| bad("missing output size"))?;
+                String::from_utf8(h.read_output(&output, "stdout", 0..bytes)?).ok()
+            }
+            None => stored.text("text")?,
+        };
+        if let Some(text) = whole
             && !text.is_empty()
             && text
                 .lines()
                 .all(|s| object(s).is_ok_and(|v| v.get("ref").is_some()))
         {
-            format!("[{}]", text.lines().collect::<Vec<_>>().join(","))
-        } else {
-            let links = if result_id == action {
-                String::from("[]")
-            } else {
-                format!(r#"[{{"relation":"result_of","ref":{}}}]"#, quote(action))
-            };
-            format!(
-                "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
-                &raw(output)[1..]
-            )
-        },
-    )
+            return Ok(format!("[{}]", text.lines().collect::<Vec<_>>().join(",")));
+        }
+    }
+    // Leave all other output intact as text, including diagnostics,
+    // whitespace and final LF, or as the bounded account of its files.
+    let expanded = expanded(h, action, stored)?;
+    let links = if result_id == action {
+        String::from("[]")
+    } else {
+        format!(r#"[{{"relation":"result_of","ref":{}}}]"#, quote(action))
+    };
+    Ok(format!(
+        "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
+        &expanded[1..]
+    ))
 }
 
 pub fn action(id: &str, event: &str) -> Result<String> {

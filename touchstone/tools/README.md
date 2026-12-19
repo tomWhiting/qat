@@ -126,6 +126,9 @@ its last in `tail` (up to 8 KiB), cut at line ends and never inside a
 character. A `note` states the size, the byte ranges shown and how to reach
 the rest. `stderr` and `stderr_tail` follow the same rule. Each stream has
 a reference and a size under `output`. Nothing is cut from what is kept.
+Text shown in part never stands in for the output. A filter's unchanged
+rows are read from the whole stream, however stderr was stored, and a
+reference array for the next Follow counts only when all of it is shown.
 
 ```sh
 receipt=$("$TS" shell '{"description":"Count far","command":"seq 1 5000000"}')
@@ -147,7 +150,8 @@ Every finished Shell call also has `output.stdout.file` and
 to a read-only plain copy of the stream under the shared Git directory.
 Its bytes in `0..bytes` are exactly what the command printed and never
 change. Open it directly for a pager, a search or a display. The copy is
-a cache. Where it is missing, for example in a clone, the receipt omits
+a cache. Touchstone reads it only as a regular file in real directories.
+A link or anything else in its place counts as missing. Where it is missing, for example in a clone, the receipt omits
 `file`. Recorded text is still in the receipt, and a committed output
 streams from the Git object with the bytes before a range discarded as
 they pass.

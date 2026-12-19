@@ -73,13 +73,51 @@ fn protect(spool: &Path) -> io::Result<()> {
 
 impl History {
     // Linked checkouts share one object store, so they share the copies.
+    // Opening a linked checkout verified that its own Git directory sits two
+    // levels below the shared one. Every other history owns the shared one.
+    // Nothing on disk is consulted again here.
     fn outputs(&self) -> PathBuf {
-        let common = if self.git_dir.join("commondir").is_file() {
-            self.git_dir.ancestors().nth(2).unwrap_or(&self.git_dir)
-        } else {
+        let common = if self.git_dir.parent() == Some(self.root.as_path()) {
             &self.git_dir
+        } else {
+            self.git_dir.ancestors().nth(2).unwrap_or(&self.git_dir)
         };
         common.join("touchstone").join("outputs")
+    }
+
+    // The plain copy of one stream, opened without trusting a link. Each
+    // directory below the Git directory and the file itself must be the real
+    // thing, and the file opened must be the one that was checked. Anything
+    // else counts as no copy, so the caller reads Git's object instead.
+    fn copy_of(&self, output: &str, name: &str) -> io::Result<Option<(PathBuf, File)>> {
+        git::revision(output)?;
+        let name = stream(name)?;
+        let outputs = self.outputs();
+        let dir = outputs.join(output);
+        let path = dir.join(name);
+        let Ok(checked) = path.symlink_metadata() else {
+            return Ok(None);
+        };
+        let real = |dir: &Path| dir.symlink_metadata().is_ok_and(|m| m.file_type().is_dir());
+        if !checked.file_type().is_file()
+            || !real(&dir)
+            || !real(&outputs)
+            || !outputs.parent().is_some_and(real)
+        {
+            return Ok(None);
+        }
+        let Ok(file) = File::open(&path) else {
+            return Ok(None);
+        };
+        let opened = file.metadata()?;
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::MetadataExt;
+            opened.dev() == checked.dev() && opened.ino() == checked.ino()
+        };
+        #[cfg(not(unix))]
+        let same = opened.len() == checked.len();
+        Ok((same && opened.is_file() && real(&dir)).then_some((path, file)))
     }
 
     /// A fresh private directory for the streams of one action. Write
@@ -189,15 +227,14 @@ impl History {
 
     /// The plain file holding exactly one stream's bytes, while this
     /// repository still has its copy. The file is read-only and never changes.
+    /// A link, a directory or anything else in its place is no copy.
     /// It is named by the output commit, or by the action when the text was
     /// recorded with the event.
     ///
     /// # Errors
     /// Requires a full commit ID and a stream name.
     pub fn output_file(&self, output: &str, name: &str) -> io::Result<Option<PathBuf>> {
-        git::revision(output)?;
-        let path = self.outputs().join(output).join(stream(name)?);
-        Ok(path.is_file().then_some(path))
+        Ok(self.copy_of(output, name)?.map(|(path, _)| path))
     }
 
     /// Size of one stream in bytes, without reading it.
@@ -205,8 +242,8 @@ impl History {
     /// # Errors
     /// Missing output or stream.
     pub fn output_len(&self, output: &str, name: &str) -> io::Result<u64> {
-        if let Some(path) = self.output_file(output, name)? {
-            return Ok(fs::metadata(path)?.len());
+        if let Some((_, file)) = self.copy_of(output, name)? {
+            return Ok(file.metadata()?.len());
         }
         let size = self.git(&["cat-file", "-s", &format!("{output}:{}", stream(name)?)])?;
         size.trim_end()
@@ -232,8 +269,7 @@ impl History {
             return Err(invalid("range outside the recorded output"));
         }
         let len = range.end - range.start;
-        let done = if let Some(path) = self.output_file(output, name)? {
-            let mut file = File::open(path)?;
+        let done = if let Some((_, mut file)) = self.copy_of(output, name)? {
             file.seek(SeekFrom::Start(range.start))?;
             copy(&mut file, len, to)?
         } else {
