@@ -209,12 +209,13 @@ def test(ts):
     assert (directory / "calls").read_text().splitlines() == [
         "first", "partial then stop", "commentary then stop", "last"]
 
-    # A long turn pushes its own prompt out of the display. The answer is
-    # still on screen, and Keep with nothing selected still finds it.
+    # A long turn once pushed its own prompt and the earlier turns out of
+    # the display. A backend's conversation now keeps them all, and Keep
+    # with nothing selected still finds the newest answer.
     client("send", 1, "long question")
     state("ready")
     shown = items()
-    assert not [row for row in shown if row["kind"] == "you"], "the prompt is still retained"
+    assert len([row for row in shown if row["kind"] == "you"]) == 5, "a prompt left the display"
     assert [row for row in shown if row["text"] == "answer to long question"]
     evicted = kept(client("touchstone", 1, "keep"))
     assert body(evicted) == "answer to long question"
@@ -233,7 +234,7 @@ def test(ts):
     assert "references" in client("capabilities").split()
     assert not list((directory / ".roost").glob("touchstone-*"))
     print("Touchstone keep, open, list, preview, messages, append, refusal after a failed turn "
-          "and keep after the prompt left the display OK")
+          "and keep after a long turn OK")
 
 
 if __name__ == "__main__":

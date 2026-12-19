@@ -2,4 +2,5 @@
 pub use harness_wire::json;
 pub mod data;
 pub mod model;
+pub mod source;
 pub mod wire;

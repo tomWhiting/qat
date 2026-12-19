@@ -40,6 +40,7 @@ def main():
     run("links.py")
     run("approval.py")
     run("live_search.py")
+    run("reads.py")
     run("voice_routes.py")
     run("smoke.py")
 

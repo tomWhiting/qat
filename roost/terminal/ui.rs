@@ -8,6 +8,7 @@ mod commands;
 mod identity;
 mod mermaid;
 mod message;
+mod output;
 mod palette;
 pub(crate) use palette::open_command;
 mod panes;
@@ -120,6 +121,9 @@ struct Message {
     alert: bool,
     /// The call the keyboard or pointer last chose within this group.
     focus: Option<u64>,
+    /// Where the text is when the backend keeps it in a file. `body` then
+    /// holds one page while that page is on screen, and nothing otherwise.
+    file: Option<Box<message::Held>>,
 }
 #[expect(clippy::disallowed_types, reason = "one host item as received")]
 impl Message {
@@ -139,6 +143,7 @@ impl Message {
             urgent: 0,
             alert: false,
             focus: None,
+            file: None,
         }
     }
 }
@@ -163,11 +168,16 @@ struct View {
     drafts: BTreeMap<usize, Draft>,
     picker: Option<Picker>,
     find: Option<search::Live>,
+    /// The whole output of one call, open over the conversation.
+    output: Option<output::Output>,
     notice: String,
     offline: String,
     closed: bool,
     question: String,
     clipped: bool,
+    /// The host can say where an item's file is instead of sending text.
+    /// Assumed until its first reply says otherwise.
+    files: bool,
 
     scroll: i64,
     refresh: bool,
@@ -240,11 +250,17 @@ impl View {
         let started = self.trace.start();
         let mut since = self.rev.to_string();
         if self.timed {
-            since.push_str("/2");
+            since.push_str(if self.files { "/3" } else { "/2" });
         }
         let reply = wire::request(&mut self.conn, "view", self.slot, &since)?;
         let mut parts = reply.split('\0');
         let hdr: Vec<_> = parts.next().unwrap_or("").split('\t').collect();
+        // An older host does not say that it offers files, and may have
+        // read `/3` as a legacy request. Ask again the way it understands.
+        if self.files && hdr.get(7) != Some(&"files") {
+            self.files = false;
+            return self.fetch(allow_read);
+        }
         self.timed = hdr.get(5) == Some(&"2");
         self.project = hdr.get(6).copied().unwrap_or_default().into();
         if hdr.len() != 5 && !self.timed {
@@ -320,6 +336,22 @@ impl View {
             let turn = fields.next().unwrap_or("").to_owned();
             let key = fields.next().unwrap_or("").to_owned();
             let body = fields.next().unwrap_or("").to_owned();
+            // A withdrawn item leaves the conversation. It is not a row.
+            if body == roost_core::source::GONE {
+                self.messages.remove(&id);
+                self.selection.invalidate(id);
+                continue;
+            }
+            let mut file = roost_core::source::Source::decode(&body);
+            // The pages of one item share one copy of its path.
+            if let Some(source) = &mut file
+                && let Some((_, last)) = self.messages.last_key_value()
+                && let Some(held) = &last.file
+                && held.source.path == source.path
+            {
+                source.path = held.source.path.clone();
+            }
+            let body = if file.is_some() { String::new() } else { body };
             self.trace.source(self.slot, id, &kind, &body);
             // Calls gather under the group they belong to. An update to one
             // call leaves its neighbours and what is open as they were.
@@ -338,8 +370,9 @@ impl View {
                     },
                 )
             } else {
-                self.messages
-                    .insert(id, Message::said(observed, kind, key, turn, body));
+                let mut said = Message::said(observed, kind, key, turn, body);
+                said.file = file.map(message::Held::new);
+                self.messages.insert(id, said);
                 id
             };
             self.selection.invalidate(shown);
@@ -393,6 +426,7 @@ impl View {
         self.picker = None;
         self.selected = self.drafts.entry(n).or_default().selection;
         self.details = None;
+        self.output = None;
         self.find = None;
         self.hits.clear();
         self.jobs.retain(|j| {
@@ -450,6 +484,9 @@ impl View {
             if job.task == Task::Touchstone {
                 job.deferred = true;
             }
+        }
+        if self.output_key(input) {
+            return;
         }
         if self.find.is_some() {
             self.search_key(input);
@@ -551,7 +588,7 @@ impl View {
                     && !m.body.ends_with("[item clipped]")
                 {
                     let turn = m.turn.clone();
-                    let prompt = m.body.clone();
+                    let prompt = m.text().into_owned();
                     self.edit_before(&turn, prompt);
                 } else {
                     self.notice = "Select a complete user message with a turn ID".into();
@@ -609,7 +646,9 @@ impl View {
             Input::Byte(3) => {
                 self.command("interrupt", "");
             }
-            Input::Key(Key::PageUp, _) => self.scroll -= self.page(),
+            // The oldest row, without measuring anything on the way there.
+            Input::Key(Key::PageUp, mods) if mods.contains(Mods::SHIFT) => self.scroll = i64::MIN,
+            Input::Key(Key::PageUp, _) => self.scroll = self.scroll.saturating_sub(self.page()),
             Input::Key(Key::PageDown, _) => self.scroll += self.page(),
             Input::Key(k @ (Key::Up | Key::Down), _)
                 if self.drafts[&self.slot].text.contains(&b'\n') =>
@@ -693,11 +732,13 @@ fn new_view(
         drafts: BTreeMap::new(),
         picker: None,
         find: None,
+        output: None,
         notice: String::new(),
         offline: String::new(),
         closed: false,
         question: String::new(),
         clipped: false,
+        files: true,
 
         scroll: 0,
         refresh: true,
@@ -732,7 +773,13 @@ fn new_view(
         styled_draft: Vec::new(),
     };
     view.select(slot);
+    // Check the slot and the host before a terminal is taken, without the
+    // items. The process that draws asks for those itself, so the one that
+    // waits for it holds no copy of the conversation.
+    view.rev = u64::MAX;
     view.fetch(false)?;
+    (view.rev, view.seen) = (0, 0);
+    (view.refresh, view.refresh_on_switch) = (true, true);
     Ok(view)
 }
 pub fn attach(

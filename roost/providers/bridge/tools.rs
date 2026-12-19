@@ -25,11 +25,19 @@ fn pairs(v: Value<'_>, key: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The half-open byte range an event names beside its `file`.
+pub(super) fn range(v: Value<'_>) -> Option<std::ops::Range<u64>> {
+    let number = |key| v.get(key)?.raw_id().parse::<u64>().ok();
+    let (start, end) = (number("start")?, number("end")?);
+    (start <= end).then_some(start..end)
+}
+
 /// Record what one event states about a call. `turn` scopes the call ID, so
 /// the same ID in another turn or under another caller is another call.
 #[expect(
     clippy::disallowed_types,
-    reason = "borrow the decoded members of one bounded event"
+    clippy::disallowed_macros,
+    reason = "borrow the decoded members of one bounded event, one file reference and a 4 KiB head"
 )]
 pub(super) fn record(
     r: &mut Room,
@@ -54,7 +62,41 @@ pub(super) fn record(
     let by = v.text("by");
     let notes = pairs(v, "notes");
     let parts = pairs(v, "parts");
-    let output = v.get("output").map(decode);
+    // Output kept in a file stays there. The record names the file and
+    // holds only the head of the output, for a reader that opens no file.
+    // A view reads the rest from the file by page, and so does an export.
+    let mut held = String::new();
+    let output = match v.get("file") {
+        Some(file) => {
+            // A file that does not hold the range refuses the event.
+            let Some(range) = range(v).filter(|r| {
+                file.raw().starts_with(b"\"")
+                    && crate::source::holds(&decode(file), r.start, r.end).is_ok()
+            }) else {
+                return false;
+            };
+            let source = crate::source::Source {
+                path: decode(file).into(),
+                page: range.clone(),
+                item: range,
+            };
+            held = format!("{} {} {}", source.item.start, source.item.end, source.path);
+            let limit = crate::data::activity::HEAD as u64;
+            Some(match source.read_within(limit + 1) {
+                Ok(read) if source.len() > limit => {
+                    let keep = read.text.floor_char_boundary(limit as usize);
+                    format!(
+                        "{}\n… [the first {keep} of {} bytes · details shows all]",
+                        &read.text[..keep],
+                        source.len()
+                    )
+                }
+                Ok(read) => read.text,
+                Err(error) => source.notice(&error),
+            })
+        }
+        None => v.get("output").map(decode),
+    };
     let mut facts: Vec<(&str, &str)> = Vec::new();
     for (key, value) in [
         ("status", status.as_str()),
@@ -72,10 +114,15 @@ pub(super) fn record(
             .filter(|(key, _)| !matches!(key.as_str(), "status" | "call" | "by" | "parent"))
             .map(|(key, value)| (key.as_str(), value.as_str())),
     );
-    let parts: Vec<(&str, &str)> = parts
+    let mut parts: Vec<(&str, &str)> = parts
         .iter()
+        .filter(|(kind, _)| kind != crate::data::activity::KEPT)
         .map(|(kind, text)| (kind.as_str(), text.as_str()))
         .collect();
+    if !held.is_empty() {
+        // First, so no other section can crowd it out of the record.
+        parts.insert(0, (crate::data::activity::KEPT, &held));
+    }
     r.activity(
         turn,
         &id,

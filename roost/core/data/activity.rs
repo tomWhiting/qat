@@ -28,6 +28,26 @@ const FACTS: usize = 16;
 const SECTIONS: usize = 24;
 pub const CLIPPED: &str = "… [clipped]";
 
+/// The section naming the file that keeps a call's whole output.
+pub const KEPT: &str = "raw-file";
+/// How much of a kept output a record holds for readers that open no file.
+pub const HEAD: usize = 4 * 1024;
+
+/// Where a call's whole output is, when its backend keeps it in a file.
+pub fn kept(body: &str) -> Option<crate::source::Source> {
+    let record = Record::parse(body)?;
+    let (_, text) = record.parts().find(|(kind, _)| *kind == KEPT)?;
+    let mut fields = text.trim_end().splitn(3, ' ');
+    let start = fields.next()?.parse::<u64>().ok()?;
+    let end = fields.next()?.parse::<u64>().ok()?;
+    let path = fields.next()?;
+    crate::source::valid(path, start, end).then(|| crate::source::Source {
+        path: path.into(),
+        page: start..end,
+        item: start..end,
+    })
+}
+
 pub fn kind(kind: &str) -> bool {
     matches!(kind, "tool" | "command" | "files" | "web")
 }

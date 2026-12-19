@@ -58,8 +58,8 @@ def adapter():
 
 
 def many(emit, run):
-    """A child's forty calls, five more and a late answer once asked, then enough small items
-    to push the first calls out of the host's window. Each step waits for the test to open it."""
+    """A child's forty calls, five more and a late answer once asked, then more small items
+    than the host once kept. Each step waits for the test to open it."""
     import os
     wait = lambda name: open(os.path.join(os.environ["TOOLS_SIGNAL"], name)).read()
     emit("session", run=run, thread="plain")
@@ -86,7 +86,7 @@ def many(emit, run):
 
 
 def few(emit, run, which):
-    """A child's group of one that gains a second call, or of two that loses its first."""
+    """A child's group of one that gains a second call, or of two followed by many items."""
     import os
     wait = lambda name: open(os.path.join(os.environ["TOOLS_SIGNAL"], name)).read()
     emit("session", run=run, thread="plain")
@@ -579,30 +579,30 @@ def large():
         (directory / "grow").write_text("go")
         grown = view.until("finding 20 arrived late")
         assert "› ▾ Probe  probe 20" in grown and "running" not in grown, grown
-        # Push the group's first calls out of the host's window of 512 items.
+        # Send more items than the 512 the host once kept. Nothing leaves an adapter's conversation.
         items = [line for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         (directory / "flood").write_text(str(512 - len(items) + 8))
-        # Its details stay open while the calls above it leave.
+        # Its details stay open as the items arrive.
         view.press(DETAILS)
         assert "Item     p20" in view.until("Message details")
         history = check(1, "Many done")
         held = [int(n) for n in re.findall(r"\tcall p(\d+)\t", history)]
-        first = held[0]
-        assert 5 < first < 20 and held == list(range(first, 46)), held
+        assert held == list(range(1, 46)) and "evicted" not in history, held
         still = view.until("Item     p20")
         assert "finding 20 arrived late" in still and "Item evicted" not in still, still
         view.press(ESC)
-        # The reader's place and the chosen call are as they were, nearer the heading by the rows lost.
+        # The reader's place and the chosen call are as they were.
         after = view.until("finding 20 arrived late")
         assert after.split("\n")[1:4] == grown.split("\n")[1:4], (grown, after)
         view.press(DETAILS)
         assert "Item     p20" in view.until("Message details")
         view.press(ESC)
-        for _ in range(4):
+        for _ in range(8):
             if "↳ Scout" in view.text():
                 break
             view.press(b"\x1b[5~")
         shown = view.text()
+        first = held[0]
         left = 46 - first
         assert re.search(rf"▾ ↳ Scout  \d\d:\d\d  {left} tools · {left} Probe", shown), shown
         assert f"▸ Probe  probe {first}" in shown and f"probe {first - 1}\n" not in shown + "\n", shown
@@ -618,7 +618,7 @@ def large():
 
 def single():
     """A group of one is its call: found by search, folded by key, joined by a second call, and
-    what is left when a group of two loses its first."""
+    a group of two that stays whole as many more items arrive."""
     names = ("join", "shrink", "finish")
     cli("start")
     try:
@@ -677,26 +677,19 @@ def single():
         # Inspect the first call and leave its details open.
         view.press(DETAILS)
         assert "Item     e1" in view.until("Message details")
-        # The host's window moves past the first call.
+        # More items arrive than the 512 the host once kept. Nothing leaves an adapter's conversation.
         items = [json.loads(line) for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         keep = next(n for n, item in enumerate(items) if item["id"] == "e2")
-        (directory / "shrink").write_text(str(512 - len(items) + keep))
+        count = 512 - len(items) + keep
+        (directory / "shrink").write_text(str(count))
         deadline = time.monotonic() + 8
-        while "\tcall e1\t" in (history := cli("show", "1")):
-            assert time.monotonic() < deadline, "first call still held"
-        assert "\tcall e2\t" in history
-        # The inspected call has gone. The view says so and shows no other call in its place.
-        gone = view.until("Item evicted")
-        assert "Item     e" not in gone and "edge" not in gone, gone
-        view.press(ESC)
-        # What remains is one row, chosen as the group and still closed. The key opens it.
-        left = view.until("Probe  edge two")
-        assert re.search(r"› ▸ ↳ Lone  \d\d:\d\d  Probe  edge two", left) and "edge finding two" not in left, left
-        view.press(FOLD)
-        opened = view.until("edge finding two")
-        assert re.search(r"› ▾ ↳ Lone  \d\d:\d\d  Probe  edge two", opened), opened
-        view.press(DETAILS)
-        assert "Item     e2" in view.until("Message details")
+        while f'"id":"g{count - 1}"' not in cli("events", "1", "--once").replace(" ", ""):
+            assert time.monotonic() < deadline, "the later items did not arrive"
+        history = cli("show", "1")
+        assert "\tcall e1\t" in history and "\tcall e2\t" in history and "evicted" not in history
+        # The inspected call is still there and still the one shown.
+        still = view.until("Item     e1")
+        assert "Item evicted" not in still, still
         view.press(ESC)
         (directory / "finish").write_text("go")
         view.detach()
@@ -718,7 +711,7 @@ def test():
                ROOST_CLAUDE=str(root / "tests/claude_stream.py"))
     run("claude")
     print("Tool calls grouped by caller, paired by call ID, opened by key and pointer, patches, structured "
-          "results, limits, stale events, search, eviction, copy, child attribution, missing and unpaired "
+          "results, limits, stale events, search, retention, copy, child attribution, missing and unpaired "
           "results on three providers OK")
 
 

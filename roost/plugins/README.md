@@ -628,6 +628,58 @@ for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
 serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
 
+### Text kept in a file
+
+A backend that already holds an item's text in a file can say where the
+bytes are and send none of them. `file`, `start` and `end` take the place
+of `text` on an `item` event, and of `output` on a `tool` event.
+
+```jsonl
+{"run":"r402-1","event":"item","id":"answer","kind":"agent","file":"/abs/2026/12/20/101500.md","start":0,"end":62914560}
+{"run":"r402-1","event":"tool","id":"toolu_7","status":"completed","file":"/abs/output/toolu_7","start":0,"end":4812233}
+```
+
+- `file` is an absolute path of at most 1024 UTF-8 bytes without control
+  characters. `start` and `end` are integers and name the half-open byte
+  range `[start, end)`, with `start <= end <= ` the file's length. Send all
+  three or none. An event with a file must not also carry `text` or
+  `output`. Roost asks once, when the event arrives, whether the path is a
+  regular file that holds the range. It opens and reads nothing to do so.
+  A bad triple, a missing file, anything that is not a regular file and a
+  range past the end are refused like an item without an ID, which ends
+  the bridge. Name a file only once it holds the range.
+- The range holds exactly what `text` or `output` would have held once
+  decoded: UTF-8, not JSON-escaped, with no header or trailer inside it and
+  both ends on character starts. An empty range is empty text.
+- The bytes in the range stay as they are while the conversation is open.
+  The file may grow past `end`. Roost compares the file's size and time
+  each time it reads or draws the item, so a later edit shows on the next
+  draw. A file that no longer holds the range, or a path that has become
+  something other than a regular file, shows as one line saying so. Roost
+  never waits on such a path. Nothing is shown shortened.
+- Only `item` and `tool` carry a file, never `delta`. Stream a preview as
+  text deltas, then send the recorded form once under the same run and ID.
+  That replaces the preview. A replaced item is placed at the end of the
+  conversation, so replace one only while it is the newest, or send it
+  with its file the first time, as a replay does.
+- A reference request for a selected item kept in a file carries its `run`,
+  `id` and any `start` and `end`, counted from the start of the item, and
+  no `text`. The backend's own recording is the text.
+
+Roost records the position and reads nothing when the event arrives. The
+[terminal view](../terminal/ui/message.rs) reads 64 KiB pages by position
+as they are drawn and gives them back when they leave the screen, so an
+item of any length is shown whole. A call's record holds the first 4 KiB
+of its output and names the file. The call's details open the whole output
+over the same pages, and the export that search reads carries every byte.
+Other readers of the local socket are sent text: the newest pages within
+the history limit, and a one-line statement for older ones.
+
+Roost keeps every item an adapter sends for as long as the conversation
+is open. It holds the text of text items in memory, so send long text by
+position. An `agent` item replaced by empty text is withdrawn. It leaves the
+conversation and is not shown as an empty row.
+
 ### Tool calls
 
 Report a call and its result as `tool` events that share the provider's

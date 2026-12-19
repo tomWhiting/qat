@@ -149,7 +149,10 @@ impl Selection {
                     return Err(LOST);
                 }
             }
-            ids.push(format!("{id}:{}..{}", span.start, span.end));
+            // The host counts a passage from the start of the item, and a
+            // page kept in a file starts some way into it.
+            let at = msg.file.as_ref().map_or(0, |held| held.offset as usize);
+            ids.push(format!("{id}:{}..{}", span.start + at, span.end + at));
         }
         if ids.is_empty() {
             return Err(LOST);

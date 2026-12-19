@@ -74,6 +74,13 @@ impl Message {
     }
     /// The records as the host holds them, for copying and reading aloud.
     pub(super) fn text(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(held) = self.file.as_ref().filter(|_| !self.held()) {
+            // A page that is off screen is read for the one who asked.
+            return match held.source.read() {
+                Ok(read) => read.text.into(),
+                Err(error) => held.source.notice(&error).into(),
+            };
+        }
         if self.calls.is_empty() {
             return (&self.body).into();
         }
@@ -365,6 +372,7 @@ pub(super) fn place(
             styled: Vec::new(),
             folded: fold ^ parked.0.binary_search(&id).is_ok(),
             calls: vec![call],
+            file: None,
             summary: String::new(),
             urgent: 0,
             alert: false,
@@ -480,7 +488,7 @@ mod tests {
     /// What the host would send since `rev`, placed as the view places it.
     fn sync(messages: &mut BTreeMap<u64, Message>, r: &Room, rev: u64, fold: bool) {
         let mut wire = String::new();
-        r.emit(&mut wire, rev, true);
+        r.emit(&mut wire, rev, true, true);
         for row in wire.split('\0').filter(|row| !row.is_empty()) {
             let mut f = row.splitn(6, '\t');
             let observed = f.next().unwrap().parse().unwrap();

@@ -1,6 +1,7 @@
 //! The provider owns the actual conversation. Each slot keeps a bounded
 //! recent presentation and monotonic local item IDs for detached views.
 use crate::data::catalog::{Choices, Kind, Listing};
+use crate::source::Source;
 #[expect(
     clippy::disallowed_types,
     reason = "dequeue history on the 512-item or 256 KiB limit"
@@ -9,8 +10,13 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 
 pub(crate) const ITEM: usize = 32 * 1024;
-pub(crate) const ITEM_CLIPPED: &str = "\n… [item clipped]";
+pub const ITEM_CLIPPED: &str = "\n… [item clipped]";
 pub(crate) const HISTORY: usize = 256 * 1024;
+/// Withdrawn items kept so that a view which showed one hears. Pages of
+/// items kept in files have no limit of their own: a real file bounds them.
+pub(crate) const WITHDRAWN: usize = 4096;
+/// Rows of one export page before the host lock is released.
+const EXPORT: usize = 128 * 1024;
 pub const DEFAULT_CODEX: &str = "cdx";
 pub const PROMPT: usize = 128 * 1024;
 pub const SLOTS: usize = 128;
@@ -25,7 +31,9 @@ pub struct Selected<'a> {
     pub run: &'a str,
     pub id: &'a str,
     pub bytes: Option<std::ops::Range<usize>>,
-    pub text: &'a str,
+    /// `None` for an item kept in a file: the backend's recording is the
+    /// text, and there is nothing here to compare it with.
+    pub text: Option<&'a str>,
 }
 
 /// A request about what a backend keeps: an action, its argument as typed
@@ -113,20 +121,57 @@ pub trait Provider: Send {
         let _ = reply.send(Ok(Choices::default()));
         Ok(())
     }
+    #[expect(clippy::disallowed_macros, reason = "one short cursor per page")]
     fn page(
         &mut self,
         room: &Room,
-        _cursor: &str,
+        cursor: &str,
         reply: crate::data::PageSender,
     ) -> Result<(), String> {
+        // Newest first, a bounded page at a time. Text kept in a file is
+        // read here and never held, so an export of any size streams. The
+        // cursor `ID:N` resumes at entry `ID` with `N` of its rows sent: the
+        // pages of a call's kept output, last first, then the entry itself.
+        let (before, sent) = cursor
+            .split_once(':')
+            .and_then(|(id, n)| Some((id.parse::<u64>().ok()?, n.parse::<u64>().ok()?)))
+            .unwrap_or((u64::MAX, 0));
         let mut rows = String::new();
-        for m in room.entries.iter().rev() {
-            crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, &m.body);
+        let mut next = String::new();
+        'entries: for m in room.entries.iter().rev() {
+            if m.id > before || m.gone {
+                continue;
+            }
+            let output = crate::data::activity::kind(m.kind)
+                .then(|| crate::data::activity::kept(&m.body))
+                .flatten();
+            let pages = output
+                .as_ref()
+                .map_or(0, |o| o.len().div_ceil(crate::source::PAGE));
+            for unit in if m.id == before { sent } else { 0 }..=pages {
+                if rows.len() >= EXPORT {
+                    next = format!("{}:{unit}", m.id);
+                    break 'entries;
+                }
+                if let Some(whole) = output.as_ref().filter(|_| unit < pages) {
+                    let from = whole.item.start + (pages - 1 - unit) * crate::source::PAGE;
+                    let page = Source {
+                        path: whole.path.clone(),
+                        page: from..(from + crate::source::PAGE).min(whole.item.end),
+                        item: whole.item.clone(),
+                    };
+                    let text = match page.read() {
+                        Ok(read) => read.text,
+                        Err(error) => page.notice(&error),
+                    };
+                    crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, &text);
+                } else {
+                    let text = m.text(true);
+                    crate::data::row(&mut rows, &room.thread, &m.turn, &m.key, m.kind, &text);
+                }
+            }
         }
-        let _ = reply.send(Ok(crate::data::Page {
-            rows,
-            next: String::new(),
-        }));
+        let _ = reply.send(Ok(crate::data::Page { rows, next }));
         Ok(())
     }
     fn recent(&mut self, _: crate::data::sessions::Query<'_>, _: Recent) -> Result<(), String> {
@@ -165,6 +210,36 @@ pub struct Entry {
     pub kind: &'static str,
     pub body: String,
     pub clipped: bool,
+    /// The text is in a file and `body` is empty.
+    pub source: Option<Source>,
+    /// Withdrawn by its backend. Kept so a view that showed it hears.
+    pub gone: bool,
+}
+#[expect(
+    clippy::disallowed_macros,
+    reason = "one page of at most 68 KiB or one short statement, never held"
+)]
+impl Entry {
+    fn light(&self) -> bool {
+        self.gone || self.source.is_some()
+    }
+    /// The text for a reader that cannot follow a file itself. Without
+    /// `inline` a page in a file is stated and not read.
+    pub fn text(&self, inline: bool) -> std::borrow::Cow<'_, str> {
+        match &self.source {
+            None => (&*self.body).into(),
+            Some(source) if inline => match source.read() {
+                Ok(read) => read.text.into(),
+                Err(error) => source.notice(&error).into(),
+            },
+            Some(source) => format!(
+                "[{} bytes kept in {}]",
+                source.page.end - source.page.start,
+                source.path
+            )
+            .into(),
+        }
+    }
 }
 #[derive(Default)]
 #[expect(
@@ -214,7 +289,14 @@ pub struct Room {
     pub prompted: String,
     pub rev: u64,
     pub dropped: bool,
+    /// The backend cannot give this history again, so no entry leaves. A
+    /// provider that pages older history from its own store leaves this
+    /// unset and keeps a window. Each text item keeps its own limit.
+    pub whole: bool,
     pub(crate) bytes: usize,
+    /// Entries that hold no text: pages kept in files and withdrawn items.
+    pub(crate) light: usize,
+    pub(crate) withdrawn: usize,
 }
 #[expect(
     clippy::disallowed_types,
@@ -285,6 +367,10 @@ impl Room {
         if key.len() > 256 || turn.len() > 256 {
             return;
         }
+        // Text replaces pages kept in a file. The last of them is reused.
+        if !key.is_empty() && self.entries.iter().any(|m| m.source.is_some()) {
+            self.retire(turn, key);
+        }
         let found = if key.is_empty() {
             None
         } else {
@@ -317,8 +403,102 @@ impl Room {
             kind,
             body: String::new(),
             clipped: false,
+            source: None,
+            gone: false,
         });
         self.entries.len() - 1
+    }
+    /// Withdraw every entry held under this identity. A view that showed
+    /// one removes it on its next frame.
+    fn retire(&mut self, turn: &str, key: &str) {
+        for m in &mut self.entries {
+            if m.key == key && m.turn == turn && !m.gone {
+                self.rev += 1;
+                m.rev = self.rev;
+                self.bytes -= m.body.len();
+                m.body = String::new();
+                m.clipped = false;
+                if !m.light() {
+                    self.light += 1;
+                }
+                m.source = None;
+                m.gone = true;
+                self.withdrawn += 1;
+            }
+        }
+    }
+    /// Record an item whose text a backend keeps in a file. The path must
+    /// name a regular file that holds the range, which is asked once and
+    /// bounds the pages. Nothing is opened or read. The item becomes one
+    /// entry per page, in order, at the end of the conversation, and
+    /// replaces anything held under the same identity.
+    pub fn file_at(
+        &mut self,
+        turn: &str,
+        key: &str,
+        kind: &'static str,
+        path: &str,
+        item: std::ops::Range<u64>,
+        at: Option<u64>,
+    ) -> bool {
+        if key.is_empty()
+            || key.len() > 256
+            || turn.len() > 256
+            || crate::source::holds(path, item.start, item.end).is_err()
+        {
+            return false;
+        }
+        // Positions are only ever sent by a backend that records.
+        self.whole = true;
+        self.retire(turn, key);
+        let path: std::sync::Arc<str> = path.into();
+        for page in crate::source::pages(&item) {
+            let i = self.entry(turn, key, kind);
+            self.rev += 1;
+            let m = &mut self.entries[i];
+            m.rev = self.rev;
+            if let Some(seconds) = at {
+                m.observed = seconds;
+            }
+            m.source = Some(Source {
+                path: path.clone(),
+                page,
+                item: item.clone(),
+            });
+            self.light += 1;
+            self.evict();
+        }
+        true
+    }
+    fn evict(&mut self) {
+        if self.whole {
+            return;
+        }
+        while self.entries.len() - self.light > 512
+            || self.bytes > HISTORY
+            || self.withdrawn > WITHDRAWN
+        {
+            let old = self.entries.pop_front().unwrap();
+            self.bytes -= old.body.len();
+            self.light -= usize::from(old.light());
+            self.withdrawn -= usize::from(old.gone);
+            self.dropped = true;
+        }
+    }
+    /// The oldest entry whose page a reader without file access is sent as
+    /// text. The newest pages are inlined up to the history limit.
+    pub fn inline_from(&self) -> u64 {
+        let mut room = HISTORY as u64;
+        for m in self.entries.iter().rev() {
+            if let Some(source) = &m.source {
+                let size = source.page.end - source.page.start;
+                if size > room {
+                    return m.id + 1;
+                }
+                room -= size;
+            }
+        }
+        0
     }
     /// `record` is true only for a body composed by [`Room::activity`].
     pub(crate) fn store(
@@ -332,6 +512,7 @@ impl Room {
     ) {
         self.rev += 1;
         let msg = &mut self.entries[i];
+        let light = msg.light();
         let limit = if kind == "you" { PROMPT } else { ITEM };
         self.bytes -= msg.body.len();
         if let Some(seconds) = at {
@@ -370,26 +551,53 @@ impl Room {
             msg.body.replace_range(at + 1..at + 2, " ");
         }
         self.bytes += msg.body.len();
-        while self.entries.len() > 512 || self.bytes > HISTORY {
-            self.bytes -= self.entries.pop_front().unwrap().body.len();
-            self.dropped = true;
+        // An agent item replaced by nothing was withdrawn, such as a
+        // preview that the final answer supersedes. It is not an empty row.
+        let gone = msg.gone;
+        msg.gone = msg.kind == "agent" && msg.body.is_empty();
+        if msg.light() != light {
+            if light {
+                self.light -= 1;
+            } else {
+                self.light += 1;
+            }
         }
+        if msg.gone != gone {
+            if gone {
+                self.withdrawn -= 1;
+            } else {
+                self.withdrawn += 1;
+            }
+        }
+        self.evict();
     }
-    pub fn emit(&self, out: &mut String, since: u64, timed: bool) {
+    /// Rows changed after `since`. A view that reads files itself asks for
+    /// `files` and is sent where each page is. Any other reader is sent
+    /// text: the newest pages within the history limit and a statement for
+    /// the rest.
+    pub fn emit(&self, out: &mut String, since: u64, timed: bool, files: bool) {
+        let inline = if files { 0 } else { self.inline_from() };
         for m in &self.entries {
-            if m.rev > since {
+            // A reader starting from nothing never showed a withdrawn item.
+            if m.rev > since && !(m.gone && since == 0) {
                 if timed {
                     let _ = write!(out, "{}\t", m.observed);
                 }
                 let _ = write!(
                     out,
-                    "{}\t{}\t{}\t{}\t{}\0",
+                    "{}\t{}\t{}\t{}\t",
                     m.id,
                     m.kind,
                     crate::wire::token(&m.turn),
                     crate::wire::token(&m.key),
-                    crate::wire::safe(&m.body)
                 );
+                match &m.source {
+                    Some(source) if files => source.encode(out),
+                    Some(_) => out.push_str(&m.text(m.id >= inline)),
+                    None if m.gone && files => out.push_str(crate::source::GONE),
+                    None => out.push_str(&crate::wire::safe(&m.body)),
+                }
+                out.push('\0');
             }
         }
     }
@@ -417,7 +625,7 @@ mod tests {
         assert_eq!(r.bytes, 4);
         assert!(r.entries[0].body.capacity() <= 256);
         let mut out = String::new();
-        r.emit(&mut out, rev, false);
+        r.emit(&mut out, rev, false, false);
         assert_eq!(out, "1\tagent\t\ta\tdone\0");
         for _ in 0..12 {
             r.note("tool", &text);
@@ -427,5 +635,240 @@ mod tests {
             r.note("agent", "x");
         }
         assert_eq!((r.bytes, r.entries.len()), (512, 512));
+    }
+
+    fn rows(r: &Room, since: u64, files: bool) -> Vec<String> {
+        let mut out = String::new();
+        r.emit(&mut out, since, false, files);
+        out.split_terminator('\0').map(String::from).collect()
+    }
+
+    /// A file of a given length with no bytes written to it.
+    fn sparse(name: &str, len: u64) -> String {
+        let dir = std::env::temp_dir().join(format!("roost-sparse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+        path.into_os_string().into_string().unwrap()
+    }
+
+    /// The files are sparse: recording an item reads none of their bytes.
+    #[test]
+    fn a_file_item_is_held_by_position_and_never_cut_or_dropped() {
+        let mut r = Room::default();
+        let huge = 7..7 + 60 * 1024 * 1024;
+        let (long, short) = (sparse("huge", huge.end), sparse("m", 40));
+        for n in 0..4000 {
+            if n == 2000 {
+                assert!(r.file_at("run", "huge", "agent", &long, huge.clone(), None));
+            }
+            assert!(r.file_at("run", &format!("m{n}"), "agent", &short, 0..40, None));
+        }
+        assert!(!r.dropped && r.bytes == 0);
+        assert_eq!(r.entries.len(), 4000 + 960);
+        assert!(r.entries.iter().all(|m| m.body.is_empty() && !m.clipped));
+        assert!(
+            r.entries
+                .iter()
+                .zip(r.entries.iter().skip(1))
+                .all(|(a, b)| a.id < b.id)
+        );
+        let pages: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|m| m.key == "huge")
+            .map(|m| m.source.clone().unwrap())
+            .collect();
+        assert_eq!(
+            (pages[0].page.start, pages[959].page.end),
+            (huge.start, huge.end)
+        );
+        assert!(pages.windows(2).all(|w| w[0].page.end == w[1].page.start));
+        assert!(pages.iter().all(|p| p.item == huge));
+        // A view that reads files is told where each page is.
+        let sent = rows(&r, 0, true);
+        assert_eq!(sent.len(), 4960);
+        for (row, m) in sent.iter().zip(&r.entries) {
+            let body = row.splitn(5, '\t').nth(4).unwrap();
+            assert_eq!(Source::decode(body), m.source);
+        }
+        // Text under the same identity replaces every page.
+        let rev = r.rev;
+        r.put_at("run", "huge", "agent", "short now", false);
+        assert_eq!(r.entries.len(), 4960);
+        let sent = rows(&r, rev, true);
+        assert_eq!(sent.len(), 960);
+        assert_eq!(
+            sent.iter().filter(|row| row.ends_with('\u{2}')).count(),
+            959
+        );
+        assert!(sent[959].ends_with("\tshort now"));
+        assert_eq!(rows(&r, 0, true).len(), 4001);
+        // A file under the same identity replaces the text, at the end.
+        assert!(r.file_at("run", "huge", "agent", &long, 0..9, None));
+        let last = r.entries.back().unwrap();
+        assert_eq!(
+            (last.key.as_str(), last.source.as_ref().unwrap().len()),
+            ("huge", 9)
+        );
+        assert_eq!(rows(&r, 0, true).len(), 4001);
+        for (path, start, end) in [("relative", 0, 1), ("/a\nb", 0, 1), ("/a", 2, 1)] {
+            let range = std::ops::Range { start, end };
+            assert!(
+                !r.file_at("run", "bad", "agent", path, range, None),
+                "{path}"
+            );
+        }
+        assert!(!r.file_at("run", "", "agent", &short, 0..1, None));
+        assert!(!r.dropped);
+    }
+
+    /// Text items after a file item push out neither it nor each other.
+    /// A room whose provider pages its own history keeps the window.
+    #[test]
+    fn text_items_never_push_out_a_file_item_or_each_other() {
+        let mut r = Room::default();
+        let long = sparse("mixed", 200_000);
+        r.record_at("run", "oldest", "agent", "the oldest text", false, None);
+        assert!(r.file_at("run", "long", "agent", &long, 0..200_000, None));
+        for n in 0..4000 {
+            r.record_at(
+                "run",
+                &format!("t{n}"),
+                "agent",
+                &"x".repeat(100),
+                false,
+                None,
+            );
+        }
+        assert!(!r.dropped && r.entries.len() == 1 + 4 + 4000);
+        assert_eq!(r.entries.front().unwrap().key, "oldest");
+        assert!(r.bytes > HISTORY);
+        let mut windowed = Room::default();
+        for n in 0..4000 {
+            windowed.record_at("run", &format!("t{n}"), "agent", "text", false, None);
+        }
+        assert!(windowed.dropped && windowed.entries.len() == 512);
+    }
+
+    /// The file a backend names bounds the pages. A range no file holds is
+    /// refused at once, whatever its size, and a real one of any size is
+    /// taken whole.
+    #[test]
+    fn a_range_is_refused_unless_a_regular_file_holds_it() {
+        let mut r = Room::default();
+        let short = sparse("short", 40);
+        let dir = short.rsplit_once('/').unwrap().0.to_string();
+        let started = std::time::Instant::now();
+        for (path, start, end) in [
+            ("/nowhere/at-all", 0, u64::MAX),
+            ("/nowhere/at-all", 0, 1),
+            (short.as_str(), 0, u64::MAX),
+            (short.as_str(), u64::MAX - 1, u64::MAX),
+            (short.as_str(), 0, 41),
+            (short.as_str(), 41, 41),
+            (dir.as_str(), 0, 1),
+        ] {
+            let range = std::ops::Range { start, end };
+            assert!(
+                !r.file_at("run", "bad", "agent", path, range, None),
+                "{path} {start} {end}"
+            );
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(r.entries.is_empty() && r.rev == 0);
+        assert!(r.file_at("run", "edge", "agent", &short, 40..40, None));
+        // Six gibibytes: every page is numbered and none is dropped.
+        let size = 6 * 1024 * 1024 * 1024;
+        let large = sparse("large", size);
+        assert!(r.file_at("run", "large", "agent", &large, 0..size, None));
+        assert_eq!(r.entries.len(), 1 + (size / crate::source::PAGE) as usize);
+        assert!(!r.dropped && r.bytes == 0);
+        let last = r.entries.back().unwrap().source.as_ref().unwrap();
+        assert_eq!(last.page, size - crate::source::PAGE..size);
+    }
+
+    #[test]
+    fn an_agent_item_replaced_by_nothing_is_withdrawn() {
+        let mut r = Room::default();
+        r.put("a", "agent", "a preview", false);
+        r.put("b", "agent", "next", false);
+        let rev = r.rev;
+        r.put("a", "agent", "", false);
+        assert_eq!(rows(&r, rev, true), ["1\tagent\t\ta\t\u{2}"]);
+        assert_eq!(rows(&r, rev, false), ["1\tagent\t\ta\t"]);
+        assert_eq!(rows(&r, 0, true), ["2\tagent\t\tb\tnext"]);
+        assert_eq!(rows(&r, 0, false), ["2\tagent\t\tb\tnext"]);
+        // Withdrawn items do not push text out of the conversation.
+        for n in 0..600 {
+            r.put(&format!("gone{n}"), "agent", "", false);
+        }
+        assert!(!r.dropped && rows(&r, 0, true).len() == 1);
+        r.put("a", "agent", "back", false);
+        assert_eq!(rows(&r, 0, true)[0], "1\tagent\t\ta\tback");
+        // Only an agent's text is withdrawn this way.
+        r.put("s", "system", "", false);
+        assert!(
+            rows(&r, 0, true)
+                .last()
+                .unwrap()
+                .ends_with("\tsystem\t\ts\t")
+        );
+    }
+
+    struct Reader;
+    impl Provider for Reader {
+        fn act(&mut self, _: &mut [Room], _: usize, _: Action<'_>) -> Result<(), String> {
+            Ok(())
+        }
+        fn event(&mut self, _: &mut [Room], _: &str) -> Result<Change, String> {
+            Ok(Change::None)
+        }
+    }
+
+    /// A reader that cannot follow files is sent bounded text. An export
+    /// streams every byte in bounded pages.
+    #[test]
+    fn other_readers_get_bounded_text_and_the_export_gets_everything() {
+        let dir = std::env::temp_dir().join(format!("roost-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("six").into_os_string().into_string().unwrap();
+        let text: String = (0..40_000).map(|n| format!("row {n:05}\n")).collect();
+        assert_eq!(text.len(), 400_000);
+        std::fs::write(&path, &text).unwrap();
+        let mut r = Room::default();
+        r.note("system", "before");
+        assert!(r.file_at("run", "six", "agent", &path, 0..400_000, None));
+        let sent = rows(&r, 0, false);
+        assert_eq!(sent.len(), 8);
+        let stated = sent
+            .iter()
+            .filter(|row| row.contains(" bytes kept in "))
+            .count();
+        assert_eq!(stated, 3, "the newest pages within 256 KiB are text");
+        assert!(sent[7].ends_with("row 39999\n") && sent[1].ends_with(&format!("in {path}]")));
+        let mut cursor = String::new();
+        let mut pages = 0;
+        let mut exported = Vec::new();
+        loop {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            Reader.page(&r, &cursor, tx).unwrap();
+            let page = rx.recv().unwrap().unwrap();
+            assert!(page.rows.len() < EXPORT + 2 * 70 * 1024);
+            exported.extend(page.rows.lines().map(String::from));
+            pages += 1;
+            if page.next.is_empty() {
+                break;
+            }
+            cursor = page.next;
+        }
+        assert!(pages >= 3);
+        let mut whole = String::new();
+        for row in exported.iter().rev().skip(1) {
+            let start = row.find("\"text\":").unwrap() + 7;
+            whole.push_str(&row[start + 1..row.len() - 2].replace("\\n", "\n"));
+        }
+        assert_eq!(whole, text);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

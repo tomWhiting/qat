@@ -288,6 +288,75 @@ stale description of a call still waiting cannot be told from a revision.
 Switching time was not remeasured: a closed group still formats nothing
 and an open call now formats at most 6 KiB of its output.
 
+## Conversations kept in files · 2026-12-20
+
+Does Roost's memory follow the bytes of a conversation, and is anything
+cut or dropped? A [stand-in backend](conversation.py) sends `COUNT` short
+agent messages with one long one in the middle. Every message is text, or
+with `--files` an item naming a file and a byte range. With `--mixed` the
+short ones are text and the long one names a file, which is what a
+recording backend sends. The driver opens the conversation in a private
+terminal, jumps to the oldest row and back, searches for the first, middle
+and last line of the long message, opens each hit in the conversation and
+pages down inside it. It also runs `show`. Peak is each process's lifetime
+maximum physical footprint from `proc_pid_rusage`, in KiB. Retained is
+the footprint at the end.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 10 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 100 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 4000 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 100 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 10 0.001
+```
+
+macOS 26.6.2 arm64, rustc 1.100.1, release builds. Before is `adbf3ef`.
+After is the working tree on `adbf3ef`.
+
+| Conversation | Build | Host peak / retained | Terminal owner peak | Renderer peak / retained | Shown |
+|---|---|---|---|---|---|
+| 10 messages | before, text | 1,360 / 1,328 | 1,248 | 1,296 / 1,280 | All. |
+| 10 messages | after, text | 1,408 / 1,376 | 1,232 | 1,328 / 1,328 | All. |
+| 10 messages | after, files | 1,472 / 1,440 | 1,232 | 1,328 / 1,328 | All. |
+| 4,000 + 60 MiB | before, text | 128,112 / 64,528 | 1,728 | 1,424 / 1,392 | 512 short messages. The long one is gone and no search finds it. |
+| 4,000 + 60 MiB | after, mixed | 5,424 / 5,392 | 1,248 | 5,840 / 5,840 | All 4,001. Oldest and newest row. First, middle and last line of the long message found and shown. |
+| 4,000 + 60 MiB | after, files | 4,304 / 4,272 | 1,248 | 6,208 / 6,192 | All 4,001, as above. |
+| 100 + 60 MiB | before, text | 127,872 / 1,904 | 1,488 | 1,344 / 1,328 | 100 short messages. The long one is cut to 32 KiB with one clip marker. |
+| 100 + 60 MiB | after, files | 3,376 / 3,328 | 1,232 | 3,088 / 3,088 | All 101, as above. |
+| 4,000 short | after, text | 3,456 / 3,424 | 1,232 | 4,496 / 4,496 | All 4,000. Before, 512. |
+
+After, in the mixed 4,000 case, the conversation was ready 0.12 s after
+the prompt. The jump to the oldest row took 3 ms. Each search answered
+in 0.15 to 0.45 s, and opening the hit at the last line, which reads every
+page before it, took 0.08 s. `show` printed all 4,000 short messages.
+With every message in a file it prints the newest 2,000 as text and states
+the file of each older page.
+
+**Limits.** Memory no longer follows the bytes behind a file. It follows
+entries. Between the 100 and 4,000 rows the host holds about 0.24 KiB and
+the view about 0.8 KiB for each item or 64 KiB page. A short text message
+costs the host about 0.5 KiB and the view about 0.8 KiB. The rest above
+the ten-message figure is one whole-conversation frame on attach, 68 KiB
+page buffers during search and `show`, and what the allocator keeps
+afterwards. A conversation fed by an adapter now keeps every entry, so
+its memory grows with its length: 4,000 short messages cost the host about
+2 MiB and the view about 3 MiB. Pages are numbered when an item arrives,
+under the host lock. A sparse file of 1 TiB would queue 16.8 million
+entries, about 4 GiB in the host. Reaching the ten-message figure, and
+numbering pages only as they are reached, needs a windowed index in the
+host and the view. The text rows show a second finding: the host reads
+an adapter's event line whole, so its peak for text is about twice the
+largest line, and the documented 16 MiB line limit is enforced for Codex
+only. With the 1 KiB stand-in, the step that shows the last line in a
+text conversation reports `not shown` on both builds. One run each.
+Timings are descriptive. [Terminal cases](../tests/reads.py) cover a
+call's output kept in a file, text items after a file item, an edit
+between two draws, a pipe in place of the file and a range no file holds.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB

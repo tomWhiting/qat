@@ -98,8 +98,14 @@ impl Host {
         });
     }
     fn view(&self, n: usize, revision: &str) -> Result<String, String> {
-        let timed = revision.ends_with("/2");
-        let since = revision.trim_end_matches("/2").parse().unwrap_or(0);
+        // `/3` is `/2` from a view that reads an item's file itself.
+        let files = revision.ends_with("/3");
+        let timed = files || revision.ends_with("/2");
+        let since = revision
+            .trim_end_matches("/2")
+            .trim_end_matches("/3")
+            .parse()
+            .unwrap_or(0);
         let room = self.rooms.get(n).ok_or("no such slot")?;
         let first = room.entries.front().map_or(0, |m| m.id);
         let mut out = format!(
@@ -110,12 +116,13 @@ impl Host {
             wire::label(self.offline.as_deref().unwrap_or(""))
         );
         if timed {
-            out.push_str("\t2");
+            out.push_str("\t2\t");
             // A resumed room can belong to a different project from its host.
             if !room.cwd.is_empty() && !room.cwd.chars().any(char::is_control) {
-                out.push('\t');
                 out.push_str(&room.cwd);
             }
+            // A view that reads files itself can ask again with `/3`.
+            out.push_str("\tfiles");
         }
         out.push('\0');
         for r in &self.rooms {
@@ -152,7 +159,7 @@ impl Host {
             out.push('\0');
         }
         out.push('\0');
-        room.emit(&mut out, since, timed);
+        room.emit(&mut out, since, timed, files);
         Ok(out)
     }
     fn command(&mut self, op: &str, number: usize, arg: &str) -> Result<String, String> {
@@ -308,8 +315,11 @@ impl Host {
                 if r.dropped {
                     out.push_str("\n[older items evicted]")
                 }
-                for m in &r.entries {
-                    let _ = write!(out, "\n\n{}  {}", m.kind, m.body);
+                // This reply is built whole under the host lock, so only
+                // the newest pages kept in files are read into it.
+                let inline = r.inline_from();
+                for m in r.entries.iter().filter(|m| !m.gone) {
+                    let _ = write!(out, "\n\n{}  {}", m.kind, m.text(m.id >= inline));
                 }
                 return Ok(out);
             }

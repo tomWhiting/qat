@@ -29,6 +29,38 @@ impl Hit {
     }
 }
 
+/// The row of a page kept in a file where `query` first shows, counted
+/// from the top of the page's rows at this width.
+pub(super) fn passage(
+    message: &mut Message,
+    cols: usize,
+    rich: bool,
+    query: &str,
+) -> Option<usize> {
+    if message.file.is_none() || cols == 0 || query.is_empty() {
+        return None;
+    }
+    if !message.held() {
+        message.cols = 0;
+    }
+    message.current(cols);
+    message.prepare(cols, rich);
+    let data = selection::bytes(message);
+    let query = query.as_bytes();
+    let at = data.windows(query.len()).position(|part| part == query)?;
+    let line = message.line();
+    let (mut low, mut high) = (0, message.height);
+    while low < high {
+        let middle = (low + high) / 2;
+        if line.offset(middle + 1) > at {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    Some(low + message.head())
+}
+
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
@@ -36,6 +68,22 @@ impl Hit {
     reason = "one helper per task, 48 search excerpts, one draft per slot"
 )]
 impl View {
+    /// The row, under its heading, where a page kept in a file first shows
+    /// the search text. A page is long, so its first row is rarely the hit.
+    fn passage(&mut self, id: u64) -> Option<usize> {
+        let (cols, rich) = (self.pointer.w.saturating_sub(2), self.rich);
+        passage(self.messages.get_mut(&id)?, cols, rich, &self.query)
+    }
+    /// The call a hit names, when a file keeps that call's output.
+    fn output_of(&self, hit: usize) -> Option<u64> {
+        let hit = self.hits.get(hit)?;
+        self.messages
+            .values()
+            .filter(|m| !hit.item.is_empty() && m.turn == hit.turn)
+            .flat_map(|m| m.calls.iter())
+            .find(|call| call.key == hit.item && self.has_output(call.id))
+            .map(|call| call.id)
+    }
     // A private page uses the existing scroll and copy controls. No item IDs,
     // transcript insertion, automatic speech, or ability to fork from a result.
     fn private_page(&mut self, title: &str, text: String) {
@@ -488,6 +536,11 @@ impl View {
                             None
                         } else if let Some(call) = m.calls.iter().find(|c| holds(&c.key, &c.body)) {
                             Some((id, Some(call.id)))
+                        } else if m.file.is_some() {
+                            // Each page of a long item is read in turn and
+                            // let go. The first one holding the text wins.
+                            (m.key == hit.item && m.text().contains(&self.query))
+                                .then_some((id, None))
                         } else {
                             holds(&m.key, &m.body).then_some((id, None))
                         }
@@ -506,9 +559,16 @@ impl View {
                         self.focus(id, call);
                         // Start at the matching call, however far down
                         // its group it sits.
-                        let row = self.row(id, call);
+                        let row = self.passage(id).unwrap_or_else(|| self.row(id, call));
                         self.drafts.get_mut(&self.slot).unwrap().anchor = Some((id, row));
                         self.hits.clear()
+                    } else if let Some(call) = self.output_of(self.hit) {
+                        // The text is further into the call's output than
+                        // its record holds. Open the whole of it there.
+                        let query = self.query.clone();
+                        if self.open_output(call, Some(&query)) {
+                            self.hits.clear();
+                        }
                     } else if !hit.item.is_empty() {
                         self.start_job(Task::Get, "");
                     } else {
