@@ -90,9 +90,15 @@ pub(super) fn run(request: &Request<'_>) -> Result<String> {
     }
     let server = command()?;
     let catalog = direct_models(&server)?;
-    let path = crate::history()?
-        .git_dir()
-        .join(format!("ts-models-{}.json", std::process::id()));
+    // Interactive checkouts are already reserved. The model catalogue
+    // needs a private directory, not a completed Git installation.
+    let dir = if request.persistent {
+        let root = env::var_os("TOUCHSTONE_HISTORY").ok_or_else(|| bad("missing history"))?;
+        std::path::PathBuf::from(root).join(".git")
+    } else {
+        crate::history()?.git_dir().to_owned()
+    };
+    let path = dir.join(format!("ts-models-{}.json", std::process::id()));
     let name = quote(path.to_str().ok_or_else(|| bad("invalid model path"))?);
     let mut file = std::fs::File::create_new(&path)?;
     let result = file

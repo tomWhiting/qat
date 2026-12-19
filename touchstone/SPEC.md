@@ -114,7 +114,10 @@ bytes in the background, even if an editor has already changed the file.
 Record delivery separately. A missing acknowledgement leaves an unknown
 outcome. Never retry by reading.
 
-Record observed replies automatically. A reader can use the files immediately.
+Record observed replies automatically. Show the answer from its dated file
+before waiting for either commit. Confirm completion only after publication.
+An ordinary continued turn can reach the provider while Git is blocked.
+On restart, verify the original messages in batches independent of turn count.
 A request for a precise revision can wait for earlier commits. Keeping a
 passage pins the original and the range. See the [capture boundary](history/README.md#observations)
 for coverage, interruptions and recovery.

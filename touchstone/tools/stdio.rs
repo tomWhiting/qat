@@ -1,16 +1,24 @@
 //! Clients submit a turn or resume by ID. Touchstone owns the session,
 //! prepares the provider input and records the evidence.
-use super::{Fields, Result, agent, bad, object, profile, quote, records, run};
+use super::{Fields, History, Result, agent, bad, object, profile, quote, records, run};
 use std::{
     collections::HashMap,
     env,
     fmt::Write as _,
     fs::File,
     io::{self, BufRead, Write},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
 };
+
+struct Active {
+    chat: Live,
+    history: Arc<History>,
+    system: String,
+    identity: touchstone_history::Identity,
+}
 
 struct Live {
     requested: String,
@@ -21,7 +29,7 @@ struct Live {
 }
 #[derive(Default)]
 struct State {
-    sessions: Mutex<HashMap<String, Live>>,
+    sessions: Mutex<HashMap<String, Active>>,
     models: Mutex<super::provider::catalog::Catalog>,
 }
 type Sessions = Arc<State>;
@@ -92,6 +100,17 @@ impl Live {
         }
     }
 
+    fn settings(&self, run: &str) {
+        if !self.model().is_empty() {
+            let model = quote(self.model());
+            let resolved = quote(&self.resolved);
+            let _ = writeln!(
+                io::stdout().lock(),
+                r#"{{"event":"settings","run":{run},"model":{model},"resolved":{resolved}}}"#
+            );
+        }
+    }
+
     fn record(&self, facts: &mut String) {
         let _ = writeln!(facts, "Provider: {}", quote(&self.provider));
         if !self.requested.is_empty() {
@@ -105,18 +124,15 @@ impl Live {
 
 // Cold turns inherit their own route, even if the default has since changed.
 // Earlier releases recorded it only on the user message.
-fn saved_route(history: &crate::History) -> Result<(String, String)> {
-    let tip = history.tip(history.branch())?;
-    let events = history.event_page(&tip, "Provider: ", &[])?;
-    let Some(id) = events.lines().next() else {
+fn saved_route(event: Option<&str>) -> Result<(String, String)> {
+    let Some(event) = event else {
         return Ok((
             super::provider::name()?,
             env::var("TOUCHSTONE_MODEL").unwrap_or_default(),
         ));
     };
-    let event = history.description(id)?;
     let get = |key| {
-        super::field(&event, key)
+        super::field(event, key)
             .map(|s| super::json::decode(super::json::parse(s)?))
             .transpose()
     };
@@ -129,25 +145,55 @@ fn saved_route(history: &crate::History) -> Result<(String, String)> {
     Ok((provider, model))
 }
 
+struct Prior {
+    data: String,
+    refs: String,
+    route: Option<String>,
+}
+
+fn prior(
+    h: &History,
+    text: &str,
+    pins: Vec<touchstone_history::Message>,
+    batch: &mut touchstone_history::Batch,
+) -> Result<Prior> {
+    let mut data = text.to_owned();
+    let mut refs = String::new();
+    let route = super::provider::previous(h, pins, batch, &mut data, &mut refs)?;
+    Ok(Prior { data, refs, route })
+}
+
 fn prepare(
     cmd: &mut Command,
     history: &crate::History,
     text: &str,
     facts: &mut String,
-    choice: Option<&str>,
-    id: &str,
+    request: crate::Value<'_>,
+    (old, prior_turn): (Option<Live>, Option<Prior>),
     sessions: &Sessions,
 ) -> Result<(Option<Live>, String)> {
     if env::var_os("TOUCHSTONE_AGENT").is_some() {
         let data = super::provider::prepare(cmd, history, text, false, facts)?;
         return Ok((None, data));
     }
-    let old = sessions.sessions.lock().expect("session map").remove(id);
+    let choice = request.text("model")?;
+    let choice = choice.as_deref();
+    let fresh = request.text("thread")?.is_none_or(|t| t.is_empty());
     if let Some(chat) = old.filter(|old| choice.is_none_or(|m| m == old.model())) {
         chat.record(facts);
         facts.push_str("Context: continued\n");
         return Ok((Some(chat), format!("{}\n", quote(text))));
     }
+    let prior = match prior_turn {
+        Some(prior) => prior,
+        None if fresh => Prior {
+            data: text.to_owned(),
+            refs: "Context-Refs:\n".into(),
+            route: None,
+        },
+        None => history.context(|pins, batch| prior(history, text, pins, batch))?,
+    };
+    facts.push_str(&prior.refs);
     let (provider, model) = if let Some(id) = choice {
         // The list is a convenience. Look once more for a model it has not
         // seen, then let the conversation's own provider decide.
@@ -160,29 +206,35 @@ fn prepare(
         };
         let provider = match listed {
             Some(provider) => provider.to_owned(),
-            None => saved_route(history)?.0,
+            None => saved_route(prior.route.as_deref())?.0,
         };
         (provider, id.to_owned())
     } else {
-        saved_route(history)?
+        saved_route(prior.route.as_deref())?
     };
     cmd.env("TOUCHSTONE_PROVIDER", &provider)
         .env_remove("TOUCHSTONE_MODEL");
     if !model.is_empty() {
         cmd.env("TOUCHSTONE_MODEL", &model);
     }
-    let mut data = text.to_owned();
-    super::provider::previous(history, &mut data, facts)?;
+    let data = prior.data;
     cmd.arg("--infer").arg(text.len().to_string());
     let chat = Live::start(cmd, model, provider, data.len() - text.len())?;
     chat.record(facts);
     Ok((Some(chat), data))
 }
 
-fn emit_answer(run: &str, reply: &str, retire: Option<usize>) {
-    // Keep the preview visible through publication. Replace it and deliver
-    // the saved answer together, even with other runs sharing stdout.
-    let text = quote(reply);
+fn emit_answer(run: &str, reply: &str, retire: Option<usize>, file: Option<&Path>) {
+    let content = match file.and_then(Path::to_str) {
+        Some(path)
+            if reply.len() > 16 * 1024
+                && path.len() <= 1024
+                && !path.chars().any(char::is_control) =>
+        {
+            format!(r#""file":{},"start":0,"end":{}"#, quote(path), reply.len())
+        }
+        _ => format!(r#""text":{}"#, quote(reply)),
+    };
     let mut out = io::stdout().lock();
     if let Some(n) = retire {
         let _ = writeln!(
@@ -192,7 +244,7 @@ fn emit_answer(run: &str, reply: &str, retire: Option<usize>) {
     }
     let _ = writeln!(
         out,
-        r#"{{"event":"item","run":{run},"id":"answer","kind":"agent","text":{text}}}"#
+        r#"{{"event":"item","run":{run},"id":"answer","kind":"agent",{content}}}"#
     );
 }
 
@@ -220,7 +272,9 @@ fn replay(h: &crate::History, run: &str, prompt: &str, answer: &str, text: &str)
     if crate::field(&event, "Exit: ") != Some("exit status: 0") {
         return Err(bad("prior turn failed, inspect history before retrying"));
     }
-    emit_answer(run, &reply, None);
+    let path = crate::field(&event, "Body: ").ok_or_else(|| bad("missing message path"))?;
+    let file = (reply.len() > 16 * 1024 && h.unchanged(path, &reply)).then(|| h.root().join(path));
+    emit_answer(run, &reply, None, file.as_deref());
     Ok(true)
 }
 
@@ -242,6 +296,57 @@ fn pending(h: &crate::History, mut key: &str) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+fn open(
+    id: &mut String,
+    prompt: &str,
+    text: &str,
+    context: &mut Option<Prior>,
+) -> Result<(History, File, Option<String>)> {
+    if id.is_empty() {
+        let h = touchstone_history::begin()?;
+        *id = h
+            .root()
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| bad("missing session ID"))?
+            .into();
+        let lock = h.turn_lock()?;
+        Ok((h, lock, None))
+    } else {
+        let home = touchstone_history::home(|k| env::var_os(k))?;
+        touchstone_history::resume_turn(
+            &touchstone_history::sessions(&home)?,
+            id,
+            &env::current_dir()?,
+            prompt,
+            |h, pins, batch| {
+                if env::var_os("TOUCHSTONE_AGENT").is_none() {
+                    *context = Some(prior(h, text, pins, batch)?);
+                }
+                Ok(())
+            },
+        )
+    }
+}
+
+fn instructions(
+    history: &History,
+    active: Option<Active>,
+    fresh: bool,
+    pinned: Option<String>,
+) -> Result<(String, Option<Live>)> {
+    if let Some(old) = active {
+        return Ok((old.system, Some(old.chat)));
+    }
+    let system = match pinned {
+        Some(system) => system,
+        None if fresh => history.pin_system(&profile::system()?)?,
+        None => profile::session(history, true)?,
+    };
+    Ok((system, None))
+}
+
 fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
     let request = object(packet)?;
     if request.need("op")? != "send" {
@@ -252,64 +357,57 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
     let answer = touchstone_history::item_key(&turn, "answer", "complete")?;
     let text = request.need("text")?;
     let mut id = request.text("thread")?.unwrap_or_default();
-    let history = if id.is_empty() {
-        let h = touchstone_history::begin()?;
-        id = h
-            .root()
-            .parent()
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| bad("missing session ID"))?
-            .into();
-        h
+    let fresh = id.is_empty();
+    let active = sessions.sessions.lock().expect("session map").remove(&id);
+    let active = active.filter(|old| old.history.identity().is_ok_and(|id| id == old.identity));
+    let mut context = None;
+    let (history, _lock, pinned) = if let Some(old) = &active {
+        (Arc::clone(&old.history), old.history.turn_lock()?, None)
     } else {
-        let home = touchstone_history::home(|k| env::var_os(k))?;
-        touchstone_history::resume(
-            &touchstone_history::sessions(&home)?,
-            &id,
-            &env::current_dir()?,
-        )?
+        let (h, lock, system) = open(&mut id, &prompt, &text, &mut context)?;
+        (Arc::new(h), lock, system)
     };
-    let lock = File::options()
-        .append(true)
-        .create(true)
-        .open(history.git_dir().join("ts-turn"))?;
-    lock.try_lock().map_err(|_| bad("session already in use"))?;
     println!(r#"{{"event":"session","run":{run},"thread":"{id}"}}"#);
-    if replay(&history, run, &prompt, &answer, &text)? {
+    if !fresh && history.may_have(&prompt)? && replay(&history, run, &prompt, &answer, &text)? {
+        if let Some(old) = active {
+            sessions
+                .sessions
+                .lock()
+                .expect("session map")
+                .insert(id, old);
+        }
         return Ok(());
     }
     let marker = pending(&history, &prompt)?;
-    let system = profile::session(&history, true)?;
+    let (system, old) = instructions(&history, active, fresh, pinned)?;
+    // Capture the checked identity before the provider or its tools can
+    // change it. Main advances normally and does not identify the owner.
+    let identity = history.identity()?;
     let mut cmd = agent::launcher(&history, &system)?;
-    // Publish the exact bytes as Markdown before dispatch. Tools that need
-    // a Git reference wait for publication, while the launcher can start now.
     let guard = records::lock(&history)?;
-    // The state of the checkout never decides whether a message can be sent.
-    let unsaved = history.saves().err();
     let mut facts = format!(
         "Role: user\nObservation: {prompt}\nSystem: {}\n",
         quote(&system)
     );
-    if let Some(error) = unsaved {
-        let _ = writeln!(facts, "Unsaved: {}", quote(&error.to_string()));
-    }
     let (mut live, stdin) = prepare(
         &mut cmd,
         &history,
         &text,
         &mut facts,
-        request.text("model")?.as_deref(),
-        &id,
+        request,
+        (old, context),
         sessions,
     )?;
     let path = history.post(&touchstone_history::stamp(0)?, &text)?;
     std::fs::hard_link(history.root().join(&path), &marker)?;
     let mut retire = None;
-    let (committed, output) = thread::scope(|scope| {
+    thread::scope(|scope| {
         let h = &history;
         let publish = scope.spawn(move || {
             let _guard = guard;
+            if let Err(error) = h.saves() {
+                let _ = writeln!(facts, "Unsaved: {}", quote(&error.to_string()));
+            }
             let pin = h.commit_post(&h.tip(h.branch())?, &path, &text, &facts)?;
             let _ = std::fs::remove_file(marker);
             Ok::<_, io::Error>(pin)
@@ -321,22 +419,32 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
             run::capture(&mut cmd, stdin)
                 .map(|(status, out, err)| (status.success(), status.to_string(), out, err))
         };
-        (publish.join().expect("prompt writer"), output)
-    });
-    let reply = record_response(&history, &answer, committed, output, live.as_ref())?;
+        let posted = if let Ok((success, _, reply, errors)) = &output {
+            let path = history.post(&touchstone_history::stamp(0)?, reply)?;
+            if *success && errors.is_ok() {
+                if let Some(chat) = &live {
+                    chat.settings(run);
+                }
+                emit_answer(run, reply, retire, Some(&history.root().join(&path)));
+            }
+            Some(path)
+        } else {
+            None
+        };
+        let committed = publish.join().expect("prompt writer");
+        record_response(&history, &answer, committed, output, live.as_ref(), posted)
+    })?;
     if let Some(chat) = live {
-        if !chat.model().is_empty() {
-            let model = quote(chat.model());
-            let resolved = quote(&chat.resolved);
-            println!(r#"{{"event":"settings","run":{run},"model":{model},"resolved":{resolved}}}"#);
-        }
-        sessions
-            .sessions
-            .lock()
-            .expect("session map")
-            .insert(id, chat);
+        sessions.sessions.lock().expect("session map").insert(
+            id,
+            Active {
+                chat,
+                history,
+                system,
+                identity,
+            },
+        );
     }
-    emit_answer(run, &reply, retire);
     Ok(())
 }
 
@@ -348,7 +456,8 @@ fn record_response(
     committed: Result<touchstone_history::Pin>,
     output: Result<(bool, String, String, Result<String>)>,
     live: Option<&Live>,
-) -> Result<String> {
+    posted: Option<String>,
+) -> Result<()> {
     let (success, status, reply, errors) = match output {
         Ok(result) => result,
         Err(error) => {
@@ -365,10 +474,10 @@ fn record_response(
             return Err(error);
         }
     };
+    let saved = posted.expect("posted provider output");
     let pin = match committed {
         Ok(pin) => pin,
         Err(error) => {
-            let saved = history.post(&touchstone_history::stamp(0)?, &reply)?;
             return Err(io::Error::other(format!(
                 "Turn attempted, prompt commit failed ({error}). Inspect uncommitted Markdown including {saved} before retrying"
             )));
@@ -389,12 +498,12 @@ fn record_response(
             let _ = writeln!(outcome, "Error: {}", quote(err));
         }
     }
-    agent::message(history, "assistant", &reply, &outcome)?;
+    agent::record(history, &saved, "assistant", &reply, &outcome)?;
     let errors = errors?;
     if !success {
         return Err(io::Error::other(format!("launcher {status} {errors}")));
     }
-    Ok(reply)
+    Ok(())
 }
 
 fn respond(run: &str, result: Result<()>) {

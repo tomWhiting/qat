@@ -265,11 +265,23 @@ and `draft` are refused by name. The [client test](tests/references.rs)
 drives each request through the binary.
 
 A conversation keeps its provider process and native thread between turns.
-Only the next prompt is sent. After a restart, Touchstone recovers the
+Only the next prompt is sent. On a continued turn the provider can read
+it and [the client can see the answer](tests/publication.rs) while every
+Git command is blocked. The answer item follows the dated Markdown write.
+Only `done` confirms both commits. A later error can leave a visible answer
+with an uncertain delivery record. Never retry it automatically.
+
+For replies over 16 KiB the item gives the absolute UTF-8 `file` and the
+half-open byte range `start` to `end` in place of `text`. Short replies
+and paths outside the bridge contract use text. Replay uses the same rule
+and sends pinned text if the file has changed.
+
+After a restart, Touchstone recovers the
 provider and requested model from the conversation unless you select another.
 It records the provider’s resolved model separately.
 On a provider change or cold resume, Touchstone reconstructs the conversation from pinned user and assistant messages in
-order, subject to provider context capacity. The prompt commit records
+order, subject to provider context capacity. A [cold send](../history/research/record.md#cold-send-and-publication)
+batches Git reads for the entire conversation. The prompt commit records
 those revisions in `Context-Refs`. Continued turns record `Context: continued`.
 For earlier assignments the task comes from the recorded call so its skill
 stays local. An explicit selection (`Context: selected`) supplies the child's

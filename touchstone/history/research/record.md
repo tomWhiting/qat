@@ -96,3 +96,75 @@ Release SHA-256 in order
 d577c99c07a0caeb6b95a39e2331fbcebcb8bdc378120096578378f0219cbe26
 8f6fbefdb783867d3f990a614200eede42e67eeb0f48f654ce716a6f341dff81
 ```
+
+## Cold send and publication
+
+2026-12-20. How much of a send or an answer waits for Git? On an Apple
+M5 Pro, macOS 26.6.2 arm64, Apple Git 2.50.1, Rust 1.100.1, release
+defaults, ordinary caches and concurrent development, run from Touchstone.
+
+```sh
+cargo build --release --offline --locked -p touchstone-tools
+python3 -IB history/research/record.py --cold target/release/ts
+python3 -IB history/research/record.py --cold --plain target/release/ts
+```
+
+The [offline peer](cold.py) starts a new stdio client on a packed history
+with two real messages and 14 or 2,046 seeded 256-byte messages. Send ends
+when the peer decodes the prompt. Answer starts at the peer's reply without
+deltas and ends at the client's answer item. The driver checks every input
+revision, role and body, then both new commits and checkout cleanliness.
+It accepts several binaries and prints their digests.
+
+One traced trial per size. Each cell gives ms and Git launches in parentheses.
+The PATH counter adds overhead and includes concurrent writes.
+
+| Build | 16 send | 16 answer | 2,048 send | 2,048 answer |
+| --- | ---: | ---: | ---: | ---: |
+| adbf3ef | 1,382 (106) | 327 (22) | 134,436 (10,330) | 348 (22) |
+| Direct reader experiment | 61.7 (0) | 7.1 (0) | 183.5 (0) | 7.4 (0) |
+| Batched context alone | 499 (19) | 10.1 (1) | 833 (18) | 19.7 (0) |
+| Batched session and context | 135 (9) | 6.8 (0) | 238 (6) | 5.6 (1) |
+
+An ordinary cold resume uses five foreground calls for configuration, refs,
+creation pins, object verification and one cat-file pipe. Four prompt-side
+commands started before receipt at 16 and one at 2,048. Another started
+during the longer trial’s answer window. Including both
+writes the count was 35 at either length. The [caller test](../../tools/tests/publication.py)
+holds Git after five calls on cold resume and from the start on a continued
+turn. Delivery and display must still finish before the test releases Git.
+New checkout creation, recovery, replay, old unindexed histories and explicit
+selection of assignment inputs are separate paths.
+
+Untraced send times in ms, three paired runs. The original took 1,109 and
+120,152 ms in a separate untraced run. The intermediate version still made
+13 additional calls to open the checkout and find owner, system and route.
+
+| Build | 16 | 2,048 |
+| --- | --- | --- |
+| Direct reader with publication gate | 53, 60, 61 | 190, 207, 205 |
+| Batched session and context | 100, 101, 107 | 209, 326, 265 |
+
+Median sends rose by 41 and 60 ms against the direct reader. The short
+history shows a consistent startup cost. The longer one varied by run,
+including one 119 ms gap. Answers took 5–10 ms, and shutdown including
+both commits took 363–977 ms from send. Peak child RSS from wait4 was
+11.2 and 24.2 MiB at most for the batch version, versus 11.2 and 14.1 MiB
+direct. Rechecking the message commit, root, dated directories and blob
+IDs separately on warm caches took 10–12 and 39–61 ms. Checking only the
+root and blob let a substituted directory redirect the last reply to an
+unrelated but valid blob. The regression now requires refusal before send.
+Cold work and provider input still scale with
+the bytes of history. The process count stays fixed.
+
+The discarded reader implemented Git packs, deltas, inflation and object
+hashing locally. The first zero-launch trial also mistook a successful pipe
+write for provider receipt. Claude could still be draining startup events.
+A FIFO fixed the ordering by delaying publication. Neither maintaining a
+second Git reader nor holding a writer until a provider event was needed
+for responsiveness. Keep Git's object checks and let publication run behind
+the turn. Reconsider if cold startup dominates measured interactive use.
+
+Release SHA-256 prefixes in traced order were `542072f6a2de`, `c8fd9e031c2c`,
+`e9b89ba89f33` and `bdf1ce663be3`. The gated rebuild was `7135126e77f6`.
+Only the chosen implementation is retained in source.

@@ -51,15 +51,24 @@ impl Drop for Scratch {
 }
 
 fn read_file(path: &Path) -> io::Result<String> {
+    stable_file(path, |mut file, len| {
+        let mut body = String::new();
+        if file.read_to_string(&mut body)? as u64 != len {
+            return Err(io::Error::other("file changed during capture, retry"));
+        }
+        Ok(body)
+    })
+}
+
+fn stable_file<T>(path: &Path, read: impl FnOnce(File, u64) -> io::Result<T>) -> io::Result<T> {
     let before = path.symlink_metadata()?;
     if !before.is_file() {
         return Err(invalid("expected a regular file"));
     }
-    let mut body = String::new();
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     #[cfg(unix)]
     let opened = file.metadata()?;
-    file.read_to_string(&mut body)?;
+    let body = read(file, before.len())?;
     let after = path.symlink_metadata()?;
     #[cfg(unix)]
     if before.ino() != opened.ino()
@@ -71,11 +80,7 @@ fn read_file(path: &Path) -> io::Result<String> {
             "editor replaced file during capture, retry",
         ));
     }
-    if !after.is_file()
-        || before.len() != body.len() as u64
-        || before.len() != after.len()
-        || before.modified()? != after.modified()?
-    {
+    if !after.is_file() || before.len() != after.len() || before.modified()? != after.modified()? {
         return Err(io::Error::other("file changed during capture, retry"));
     }
     Ok(body)
@@ -98,6 +103,30 @@ impl History {
             }
         }
         Ok(self.root.join(path))
+    }
+
+    /// A mutable working file is suitable for display only while it
+    /// matches the original. On any doubt use the pinned bytes instead.
+    #[must_use]
+    pub fn unchanged(&self, path: &str, body: &str) -> bool {
+        self.location(path, false)
+            .and_then(|path| {
+                stable_file(&path, |mut file, len| {
+                    if body.len() as u64 != len {
+                        return Ok(false);
+                    }
+                    let mut page = [0; 8192];
+                    for chunk in body.as_bytes().chunks(page.len()) {
+                        let bytes = &mut page[..chunk.len()];
+                        file.read_exact(bytes)?;
+                        if bytes != chunk {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                })
+            })
+            .unwrap_or(false)
     }
 
     /// Expose a complete Markdown prompt before delivery, without running Git.

@@ -121,16 +121,7 @@ fn owner(id: &str, project: &Path) -> String {
 /// # Errors
 /// Reject missing, substituted or foreign checkouts.
 pub fn resume(root: &Path, id: &str, project: &Path) -> io::Result<History> {
-    if id.len() != 16
-        || !id.bytes().all(|b| b.is_ascii_hexdigit())
-        || !root.join(id).symlink_metadata()?.is_dir()
-    {
-        return Err(invalid("invalid session directory"));
-    }
-    let path = session(root, id)?;
-    if !path.symlink_metadata()?.is_dir() {
-        return Err(invalid("invalid checkout"));
-    }
+    let path = checkout(root, id)?;
     let h = History::open(&path)?;
     if h.metadata(&h.tip("owner")?)? != owner(id, project) {
         return Err(invalid(
@@ -156,4 +147,35 @@ pub fn item_key(turn: &str, id: &str, phase: &str) -> io::Result<String> {
         }
     }
     Ok(key)
+}
+
+fn checkout(root: &Path, id: &str) -> io::Result<PathBuf> {
+    if id.len() != 16
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || !root.join(id).symlink_metadata()?.is_dir()
+    {
+        return Err(invalid("invalid session directory"));
+    }
+    let path = session(root, id)?;
+    if !path.symlink_metadata()?.is_dir() {
+        return Err(invalid("invalid checkout"));
+    }
+    Ok(path)
+}
+
+/// Reopen under the turn lock and read owner, instructions and prior
+/// messages from one verified snapshot. Replays need only the owner.
+/// # Errors
+/// Refuse a foreign checkout, concurrent turn or invalid pins.
+pub fn resume_turn(
+    root: &Path,
+    id: &str,
+    project: &Path,
+    key: &str,
+    read: impl FnOnce(&History, Vec<super::Message>, &mut super::Batch) -> io::Result<()>,
+) -> io::Result<(History, fs::File, Option<String>)> {
+    let h = History::checkout(&checkout(root, id)?)?;
+    let lock = h.turn_lock()?;
+    let system = h.resume_context(&owner(id, project), key, read)?;
+    Ok((h, lock, system))
 }
