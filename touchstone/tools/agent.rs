@@ -25,10 +25,14 @@ pub fn launcher(h: &History, system: &str) -> Result<Command> {
 pub fn message(h: &History, role: &str, body: &str, extra: &str) -> Result<()> {
     let stamp = touchstone_history::stamp(0)?;
     let path = h.post(&stamp, body)?;
+    record(h, &path, role, body, extra)
+}
+
+pub fn record(h: &History, path: &str, role: &str, body: &str, extra: &str) -> Result<()> {
     let _guard = records::lock(h)?;
     h.commit_post(
         &h.tip(h.branch())?,
-        &path,
+        path,
         body,
         &format!("Role: {role}\n{extra}"),
     )?;

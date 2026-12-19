@@ -46,6 +46,11 @@ def peer():
             raise ValueError(req["method"])
 
 
+if sys.argv[1:2] == ["--cold"]:
+    # The native Roost recording route below predates the move to ts --stdio.
+    os.execv(sys.executable, [sys.executable, "-IB", str(here.with_name("cold.py")), *sys.argv[2:]])
+
+
 if sys.argv[1:] == ["app-server"]:
     peer()
     sys.exit()

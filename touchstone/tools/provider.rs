@@ -14,7 +14,6 @@ use std::{
     io::{self, BufRead, Read},
     process::Command,
 };
-use touchstone::Source;
 
 pub use mcp::serve;
 
@@ -61,7 +60,7 @@ pub fn prepare(
         if selected {
             facts.push_str("Context: selected\n");
         } else {
-            previous(h, &mut input, facts)?;
+            h.context(|pins, batch| previous(h, pins, batch, &mut input, facts))?;
         }
         if let Ok(model) = env::var("TOUCHSTONE_MODEL") {
             let _ = writeln!(facts, "Requested-Model: {}", quote(&model));
@@ -71,74 +70,73 @@ pub fn prepare(
     }
 }
 
-pub fn previous(h: &History, input: &mut String, facts: &mut String) -> Result<()> {
+pub fn previous(
+    h: &History,
+    pins: Vec<touchstone_history::Message>,
+    batch: &mut touchstone_history::Batch,
+    input: &mut String,
+    facts: &mut String,
+) -> Result<Option<String>> {
+    let mut route = None;
     let mut rows = Vec::new();
     let mut failed = std::collections::HashSet::new();
-    let mut offset = 0u32;
-    // Git ancestry controls what can be read. The most recent selection
-    // controls what travels automatically, including an empty selection.
-    'history: loop {
-        let page = h.messages(offset)?;
-        for line in page.lines() {
-            let (id, _) = line
-                .split_once(':')
-                .ok_or_else(|| bad("missing message revision"))?;
-            let event = h.description(id)?;
-            if let Some(prompt) = field(&event, "Failed-Prompt: ") {
-                failed.insert(prompt.to_owned());
-                continue;
-            }
-            let Some(role @ ("assistant" | "user")) = field(&event, "Role: ") else {
-                continue;
-            };
-            if failed.remove(id)
-                || (role == "assistant"
-                    && field(&event, "Exit: ").is_some_and(|s| s != "exit status: 0"))
-            {
-                continue;
-            }
-            let selected = field(&event, "Context: ") == Some("selected");
-            // Carry forward the task without reapplying its temporary skill.
-            let body = if let Some(assignment) = field(&event, "Assignment: ") {
-                let action = h.description(assignment)?;
-                if selected {
-                    input.push_str(&super::run::selection(h, &action)?);
-                }
-                let call = field(&action, "Call: ").ok_or_else(|| bad("missing assignment"))?;
-                json::object(call)?.need("prompt")?
-            } else {
-                h.read(&Source {
-                    revision: id,
-                    path: field(&event, "Body: ")
-                        .ok_or_else(|| bad("missing recorded message path"))?,
-                    bytes: None,
-                })?
-            };
-            rows.push((
-                id.to_owned(),
-                format!(
-                    r#"{{"ref":"{id}","role":"{role}","text":{}}}"#,
-                    quote(&body)
-                ),
-            ));
-            if selected {
-                break 'history;
-            }
+    for pin in pins {
+        let description = batch.description(&pin)?;
+        let event = description.as_str();
+        if route.is_none() && field(event, "Provider: ").is_some() {
+            route = Some(description.clone());
         }
-        if page.lines().count() < 32 {
+        if field(event, "Event: ") != Some("message") {
+            continue;
+        }
+        if let Some(prompt) = field(event, "Failed-Prompt: ") {
+            failed.insert(prompt.to_owned());
+            continue;
+        }
+        let Some(role @ ("assistant" | "user")) = field(event, "Role: ") else {
+            continue;
+        };
+        if failed.remove(&pin.revision)
+            || (role == "assistant"
+                && field(event, "Exit: ").is_some_and(|s| s != "exit status: 0"))
+        {
+            continue;
+        }
+        let selected = field(event, "Context: ") == Some("selected");
+        // A temporary skill stays with the assignment which used it.
+        let task = if let Some(assignment) = field(event, "Assignment: ") {
+            let action = h.description(assignment)?;
+            if selected {
+                input.push_str(&super::run::selection(h, &action)?);
+            }
+            let call = field(&action, "Call: ").ok_or_else(|| bad("missing assignment"))?;
+            Some(json::object(call)?.need("prompt")?)
+        } else {
+            None
+        };
+        let role = if role == "user" { "user" } else { "assistant" };
+        rows.push((pin, role, task));
+        if selected {
             break;
         }
-        offset = offset
-            .checked_add(32)
-            .ok_or_else(|| bad("history offset overflow"))?;
     }
     facts.push_str("Context-Refs:");
-    for (id, row) in rows.into_iter().rev() {
+    for (pin, role, task) in rows.into_iter().rev() {
+        let body = if let Some(task) = task {
+            task
+        } else {
+            batch.body(&pin)?
+        };
+        let id = pin.revision;
         let _ = write!(facts, " {id}");
-        let _ = writeln!(input, "{row}");
+        let _ = writeln!(
+            input,
+            r#"{{"ref":"{id}","role":"{role}","text":{}}}"#,
+            quote(&body)
+        );
     }
     facts.push('\n');
-    Ok(())
+    Ok(route)
 }
 
 pub fn infer(size: &str, context_len: Option<&str>) -> Result<String> {

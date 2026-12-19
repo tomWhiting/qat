@@ -27,9 +27,11 @@ impl<'a> Snapshot<'a> {
 }
 
 mod checkout;
+mod context;
+pub use context::{Batch, Identity, Message};
 mod git;
 mod home;
-pub use home::{begin, home, item_key, resume, session, sessions, stamp};
+pub use home::{begin, home, item_key, resume, resume_turn, session, sessions, stamp};
 
 #[derive(Clone, Copy)]
 enum Edit<'a> {
@@ -135,6 +137,8 @@ impl History {
         )?;
         history.fork("main", &start)?;
         history.git(&["update-ref", "refs/touchstone/index-base", &start])?;
+        // Keep manual repacks on the same streaming threshold as Shell output.
+        history.git(&["config", "--local", "core.bigFileThreshold", "1m"])?;
         history.git(&["config", "--local", "touchstone.version", "1"])?;
         Ok(history)
     }
@@ -144,6 +148,14 @@ impl History {
     /// # Errors
     /// Requires an initialised conversation checkout on main.
     pub fn open(root: &Path) -> io::Result<Self> {
+        let history = Self::checkout(root)?;
+        history.check_branch()?;
+        history.recover()?;
+        history.tip("main")?;
+        Ok(history)
+    }
+
+    fn checkout(root: &Path) -> io::Result<Self> {
         let root = fs::canonicalize(root)?;
         let history = Self {
             git_dir: root.join(".git"),
@@ -155,9 +167,6 @@ impl History {
         {
             return Err(invalid("expected a Touchstone checkout"));
         }
-        history.check_branch()?;
-        history.recover()?;
-        history.tip("main")?;
         Ok(history)
     }
 
