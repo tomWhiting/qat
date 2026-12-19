@@ -50,6 +50,40 @@ git show '<full-commit>:2026/12/19/235956.md'
 git cat-file commit refs/heads/job-1
 ```
 
+## Output files
+
+A command's streams are written to files as they arrive. The caller
+writes `stdout` and `stderr` into `spool(action)`. Short text that the
+caller records with its event needs only `keep_copy`, which keeps the spool
+as a read-only plain copy named by the action. `keep_output` has Git hash
+them from disk into a parentless output commit and keeps the spool as a
+read-only plain copy under `touchstone/outputs/<commit>/` in the shared Git
+directory. `output_event` records the result with that commit as its second
+parent, so it stays reachable from the branch while every `--first-parent`
+reader passes it by. The conversation tree and the checkouts never contain it.
+
+```rust
+let spool = history.spool(&action)?;
+// write spool/stdout and spool/stderr as the bytes arrive
+let output = history.keep_output(&spool, &action)?;
+let result = history.output_event("main", &tip, "Observation: tool-1\n", &output)?;
+let len = history.output_len(&output, "stdout")?;
+history.copy_output(&output, "stdout", len - 100..len, &mut std::io::stdout())?;
+```
+
+`copy_output` moves a half-open byte range through one 64 KiB buffer.
+With the plain copy it seeks. Without it, Git streams the object and the
+bytes before the range are discarded as they pass, so the time grows with
+the offset while memory stays fixed. A committed output never changes, so
+the copy needs no change detection and is not rehashed on read. Git writes
+any blob above 1 MiB straight into a pack. See the [measurements](research/output.md).
+
+```sh
+git show -s --format=%P <result-commit>      # second parent is the output
+git cat-file -s '<output-commit>:stdout'
+git cat-file blob '<output-commit>:stdout' | tail -c 100
+```
+
 ## Observations
 
 A conversation lives in the private checkout. Use ordinary shell commands

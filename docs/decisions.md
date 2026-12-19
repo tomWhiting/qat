@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D96 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D97 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1748,3 +1748,66 @@ production caller.
 Reopen if a backend should offer assign, accept or decline to a client,
 if another backend records in this format, if a reference reply outgrows
 one frame, or if run and item identities change.
+
+## 2026-12-20 · D97 · Command output is a file, read by position
+
+A Shell command's output was read whole into memory, copied into a JSON
+receipt, stored inside a commit message as an `Output:` fact and loaded
+whole again by every reader. Printing 256 MiB took 2,088 MiB at the peak
+and 1 GiB took 6,912 MiB. There was no way to read part of an output.
+
+| Option | Result |
+|---|---|
+| Cap what is captured | Bounded, but the record loses bytes. Refused by the outcome. |
+| Add output files to the conversation tree | Every checkout and every worker's linked checkout materialises each output. |
+| Point a ref at a blob | Reachable, but a clone of the branch leaves it behind and publication takes a second transaction. |
+| An output commit as the result event's second parent | **Chosen.** One transaction, reachable from the branch, absent from every tree and `--first-parent` walk. |
+
+Shell drains each stream into a file through one 64 KiB buffer. Git hashes
+both from disk into a parentless commit with the paths `stdout` and
+`stderr`, writing anything above 1 MiB straight into a pack. The
+[result event](../touchstone/history/output.rs) takes that commit as its
+second parent and then holds only status, exit and sizes. A reference is the
+commit, the path and a half-open byte range, as for a message. The spool
+stays as a read-only plain copy in the shared Git directory, named by the
+commit, so a range is one seek. A committed output never changes, so the
+copy needs no change detection. Where it is missing Git streams the object
+and earlier bytes are discarded as they pass.
+
+What the model receives inline is the one policy here. Up to 32 KiB of
+UTF-8 per stream arrives whole and is recorded with the event as before,
+since committing it added three Git processes and four synced objects to
+every short call. Its spool is kept as the plain copy, so every call has a
+file. Beyond that the receipt carries the first 16 KiB and last 8 KiB, cut
+at line ends, with the size of each stream, the ranges shown and the
+reference. Follow returns at most 32 KiB of a range per call with a `next`
+reference, since Follow records what it returns. `ts read` writes any range
+or all of it to a pipe as exact bytes and records nothing. The head shows
+what ran and the tail shows how it ended, which is where a failure reports.
+
+`qat-source` was considered for the reads and left out. Its cache and
+change detection serve a viewer that revisits a file that may change. A
+committed output is read once per request at a known offset, which the
+standard library does in one seek and read. No crate edge was added.
+
+Evidence. [Measurements](../touchstone/history/research/output.md) on
+identical commands: 1 GiB printed with a 5.0 MiB peak in 3.4 s, against
+6,912 MiB and 21.6 s. One hundred bytes from the middle take 0.03 s and
+4.4 MiB. The [executable test](../touchstone/tools/tests/output.rs) fails
+on `adbf3ef` with a 10,486,472 byte receipt and passes here. It asserts
+a peak below one hundredth of a 1 GiB output. The [library test](../touchstone/history/tests/output.rs)
+covers ranges across buffer and pack boundaries, a linked checkout, a
+missing copy and refused requests.
+
+Limits. An incompressible output costs twice its size on disk, once plain
+and once in Git. The plain copy is trusted like the object store beside it
+and is not rehashed on read. A committed output adds three Git processes
+to its call. The copy of recorded text has no object behind it. An Agent
+launcher's reply is still held and recorded as a message. Messages are
+still read and rehashed whole. A spool abandoned by a killed worker stays
+under `outputs/pending-*`. Results recorded before this change keep their
+text in the commit message and read as before.
+
+Reopen if text recorded with the event should be committed too, if disk use
+calls for dropping the plain copy of compressible output, if a clone must
+restore copies on first read, or if receipts should show a different part.

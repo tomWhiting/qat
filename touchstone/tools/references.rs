@@ -129,7 +129,8 @@ fn final_answer(h: &History, latest: Option<&str>) -> Result<Pin> {
 }
 
 /// Pair what a view shows with what was recorded, by run and item identity.
-/// The bytes must match, since a range counts bytes of the recorded body.
+/// Displayed text must match, since a range counts bytes of the recorded
+/// body. An item with no text names the recorded file directly.
 fn selected(h: &History, selection: Value<'_>) -> Result<Vec<Input>> {
     if selection.raw()[0] != b'[' {
         return Err(bad("Expected a selection array"));
@@ -153,7 +154,13 @@ fn selected(h: &History, selection: Value<'_>) -> Result<Vec<Input>> {
             revision,
             path: records::field(&event, "Body: ").ok_or_else(missing)?.into(),
         };
-        if h.read(&pin.source())? != item.text("text")?.unwrap_or_default() {
+        // With text the view shows a copy, which must match the recording.
+        // Without it the view shows the recorded file itself, so there is
+        // nothing to compare and the range is checked against that file.
+        let shown = item.text("text")?;
+        if let Some(text) = &shown
+            && h.read(&pin.source())? != *text
+        {
             return Err(bad(STALE));
         }
         let bound = |name| {
@@ -167,6 +174,14 @@ fn selected(h: &History, selection: Value<'_>) -> Result<Vec<Input>> {
             (None, None) => None,
             _ => return Err(bad("Expected a nonempty byte range START..END")),
         };
+        if shown.is_none() {
+            let recorded = Source {
+                bytes: span.clone(),
+                ..pin.source()
+            };
+            h.read(&recorded)
+                .map_err(|_| bad("Expected a byte range inside the recorded message"))?;
+        }
         inputs.push((pin, span));
     }
     if inputs.is_empty() {

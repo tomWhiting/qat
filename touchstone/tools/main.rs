@@ -177,6 +177,11 @@ fn invoke() -> Result<String> {
     if tool == "--prompt" {
         return profile::session(&h, false);
     }
+    // Recorded output goes to the pipe as bytes. Reading dispatches nothing.
+    if tool == "read" {
+        run::read_out(&h, &args.next().ok_or_else(|| bad("expected a reference"))?)?;
+        return Ok(String::new());
+    }
     let input = if io::stdin().is_terminal() {
         String::new()
     } else {

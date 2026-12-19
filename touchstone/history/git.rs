@@ -130,7 +130,7 @@ impl History {
             Ok(name.replacen("/seen/", &format!("/branches/{}/", self.branch), 1))
         }
     }
-    fn command(&self) -> Command {
+    pub(super) fn command(&self) -> Command {
         #[cfg(test)]
         super::interruption::COMMANDS.update(|n| n + 1);
         let mut command = Command::new("git");
@@ -467,7 +467,7 @@ impl History {
 }
 
 // Git reads this one input before emitting its one output. Always reap, even on malformed UTF-8.
-fn run(mut command: Command, args: &[&str], data: &str) -> io::Result<String> {
+pub fn run(mut command: Command, args: &[&str], data: &str) -> io::Result<String> {
     let mut child = command
         .args(args)
         .stdin(Stdio::piped())
