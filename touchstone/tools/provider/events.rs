@@ -119,13 +119,14 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
         && let Some(item) = parts.next().map(|p| p.value)
         && parts.next().is_none()
         && let (Some(err), Some(exit)) = (item.get("stderr"), item.get("exit"))
-        && [err, exit].iter().all(|v| shown(*v))
+        // Each member is bounded by the receipt that holds it.
+        && [err, exit].iter().all(|v| v.decode(|_, _| {}).is_ok())
     {
         // Output kept as a file is named, never copied: the whole of it is
         // there for the client, whatever its size.
         if let Some(kept) = item.get("output").and_then(|o| o.get("stdout"))
             && let (Some(file), Some(bytes)) = (kept.get("file"), kept.get("bytes"))
-            && file.decode(|_, _| {}).is_ok()
+            && path(file)
             && raw(bytes).parse::<u64>().is_ok_and(|n| n > INLINE)
         {
             return format!(
@@ -137,7 +138,7 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
                 raw(bytes)
             );
         }
-        if let Some(text) = item.get("text").filter(|v| shown(*v)) {
+        if let Some(text) = item.get("text").filter(|v| v.decode(|_, _| {}).is_ok()) {
             return format!(
                 r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"output":{}}}"#,
                 quote(id),
@@ -154,8 +155,18 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
     )
 }
 
-fn shown(v: Value<'_>) -> bool {
-    v.raw().len() <= LIMIT && v.decode(|_, _| {}).is_ok()
+// A client accepts an absolute path of at most 1024 bytes with no controls.
+fn path(v: Value<'_>) -> bool {
+    let (mut len, mut plain, mut rooted) = (0, true, false);
+    v.decode(|_, bytes| {
+        rooted |= len == 0 && bytes.first() == Some(&b'/');
+        len += bytes.len();
+        plain &= !bytes.iter().any(u8::is_ascii_control);
+    })
+    .is_ok()
+        && rooted
+        && plain
+        && len <= 1024
 }
 
 // Claude forwards MCP text as a string or an array of content blocks.
@@ -225,6 +236,35 @@ mod tests {
             long.contains(r#""end":1073741824"#) && !long.contains("xxxx"),
             "{long}"
         );
+
+        // Stderr that fills its own allowance does not cost the file.
+        let noisy = receipt(20_000, "").replace(
+            r#""stderr":"""#,
+            &format!(r#""stderr":"{}""#, "e".repeat(32 * 1024)),
+        );
+        let noisy = finished("call7", false, &noisy);
+        assert!(
+            noisy.contains(r#""end":20000"#) && noisy.contains("eeee"),
+            "{}",
+            &noisy[..200]
+        );
+
+        // A path a client would refuse is never sent as one.
+        for bad in [
+            "relative/stdout".into(),
+            format!("/{}", "p".repeat(1024)),
+            "/a\\nb".into(),
+        ] {
+            let event = finished(
+                "call7",
+                false,
+                &receipt(20_000, "head").replace("/h/outputs/abc/stdout", &bad),
+            );
+            assert!(
+                !event.contains(r#""start""#) && event.contains("head"),
+                "{event}"
+            );
+        }
 
         // A failed command says so even when its output is in a file.
         let failed = finished(
