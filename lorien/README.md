@@ -4,6 +4,8 @@ The line you draw can be the line you arrange things along. Bend the boundary be
 
 [Build a first particle and atom](API.md#a-first-particle-and-atom) · [Keep moving parts attached across frames](API.md#move-divide-and-gather) · [Call Rust from Swift](#call-rust-from-swift)
 
+[Concepts and terminology](CONCEPTS.md) · [Implementation reference](docs/geometry-and-motion.md)
+
 [Conceptual model · second edition](FOUNDATIONS.md) · [First edition](docs/foundations-v1.md) · [Architecture requirements](REQUIREMENTS.md)
 
 [Original conversation](NORTH_STAR.md) · [Geometry in Rust](API.md) · [Outcomes](SPEC.md) · [Checks and gaps](docs/design.md) · [Performance](docs/research.md) · [Decisions](docs/decisions.md)
