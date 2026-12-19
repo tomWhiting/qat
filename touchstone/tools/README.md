@@ -151,6 +151,8 @@ to a read-only plain copy of the stream under the shared Git directory.
 Its bytes in `0..bytes` are exactly what the command printed and never
 change. Open it directly for a pager, a search or a display. The copy is
 a cache. Touchstone reads it only as a regular file in real directories.
+That guards against links and narrows races. The copy's bytes are not
+rehashed, so a regular file put in its place is trusted.
 A link or anything else in its place counts as missing. Where it is missing, for example in a clone, the receipt omits
 `file`. Recorded text is still in the receipt, and a committed output
 streams from the Git object with the bytes before a range discarded as
