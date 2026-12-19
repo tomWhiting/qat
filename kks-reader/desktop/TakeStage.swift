@@ -37,16 +37,17 @@ struct TakeStage {
         first.rule.instruction = guidance.joined(separator:"\n")
         return first
     }
-    func parts(_ text:String) -> [String]? {
+    // Only inspect a completed reply. A missing part must not throw away
+    // another part that was explicitly addressed to a known destination.
+    func parts(_ text:String) -> [String?]? {
         guard multiple else { return [text] }
-        guard let values = try? JSONDecoder().decode([String:String].self,from:Data(text.utf8)),
-              values.count == outputs.count else { return nil }
-        var result:[String] = []
-        for i in outputs.indices {
-            guard let part = values["part\(i+1)"], !part.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }
-            result.append(part)
+        let keys = outputs.indices.map { "part\($0 + 1)" }
+        guard let values = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
+              values.keys.allSatisfy(keys.contains) else { return nil }
+        return keys.map { key in
+            guard let part = values[key] as? String, part.contains(where:{ !$0.isWhitespace }) else { return nil }
+            return part
         }
-        return result
     }
 
     // A boundary belongs to the text that precedes it. Hold the last unit

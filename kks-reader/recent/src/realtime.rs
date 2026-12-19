@@ -718,6 +718,9 @@ fn stream(
     let mut last = 0.0;
     let mut count = 0;
     let mut deadline = None;
+    // Permit catch-up at four times real time. Never drain a backlog
+    // into the listener in a single burst or sleep on the capture thread.
+    let mut next_append = Instant::now();
     let mut confirmation_deadline = None;
     publish(Ok(Event::Ready(model)))?;
     'stream: while active.load(Ordering::Acquire) {
@@ -757,6 +760,14 @@ fn stream(
                     deadline = Some(Instant::now() + Duration::from_secs(61));
                 }
                 Ok(block) => {
+                    if signals != Signals::Pane {
+                        let delay = next_append.saturating_duration_since(Instant::now());
+                        if !delay.is_zero() {
+                            std::thread::sleep(delay);
+                        }
+                        next_append = Instant::now()
+                            + Duration::from_micros(block.len() as u64 * 1_000_000 / (4 * RATE));
+                    }
                     last = block[block.len() - 1];
                     count += block.len();
                     resampler.process_into(&block, &mut converted);

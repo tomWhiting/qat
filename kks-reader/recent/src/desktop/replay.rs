@@ -205,3 +205,53 @@ fn word_test() {
     assert_eq!(drafts, ["Ferry", "Ferry at noon"]);
     assert_eq!(settled, "Ferry at noon.");
 }
+
+#[test]
+#[ignore = "generated foreground samples on research/dictation-admission.mjs --overrun-test"]
+fn live_overrun() {
+    assert_eq!(std::env::var("KKS_OVERRUN_FIXTURE").as_deref(), Ok("1"));
+    assert!(std::env::var_os("KKS_VOICE_PORT").is_some());
+    let (stop, control) = mpsc::sync_channel(1);
+    let opens = Cell::new(0);
+    let mut blocks = 0;
+    let mut retries = 0;
+    let mut finals = Vec::new();
+    let mut recovered = 0;
+    dictate(
+        control,
+        Backend::Local,
+        CaptureMode::Dictation,
+        || {
+            opens.set(opens.get() + 1);
+            Ok(())
+        },
+        |_, history| {
+            if blocks < 15 {
+                blocks += 1;
+                history.push(&[blocks as f32 / 32.0; 1600], Instant::now(), SystemTime::now());
+                if blocks == 15 {
+                    stop.send(None).unwrap();
+                }
+            }
+            Ok(())
+        },
+        |kind, _, raw, at| {
+            match kind {
+                "retry" => {
+                    assert_eq!(at, 0);
+                    assert!((1..15).contains(&recovered));
+                    retries += 1;
+                }
+                "pcm" => {
+                    assert_eq!(at, recovered * 1600);
+                    recovered += 1;
+                }
+                "final" => finals.push(raw.to_owned()),
+                _ => {}
+            }
+            Ok(())
+        },
+    ).unwrap();
+    assert_eq!((opens.get(), retries, recovered), (1, 1, 15));
+    assert_eq!(finals, ["Ferry"]);
+}

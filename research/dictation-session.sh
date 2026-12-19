@@ -91,7 +91,8 @@ cat >> "$dir/Session.swift" <<'SWIFT'
                 return String(decoding:try JSONEncoder().encode(dict),as:UTF8.self)
             }
             if grouped {
-                if target == "hello" {
+                if target == "Mixed result" { value = try envelope(["- Key point"]) }
+                else if target == "hello" {
                     precondition(system.contains(TakeRule.clean.system) && system.contains(TakeRule.points.system))
                     value = try envelope(["**Clean** text.","- Phone the station"])
                 } else if target == "rough" && operation.contains("test-series") {
@@ -228,6 +229,8 @@ extension Dictate {
         pasteboard.setString("Prior copy",forType:.string)
         let checklist = "## Plan\n\n- [ ] One\n- [x] Two\n\tDetail"
         var received = ""
+        var reason = ""
+        expect(DraftPaste.requiresPaste(String(repeating:"x",count:8193)),"long single-line drafts use one paste instead of the limited typing path")
         expect(DraftPaste.requiresPaste(checklist) && !DraftPaste.requiresPaste("plain text"),"multiline insertion selects Paste")
         expect(DraftPaste.perform(checklist,board:pasteboard,current:{ true },paste:{
             received = pasteboard.string(forType:.string) ?? ""
@@ -235,7 +238,7 @@ extension Dictate {
         }) && received == checklist,"native paste receives exact Markdown in one transient item")
         try await Task.sleep(for:.milliseconds(650))
         expect(pasteboard.string(forType:.string) == "Prior copy","restore prior clipboard")
-        expect(!DraftPaste.perform(checklist,board:pasteboard,current:{true},paste:{false}) &&
+        expect(!DraftPaste.perform(checklist,board:pasteboard,report:{reason=$0},current:{true},paste:{false}) && reason.contains("Paste unavailable") &&
                pasteboard.string(forType:.string) == "Prior copy","unavailable Paste restores original immediately")
         expect(!DraftPaste.perform(checklist + "\u{1b}[201~",board:pasteboard,current:{true},paste:{true}),"reject terminal control sequence")
         expect(DraftPaste.perform(checklist,board:pasteboard,current:{true},paste:{true}),"second paste")
@@ -246,7 +249,7 @@ extension Dictate {
         pasteboard.clearContents()
         pasteboard.setString("Secret",forType:.string)
         pasteboard.setData(Data(),forType:.init("org.nspasteboard.ConcealedType"))
-        expect(!DraftPaste.perform(checklist,board:pasteboard,current:{true},paste:{true}) &&
+        expect(!DraftPaste.perform(checklist,board:pasteboard,report:{reason=$0},current:{true},paste:{true}) && reason.contains("protected") &&
                pasteboard.string(forType:.string) == "Secret","protected board left untouched")
         func tryRoundTrip(_ take: Take) -> Bool {
             guard let data = try? PropertyListEncoder().encode(take),
@@ -605,6 +608,37 @@ extension Dictate {
                 return true
             }
         }
+        var stuck = Take(source:"Rapid edit")
+        stuck.attach([context])
+        stuck.text = "First draft"
+        stuck.original = stuck.text
+        stuck.interrupted = false
+        stuck.passes = [pass("points",.after)]
+        openEditor(stuck,floating:true)
+        let rapid = editor!
+        rapid.edit("Pasted revision.")
+        rapid.setPass(pass("tasks",.after).rule,placement:.after,deferRun:true)
+        expect(!rapid.isBusy && rapid.take.text == "Pasted revision.","changing operations during edit debounce leaves Run available")
+        rapid.retry()
+        try await wait { !rapid.isBusy }
+        expect(rapid.take.combined == "Pasted revision.\n\n- Key point\n\n- [ ] Task","explicit run after paste finishes with both additions")
+        closeEditor()
+        var partial = Take(source:"One missing addition")
+        partial.attach([context])
+        partial.text = "Mixed result"
+        partial.original = partial.text
+        partial.interrupted = false
+        partial.passes = [pass("points",.after),pass("tasks",.after),pass("separate",.separate)]
+        openEditor(partial,floating:true)
+        let mixed = editor!
+        mixed.retry()
+        try await wait { !mixed.isBusy }
+        expect(mixed.needsReview && mixed.take.combined == "Mixed result\n\n- Key point","one missing part keeps the other complete output")
+        expect(mixed.passes.last?.result == "**Clean** text." && countdownEnd == nil,"missing addition does not block a separate version or trigger automatic insertion")
+        mixed.retry()
+        try await wait { !mixed.isBusy }
+        expect(!mixed.needsReview && mixed.take.combined == "Mixed result\n\n- Key point\n\n- [ ] Task","retry requests only the omitted part")
+        closeEditor()
         var question = Take(source:"Question")
         question.attach([context,TakeReference(title:"Extra",text:"second exhibit",origin:"fixture")])
         question.passes = []
@@ -659,7 +693,7 @@ extension Dictate {
             if !good { failures += 1 }
             if editor != nil { closeEditor() }
         }
-        for test in ["tail","final","during","moved","pause","error","edited","cancel","repeat","stop","partial","echo","interrupt","expiry"] {
+        for test in ["tail","final","during","moved","pause","error","edited","cancel","repeat","stop","partial","echo","interrupt","expiry","immediate"] {
             let before = try calls().count
             var pending = Take(source:"Finish " + test)
             pending.attach([context])
@@ -674,11 +708,8 @@ extension Dictate {
             if ["final","interrupt","expiry"].contains(test) { toggle() }
             if test == "expiry" {
                 expect(pendingInsert != nil,"early press armed")
-                for _ in 0..<330 {
-                    if pendingInsert == nil { break }
-                    try await Task.sleep(for:.milliseconds(50))
-                }
-                expect(pendingInsert == nil && held,"stale request expires during transcription")
+                try await Task.sleep(for:.milliseconds(15_300))
+                expect(pendingInsert != nil,"request survives a slow final transcript")
             }
             let active = editor!
             if test == "tail" {
@@ -702,6 +733,7 @@ extension Dictate {
                 if test == "partial" { try Data().write(to:folder.appendingPathComponent("seen-partial")) }
                 if test == "repeat" { toggle() }
                 if test == "stop" { active.stopProcessing() }
+                if test == "immediate" { insertDraftNow() }
                 if test == "moved" { destination += 1 }
                 if test == "pause" { togglePause() }
                 if test == "edited" { active.edit("Hand edit") }
@@ -718,8 +750,8 @@ extension Dictate {
             let expected: [String] = switch test {
             case "during": ["Refined rough\n\n- Key point"]
             case "tail": ["Refined One. Refined Two. Refined Three. Refined Four."]
-            case "error","partial","echo","stop","interrupt": [words]
-            case "final","repeat": ["Refined " + words]
+            case "error","partial","echo","stop","interrupt","immediate": [words]
+            case "final","repeat","expiry": ["Refined " + words]
             default: []
             }
             let ok = inserted == expected && (test != "tail" || count == 4) &&

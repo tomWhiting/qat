@@ -259,14 +259,19 @@ Esc saves without inserting. A rejected insertion keeps the panel open.
 Check terminal input before retrying because a terminal can accept just
 part of a write.
 
-An early insertion request waits up to 15 seconds for the final transcript,
-rewrites and additions. Place the cursor **before** pressing Dictate.
-Clicking or typing elsewhere invalidates that request. Editing the draft
-or pressing Pause cancels it. If the destination changes or the request
-expires, the draft stays open. After an interruption, stopped operation or
-incomplete reply, automatic insertion stops. Use **… → Retry processing**
-on the current draft, copy it, or press Dictate again to insert it as it
-stands. A streaming preview never becomes the insertion payload.
+Place the cursor **before** pressing Dictate. An early insertion request
+waits for the current recording and its edits to finish. It stays bound
+to that destination. Clicking or typing elsewhere invalidates the request.
+Editing the draft or pressing Pause cancels it. While waiting for edits,
+choose **Stop processing and insert current draft** in the menu bar to use
+the last committed text immediately. Streaming previews stay out of insertion.
+
+After an interruption or incomplete reply, automatic insertion stops.
+Press Dictate again to insert the draft as it stands, or copy it.
+**… → Retry processing** retries unfinished transformations on the current
+draft. In a completed multi-part response, valid parts are kept if another
+is missing. Failed additions wait for retry while independent versions can
+still finish. A missing rewrite blocks stages that depend on it.
 
 Edit while speaking, or pause for a longer change. When recognition revises
 already edited words, check Original for any differences. Select words in
@@ -379,9 +384,9 @@ the field can remain. Copy the full draft from the mic menu if needed.
 including formatted selections, and writable editors without the range
 access needed to check and revise drafts.
 
-When you explicitly insert a multiline draft or history entry into a
-surface without a writable selection, KKS invokes the host’s **Edit → Paste**
-once. This preserves Markdown line breaks and tabs. Use a text prompt
+For explicit insertion into a surface without a writable selection,
+KKS uses the host’s **Edit → Paste** once for multiline text, tabs or
+text too long for the typing path (8,192 UTF-16 units, 20 per grapheme). This preserves Markdown line breaks and tabs. Use a text prompt
 with safe multiline paste handling. The receiving terminal decides how
 to interpret pasted lines. KKS temporarily replaces the clipboard and
 restores the previous contents after half a second unless you copied
@@ -450,9 +455,14 @@ If Voicecore has no free slot or refuses a private session, Dictate retries
 on the selected service up to five times, replaying the buffered audio
 for that item. If admission still fails, the message identifies the service.
 For “Missing or ambiguous selected transcript” it replays the current
-item once on the same service. Shorter drafts during replay wait until
-they catch up or the item settles. A recording retained by the desktop app can also be retried manually.
-This happens before any text rewrite.
+item once on the same service. If the listener reports an audio overrun,
+KKS replays the current item once using the buffered samples on the same
+service. It requests text alone during recovery. Measurements for that item
+may be missing. The next item uses the selected channels again. Catch-up
+is paced at up to four times real time. Shorter drafts wait until they
+catch up or the item settles. If recovery fails, the draft remains available.
+To recover missing words from retained audio use **Recent Dictations → … →
+Retry transcription**. This creates a separate revision.
 
 **Edit replacements** opens the same vocabulary as
 Recent. Changes apply to the next take. Audio goes to the selected listener.

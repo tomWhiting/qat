@@ -90,14 +90,12 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var latestTake: Take? { store.takes.first { !$0.text.isEmpty || !$0.original.isEmpty } }
     private let store = TakeStore()
     private var editor: TakeEditor?
-    private var insertionDestination: () -> (@MainActor (String) -> Bool)? = { CursorInput.destination() }
-    private var insertionTimeout: Task<Void, Never>?
-    private var pendingInsert: (@MainActor (String) -> Bool)? {
-        didSet {
-            insertionTimeout?.cancel()
-            insertionTimeout = nil
-        }
+    private var insertionIssue: String?
+    private lazy var insertionDestination: () -> (@MainActor (String) -> Bool)? = { [weak self] in
+        CursorInput.destination { [weak self] reason in self?.insertionIssue = reason }
     }
+    private var pendingInsert: (@MainActor (String) -> Bool)?
+    private var recoveringAudio = false
     private var audio: TakeAudio?
     private var paused = false
     private var pausing = false
@@ -240,6 +238,9 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let binding: Binding = rolling ? (output == nil ? .rolling : .macAudio) : .dictate
         add(command + keys.label(binding), phase == .finishing && !canQueue ? nil : #selector(toggle))
+        if phase == .idle, canQueue, !paused, editor?.isBusy == true {
+            add("Stop processing and insert current draft", #selector(insertDraftNow))
+        }
         if phase == .listening {
             add((muted ? "Silent · " : "Listening · ") + microphone, nil)
             if cursor?.waiting == true { add("Waiting for a clear place to resume typing", nil) }
@@ -544,6 +545,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rolling = background
         muted = false
         chipVisibleForRetry = false
+        recoveringAudio = false
         let token = UUID()
         generation = token
         hide?.cancel()
@@ -686,7 +688,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             phase = .finishing
             refreshIcon()
             updateChip()
-            timeout(70)
+            timeout(recoveringAudio ? 135 : 70)
         case "listening" where phase == .connecting:
             if !asking { timeline.add(capture) }
             deadline?.cancel()
@@ -701,10 +703,14 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if rolling { timeline.changed(capture) }
             else { chip.level(event.level) }
         case "retry":
+            if !event.text.isEmpty {
+                recoveringAudio = true
+                if phase == .finishing { timeout(135) }
+            }
             if !rolling { takeDraft.retry() }
             if phase == .listening {
                 chipVisibleForRetry = true
-                chip.notice("Recovering", "Buffering audio…")
+                chip.notice("Recovering", event.text.isEmpty ? "Buffering audio…" : event.text)
             }
             status.button?.toolTip = "Recovering transcript from buffered audio"
         case "muted" where phase == .listening:
@@ -723,6 +729,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "alignment" where !rolling && !asking:
             editor?.align(event.text)
         case "segment":
+            recoveringAudio = false
             takeDraft.settled()
             timeline.changed(capture, force: true)
         case "draft" where phase == .listening || phase == .finishing:
@@ -785,7 +792,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         phase = .finishing
         refreshIcon()
         updateChip()
-        timeout(70)
+        timeout(recoveringAudio ? 135 : 70)
         if let output { output.stop(commit: true); return }
         do { try worker?.stop() }
         catch { finish("Voicecore disconnected", insert: false) }
@@ -1137,6 +1144,17 @@ extension Dictate {
         chip.track(nil)
     }
 
+    @objc private func insertDraftNow() {
+        guard phase == .idle, !paused, !asking, let editor, let panel = editor.panel else { return }
+        holdClock()
+        guard let destination = insertionDestination() else {
+            panel.message("Place the cursor in a writable destination first. Processing continues.")
+            return
+        }
+        editor.stopProcessing()
+        insertReview(editor,into:destination,explicit:true)
+    }
+
     private func requestInsertion(_ current: TakeEditor) {
         guard let panel = current.panel else { return }
         holdClock()
@@ -1152,14 +1170,9 @@ extension Dictate {
         }
         if phase == .finishing || current.isBusy {
             // One explicit request, never an instruction to use a future focus.
-            let expiry = ContinuousClock.now.advanced(by: .seconds(15))
-            pendingInsert = { ContinuousClock.now < expiry && destination($0) }
-            insertionTimeout = Task { [weak self] in
-                do { try await Task.sleep(until: expiry, clock: .continuous) } catch { return }
-                guard let self, !Task.isCancelled else { return }
-                self.holdClock()
-                self.editor?.panel?.message("Insertion expired. Draft held.")
-            }
+            // Keep this request only through the active bounded work. A
+            // focus change, edit, failure, pause or dismissal still disarms it.
+            pendingInsert = destination
             showFinishing()
             if phase == .idle { current.finish() }
         } else {
@@ -1172,9 +1185,10 @@ extension Dictate {
         guard let panel = current.panel, !current.isBusy, explicit || !current.needsReview else { return }
         holdClock()
         current.flushEdit()
+        insertionIssue = nil
         guard destination(panel.insertion) else {
             chip.hide()
-            panel.message("Draft kept. Check the destination and press Dictate again.")
+            panel.message(insertionIssue ?? "Destination changed. Draft kept. Press Dictate to try again.")
             return
         }
         closeEditor()
@@ -1202,7 +1216,8 @@ extension Dictate {
         let origin = "Dictation \(old.id) · \(version?.id.uuidString ?? "original")"
         if action == "read" { workspace.readVersion(value, origin: origin); return }
         if action == "insert" {
-            if !CursorInput.insertAtCursor(value) { reportProblem("Place the cursor in a writable destination first.") }
+            insertionIssue = nil
+            if insertionDestination()?(value) != true { reportProblem(insertionIssue ?? "Place the cursor in a writable destination first.") }
             return
         }
         guard phase == .idle, !retrying.contains(old.id) else { reportProblem("Finish the current recording or retry first."); return }

@@ -130,6 +130,7 @@ fn dictate<Device>(
     // Essential delivery skips voice references. A test has no history owner.
     let mut reduced = testing;
     let mut replayed_transcript = false;
+    let mut replayed_overrun = false;
     let mut occupied = 0;
     let mut feed_after = Instant::now();
     let mut selection = testing.then(|| "text words".to_string());
@@ -153,7 +154,7 @@ fn dictate<Device>(
                 Ok(None) => stopping = true,
                 Ok(Some(names)) => {
                     selection = Some(names.clone());
-                    if reduced || voice.sealed || !voice.change(names) {
+                    if reduced || replayed_overrun || voice.sealed || !voice.change(names) {
                         emit("deferred", "Channel change saved for the next item.", "", 0)?;
                     }
                 }
@@ -268,6 +269,13 @@ fn dictate<Device>(
                         "Missing or ambiguous selected transcript" if !replayed_transcript => {
                             replayed_transcript = true;
                         }
+                        // Start a fresh reader at the item's original sample.
+                        // A partial queue on the failed socket is never reused.
+                        "audio overrun, recording incomplete" | "private measurement audio overrun"
+                            if !replayed_overrun =>
+                        {
+                            replayed_overrun = true;
+                        }
                         "measurement_failed" if !reduced => reduced = true,
                         reason @ ("no live slot available" | "private admission refused") => {
                             // Slots are claimed at first append. Delay only the
@@ -294,9 +302,14 @@ fn dictate<Device>(
                     }
                     let base = item.base;
                     history.words.retain(|word| word.start < base);
-                    emit("retry", "", "", base)?;
+                    let (reason, channels) = if replayed_overrun {
+                        ("Replaying buffered audio", Some("text".to_owned()))
+                    } else {
+                        ("", selection.clone())
+                    };
+                    emit("retry", reason, "", base)?;
                     generation += 1;
-                    voice = Live::selected(backend, base, rolling, reduced, selection.clone())?;
+                    voice = Live::selected(backend, base, rolling, reduced || replayed_overrun, channels)?;
                     connecting = Instant::now();
                     item = Item::new(base);
                     break;
@@ -431,6 +444,7 @@ fn dictate<Device>(
                         }
                         occupied = 0;
                         replayed_transcript = false;
+                        replayed_overrun = false;
                         generation += 1;
                         voice =
                             Live::selected(backend, item.end, rolling, reduced, selection.clone())?;

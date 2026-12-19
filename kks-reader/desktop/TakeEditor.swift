@@ -104,10 +104,13 @@ final class TakeEditor: ObservableObject {
     private var versionErrors = [String]()
     private var reviewJoin = false
     private var target: NSRange?
-    private var finalizing = false
+    @Published private var finalizing = false
     private var finished = false
-    private var busy = false
+    @Published private var busy = false
     private var failed = false
+    // Supplements never feed the next rewrite. Leave a failed one pending
+    // for explicit retry without blocking independent work or auto-inserting.
+    private var missingAdditions = [UUID:String]()
     private var turnParent: UUID?
     private var stable = 0
     private var tuning = GateOptions.saved
@@ -167,10 +170,10 @@ final class TakeEditor: ObservableObject {
     var read: ((String, String) -> Void)?
     var dismiss: (() -> Void)?
     var panel: TakePanel?
-    var speechActive = false
-    private var pendingAdditions = false
+    @Published var speechActive = false
+    @Published private var pendingAdditions = false
     var isBusy: Bool { busy || finalizing || pendingAdditions }
-    var needsReview: Bool { failed || (!speechActive && take.interrupted) }
+    var needsReview: Bool { failed || !missingAdditions.isEmpty || (!speechActive && take.interrupted) }
     var canUndo: Bool { !undoStack.isEmpty || edits != nil }
     var canRedo: Bool { !redoStack.isEmpty }
 
@@ -323,6 +326,7 @@ final class TakeEditor: ObservableObject {
             panel?.message("Draft changed. Retry versions with these edits, or press Dictate to insert.")
         }
         if let result {
+            missingAdditions[result] = nil
             if let i = passes.firstIndex(where: { $0.id == result }) {
                 if batchIDs.contains(result) { invalidatePreview() }
                 take.passes?[i].result = value
@@ -340,15 +344,19 @@ final class TakeEditor: ObservableObject {
         edits?.cancel()
         edits = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
-            self?.flushEdit()
-            if self?.pendingAdditions == true || self?.finalizing == true { self?.pump() }
-            else { self?.schedule() }
+            guard let self else { return }
+            let run = self.pendingAdditions || self.finalizing
+            self.flushEdit()
+            if run { self.pump() } else { self.schedule() }
         }
     }
     func flushEdit() {
         guard edits != nil else { return }
         edits?.cancel()
         edits = nil
+        // The debounce task owns this flag. Flushing from a menu can
+        // cancel that task before it ever calls pump().
+        pendingAdditions = false
         take.snapshot("Edited")
         save()
     }
@@ -485,6 +493,7 @@ final class TakeEditor: ObservableObject {
             }
         }
         operationRevision &+= 1
+        if disable { for id in ids { missingAdditions[id] = nil } }
         take.passes = list
         take.appendix = list.joined(at:.after)
         take.snapshot((disable ? "Disable " : "Enable ") + (adding ? "additions" : "rewrites"))
@@ -533,6 +542,7 @@ final class TakeEditor: ObservableObject {
         take.snapshot(rule.map { "Set · " + $0.name } ?? "Remove operation")
         if !speechActive { stable = take.text.utf16.count }
         failed = false
+        if let id { missingAdditions[id] = nil }
         save()
         panel?.refresh()
         if deferRun && !speechActive && !finalizing { panel?.message("Press Run to process the current draft."); return }
@@ -664,7 +674,7 @@ final class TakeEditor: ObservableObject {
             // protected hand edits are also released even if no rewrite ran.
             var edge = min(stable,take.text.utf16.count)
             for timing in Frequency.ordered {
-                let active = passes.filter { $0.rule.when == timing && $0.placement != .separate && $0.handEdited != true }
+                let active = passes.filter { $0.rule.when == timing && $0.placement != .separate && $0.handEdited != true && missingAdditions[$0.id] == nil }
                 if active.isEmpty { continue }
                 var groups = Set<Int>()
                 for first in active where groups.insert(first.groupSize).inserted {
@@ -686,15 +696,19 @@ final class TakeEditor: ObservableObject {
             if (finalizing || finished) && startVersions() { return }
         }
         pendingAdditions = false
+        if !failed && !missingAdditions.isEmpty {
+            let names = passes.compactMap { missingAdditions[$0.id] }.joined(separator:", ")
+            panel?.message("Incomplete: " + names + ". Other results kept. Retry or press Dictate to insert.")
+        }
         if finalizing {
             finalizing = false
             explicitRun = false
             // The last applied edit or stop already checkpointed its version.
             let prior = take.head
-            take.snapshot(failed ? "Processing failed" : "Finished", force: failed)
+            take.snapshot(needsReview ? "Processing incomplete" : "Finished", force: needsReview)
             if take.head != prior { save() }
-            if reviewJoin && !failed { panel?.message("Kept your edits. Alternate words are in Original. Press Dictate to insert.") }
-            ready?(!failed)
+            if reviewJoin && !needsReview { panel?.message("Kept your edits. Alternate words are in Original. Press Dictate to insert.") }
+            ready?(!needsReview)
         }
     }
 
@@ -772,6 +786,7 @@ final class TakeEditor: ObservableObject {
     }
 
     func retry() {
+        missingAdditions.removeAll()
         failed = false
         if speechActive { schedule() } else { explicitRun = true; finish() }
     }
@@ -829,6 +844,16 @@ extension TakeEditor {
         return recent.reversed().joined(separator:"\n")
     }
 
+    private func markIncomplete(_ steps:[TakePass], reason:String) {
+        if steps.allSatisfy({ $0.placement.added }) {
+            for step in steps { missingAdditions[step.id] = step.rule.name + " (" + reason + ")" }
+        } else {
+            failed = true
+            let names = steps.map(\.rule.name).joined(separator:", ")
+            panel?.message(names + " · " + reason + ". Retry or press Dictate to insert.")
+        }
+    }
+
     private func submit(_ pass: TakePass, scope: NSRange, targeted: Bool = false, question:Bool = false, stage:TakeStage? = nil) {
         let batch = stage ?? TakeStage(steps:[pass])
         batchIDs = Set(batch.steps.map(\.id))
@@ -883,17 +908,17 @@ extension TakeEditor {
             self.panel?.clearPreview(redraw:false)
             switch answer {
             case .failure(let error):
-                self.failed = true
                 self.panel?.refresh()
-                self.panel?.message(batch.name + " failed · " + error.localizedDescription + ". Retry or press Dictate to insert your draft.")
+                self.markIncomplete(batch.steps,reason:error.localizedDescription)
             case .success(let (session, raw)):
-                guard let parts = batch.parts(raw), let output = parts.first else {
-                    self.failed = true
+                guard let parts = batch.parts(raw), parts.contains(where:{ $0 != nil }) else {
                     self.panel?.refresh()
-                    self.panel?.message(batch.name + " returned incomplete parts. Retry or press Dictate to insert your draft.")
+                    self.markIncomplete(batch.steps,reason:"unreadable model response")
                     self.pump()
                     return
                 }
+                let missing = zip(batch.outputs,parts).compactMap { step, part in part == nil ? step : nil }
+                let output = parts[0] ?? ""
                 self.take.session = session
                 let live = self.take.text
                 let slot = self.passes.firstIndex { $0.id == pass.id }
@@ -934,7 +959,7 @@ extension TakeEditor {
                 next.complete = next.rule.when == .whole && NSMaxRange(scope) == live.utf16.count &&
                     (pass.placement == .rewrite || rule.when == .whole)
                 next.cursor = NSMaxRange(scope)
-                if pass.placement == .rewrite {
+                if parts[0] != nil && pass.placement == .rewrite {
                     var replacement = output
                     if excerpt.last?.isWhitespace == true && replacement.last?.isWhitespace == false {
                         replacement += String(excerpt.reversed().prefix(while: \.isWhitespace).reversed())
@@ -984,23 +1009,27 @@ extension TakeEditor {
                 } else {
                     next.result = pass.rule.when == .whole ? output : assemble([pass.result,output])
                 }
-                if let slot { self.take.passes?[slot] = next }
+                if parts[0] != nil, let slot { self.take.passes?[slot] = next }
                 for peer in batch.steps.dropFirst() {
                     guard let i = self.passes.firstIndex(where:{ $0.id == peer.id }) else { continue }
                     var member = self.passes[i]
+                    let k = member.placement == .rewrite ? 0 : batch.outputs.firstIndex(where:{ $0.id == peer.id })
+                    guard let k, let part = parts[k] else { continue }
                     member.cursor = next.cursor
                     member.complete = next.complete
                     if member.placement == .rewrite { member.result = next.result }
-                    else if let k = batch.outputs.firstIndex(where:{ $0.id == peer.id }) {
-                        member.result = member.rule.when == .whole ? parts[k] : assemble([member.result,parts[k]])
-                    }
+                    else { member.result = member.rule.when == .whole ? part : assemble([member.result,part]) }
                     self.take.passes?[i] = member
                 }
                 self.take.appendix = self.passes.joined(at:.after)
                 self.take.snapshot(rule.name, instruction:rule.instruction, system:system, selection:scope)
                 self.save()
-                self.panel?.applied(next,scope:scope)
-                self.panel?.message("")
+                if parts[0] != nil { self.panel?.applied(next,scope:scope) }
+                else { self.panel?.refresh() }
+                if missing.isEmpty { self.panel?.message("") }
+                else {
+                    self.markIncomplete(missing, reason:"missing result")
+                }
             }
             if targeted && self.failed && !self.finalizing { self.pendingAdditions = false; return }
             if targeted && !self.finished { self.schedule() }

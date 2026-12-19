@@ -1183,3 +1183,37 @@ verification passed. The trial used simulated recognition, model replies
 and insertion destinations. Real model adherence to multi-part replies,
 live catalogue availability and insertion in a third-party editor remain
 unverified. Check those with a live listener and a disposable document.
+
+### 2026-12-19 · Overrun recovery and insertion, 0.26.1 (33)
+
+Working tree over 1053953, macOS arm64. The loopback fixture initially
+timed out because it did not answer capability discovery. Once corrected,
+an audio overrun ended the take after one attempt. In a separate AppKit
+trial a pasted edit followed immediately by a menu change cancelled the
+delayed task but left Run disabled. Both cases failed on the checkpoint.
+
+- `bun research/dictation-admission.mjs` exercised both overrun messages
+  with one failure and two. The helper replayed identical audio on a new
+  connection once. A repeated failure ended the attempt. The existing
+  admission, ambiguous transcript and saved recording cases passed.
+- `bun research/dictation-admission.mjs --overrun-test` interrupted a
+  foreground item during input. The generated device opened once. The
+  server received the same prefix again, 72,000 bytes on the second
+  connection for 15 input blocks and one final transcript. Recovery used
+  only text. The normal word timing fixture passed with `--word-test`.
+- `sh research/dictation-session.sh` passed 170 checks. A queued insert
+  survived 15.3 seconds before finalisation and used the finished rewrite.
+  A moved destination received nothing. Immediate insertion during preview
+  used the committed draft. The rapid menu change released Run. An omitted
+  task list left key points intact and a separate version available.
+  Retry requested the missing list. Long single-line drafts took the paste
+  route. Protected clipboard and unavailable Paste had distinct messages.
+- The default release tests for kks-recent passed four with eight ignored.
+  Two ignored cases ran separately above. The remaining six require model
+  or service fixtures. The signed app passed strict signature verification.
+
+These are local synthetic checks. The four-times catch-up rate bounds
+bursts on the socket thread. It is not a throughput measurement. Revisit
+it with a long backlog on a loaded listener if recovery overruns again.
+No live microphone, personal recording, actual model request or paste
+into a third-party terminal was used for these regressions.

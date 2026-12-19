@@ -6,10 +6,11 @@ import { createInterface } from 'node:readline'
 import { writeFileSync, openSync, closeSync, mkdtempSync } from 'node:fs'
 import { once } from 'node:events'
 
+const overrunTest = process.argv[2] === '--overrun-test'
 const wordTest = process.argv[2] === '--word-test'
 const helper = process.argv[2] ?? 'kks-reader/recent/target/release/kks-recent'
 const missing = 'Missing or ambiguous selected transcript'
-async function exercise(refusals, failures = 0, recovery = false) {
+async function exercise(refusals, failures = 0, recovery = false, cause = missing) {
   let attempts = 0, first, bytes = 0
   const pcm = [[], []]
   const server = Bun.serve({
@@ -28,7 +29,9 @@ async function exercise(refusals, failures = 0, recovery = false) {
         const e = JSON.parse(line)
         const send = (type, fields) => ws.send(JSON.stringify({type, item_id:'take', ...fields}))
         if (e.type === 'session.update') send('session.updated', { session:e.session })
+        if (e.type === 'voicecore.capabilities') send(e.type, {channels:['text','words','activity','sounds'].map(channel=>({channel}))})
         if (e.type === 'voicecore.subscribe') {
+          if (overrunTest && ws.data.attempt === 2) assert.deepEqual(e.channels,['text'])
           if (wordTest) assert.deepEqual(e.channels, ['text','words'])
           send('voicecore.subscribed', { channels:e.channels })
         }
@@ -47,14 +50,18 @@ async function exercise(refusals, failures = 0, recovery = false) {
           }
           if (ws.data.attempt > refusals) {
             bytes += Buffer.from(e.audio,'base64').length
-            if (failures) pcm[ws.data.attempt - 1].push(e.audio)
+            if (failures || overrunTest) pcm[ws.data.attempt - 1].push(e.audio)
+            if (overrunTest && ws.data.attempt === 1 && pcm[0].length === 2) {
+              send('voicecore.draft', {transcript:'Ferry at noon'})
+              send('error', {error:{message:'audio overrun, recording incomplete',type:'server_error'}})
+            }
           }
         }
         if (e.type === 'input_audio_buffer.commit' && ws.data.attempt > refusals) {
           send('input_audio_buffer.committed')
           if (ws.data.attempt <= failures) {
             send('voicecore.draft', {transcript:ws.data.attempt === 1 ? 'Ferry at noon' : 'Ferry'})
-            send('error', { error:{type:'server_error',message:missing} })
+            send('error', { error:{type:'server_error',message:cause} })
             return
           }
           send('conversation.item.input_audio_transcription.completed', { transcript:wordTest ? 'Ferry at noon.' : 'Ferry' })
@@ -65,9 +72,21 @@ async function exercise(refusals, failures = 0, recovery = false) {
   try {
     const env = { ...process.env, KKS_DICTATION:'local', KKS_VOICE_PORT:String(server.port) }
     delete env.KKS_CONSENTED_VOICES
+    delete env.KKS_VOICE_TOKEN
+    delete env.KKS_GATE
+    if (overrunTest) {
+      Object.assign(env,{KKS_OVERRUN_FIXTURE:'1',KKS_TAKE_AUDIO:'1',KKS_VOICE_CHANNELS:'text words activity'})
+      const p = spawn('cargo', ['test','--offline','--locked','--release','--bin','kks-recent',
+        'desktop::replay::live_overrun','--','--ignored','--exact'],
+        {cwd:'kks-reader/recent',env,stdio:'inherit',timeout:90000})
+      assert.equal((await once(p,'exit'))[0],0)
+      assert.equal(attempts,2)
+      assert.deepEqual(pcm[1].slice(0,pcm[0].length),pcm[0])
+      assert.equal(pcm[1].reduce((n,block)=>n+Buffer.from(block,'base64').length,0),72000)
+      console.log('Foreground replay kept the same prefix, recovered all 15 blocks, one final')
+      return
+    }
     if (wordTest) {
-      delete env.KKS_VOICE_TOKEN
-      delete env.KKS_GATE
       // A word test must ignore the recording and speaker settings.
       Object.assign(env, { KKS_WORD_FIXTURE:'1', KKS_TAKE_AUDIO:'1',
         KKS_CONSENTED_VOICES:'missing', KKS_VOICE_CHANNELS:'text speakers' })
@@ -131,7 +150,7 @@ async function exercise(refusals, failures = 0, recovery = false) {
       assert.deepEqual(pcm[1],pcm[0])
       assert.equal(events.filter(e=>e.kind==='retry').length,1)
       assert.equal(last.kind, failures === 1 ? 'final' : 'error')
-      assert.equal(last.text, failures === 1 ? 'Ferry' : missing)
+      assert.equal(last.text, failures === 1 ? 'Ferry' : cause)
       return
     }
     assert.equal(attempts,Math.min(6,refusals+1))
@@ -145,10 +164,13 @@ async function exercise(refusals, failures = 0, recovery = false) {
     }
   } finally { server.stop(true) }
 }
-if (wordTest) {
+if (wordTest || overrunTest) {
   await exercise(0)
   process.exit(0)
 }
 await exercise(0,0,true)
 for (const n of [1,2]) await exercise(0,n)
+for (const reason of ['audio overrun, recording incomplete','private measurement audio overrun']) {
+  for (const failures of [1,2]) await exercise(0,failures,false,reason)
+}
 for(const n of [1,6]) await exercise(n)
