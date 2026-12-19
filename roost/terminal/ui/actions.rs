@@ -60,27 +60,17 @@ impl View {
             return false;
         }
         let request = if action == "keep" {
+            // With nothing chosen the backend decides what the last reply
+            // is. A view never guesses from the items it happens to hold.
             let ids = match self.selection.references(&self.messages) {
-                Ok(Some(ids)) => ids,
-                Ok(None) => {
-                    let Some(id) = self.selected.or_else(|| {
-                        self.messages
-                            .iter()
-                            .rev()
-                            .find(|(_, m)| m.kind == "agent")
-                            .map(|(&id, _)| id)
-                    }) else {
-                        self.notice = "Select a reply first".into();
-                        return false;
-                    };
-                    id.to_string()
-                }
+                Ok(Some(ids)) => Some(ids),
+                Ok(None) => self.selected.map(|id| id.to_string()),
                 Err(error) => {
                     self.notice = error.into();
                     return false;
                 }
             };
-            format!("{thread}\tkeep {}@{ids}", self.rev)
+            keep_request(thread, self.rev, ids.as_deref())
         } else {
             format!("{thread}\t{action}")
         };
@@ -606,4 +596,27 @@ impl View {
         };
         field(rows, h - 1, w, GOLD, hint)
     }
+}
+
+/// A keep names the conversation and the generation this view has seen,
+/// with or without a selection. A view that is behind then keeps nothing
+/// from a conversation another view has advanced.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one short request per keep"
+)]
+fn keep_request(thread: &str, rev: u64, ids: Option<&str>) -> String {
+    format!("{thread}\tkeep {rev}@{}", ids.unwrap_or_default())
+}
+
+#[test]
+fn a_keep_names_the_view_generation_with_or_without_a_selection() {
+    assert_eq!(
+        keep_request("t1", 7, Some("3,4:0..5")),
+        "t1\tkeep 7@3,4:0..5"
+    );
+    // With nothing selected the backend chooses, but only for the
+    // conversation this view has actually seen.
+    assert_eq!(keep_request("t1", 7, None), "t1\tkeep 7@");
 }

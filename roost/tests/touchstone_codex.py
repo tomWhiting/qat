@@ -1,4 +1,9 @@
-"""Optional offline integration with a built codex-app-server and local Responses peer."""
+"""Retired. An optional offline run with a built codex-app-server and local Responses peer.
+
+It exercised recording, scoped work and worktree agents on a directly driven
+Codex conversation. Roost no longer contains them. Kept unchanged below as
+the record cited by the decisions ledger, it refuses to run.
+"""
 import json
 import subprocess
 import time
@@ -170,5 +175,7 @@ stream_max_retries=0
 
 
 if __name__ == "__main__":
+    raise SystemExit("Retired with the direct Codex recorder. See docs/decisions.md D96 "
+                     "and tests/touchstone.py for the refusal that replaced it.")
     assert __debug__
     check(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))

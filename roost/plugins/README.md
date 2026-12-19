@@ -538,6 +538,29 @@ string can replace the result. Browsing must leave active work alone.
 {"event":"control","run":"c42-1","result":{"provider":"example","all":false,"query":"plan","next":"","rows":[{"id":"abc-1","source":"example","cwd":"/work","name":"plan","preview":"Notes","updated":1780000000}]}}
 ```
 
+With `references`, the backend keeps exact references to earlier messages
+and answers the [Touchstone actions](../COMMANDS.md#touchstone). Roost
+keeps no history for it. It forwards the action and its argument for one
+saved conversation and shows the reply. Answer with one private control
+reply whose result is a string for the person, or an error string. Roost
+waits 30 seconds, then reports the outcome as unknown. A selection names
+each chosen message by the run and item ID it was shown under, with the
+displayed text and an optional UTF-8 byte range. Refuse it if the text
+differs from your record. With nothing selected, `keep` carries `latest`,
+the run of the newest prompt entered in that conversation, even after it
+has left the display. Keep that run's successfully completed answer or
+refuse. Refuse a selected answer of a failed run the same way. Never fall back to an earlier run, commentary
+or partial text. A request must not start a turn. Without this capability
+Roost refuses each action in the backend's name and sends nothing.
+
+```jsonl
+{"op":"reference","slot":1,"run":"c42-2","thread":"abc-1","action":"keep","argument":"","latest":"r42-7"}
+{"op":"reference","slot":1,"run":"c42-3","thread":"abc-1","action":"keep","argument":"","selection":[{"run":"r42-3","id":"answer","text":"Notes on the plan","start":0,"end":5}]}
+{"event":"control","run":"c42-3","result":"Kept 0123456789abcdef0123456789abcdef01234567"}
+{"op":"reference","slot":1,"run":"c42-4","thread":"abc-1","action":"open","argument":"0123456789abcdef0123456789abcdef01234567"}
+{"event":"control","run":"c42-4","error":"No such reference"}
+```
+
 With `background`, emit activity changes even between turns. A true hold
 prevents ordinary host shutdown and still permits new turns. Send false
 when the session has no remaining background activity.

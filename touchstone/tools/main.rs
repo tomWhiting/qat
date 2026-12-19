@@ -12,6 +12,7 @@ mod pipe;
 mod profile;
 mod provider;
 mod records;
+mod references;
 mod run;
 mod stdio;
 

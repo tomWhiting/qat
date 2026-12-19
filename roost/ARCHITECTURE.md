@@ -33,7 +33,6 @@ from a consumer to a service it uses.
 roost (CLI)
 ├── terminal → client → core
 └── daemon → providers → core
-    └── touchstone-history, touchstone-execution → touchstone
 
 client, providers and plugins → harness protocols
 terminal and GUI lexer → markup
@@ -103,57 +102,37 @@ provider or socket name before launch. In those two cases the client
 starts a project host with the same identity checks and device registration.
 Other failures propagate. Existing sessions keep running.
 
-The separate Codex integration records on writable Codex runtimes
-advertising `recording`. Scoped inference is a separate capability.
-The adapter freezes the request and supplies observations before display
-truncation. A file writer checks ownership, syncs the prompt and exposes
-it as dated Markdown before delivery. An ordered Git writer commits the
-frozen prompt, delivery status, replies and native events independently
-of the provider. The queues each hold 64 pending observations, with no per-item
-or aggregate byte cutoff. Saturation is visible. A new checkout can require
-Git setup before its first send.
+Roost links no Touchstone crate and opens no Touchstone history. The
+[dependency check](../tests/boundaries.py) refuses a Touchstone edge from
+any Roost crate and a Roost source file including one by path. A backend
+offers the actions on kept references by advertising `references` in its
+greeting. `ts --stdio` does. Codex and Claude driven directly do not. Their
+conversations are not recorded in Touchstone's format, and a request there
+is [refused in the backend's name](tests/touchstone.py) before anything
+is sent.
 
-Requests for original messages wait for earlier commits. On macOS file
-events wake the Git writer for the affected main checkout. Orderly shutdown
-drains both queues before clearing the recorder marker. See [observations](../touchstone/history/README.md#observations)
-for crash behaviour and capture limits.
+For a backend offering them, the [daemon](daemon/host/references.rs) checks
+the conversation and view generation under the host lock and forwards one
+`reference` request with the action, its argument and the conversation.
+It waits for one private reply outside the lock, for at most 30 seconds.
+The reply is text for the view. After a lost reply the outcome is unknown,
+and the notice says to list before retrying. [Touchstone](../touchstone/tools/references.rs)
+resolves every reference in its own history. No reference request starts
+a model.
 
-Selection is explicit. A request pins the view generation, thread and
-selection before resolving the original message through Git. The
-[daemon](daemon/host/documents.rs) rechecks the room under the host lock,
-does Git work outside it and routes each final reply through a private
-channel. It records the input pins, skill, return contract and an unknown
-outcome on a branch and opens its linked worktree before dispatch. A host can have eight active assignments. A view
-can leave without resubmitting or losing the result.
-
-An interactive assignment uses the normal Codex slot and turn path. The
-host sets its working directory before thread startup. A changed directory
-withholds delivery. On first use the recorder binds the linked checkout
-to the worker identity and verifies it on resume. Observation lookups and
-index locks belong to the individual worktree. All branches share Git
-objects. The latest assignment receipt on the first-parent chain remains
-readable after independent edits. The scoped text request stays tool-free.
-
-New imported sessions live in the same Touchstone home. The import key includes provider, native thread, project, Codex home
-and explicitly named Roost or Lyx identities. Runtime flags, model settings
-and credential rotation stay outside the archive key. The locator is a
-fixed hash. Reopening compares the full owner record. An older repository
-can be upgraded under its matching launch profile. The host caches the
-verified checkout per slot and checks its filesystem identity on reuse.
-It never caches the branch head. Git publishes an observation lookup with
-the associated commit. Local review, explicit preservation and acceptance
-work independently of dispatch.
-
-A worker result and its provider evidence share a commit. Accepting creates
-a separate dated message. The receiving commit carries a unique observation
-so repeating acceptance after interruption repairs the job receipt without
-duplicating a document. Appending cites the exact source on the receiving
-branch. Ordinary editor changes stay ordinary saves.
-
-The adapter advertises
-`scoped` only when initialization returns `scopedText: true`. Keep the local
-`thread/sampleText` extension private until the pinned protocol captures
-include it. The renderer only sees the local client response.
+Selection is explicit. Roost names each chosen message by the run and item
+identity it was shown under, with the displayed text and any byte range.
+Touchstone compares the text with its recording and refuses a difference.
+With nothing selected, Keep means the final answer of the newest turn.
+Roost names the run of the newest prompt entered in the room and nothing
+else. The room remembers that run after a long turn pushes the prompt out
+of the display. A view sends the generation it has seen with every Keep,
+so one that is behind keeps nothing.
+Touchstone alone decides whether a run recorded a successful answer, by
+one rule for the default and for a selected answer.
+After a failed turn it refuses. It never falls back to an earlier answer,
+commentary or partial text. The [keep check](tests/touchstone_keep.py)
+drives both cases through the real binary.
 
 ## Extending Roost
 

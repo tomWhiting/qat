@@ -12,6 +12,3 @@ roost-core.workspace = true
 roost-providers.workspace = true
 harness-wire.workspace = true
 lodestone-json.workspace = true
-touchstone = { path = "../../touchstone" }
-touchstone-history = { path = "../../touchstone/history" }
-touchstone-execution = { path = "../../touchstone/execution" }

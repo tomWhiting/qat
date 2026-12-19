@@ -149,11 +149,14 @@ Where no candidate dominates, keep the trade-off visible in the
   and its terminal libraries stay independent of provider code.
 
 - **H2 · Revisitable messages.** Touchstone owns the session history.
-  Roost is a client. Start in the project and give each background agent
+  Roost is a client. It links no Touchstone code and asks the backend for
+  each action on a reference. A conversation Roost drives directly on Codex
+  or Claude keeps no Touchstone history and refuses those actions in the
+  backend's name. Start in the project and give each background agent
   a separate conversation checkout. Inherit tool access across profiles.
   Append personal preferences once. Preserve the system prompt across
   forks and restarts. Put profile instructions in the child's first message.
-  In Roost,
+  From a Touchstone conversation in Roost,
   read prompts and replies as ordinary Markdown from the shell before
   anyone selects them. Send without waiting for a Git commit. Explore each
   assignment in its linked worktree. Let a working agent use the shell
@@ -161,10 +164,14 @@ Where no candidate dominates, keep the trade-off visible in the
   Keep earlier references usable after ordinary Git commits.
   Recover committed history without
   provider retention. Report gaps explicitly.
-  Keep a passage locally without assigning work. Edit a reply without
-  changing what was sent. Assign from a pin or a proposal, keep separate
+  Keep a passage locally without assigning work. With nothing selected,
+  keep the final answer of the newest turn and nothing else. After a failed
+  turn keep nothing. Edit a reply without
+  changing what was sent. Assign from a pin through Touchstone's Agent tool, keep separate
   interpretations and bring back one finding with its source. Recover the original and assigned versions after restart.
-  Keep ordinary Codex available when the integration is disabled.
+  Assigning, accepting and declining from the client's own menus were part
+  of the removed direct Codex integration. No backend offers them now.
+  Keep ordinary Codex and Claude available without Touchstone.
 
 ## What experiments may change
 

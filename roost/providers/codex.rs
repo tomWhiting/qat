@@ -1,9 +1,7 @@
 //! Project a shared Codex app-server connection onto independent Roost slots.
 //! The protocol crate owns wire framing. A CLI control reply goes only to its
 //! requester and never enters a transcript or the turn queue.
-use crate::model::{
-    Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Observation, Provider, Recent, Room,
-};
+use crate::model::{Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Provider, Recent, Room};
 use harness_codex::{self as rpc, Kind as FrameKind, names};
 use lodestone_json::Value;
 use std::{
@@ -33,16 +31,12 @@ enum Pending {
     Room(usize, Operation),
 }
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "one short pinned source per turn request"
-)]
 enum Operation {
     Fork,
     LoadFork,
     Open(Option<Prompt>),
-    Start(String),
-    Steer(String),
+    Start,
+    Steer,
     Interrupt,
 }
 #[expect(
@@ -142,7 +136,7 @@ impl Question {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "128 writes, 256 calls, eight samples, 64 short receipts and one question per slot"
+    reason = "128 writes, 256 calls and one question per slot"
 )]
 pub struct Codex {
     project: String,
@@ -151,10 +145,6 @@ pub struct Codex {
     serial: u64,
     pending: harness_wire::Calls<u64, Pending, 256>,
     questions: HashMap<u64, Question>,
-    recording: bool,
-    scoped_text: bool,
-    samples: HashMap<u64, scoped::Sample>,
-    receipts: std::collections::VecDeque<scoped::Receipt>,
 }
 use crate::transport::MAX_LINE;
 const INIT: &str = r#"{"clientInfo":{"name":"roost","title":"Roost","version":"0.1.0"},"capabilities":{"experimentalApi":true}}"#;
@@ -163,11 +153,11 @@ const INIT: &str = r#"{"clientInfo":{"name":"roost","title":"Roost","version":"0
     clippy::disallowed_types,
     reason = "one initialization buffer and bounded writer queue"
 )]
-pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<bool> {
+pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<()> {
     let init = rpc::request(0, names::INITIALIZE, INIT).map_err(io::Error::other)?;
     writeln!(input, "{init}")?;
     let mut response = String::new();
-    let scoped_text = loop {
+    loop {
         response.clear();
         if reader
             .by_ref()
@@ -183,15 +173,12 @@ pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<
             if !matches!(frame.kind, FrameKind::Reply) {
                 return Err(io::Error::other("Codex rejected initialization"));
             }
-            break harness_wire::object(harness_wire::token(frame.body))
-                .ok()
-                .and_then(|result| result.get("scopedText"))
-                .is_some_and(|flag| flag.raw() == b"true");
+            break;
         }
-    };
+    }
     let ready = rpc::notify(names::INITIALIZED, "{}").map_err(io::Error::other)?;
     writeln!(input, "{ready}")?;
-    Ok(scoped_text)
+    Ok(())
 }
 #[expect(
     clippy::disallowed_types,
@@ -208,10 +195,6 @@ pub fn new(tx: SyncSender<String>) -> Codex {
         serial: 0,
         pending: Default::default(),
         questions: HashMap::new(),
-        recording: false,
-        scoped_text: false,
-        samples: HashMap::new(),
-        receipts: Default::default(),
     }
 }
 #[expect(
@@ -282,23 +265,12 @@ impl Codex {
             let turn = quote(&r.turn);
             format!(r#"{{"threadId":{tid},"expectedTurnId":{turn},"input":{input}}}"#)
         };
-        if let Some(error) = &r.recording_error {
-            return Err(error.clone());
-        }
-        if let Some(record) = &r.recorder {
-            if let Err(e) = record(
-                r,
-                Observation::Submit {
-                    text: prompt.text.clone(),
-                    packet,
-                },
-            ) {
-                r.unsent = Some(prompt.text);
-                return Err(e);
-            }
+        let (op, method) = if r.turn.is_empty() {
+            (Operation::Start, names::TURN_START)
         } else {
-            self.recorded(r, slot, packet, String::new())?;
-        }
+            (Operation::Steer, names::TURN_STEER)
+        };
+        self.call(Pending::Room(slot, op), method, packet)?;
         r.pending = true;
         Ok(())
     }
@@ -329,10 +301,6 @@ impl Codex {
         id: u64,
         frame: rpc::Frame<'_>,
     ) -> Result<Change, String> {
-        if let Some(sample) = self.samples.remove(&id) {
-            self.remember(sample.finish(id, Some(frame)));
-            return Ok(Change::None);
-        }
         let v = frame.raw;
         let Some(pending) = self.pending.resolve(&id, Instant::now(), |_| {}) else {
             return Ok(Change::None);
@@ -374,19 +342,6 @@ impl Codex {
         let r = &mut rooms[slot];
         if !matches!(pending, Operation::Interrupt) {
             r.pending = false
-        }
-        if let Operation::Start(source) | Operation::Steer(source) = &pending
-            && !source.is_empty()
-        {
-            let turn = v
-                .get("result")
-                .and_then(|v| v.get("turn"))
-                .map_or_else(|| r.turn.clone(), |t| t.text("id"));
-            r.observe(Observation::Delivery {
-                source: source.clone(),
-                turn,
-                accepted: v.get("result").is_some(),
-            });
         }
         if let Some(err) = v.get("error") {
             if matches!(pending, Operation::Open(None)) {
@@ -462,14 +417,14 @@ impl Codex {
                     r.note("system", "Resumed · recent turns only");
                 }
             }
-            Operation::Start(_) => {
+            Operation::Start => {
                 if let Some(t) = result.get("turn")
                     && t.text("status") == "inProgress"
                 {
                     r.turn = t.text("id");
                 }
             }
-            Operation::Steer(_) | Operation::Interrupt => {}
+            Operation::Steer | Operation::Interrupt => {}
         }
         Ok(Change::All)
     }
@@ -636,7 +591,6 @@ impl Codex {
 
 pub(crate) mod context;
 mod projection;
-mod scoped;
 mod settings;
 use projection::{list_choices, page, record, restore_turns, sessions};
 #[expect(
@@ -645,54 +599,13 @@ use projection::{list_choices, page, record, restore_turns, sessions};
     reason = "format one outbound operation or consume one bounded event"
 )]
 impl Provider for Codex {
-    fn recorded(
-        &mut self,
-        r: &Room,
-        slot: usize,
-        packet: String,
-        source: String,
-    ) -> Result<(), String> {
-        let (op, method) = if r.turn.is_empty() {
-            (Operation::Start(source), names::TURN_START)
-        } else {
-            (Operation::Steer(source), names::TURN_STEER)
-        };
-        self.call(Pending::Room(slot, op), method, packet)
-    }
     fn capabilities(&self) -> &str {
-        macro_rules! capabilities {
-            () => { "send steer interrupt resume recent fork history approvals questions usage skills models control effort permissions stage-effort stage-permission concrete-default settings-events" };
-        }
-        if self.scoped_text && self.recording {
-            concat!(capabilities!(), " recording scoped tasks worktree-agent")
-        } else if self.scoped_text {
-            concat!(capabilities!(), " scoped tasks")
-        } else if self.recording {
-            concat!(capabilities!(), " recording worktree-agent")
-        } else {
-            capabilities!()
-        }
-    }
-    fn tasks(&mut self, room: &Room, _: usize, reply: Recent) -> Result<(), String> {
-        self.sample_tasks(room, reply)
-    }
-    fn scoped(
-        &mut self,
-        room: &Room,
-        assignment_id: &str,
-        prompt: &str,
-        reply: crate::model::SampleReply,
-    ) -> Result<(), String> {
-        self.sample_text(room, assignment_id, prompt, reply)
-    }
-    fn cancel_scoped(&mut self, room: &Room, assignment_id: &str) -> Result<(), String> {
-        self.cancel_sample(room, assignment_id)
+        "send steer interrupt resume recent fork history approvals questions usage skills models control effort permissions stage-effort stage-permission concrete-default settings-events"
     }
     fn key(&self) -> &str {
         "codex"
     }
     fn shutdown(&mut self) {
-        self.samples.clear();
         let _ = self.tx.try_send(String::new());
     }
 
@@ -706,15 +619,6 @@ impl Provider for Codex {
     ) -> Result<(), String> {
         if method == names::INITIALIZE {
             return Err("the host already initialized Codex".into());
-        }
-        if method == scoped::METHOD
-            || (method == names::THREAD_SAMPLE_CANCEL
-                && harness_wire::object(params)?
-                    .get("requestId")
-                    .and_then(|v| harness_wire::token(v).parse::<u64>().ok())
-                    .is_some_and(|id| self.samples.contains_key(&id)))
-        {
-            return Err("use scoped work controls for private samples".into());
         }
         let params = rpc::scoped(method, params, &room.thread)?;
         self.call(Pending::Control(reply), method, params)
@@ -1017,7 +921,6 @@ impl Provider for Codex {
                     if !r.turn.is_empty() && r.turn != t.text("id") {
                         return Ok(Change::None);
                     }
-                    r.finish_streams(Some(&t.text("id")));
                     r.turn.clear();
                     r.settle(&t.text("id"));
                     if let Some(n) = r.question.take() {
@@ -1048,13 +951,7 @@ impl Provider for Codex {
             }
             names::ITEM_STARTED | names::ITEM_COMPLETED => {
                 if let Some(item) = p.get("item") {
-                    record(
-                        r,
-                        &p.text("turnId"),
-                        item,
-                        method == names::ITEM_COMPLETED,
-                        None,
-                    )
+                    record(r, &p.text("turnId"), item, method == names::ITEM_COMPLETED)
                 }
                 return Ok(Change::Slot(slot));
             }

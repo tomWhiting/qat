@@ -211,6 +211,21 @@ its member links. Follow a member for the exact message or passage. Roost
 can list, open and preview those bindings. Older short job IDs still open
 in Roost.
 
+Roost reads no history itself. `ts --stdio` advertises `references` and
+[answers](references.rs) each `reference` request with text. The actions
+are `list`, `open`, `preview`, `keep`, `path`, `messages` and `append`.
+None starts a turn or contacts a provider. A selection names each message
+by run and item ID with the text Roost displayed. A difference from the
+recording is refused. With no selection, `keep` takes the run Roost names
+as newest and requires the reply that run recorded under `answer` with a
+successful exit. A failed turn records a receipt or partial output under
+the same key, so the key alone proves nothing. Keep then refuses. It never
+looks back to an earlier run. The same rule applies to an `answer` item
+in a selection. A prompt, or the answer of a turn that succeeded, stays
+a valid choice. `work`, `agent`, `cancel`, `accept`, `decline`
+and `draft` are refused by name. The [client test](tests/references.rs)
+drives each request through the binary.
+
 A conversation keeps its provider process and native thread between turns.
 Only the next prompt is sent. After a restart, Touchstone recovers the
 provider and requested model from the conversation unless you select another.

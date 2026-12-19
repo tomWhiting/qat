@@ -5,7 +5,10 @@ mod tools;
 use crate::{
     data::catalog::{Choices, Kind, Listing},
     json::{Json, quote},
-    model::{Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Provider, Recent, Room},
+    model::{
+        Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Provider, REFERENCE_TIMEOUT, Recent,
+        Reference, Room,
+    },
     wire,
 };
 use lodestone_json::Value;
@@ -34,6 +37,7 @@ pub struct Bridge {
 }
 enum Reply {
     Data(Recent),
+    Text(Recent),
     Prepared(usize),
     Tasks(Recent),
     Catalog(Kind, Listing),
@@ -78,6 +82,7 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
                     | "prepare"
                     | "tasks"
                     | "turns"
+                    | "references"
             ) {
                 capabilities.push(' ');
                 capabilities.push_str(&s)
@@ -209,6 +214,62 @@ impl Provider for Bridge {
                 slot+1,quote(&room.thread),quote(id),quote(method)
             )).map_err(|_|"provider writer full or closed")
         })?;
+        Ok(())
+    }
+    fn reference(
+        &mut self,
+        room: &Room,
+        slot: usize,
+        request: Reference<'_>,
+        reply: Recent,
+    ) -> Result<(), String> {
+        if !self.offers("references") {
+            return Err(format!("{} does not offer Touchstone actions", self.name));
+        }
+        let mut fields = String::new();
+        if let Some(run) = request.latest {
+            fields.push_str(&format!(r#","latest":{}"#, quote(run)));
+        }
+        if !request.selection.is_empty() {
+            fields.push_str(r#","selection":["#);
+            for (n, item) in request.selection.iter().enumerate() {
+                if n != 0 {
+                    fields.push(',');
+                }
+                fields.push_str(&format!(
+                    r#"{{"run":{},"id":{},"text":{}"#,
+                    quote(item.run),
+                    quote(item.id),
+                    quote(item.text)
+                ));
+                if let Some(span) = &item.bytes {
+                    fields.push_str(&format!(r#","start":{},"end":{}"#, span.start, span.end));
+                }
+                fields.push('}');
+            }
+            fields.push(']');
+        }
+        let now = Instant::now();
+        self.controls.poll(now, |_| {});
+        self.serial += 1;
+        let run = format!("c{}-{}", std::process::id(), self.serial);
+        self.controls.dispatch(
+            run,
+            Reply::Text(reply),
+            Some(now + REFERENCE_TIMEOUT),
+            |id| {
+                self.tx
+                    .try_send(format!(
+                        r#"{{"op":"reference","slot":{},"run":{},"thread":{},"action":{},"argument":{}{fields}}}"#,
+                        slot + 1,
+                        quote(id),
+                        quote(&room.thread),
+                        quote(request.action),
+                        quote(request.argument)
+                    ))
+                    .map_err(|_| "provider writer full or closed")
+            },
+        )?;
         Ok(())
     }
     fn recent(
@@ -457,6 +518,16 @@ impl Provider for Bridge {
                     }
                     Reply::Data(tx) => {
                         let _ = tx.try_send(result);
+                    }
+                    // The text is for a person. Anything else is a broken reply.
+                    Reply::Text(tx) => {
+                        let _ = tx.try_send(result.and_then(|raw| {
+                            Value::parse(raw.as_bytes())
+                                .ok()
+                                .filter(|v| v.raw()[0] == b'"')
+                                .map(crate::json::decode)
+                                .ok_or_else(|| "invalid reference reply".into())
+                        }));
                     }
                     Reply::Catalog(kind, tx) => {
                         let _ = tx.try_send(result.and_then(|s| match kind {

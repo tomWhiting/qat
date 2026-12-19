@@ -79,7 +79,7 @@ pub(super) fn client(
             };
         }
         if op == "touchstone" {
-            let result = documents::request(&shared, path, n, arg);
+            let result = references::request(&shared, n, arg);
             return wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")));
         }
         if op == "tasks" {

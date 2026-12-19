@@ -27,7 +27,7 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost protocol codex|claude [TEXT]  inspect compiled bindings offline (JSONL)
   roost call N METHOD [JSON|-]  native call on slot N, or 0 for Codex host
   roost capabilities            provider and supported operations
-  roost touchstone N [ACTION]   keep, open, list or assign from a reference
+  roost touchstone N [ACTION]   keep, open or list references on Touchstone
   roost events N [--once]       follow current state and item revisions as JSONL
   roost reply N 'deny 42'       respond to a pending request in slot N
   roost get N ITEM_ID [TURN_ID] read one message by identity
