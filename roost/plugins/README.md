@@ -659,7 +659,8 @@ of `text` on an `item` event, and of `output` on a `tool` event.
   never waits on such a path. Nothing is shown shortened.
 - Only `item` and `tool` carry a file, never `delta`. Stream a preview as
   text deltas, then send the recorded form once under the same run and ID.
-  That replaces the preview. A replaced item is placed at the end of the
+  That replaces the preview. While it streams, Roost holds the newest
+  32 KiB of the preview and says so on its first line. A replaced item is placed at the end of the
   conversation, so replace one only while it is the newest, or send it
   with its file the first time, as a replay does.
 - A reference request for a selected item kept in a file carries its `run`,

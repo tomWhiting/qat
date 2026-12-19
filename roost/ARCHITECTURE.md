@@ -158,7 +158,11 @@ agree without reading each other and cover the item exactly once.
   first 4 KiB of output. The [output pane](terminal/ui/output.rs) walks
   the same pages from the call's details.
 - The [export](core/model.rs) that search reads streams every page in
-  bounded pieces and holds none of them. A hit opens at its line.
+  bounded pieces and holds none of them. A hit opens at its line. A
+  call's row there leaves its output to the pages, so a line is found once.
+- A text item still streaming past the item limit holds its newest text
+  within that limit, under one line that says the earlier text is not
+  held. The complete item replaces it.
 - Readers that ask with `/2` or nothing, including the graphical view,
   `show` and `events`, are sent text for the newest pages within the
   history limit and a one-line statement for the rest.

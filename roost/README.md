@@ -544,7 +544,9 @@ optional features and explicit test-only exceptions.
 - A conversation with Codex, or one that follows another program's record,
   retains up to 512 items and 256 KiB of display text. Any other
   conversation keeps every item its adapter sent. Assistant and tool items
-  sent as text clip at 32 KiB. [Text kept in a
+  sent as text clip at 32 KiB. Text that is still streaming past that
+  limit shows its newest 32 KiB under a line that says so, until the
+  complete item replaces it. [Text kept in a
   file](plugins/README.md#text-kept-in-a-file) is read from the file and
   never clipped. The prompt preview and single-message lookup show up to
   128 KiB. Touchstone records full messages in Git. A view recalls the most
