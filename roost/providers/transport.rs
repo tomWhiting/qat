@@ -1,5 +1,6 @@
 //! One bounded stdio connection shared by all conversations in a host.
-//! No line from a provider is read past [`MAX_LINE`].
+//! At most one line is buffered, and never past [`MAX_LINE`]: a longer line
+//! is held up to the limit, refused, and the rest of it is not read.
 use crate::{bridge, codex, model::Provider};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -105,23 +106,26 @@ pub fn launch_in(
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_methods,
-    reason = "reuse one line, releasing large buffers"
+    reason = "reuse one line of at most 16 MiB, releasing large buffers"
 )]
 pub fn read(
     mut output: impl BufRead,
     mut dispatch: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut buf = String::new();
+    let mut buf = Vec::new();
     loop {
         buf.clear();
-        // Stop at the limit, so a line of any length costs no more than it.
+        // Stop at the limit. A longer line is held up to the limit, then
+        // refused, and the rest of it is never read.
         let n = io::Read::take(&mut output, MAX_LINE as u64)
-            .read_line(&mut buf)
+            .read_until(b'\n', &mut buf)
             .map_err(|e| e.to_string())?;
         if n == 0 {
             return Ok(());
         }
-        if !buf.ends_with('\n') {
+        // Size and ending first. The limit can fall inside a character,
+        // which is a line too long and not a malformed one.
+        if !buf.ends_with(b"\n") {
             return Err(if n < MAX_LINE {
                 "Incomplete provider event"
             } else {
@@ -129,9 +133,10 @@ pub fn read(
             }
             .into());
         }
-        dispatch(&buf)?;
+        let line = str::from_utf8(&buf).map_err(|_| "stream did not contain valid UTF-8")?;
+        dispatch(line)?;
         if buf.capacity() > 512 * 1024 {
-            buf = String::new()
+            buf = Vec::new()
         }
     }
 }
@@ -174,8 +179,8 @@ mod tests {
         assert_eq!(seen, [3, MAX_LINE, 3]);
     }
 
-    /// One byte more is refused. The rest of the line is never read, so a
-    /// line of any length costs no more than the limit.
+    /// One byte more is refused. The line is held up to the limit and the
+    /// rest of it is never read, so a line of any length costs the limit.
     #[test]
     fn a_line_over_the_limit_is_refused_without_reading_the_rest() {
         let pulled = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -192,6 +197,16 @@ mod tests {
             "{}",
             pulled.get()
         );
+        // A character that straddles the limit is the size refusal too, not
+        // a complaint about its first byte.
+        let ascii = io::repeat(b'x').take(MAX_LINE as u64 - 1);
+        let (result, seen, _) = lines(ascii.chain("\u{e9}\n{}\n".as_bytes()));
+        assert_eq!(result, Err("Provider line exceeds 16 MiB".into()));
+        assert!(seen.is_empty());
+        // Bytes that are not UTF-8 in a line within the limit are still refused as such.
+        let (result, seen, _) = lines(&b"{}\n\xff\n"[..]);
+        assert_eq!(result, Err("stream did not contain valid UTF-8".into()));
+        assert_eq!(seen, [3]);
         // A line that ends early is still an incomplete event.
         let (result, seen, _) = lines(&b"{}\n{\"event\""[..]);
         assert_eq!(result, Err("Incomplete provider event".into()));

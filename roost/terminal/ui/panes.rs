@@ -660,6 +660,8 @@ pub(super) fn run(
             v.finish_open(i == app.focus);
             dirty |= v.poll_search(now);
         }
+        // One bounded step towards a page that is shown plain meanwhile.
+        dirty |= carry::step();
         for i in 0..app.views.len() {
             if let Some(jump) = app.views[i].jump.take() {
                 if let Err(e) = app.jump(i, jump, control.size()) {
@@ -690,6 +692,8 @@ pub(super) fn run(
             dirty = true;
         }
         if dirty && now >= next {
+            // Only pages this frame looks at keep a walk going.
+            carry::forget();
             app.paint(&mut screen, control.size(), &mut out)?;
             dirty = false;
             next = Instant::now() + Duration::from_millis(8);
@@ -705,7 +709,10 @@ pub(super) fn run(
             .iter()
             .filter_map(|v| v.find.as_ref()?.deadline())
             .min();
-        let deadline = [dirty.then_some(next), escape, job, search]
+        // A walk has no clock to wait for, so the loop comes straight back
+        // to it after looking for input. With none pending this adds nothing.
+        let walk = carry::walking().then_some(now);
+        let deadline = [dirty.then_some(next), escape, job, search, walk]
             .into_iter()
             .flatten()
             .min();

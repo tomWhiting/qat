@@ -155,6 +155,8 @@ impl View {
                 {
                     let mut row = 1;
                     for (&id, msg) in self.messages.range(first..) {
+                        // On screen and still plain: keep its walk going.
+                        msg.wanted();
                         let start = row;
                         let skip = if id == first { offset } else { 0 };
                         let head = msg.head();

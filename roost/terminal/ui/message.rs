@@ -1,6 +1,6 @@
 use super::*;
 use carry::Carry;
-use roost_core::source::{PAGE, Source, Stamp, pages};
+use roost_core::source::{PAGE, Source, Stamp};
 
 // Never treat incoming control bytes as display styles. Only the QAT
 // renderer and this diff formatter can build styled rows.
@@ -21,32 +21,6 @@ impl Write for Limited<'_> {
         Ok(())
     }
 }
-/// How many pages of one item hand what they leave open to the next: 64 MiB
-/// of text. Reaching a page first reads the pages before it once, a page
-/// at a time, so this bounds that read. Later pages each start afresh.
-const CARRIED: usize = 1024;
-
-/// What each page of one item starts with, as far as it has been worked
-/// out: `starts[n]` for page `n`, from the first page on.
-#[expect(
-    clippy::disallowed_types,
-    reason = "one path and 56 bytes for each of at most 1,025 pages of one item"
-)]
-struct Trail {
-    path: std::sync::Arc<str>,
-    item: std::ops::Range<u64>,
-    stamp: Stamp,
-    starts: Vec<Carry>,
-}
-const _: () = assert!(size_of::<Carry>() <= 56);
-thread_local! {
-    /// The item last laid out. A second long item takes its place.
-    static TRAIL: std::cell::RefCell<Option<Trail>> = const { std::cell::RefCell::new(None) };
-    /// Pages read to find what an earlier page left open.
-    #[cfg(test)]
-    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// One page of an item whose text the backend keeps in a file.
 pub(super) struct Held {
     pub(super) source: Source,
@@ -56,6 +30,11 @@ pub(super) struct Held {
     /// Where `body` starts within the item, for naming a passage.
     pub(super) offset: u64,
     loaded: bool,
+    /// The rows were made from what the pages before leave open.
+    entered: bool,
+    /// The rows wait for that: plain ones, or ones made before the file
+    /// changed. They are made again once a look can have it.
+    pending: bool,
 }
 impl Held {
     #[expect(clippy::disallowed_types, reason = "one small record per file page")]
@@ -65,68 +44,21 @@ impl Held {
             stamp: None,
             offset: 0,
             loaded: false,
+            entered: false,
+            pending: false,
         })
     }
-    /// What the pages before this one leave open at its first line, given
-    /// this page's own text. `None` for an item of one page, which is laid
-    /// out as text is, and for a page that could not be read.
-    ///
-    /// The answer depends only on the file, so every way of reaching a
-    /// page agrees. Reading down an item costs nothing more, because each
-    /// page leaves its end for the next. Reaching a page first reads the
-    /// pages before it once, each alone, and keeps only their states.
-    #[expect(
-        clippy::disallowed_types,
-        clippy::disallowed_macros,
-        reason = "the trail of one item, bounded where it is declared"
-    )]
-    fn enter(&self, body: &str) -> Option<Carry> {
-        let (source, stamp) = (&self.source, self.stamp?);
-        if source.len() <= PAGE {
-            return None;
-        }
-        let n = ((source.page.start - source.item.start) / PAGE) as usize;
-        if n > CARRIED {
-            return Some(Carry::Prose);
-        }
-        TRAIL.with_borrow_mut(|slot| {
-            let known = slot.as_ref().is_some_and(|trail| {
-                *trail.path == *source.path && trail.item == source.item && trail.stamp == stamp
-            });
-            if !known {
-                *slot = Some(Trail {
-                    path: source.path.clone(),
-                    item: source.item.clone(),
-                    stamp,
-                    starts: vec![Carry::Start],
-                });
-            }
-            let starts = &mut slot.as_mut()?.starts;
-            while starts.len() <= n {
-                let before = starts.len() - 1;
-                let page = Source {
-                    page: pages(&source.item).nth(before)?,
-                    ..source.clone()
-                };
-                #[cfg(test)]
-                SCANNED.set(SCANNED.get() + 1);
-                match page.read() {
-                    Ok(read) if read.stamp == stamp => {
-                        starts.push(starts[before].after(&read.text))
-                    }
-                    // The file changed under the walk. The next look at
-                    // this page finds the new stamp and lays it out again.
-                    _ => {
-                        *slot = None;
-                        return Some(Carry::Prose);
-                    }
-                }
-            }
-            if starts.len() == n + 1 && n < CARRIED {
-                starts.push(starts[n].after(body));
-            }
-            Some(starts[n])
-        })
+    /// What the pages before this one leave open at its first byte. `None`
+    /// for an item of one page, which is laid out as text is, and for a
+    /// page that could not be read. `Some(None)` while it is not yet known.
+    fn enter(&self, body: &str) -> Option<Option<Carry>> {
+        let stamp = self.stamp?;
+        (self.source.len() > PAGE).then(|| carry::enter(&self.source, stamp, body))
+    }
+    /// Whether rows that wait for their state can now be made.
+    fn settle(&self) -> bool {
+        let waiting = self.stamp.filter(|_| self.pending);
+        waiting.is_some_and(|stamp| carry::ready(&self.source, stamp))
     }
     /// The size of an item of more than one page, for its one heading.
     #[expect(
@@ -157,7 +89,8 @@ impl Message {
             return;
         };
         let now = held.source.stamp().ok();
-        if now.is_some() && now == held.stamp && (held.loaded || self.cols == cols) {
+        let same = now.is_some() && now == held.stamp;
+        if same && !held.settle() && (held.loaded || self.cols == cols) {
             return;
         }
         // What an earlier page leaves open can change with the file while
@@ -174,13 +107,26 @@ impl Message {
                 held.source.notice(&error)
             }
         };
-        let changed = held.loaded && (moved || self.body != text);
-        if changed || !held.loaded {
+        let changed = held.loaded && self.body != text;
+        // Rows made from an earlier state of the file stay until the state
+        // in this one is known. They are not made again from a guess.
+        held.pending |= moved && held.entered;
+        if changed || held.settle() || !held.loaded {
             // The styled copy went with the text, so lay it out again.
             self.cols = 0;
         }
         held.loaded = true;
         self.body = text;
+    }
+    /// Called for each page a frame shows. One whose rows still wait for
+    /// their state asks the walk for it. A page that is only measured, or
+    /// that has left the screen, does not, so nothing is walked for it.
+    pub(super) fn wanted(&self) {
+        if let Some(held) = self.file.as_ref().filter(|held| held.pending)
+            && let Some(stamp) = held.stamp
+        {
+            carry::want(&held.source, stamp);
+        }
     }
     /// Give back the text of a page that is no longer on screen. The height
     /// stays, so walking past it again reads nothing.
@@ -234,6 +180,9 @@ impl Message {
             return;
         }
         self.cols = cols;
+        if let Some(held) = &mut self.file {
+            (held.entered, held.pending) = (false, false);
+        }
         if self.tool() {
             return self.arrange(cols, rich);
         }
@@ -249,9 +198,14 @@ impl Message {
             let more = self.tail() == 0;
             let drawn = match enter {
                 // A page of a longer item starts where the last one stopped.
-                Some(enter) => carry::page(&self.body, more, cols, enter, writer),
+                Some(Some(enter)) => carry::page(&self.body, more, cols, enter, writer),
+                // Where that is has still to be walked to. Plain until then.
+                Some(None) => Ok(()),
                 None => render(self.shown(), cols, writer),
             };
+            if let (Some(held), Some(known)) = (&mut self.file, enter) {
+                (held.entered, held.pending) = (known.is_some(), known.is_none());
+            }
             if drawn.is_err() {
                 styled.clear()
             }
@@ -348,6 +302,7 @@ pub(super) fn editable<'a>(
 )]
 mod tests {
     use super::*;
+    use carry::SCANNED;
     use roost_core::source::{PAGE, pages};
 
     struct Rows(Vec<Vec<u8>>);
@@ -560,39 +515,198 @@ mod tests {
         assert!(look(&mut pages[3], cols)[0].starts_with("[Cannot read bytes"));
     }
 
-    /// State is carried through the first 1,024 pages of an item. A page
-    /// past them starts afresh, as it did before, and reads nothing else.
-    #[test]
-    fn a_page_past_the_carried_length_starts_afresh_without_reading_back() {
+    /// A sparse file whose item starts with `before` bytes of holes.
+    fn sparse(name: &str, before: u64, text: &str) -> (String, std::ops::Range<u64>) {
         let dir = std::env::temp_dir().join(format!("roost-carry-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("vast").into_os_string().into_string().unwrap();
-        let edge = CARRIED as u64 * PAGE;
+        let path = dir.join(name).into_os_string().into_string().unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, text.as_bytes(), before).unwrap();
+        (path, 0..before + text.len() as u64)
+    }
+    fn nth(path: &str, item: &std::ops::Range<u64>, n: u64) -> Message {
+        let from = n * PAGE;
+        held(path, from..(from + PAGE).min(item.end), item.clone())
+    }
+
+    /// Do what the event loop does while a walk is pending, and return the
+    /// most pages any one step read.
+    fn settle() -> usize {
+        let mut most = 0;
+        while carry::walking() {
+            let before = SCANNED.get();
+            carry::step();
+            most = most.max(SCANNED.get() - before);
+        }
+        most
+    }
+
+    /// A page reached cold, far into an item, is shown plain until the
+    /// pages before it have been walked a bounded step at a time. It is
+    /// never drawn from a guess, and nothing runs once the walk is done.
+    #[test]
+    fn a_cold_jump_far_into_an_item_is_plain_until_its_state_is_known() {
+        let edge = 1024 * PAGE;
         let mut code = String::from("\n\x60\x60\x60rust\n");
         while code.len() < PAGE as usize + 400 {
             code.push_str("let a = 1;\n");
         }
-        // A sparse file: the pages before the fence are holes.
-        let file = std::fs::File::create(&path).unwrap();
-        std::os::unix::fs::FileExt::write_all_at(&file, code.as_bytes(), edge - 100).unwrap();
-        let item = 0..edge - 100 + code.len() as u64;
-        let (carried, past) = (edge..edge + PAGE, edge + PAGE..item.end);
+        let (path, item) = sparse("cold", edge - 100, &code);
+        let mut past = nth(&path, &item, 1025);
         SCANNED.set(0);
-        let rows = look(&mut held(&path, past, item.clone()), 40);
-        assert!(
-            rows[0].contains("let") && !rows[0].starts_with("│ "),
-            "{:?}",
-            rows[0]
-        );
-        assert_eq!(SCANNED.get(), 0);
-        // The last carried page costs one bounded walk over those before it.
-        let rows = look(&mut held(&path, carried, item), 40);
+        repaint(&mut [], &mut [&mut past], 40);
+        let plain = rows(&past.line());
+        assert_eq!(plain[0], "let a = 1;");
+        assert!(SCANNED.get() <= 32, "the look read {} pages", SCANNED.get());
+        let most = settle();
+        assert!(most <= 32, "one step read {most} pages");
+        assert_eq!(SCANNED.get(), 1025);
+        let rows = look(&mut past, 40);
         assert!(
             rows[0].starts_with("│ ") && rows[0].contains("let"),
             "{:?}",
             rows[0]
         );
-        assert_eq!(SCANNED.get(), CARRIED);
+        // Nothing is left to do, and the page before is known from here.
+        assert_eq!((settle(), SCANNED.get()), (0, 1025));
+        assert!(look(&mut nth(&path, &item, 1024), 40)[0].starts_with("│ "));
+        assert_eq!(SCANNED.get(), 1025);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// What one repaint does. It may measure pages it does not show, and
+    /// only the pages it shows ask the walk for what they still wait for.
+    fn repaint(crossed: &mut [&mut Message], shown: &mut [&mut Message], cols: usize) {
+        carry::forget();
+        for message in crossed {
+            look(message, cols);
+        }
+        for message in shown {
+            look(message, cols);
+            message.wanted();
+        }
+    }
+
+    /// A walk goes on only for pages a repaint still looks at. Once the
+    /// page it was for has left the screen nothing more is read, the loop
+    /// has no reason to come straight back, and what was reached is kept.
+    #[test]
+    fn a_walk_stops_when_the_page_it_was_for_leaves_the_screen() {
+        let mut code = String::from("\n\x60\x60\x60rust\n");
+        while code.len() < PAGE as usize + 400 {
+            code.push_str("let a = 1;\n");
+        }
+        let (path, item) = sparse("left", 1024 * PAGE - 100, &code);
+        let (mut far, mut first) = (nth(&path, &item, 1025), nth(&path, &item, 0));
+        SCANNED.set(0);
+        repaint(&mut [], &mut [&mut far], 40);
+        assert!(carry::walking());
+        for _ in 0..4 {
+            carry::step();
+        }
+        assert_eq!(SCANNED.get(), 4 * 32);
+        // The view goes back to the start of the item. The frame that
+        // takes it there measures from the page it is leaving.
+        repaint(&mut [&mut far], &mut [&mut first], 40);
+        assert!(!carry::walking(), "a walk went on for a page off screen");
+        assert!(!carry::step() && SCANNED.get() == 4 * 32);
+        // Coming back takes the walk up where it stopped.
+        repaint(&mut [], &mut [&mut far], 40);
+        assert!(carry::walking());
+        settle();
+        assert_eq!(SCANNED.get(), 1025);
+        assert!(look(&mut far, 40)[0].starts_with("│ "));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// A fence that opens just past 64 MiB is one fence to a reader going
+    /// down through it, and back up through the pages already seen.
+    #[test]
+    fn a_fence_far_into_an_item_reads_down_and_back_up_as_one_fence() {
+        let edge = 1024 * PAGE;
+        let mut text = String::from("\nProse before.\n\x60\x60\x60rust\n");
+        while text.len() < 2 * PAGE as usize + 400 {
+            text.push_str("let a = 1;\n");
+        }
+        text.push_str("\x60\x60\x60\n\nAfter the code, **bold**.\n");
+        fill(&mut text, 3 * PAGE as usize + 400);
+        let (path, item) = sparse("deep", edge + 300, &text);
+        let mut pages: Vec<Message> = (1024..1028).map(|n| nth(&path, &item, n)).collect();
+        repaint(&mut [], &mut [&mut pages[0]], 40);
+        settle();
+        let down: Vec<Vec<String>> = pages.iter_mut().map(|m| look(m, 40)).collect();
+        assert!(down[0].iter().any(|row| row.contains("╭─ rust")));
+        assert!(
+            down[1].iter().all(|row| row.starts_with("│ ")),
+            "{:?}",
+            down[1][0]
+        );
+        let close = down[2].iter().position(|row| row.contains("╰─")).unwrap();
+        assert!(down[2][..close].iter().all(|row| row.starts_with("│ ")));
+        assert!(down[2][close + 2].starts_with("After the code, \u{1b}["));
+        let fenced = |rows: &Vec<String>| {
+            rows.iter()
+                .any(|row| row.contains('╭') || row.contains('│'))
+        };
+        assert!(!fenced(&down[3]) && !down[2][close + 1..].iter().any(|row| row.contains('│')));
+        // Back up, with the text given back in between, reading nothing new.
+        let read = SCANNED.get();
+        for n in [2, 1, 0] {
+            pages[n].release();
+            pages[n].cols = 0;
+            assert_eq!(look(&mut pages[n], 40), down[n], "page {n} going back up");
+        }
+        assert_eq!(SCANNED.get(), read);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// A line longer than a page is cut part way through. What follows the
+    /// cut is the rest of that line, whatever it looks like.
+    #[test]
+    fn a_fence_marker_after_a_cut_inside_a_long_line_opens_nothing() {
+        let long = "x".repeat(PAGE as usize);
+        // The first page ends just before the marker in the first long
+        // line, and the fourth just before the one that ends a line of code.
+        let mut text = format!("Before.\n{}\x60\x60\x60rust{long}\n", &long[8..]);
+        text.push_str("After the line, **bold**.\n");
+        fill(&mut text, 3 * PAGE as usize);
+        text.push_str("\x60\x60\x60rust\nlet a = 1;\n");
+        text.push_str(&"x".repeat(4 * PAGE as usize - text.len()));
+        text.push_str(&format!("\x60\x60\x60{}\n", " ".repeat(5000)));
+        text.push_str("let b = 2;\n\x60\x60\x60\nLast **words**.\n");
+        let (_, mut pages) = item("cut", &text);
+        let rows: Vec<Vec<String>> = pages.iter_mut().map(|m| look(m, 80)).collect();
+        assert!(
+            pages[1].body.starts_with("\x60\x60\x60rustxxx"),
+            "{:?}",
+            &pages[1].body[..9]
+        );
+        assert!(
+            pages[4].body.starts_with("\x60\x60\x60   "),
+            "{:?}",
+            &pages[4].body[..9]
+        );
+        let all = rows.concat();
+        // One real fence, opened by the line that starts with a marker.
+        assert_eq!(all.iter().filter(|row| row.contains('╭')).count(), 1);
+        let after = all
+            .iter()
+            .position(|row| row.contains("After the line"))
+            .unwrap();
+        assert!(
+            all[after].starts_with("After the line, \u{1b}["),
+            "{:?}",
+            all[after]
+        );
+        // The marker that ends a long line of code does not close its fence.
+        let b = all.iter().position(|row| row.contains("let")).unwrap();
+        let b = b
+            + 1
+            + all[b + 1..]
+                .iter()
+                .position(|row| row.contains("let"))
+                .unwrap();
+        assert!(all[b].starts_with("│ "), "{:?}", all[b]);
+        assert!(all[b + 1].contains("╰─") && all[b + 2].starts_with("Last \u{1b}["));
     }
 }

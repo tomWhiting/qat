@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in backend names files and byte ranges. Roost reads them by position.
 
-Run all cases, or name one: preview, files, mixed, stream, tools, refused, fence, line.
+Run all cases, or name one: preview, files, mixed, stream, tools, refused, fence, far, left, line.
 """
 import json
 import os
@@ -61,6 +61,30 @@ def fenced_text():
     return text, int(text.encode()[64 * 1024:].split(b"\n")[1][5:10])
 
 
+def far_text():
+    """A fence that opens just past 64 MiB, crosses a page end and ends the item.
+
+    Returns the text and the number of the first line of code in the page after the opener's."""
+    edge = 1026 * 64 * 1024
+    prose = "".join(f"{f'prose {n:08} far before the code':<63}\n" for n in range((edge - 640) // 64))
+    code = [f"far_{n:05} = {n}  # code far into the item" for n in range(120)]
+    text = prose + "\n".join(["\x60\x60\x60python", *code, "far-last-line", "\x60\x60\x60"])
+    return text, int(text[edge:edge + 200].split("\n")[1][4:9])
+
+
+def cpu(binary):
+    """Processor seconds used so far by this binary's views."""
+    import subprocess
+    rows = subprocess.run(["ps", "-axo", "time=,command="], capture_output=True, text=True).stdout
+    total = 0.0
+    for row in rows.splitlines():
+        time_, _, command = row.strip().partition(" ")
+        if command.strip().startswith(f"{binary} attach"):
+            minutes, _, seconds = time_.rpartition(":")
+            total += 60 * int(minutes.rpartition(":")[2] or 0) + float(seconds)
+    return total
+
+
 def backend():
     store = Path(os.environ["READS_STORE"])
 
@@ -109,8 +133,8 @@ def backend():
             kept("answer", "answer")
         elif op["text"] == "vast":
             item("vast", file="/nowhere/at-all", start=0, end=2**64 - 1)
-        elif op["text"] == "fence":
-            kept("fenced", "fenced")
+        elif op["text"] in ("fence", "far", "vast-holes"):
+            kept(op["text"], "fenced")
         elif op["text"] == "line":
             item("before", text="short text before the long line")
             try:
@@ -414,6 +438,79 @@ def fence(store):
           flush=True)
 
 
+def far(store):
+    """Past 64 MiB a fence is still one box: at the end reached cold, and reading down from a hit."""
+    text, across = far_text()
+    assert len(text) > 1026 * 64 * 1024 and 5 < across < 30, across
+    (store / "fenced").write_text(text)
+    smoke.cli("ask", "far")
+    ready()
+    view = View("attach", "1")
+    # Straight to the end. The page is plain until 1,026 pages before it have been walked.
+    view.until("  ╰─")
+    rows = view.lines()
+    at = rows.index("  │ far-last-line")
+    assert rows[at + 1] == "  ╰─" and at >= 12, rows
+    assert all(re.fullmatch(r"  │ far_\d{5} = \d+  # code far into the item", row) for row in rows[1:at]), rows
+    # Nothing is left to walk, so the view waits and uses no processor.
+    before = cpu(smoke.binary)
+    time.sleep(.5)
+    assert cpu(smoke.binary) - before < .1, "the view went on working with nothing to walk"
+    # From a hit in the opener's page, then down across the page end.
+    find(view, "far_00002")
+    deadline = time.monotonic() + 10
+    while True:
+        rows = view.lines()
+        shown = [row for row in rows if "far_" in row]
+        numbers = [int(row[8:13]) for row in shown]
+        assert shown == [f"  │ far_{n:05} = {n}  # code far into the item" for n in numbers], rows
+        assert numbers == list(range(numbers[0], numbers[0] + len(numbers))), rows
+        if numbers[0] + 3 < across < numbers[-1] - 3:
+            break
+        assert time.monotonic() < deadline and numbers[-1] < across + 16, rows
+        view.send(b"\x1b[B" * 4)
+    view.send(b"\x1b[F\x15")
+    view.detach()
+    print("A fence past 64 MiB: one box at the end reached cold and reading down, idle afterwards OK",
+          flush=True)
+
+
+def left(store):
+    """A walk towards a page stops once the page has left the screen, and is taken up again on return."""
+    size = 2 << 30
+    tail = "\n\x60\x60\x60python\n" + "x = 1\n" * 30 + "left-last-line\n\x60\x60\x60"
+    with open(store / "fenced", "wb") as file:
+        # A sparse file: 2 GiB of holes between the first line and the fence.
+        file.write(b"left-first-line\n")
+        file.seek(size - len(tail))
+        file.write(tail.encode())
+    smoke.cli("ask", "vast-holes")
+    ready()
+    view = View("attach", "1")
+    # The end is shown plain at once, while 32,767 pages before it are still to walk.
+    shown = view.until("left-last-line")
+    assert "│ left-last-line" not in shown, "the walk was over before the view could leave"
+    view.send(b"\x1b[5;2~")
+    view.until("left-first-line")
+    before = cpu(smoke.binary)
+    time.sleep(.5)
+    used = cpu(smoke.binary) - before
+    assert used < .1, f"the walk went on for a page off screen: {used:.2f} s of processor in 0.5 s"
+    # Back at the end the walk goes on from where it stopped, then the view is idle again.
+    view.send(b"\x1b[F")
+    deadline = time.monotonic() + 30
+    while "  │ left-last-line" not in (rows := view.lines()):
+        assert time.monotonic() < deadline, rows
+    assert rows[rows.index("  │ left-last-line") + 1] == "  ╰─", rows
+    before = cpu(smoke.binary)
+    time.sleep(.5)
+    assert cpu(smoke.binary) - before < .1, "the view went on working with nothing to walk"
+    view.send(b"\x15")
+    view.detach()
+    print("A walk for a page that left the screen stopped, and went on when the page came back OK",
+          flush=True)
+
+
 def line(store):
     """An adapter line over the 16 MiB limit is refused, not read whole, and one error says so."""
     smoke.cli("ask", "line")
@@ -523,7 +620,7 @@ def tools(store):
 
 def test(cases):
     cases_ = (("preview", preview), ("files", files), ("mixed", mixed), ("stream", stream),
-              ("tools", tools), ("refused", refused), ("fence", fence), ("line", line))
+              ("tools", tools), ("refused", refused), ("fence", fence), ("far", far), ("left", left), ("line", line))
     for name, case in cases_:
         if cases and name not in cases:
             continue
