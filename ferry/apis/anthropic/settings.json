@@ -1,0 +1,27 @@
+{
+  "surface": {
+    "entry": "src/index.ts",
+    "client": "Anthropic",
+    "tsconfig": "tsconfig.json",
+    "internal": "^_"
+  },
+  "client": {
+    "construct": [
+      {
+        "apiKey": "ferry-api-key"
+      }
+    ]
+  },
+  "emit": {
+    "excludeHeaders": [
+      {
+        "pattern": "^x-stainless-",
+        "why": "it identifies the TypeScript SDK and its runtime"
+      },
+      {
+        "pattern": "^user-agent$",
+        "why": "it names the TypeScript SDK"
+      }
+    ]
+  }
+}

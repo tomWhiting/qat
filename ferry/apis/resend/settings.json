@@ -1,0 +1,21 @@
+{
+  "surface": {
+    "entry": "src/index.ts",
+    "client": "Resend",
+    "tsconfig": "tsconfig.json",
+    "internal": "^_"
+  },
+  "client": {
+    "construct": [
+      "ferry-api-key"
+    ]
+  },
+  "emit": {
+    "excludeHeaders": [
+      {
+        "pattern": "^user-agent$",
+        "why": "it names the TypeScript SDK"
+      }
+    ]
+  }
+}

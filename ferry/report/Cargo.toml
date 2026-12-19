@@ -1,0 +1,13 @@
+[package]
+name = "ferry-report"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Turns a generated crate's ledger into findings and a coverage list."
+
+# Only the runtime written here, for its JSON reader and writer.
+[dependencies]
+ferry-rt = { path = "../runtime" }
+
+# Standalone: not a member of any enclosing workspace.
+[workspace]

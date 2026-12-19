@@ -1,0 +1,15 @@
+[package]
+name = "ferry-rt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runtime copied verbatim into each generated SDK crate as `rt`."
+
+[lib]
+path = "src/lib.rs"
+
+# Nothing ships that was not written here.
+[dependencies]
+
+# Standalone: the sources are copied into generated crates, not linked.
+[workspace]

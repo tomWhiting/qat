@@ -1,0 +1,3 @@
+# The repository root bans heap types for the pager. Generated SDK code owns
+# decoded values, request bodies and header lists on the heap by design, so
+# this crate and every crate that copies it carry their own lint settings.

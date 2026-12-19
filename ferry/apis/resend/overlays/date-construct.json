@@ -1,0 +1,114 @@
+{
+ "purpose": "Acceptance check 4: one construct the generator does not support (a required Date member) on a new method, with its specification entry.",
+ "sdk": {
+  "src/emails/emails.ts": {
+   "replace": [
+    {
+     "find": "import type { RequestOptions } from '../common/interfaces/request-options.interface';",
+     "with": "import type { RequestOptions } from '../common/interfaces/request-options.interface';\nimport type { Response } from '../interfaces';\n\nexport interface SnoozeEmailOptions {\n  until: Date;\n  reason?: string;\n}\n\nexport interface SnoozeEmailResponseSuccess {\n  object: 'email';\n  id: string;\n  snoozed_until: string;\n}\n\nexport type SnoozeEmailResponse = Response<SnoozeEmailResponseSuccess>;"
+    },
+    {
+     "find": "    this.receiving = new Receiving(resend);\n  }\n",
+     "with": "    this.receiving = new Receiving(resend);\n  }\n\n  async snooze(\n    id: string,\n    payload: SnoozeEmailOptions,\n    requestOptions: RequestOptions = {},\n  ): Promise<SnoozeEmailResponse> {\n    const data = await this.resend.post<SnoozeEmailResponseSuccess>(\n      `/emails/${id}/snooze`,\n      { until: payload.until.toISOString(), reason: payload.reason },\n      requestOptions,\n    );\n    return data;\n  }\n"
+    }
+   ]
+  }
+ },
+ "spec": [
+  {
+   "parent": "/paths",
+   "member": "/emails/{email_id}/snooze",
+   "value": {
+    "post": {
+     "operationId": "snoozeEmail",
+     "summary": "Snooze a scheduled email",
+     "parameters": [
+      {
+       "name": "email_id",
+       "in": "path",
+       "required": true,
+       "schema": {
+        "type": "string"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "until"
+         ],
+         "properties": {
+          "until": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "reason": {
+           "type": "string",
+           "maxLength": 200
+          }
+         }
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "OK",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "object": {
+            "type": "string"
+           },
+           "id": {
+            "type": "string"
+           },
+           "snoozed_until": {
+            "type": "string",
+            "format": "date-time"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "fixtures": [
+  {
+   "name": "snooze, a Date sent as toISOString writes it",
+   "source": "hand-written for the overlay; the response follows the overlay's own specification entry",
+   "op": "emails.snooze#0",
+   "args": [
+    "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    {
+     "until": "2026-12-24T18:30:00.250Z",
+     "reason": "holiday"
+    }
+   ],
+   "response": {
+    "status": 200,
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ]
+    ],
+    "body": {
+     "object": "email",
+     "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+     "snoozed_until": "2026-12-24T18:30:00.250Z"
+    }
+   }
+  }
+ ]
+}

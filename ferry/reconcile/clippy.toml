@@ -1,0 +1,4 @@
+# Reconciliation holds the specification, the SDK facts and its output on the
+# heap; all three are bounded by the size of the inputs it is given, and its
+# recursion is bounded by the limits in `src/lib.rs`. It does not inherit lint
+# settings from an enclosing directory.

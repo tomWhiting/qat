@@ -1,0 +1,426 @@
+[
+ {
+  "name": "send email, renamed members and idempotency key",
+  "source": "hand-written to the specification's request and response schemas",
+  "op": "emails.send#0",
+  "args": [
+   {
+    "from": "Acme <onboarding@resend.dev>",
+    "to": [
+     "delivered@resend.dev"
+    ],
+    "subject": "hello world",
+    "html": "<p>it works!</p>",
+    "replyTo": "support@acme.test",
+    "scheduledAt": "2026-12-20T09:00:00Z",
+    "tags": [
+     {
+      "name": "category",
+      "value": "confirm_email"
+     }
+    ],
+    "attachments": [
+     {
+      "filename": "invoice.pdf",
+      "content": "JVBERi0=",
+      "contentType": "application/pdf"
+     }
+    ],
+    "headers": {
+     "X-Entity-Ref-ID": "123"
+    }
+   },
+   {
+    "idempotencyKey": "welcome-user/123"
+   }
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e794"
+   }
+  }
+ },
+ {
+  "name": "get email, null members stay null and absent members stay absent",
+  "source": "hand-written to the specification's response schema",
+  "op": "emails.get#0",
+  "args": [
+   "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "email",
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "to": [
+     "delivered@resend.dev"
+    ],
+    "from": "Acme <onboarding@resend.dev>",
+    "created_at": "2023-04-03T22:13:42.674981+00:00",
+    "subject": "Hello World",
+    "html": "Congrats on sending your <strong>first email</strong>!",
+    "text": null,
+    "bcc": null,
+    "cc": null,
+    "reply_to": null,
+    "last_event": "delivered",
+    "scheduled_at": null,
+    "tags": [
+     {
+      "name": "category",
+      "value": "confirm_email"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "send email, validation error",
+  "source": "hand-written",
+  "op": "emails.send#0",
+  "args": [
+   {
+    "from": "Acme <onboarding@resend.dev>",
+    "to": "delivered@resend.dev",
+    "subject": "hello",
+    "text": "hi"
+   }
+  ],
+  "response": {
+   "status": 422,
+   "body": {
+    "statusCode": 422,
+    "name": "validation_error",
+    "message": "The `from` field must be a verified domain."
+   }
+  }
+ },
+ {
+  "name": "send email, rate limited",
+  "source": "hand-written",
+  "op": "emails.send#0",
+  "args": [
+   {
+    "from": "Acme <onboarding@resend.dev>",
+    "to": "delivered@resend.dev",
+    "subject": "hello",
+    "text": "hi"
+   }
+  ],
+  "response": {
+   "status": 429,
+   "body": {
+    "statusCode": 429,
+    "name": "rate_limit_exceeded",
+    "message": "Too many requests."
+   }
+  }
+ },
+ {
+  "name": "list emails, query values needing escapes",
+  "source": "hand-written to the specification's response schema",
+  "op": "emails.list#0",
+  "args": [
+   {
+    "limit": 2,
+    "after": "a b&c_d-e.f"
+   }
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "list",
+    "has_more": false,
+    "data": []
+   }
+  }
+ },
+ {
+  "name": "create contact, false is sent",
+  "source": "hand-written to the specification's response schema",
+  "op": "contacts.create#0",
+  "args": [
+   {
+    "email": "steve.wozniak@gmail.com",
+    "firstName": "Steve",
+    "lastName": "Wozniak",
+    "unsubscribed": false
+   }
+  ],
+  "response": {
+   "status": 201,
+   "body": {
+    "object": "contact",
+    "id": "479e3145-dd38-476b-932c-529ceb705947"
+   }
+  }
+ },
+ {
+  "name": "batch send, array body",
+  "source": "hand-written to the specification's response schema",
+  "op": "batch.send#0",
+  "args": [
+   [
+    {
+     "from": "Acme <onboarding@resend.dev>",
+     "to": [
+      "a@example.com"
+     ],
+     "subject": "one",
+     "text": "1"
+    },
+    {
+     "from": "Acme <onboarding@resend.dev>",
+     "to": [
+      "b@example.com"
+     ],
+     "subject": "two",
+     "html": "<p>2</p>"
+    }
+   ]
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "data": [
+     {
+      "id": "ae2014de-c168-4c61-8267-70d2662a1ce1"
+     },
+     {
+      "id": "faccb7a5-8a28-4e9a-ac64-8da1cc3bc1cb"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "typed caller, send without attachments",
+  "source": "hand-written to the specification's request and response schemas",
+  "op": "emails.send#0",
+  "args": [
+   {
+    "from": "Acme <onboarding@resend.dev>",
+    "to": [
+     "delivered@resend.dev"
+    ],
+    "subject": "hello world",
+    "html": "<p>it works!</p>",
+    "replyTo": "support@acme.test",
+    "scheduledAt": "2026-12-20T09:00:00Z",
+    "tags": [
+     {
+      "name": "category",
+      "value": "confirm_email"
+     }
+    ]
+   },
+   {
+    "idempotencyKey": "welcome-user/123"
+   }
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e794"
+   }
+  }
+ },
+ {
+  "name": "remove domain",
+  "source": "the specification's example at /paths/~1domains~1{domain_id}/delete/responses/200",
+  "op": "domains.remove#0",
+  "args": [
+   "d91cd9bd-1176-453e-8fc1-35364d380206"
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "domain",
+    "id": "d91cd9bd-1176-453e-8fc1-35364d380206",
+    "deleted": true
+   }
+  }
+ },
+ {
+  "name": "cancel email",
+  "source": "the specification's example at /paths/~1emails~1{email_id}~1cancel/post/responses/200",
+  "op": "emails.cancel#0",
+  "args": [
+   "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "email",
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"
+   }
+  }
+ },
+ {
+  "name": "get contact by id, empty properties map",
+  "source": "the specification's example at /paths/~1contacts~1{id}/get/responses/200",
+  "op": "contacts.get#0",
+  "args": [
+   "e169aa45-1ecf-4183-9955-b1499d5701d3"
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "contact",
+    "id": "e169aa45-1ecf-4183-9955-b1499d5701d3",
+    "email": "steve.wozniak@gmail.com",
+    "first_name": "Steve",
+    "last_name": "Wozniak",
+    "created_at": "2023-10-06 23:47:56.678+00",
+    "unsubscribed": false,
+    "properties": {}
+   }
+  }
+ },
+ {
+  "name": "reschedule email, renamed member",
+  "source": "the specification's example at /paths/~1emails~1{email_id}/patch/responses/200",
+  "op": "emails.update#0",
+  "args": [
+   {
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "scheduledAt": "2026-12-24T18:30:00.000Z"
+   }
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "email",
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"
+   }
+  }
+ },
+ {
+  "name": "get domain with records",
+  "source": "the specification's example at /paths/~1domains~1{domain_id}/get/responses/200 (members the specification gives no example for are filled by hand)",
+  "op": "domains.get#0",
+  "args": [
+   "d91cd9bd-1176-453e-8fc1-35364d380206"
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "domain",
+    "id": "d91cd9bd-1176-453e-8fc1-35364d380206",
+    "name": "example.com",
+    "status": "not_started",
+    "created_at": "2023-04-26 20:21:26.347412+00",
+    "region": "us-east-1",
+    "open_tracking": true,
+    "click_tracking": true,
+    "tracking_subdomain": "links",
+    "capabilities": {
+     "sending": "enabled",
+     "receiving": "enabled"
+    },
+    "records": [
+     {
+      "record": "SPF",
+      "name": "send",
+      "type": "MX",
+      "ttl": "Auto",
+      "status": "pending",
+      "value": "feedback-smtp.us-east-1.amazonses.com",
+      "priority": 10
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "list api keys with a limit",
+  "source": "the specification's example at /paths/~1api-keys/get/responses/200 (members the specification gives no example for are filled by hand)",
+  "op": "apiKeys.list#0",
+  "args": [
+   {
+    "limit": 10
+   }
+  ],
+  "response": {
+   "status": 200,
+   "body": {
+    "object": "list",
+    "has_more": false,
+    "data": [
+     {
+      "id": "91f3200a-df72-4654-b0cd-f202395f5354",
+      "name": "Production",
+      "created_at": "2023-10-06 23:47:56.678+00",
+      "last_used_at": "2023-10-06 23:47:56.678+00"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "create api key",
+  "source": "the specification's example at /paths/~1api-keys/post/responses/201 (members the specification gives no example for are filled by hand); the specification returns \"object\", which the SDK type does not declare, so the generated type keeps it as an extra member",
+  "op": "apiKeys.create#0",
+  "args": [
+   {
+    "name": "Production",
+    "permission": "sending_access"
+   }
+  ],
+  "response": {
+   "status": 201,
+   "body": {
+    "object": "api_key",
+    "id": "dacf4072-4119-4d88-932f-6202748ac7c8",
+    "token": "re_example_token"
+   }
+  },
+  "allow": [
+   "object"
+  ]
+ },
+ {
+  "name": "create domain",
+  "source": "the specification's example at /paths/~1domains/post/responses/201 (members the specification gives no example for are filled by hand); the specification returns \"object\", which the SDK type does not declare, so the generated type keeps it as an extra member",
+  "op": "domains.create#0",
+  "args": [
+   {
+    "name": "example.com",
+    "region": "us-east-1"
+   }
+  ],
+  "response": {
+   "status": 201,
+   "body": {
+    "object": "domain",
+    "id": "4dd369bc-aa82-4ff3-97de-514ae3000ee0",
+    "name": "example.com",
+    "created_at": "2023-10-06 23:47:56.678+00",
+    "status": "pending",
+    "capabilities": {
+     "sending": "enabled",
+     "receiving": "enabled"
+    },
+    "records": [
+     {
+      "record": "SPF",
+      "name": "send",
+      "type": "MX",
+      "ttl": "Auto",
+      "status": "pending",
+      "value": "feedback-smtp.us-east-1.amazonses.com",
+      "priority": 10
+     }
+    ],
+    "region": "us-east-1",
+    "open_tracking": true,
+    "click_tracking": true,
+    "tracking_subdomain": "links"
+   }
+  },
+  "allow": [
+   "object"
+  ]
+ }
+]

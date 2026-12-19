@@ -1,0 +1,4 @@
+# The generator holds the facts it is given, the lowered types and the text of
+# every file it writes in memory on the heap; all are bounded by the size of
+# the facts file. It does not inherit lint settings from an enclosing
+# directory.

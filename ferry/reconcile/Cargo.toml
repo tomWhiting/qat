@@ -1,0 +1,20 @@
+[package]
+name = "ferry-reconcile"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Relates what an SDK was seen to do to what its API specification declares."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferry-reconcile"
+path = "src/main.rs"
+
+# Only the runtime written here, for its JSON reader and writer.
+[dependencies]
+ferry-rt = { path = "../runtime" }
+
+# Standalone: not a member of any enclosing workspace.
+[workspace]

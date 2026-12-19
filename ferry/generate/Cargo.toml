@@ -1,0 +1,13 @@
+[package]
+name = "ferry-generate"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Turns the extractor's facts about an SDK into a Rust crate, its ledger and its verification cases."
+
+# Only the runtime written here, for its JSON reader and writer.
+[dependencies]
+ferry-rt = { path = "../runtime" }
+
+# Standalone: not a member of any enclosing workspace.
+[workspace]
