@@ -30,6 +30,10 @@ impl SentenceBuffer {
         }
     }
 
+    pub(crate) fn pending(&self) -> &str {
+        &self.buf
+    }
+
     /// End of a block or of the reply: the tail is a sentence.
     pub fn flush(&mut self, out: &mut Vec<String>) {
         let tail = std::mem::take(&mut self.buf);

@@ -295,3 +295,39 @@ fn cancellation_stops_a_running_command() {
     assert!(error.to_string().contains("listener stopped"), "{error}");
     assert_eq!(lines.len(), 1);
 }
+
+/// Synthesis of the first sentence can take longer than the command
+/// takes to produce a complete reply. It must not fill the provider pipe.
+#[test]
+fn drains_the_providers_final_record_while_the_first_sentence_is_busy() {
+    let dir = scratch("drain");
+    let (first, _) = reply(1, 100);
+    fs::write(dir.join("first"), first).unwrap();
+    let tail = format!(
+        "{}{{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{}\"}}\n",
+        stop("end_turn"),
+        "x".repeat(512 * 1024)
+    );
+    fs::write(dir.join("tail"), tail).unwrap();
+    let program = stub(
+        &dir,
+        &format!(
+            "cd '{}'\ncat >/dev/null\ncat first\ncat tail && touch drained",
+            dir.display()
+        ),
+    );
+    let drained = dir.join("drained");
+    let (result, lines) = run(program, doc(64), move |_| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !drained.exists() {
+            if Instant::now() > deadline {
+                return Err(io::Error::other("reply blocked by synthesis"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    });
+    assert!(result.expect("provider finished during synthesis").complete);
+    assert_eq!(lines.len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}

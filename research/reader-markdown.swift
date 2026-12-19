@@ -25,7 +25,13 @@ struct ReaderMarkup {
         check(ReaderMarkdown.style("*value_").attributed.string == "*value_", "literal mismatched emphasis")
         check(ReaderMarkdown.style("**one** _two_ *three*").attributed.string == "one two three", "paired emphasis")
         let literal = "```\n# literal | *literal*\n```"
-        check(ReaderMarkdown.style(literal).attributed.string == literal, "fenced code stays literal")
+        let code = ReaderMarkdown.style(literal)
+        let rendered = code.attributed.string
+        check(rendered == "# literal | *literal*\n", "only the two fence lines disappear")
+        let body = (literal as NSString).range(of: rendered)
+        let span = NSRange(location: 0, length: rendered.utf16.count)
+        check(code.source(span) == body && code.display(body) == span, "literal code body maps to original")
+        check(code.display(NSRange(location: 0, length: 3)) == nil, "hidden opening fence")
         let oversized = String(repeating: "| --- | --- |\n", count: 1026)
         let start = ContinuousClock.now
         let fallback = ReaderMarkdown.style(oversized)

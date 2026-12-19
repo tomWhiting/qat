@@ -45,13 +45,29 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.timeline.show()
             }
         }
+        value.editPrompts = { [weak self] in self?.settingsWindow.showPrompts() }
+        value.act = { [weak self] reference,task in
+            guard let self else { return }
+            guard self.phase == .idle, self.editor == nil else {
+                self.notice("Reader","Finish the open dictation first.")
+                return
+            }
+            var draft = Take(source:"Reader action")
+            draft.attach([reference])
+            draft.passes = []
+            self.openEditor(draft,floating:true)
+            self.holdClock()
+            self.editor?.panel?.beginAction(task)
+        }
+        value.respond = { [weak self] in self?.respond($0) }
         value.report = { [weak self] text in self?.notice("Workspace", text, alert: true) }
-        value.draft = { [weak self] in self?.drafts.first(where: { !$0.expired })?.text }
+        value.draft = { [weak self] in self?.latestTake?.combined }
         value.trackingChanged = { [weak self] in self?.preferences.tracking = $0 }
         activeWorkspace = value
         return value
     }
     private lazy var recorder = ShortcutPanel()
+    private lazy var shortcutHint = Chip()
     private var mouse: Bool { preferences.mouse }
     private var small: Bool { preferences.small }
     private var changes: FieldChanges?
@@ -67,22 +83,37 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var cursor: CursorInput?
     private var liveText: Bool { preferences.stream }
     private var cursorStreaming: Bool { liveText && !UserDefaults.standard.bool(forKey: "terminalAtStop") }
+    private var floatingTake = false
     private var insertOnFinish = false
     private var text = ""
-    private var original = ""
-    private var drafts = [Draft]()
-    private var draftPanel: DraftPanel?
-    @objc private func showDrafts() {
-        if draftPanel == nil {
-            let widget = DraftPanel()
-            widget.drafts = { [weak self] in self?.drafts ?? [] }
-            widget.copy = { [weak self] in self?.copy($0) ?? false }
-            draftPanel = widget
+    private var takeDraft = TakeDraft()
+    private var latestTake: Take? { store.takes.first { !$0.text.isEmpty || !$0.original.isEmpty } }
+    private let store = TakeStore()
+    private var editor: TakeEditor?
+    private var insertionDestination: () -> (@MainActor (String) -> Bool)? = { CursorInput.destination() }
+    private var insertionTimeout: Task<Void, Never>?
+    private var pendingInsert: (@MainActor (String) -> Bool)? {
+        didSet {
+            insertionTimeout?.cancel()
+            insertionTimeout = nil
         }
-        draftPanel?.show()
     }
+    private var audio: TakeAudio?
+    private var paused = false
+    private var pausing = false
+    private var saveOnly = false
+    private var asking = false
+    private var askWhenPaused = false
+    private var countdown: Task<Void, Never>?
+    private var held = false
+    private var secondsLeft: TimeInterval = 0
+    private var countdownLength: TimeInterval = 5
+    private var countdownEnd: ContinuousClock.Instant?
+    private var history: TakeHistory?
+    private var retrying = Set<UUID>()
+    private var audioMinutes: Int { UserDefaults.standard.object(forKey: "takeAudioMinutes") as? Int ?? 15 }
+    private var rewrite: RewritePreview?
     private var hide: Task<Void, Never>?
-    private var expiry: Task<Void, Never>?
     private var watch: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var meterDeadline: Task<Void, Never>?
@@ -96,6 +127,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        startStore()
         let menu = NSMenu()
         menu.delegate = self
         status.menu = menu
@@ -104,21 +136,37 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.workspace.contexts.setTracking(enabled)
             self?.preferences.tracking = enabled
         }
+        preferences.subscribe = { [weak self] names in
+            guard let self, self.phase == .listening, let worker = self.worker else {
+                throw WorkspaceError("Saved for the next take.")
+            }
+            if let output = self.output { try output.subscribe(names) }
+            else { try worker.subscribe(names) }
+        }
         preferences.run = { [weak self] command in self?.configure(command) }
         keys.recording = { [weak self] stroke in
             guard let self, recorder.isVisible else { return false }
             recorder.accept(stroke)
             return true
         }
+        keys.hint = { [weak self] value in
+            guard let self else { return }
+            guard let value else { shortcutHint.hide(); return }
+            shortcutHint.notice("Shortcuts",value)
+            shortcutHint.track(nil)
+        }
         keys.problem = { [weak self] in self?.notice("Shortcut", $0, alert: true) }
         keys.action = { [weak self] key in
             guard let self else { return }
             switch key {
             case .dictate: toggle()
+            case .dictateRaw: if self.phase == .idle && self.editor == nil { self.begin(plain:true) }
             case .rolling: background()
             case .macAudio: macOutput()
             case .timeline: showTimeline()
             case .keep: pause()
+            case .toggleTake: toggleTakePanel()
+            case .pauseTake: togglePause()
             case .drafts: showDrafts()
             case .copyLast: copyDraft()
             case .copyOriginal: copyOriginal()
@@ -141,6 +189,12 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshIcon() {
+        if preferences.active && phase == .idle {
+            preferences.gate.stop()
+            preferences.delivery = nil
+            preferences.updatingChannels = false
+            preferences.channelsMessage = ""
+        }
         preferences.active = phase != .idle
         let icon = switch phase {
         case .idle: "mic"
@@ -167,19 +221,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func prune() {
-        drafts.removeAll(where: { $0.expired })
-        draftPanel?.refresh()
-        expiry?.cancel()
-        guard let oldest = drafts.last else { return }
-        expiry = Task { [weak self] in
-            do { try await Task.sleep(until: oldest.expires, clock: .continuous) } catch { return }
-            self?.prune()
-        }
-    }
-
     func menuNeedsUpdate(_ menu: NSMenu) {
-        prune()
         menu.removeAllItems()
         func add(_ title: String, _ action: Selector?, tag: Int = 0) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -187,31 +229,46 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.tag = tag
             menu.addItem(item)
         }
+        let canQueue = floatingTake && editor != nil && !pausing && !asking && !saveOnly
         let command = switch phase {
-        case .idle: "Dictate"
+        case .idle where paused: "Finish dictation"
+        case .idle where editor == nil: "Dictate"
+        case .idle: editor?.isBusy == true ? "Insert when ready" : "Insert at cursor"
         case .authorizing, .connecting: "Cancel"
         case .listening: rolling ? (output == nil ? "Stop microphone transcription" : "Stop Mac playback transcription") : "Finish dictation"
-        case .finishing: "Finishing…"
+        case .finishing: canQueue ? "Insert when ready" : "Finishing…"
         }
         let binding: Binding = rolling ? (output == nil ? .rolling : .macAudio) : .dictate
-        add(command + keys.label(binding), phase == .finishing ? nil : #selector(toggle))
+        add(command + keys.label(binding), phase == .finishing && !canQueue ? nil : #selector(toggle))
         if phase == .listening {
             add((muted ? "Silent · " : "Listening · ") + microphone, nil)
             if cursor?.waiting == true { add("Waiting for a clear place to resume typing", nil) }
         }
-        if phase == .idle {
+        if phase == .idle && editor == nil {
             add("Transcribe microphone in background" + keys.label(.rolling), #selector(background))
             add("Transcribe Mac playback" + keys.label(.macAudio), #selector(macOutput))
         }
         add("Voice timeline" + keys.label(.timeline), #selector(showTimeline))
-        if !rolling && (phase == .listening || phase == .finishing) {
+        if let panel = editor?.panel {
+            add((panel.visible ? "Hide dictation" : "Show dictation") + keys.label(.toggleTake), #selector(toggleTakePanel))
+        }
+        if pendingInsert != nil {
+            add("Cancel pending insertion" + keys.label(.pauseTake), #selector(togglePause))
+        } else if editor != nil && !asking && phase != .finishing {
+            add((paused || held ? "Resume" : "Pause") + keys.label(.pauseTake), #selector(togglePause))
+        }
+        if !rolling && !asking && (phase == .listening || phase == .finishing || editor != nil) {
             add("Keep as draft" + keys.label(.keep), #selector(pause))
         }
         addFieldStatus(to: menu)
-        add("Stream into field", phase == .idle ? #selector(toggleLive) : nil)
-        menu.items.last?.state = liveText ? .on : .off
-        add("Copy when insertion unavailable", phase == .idle ? #selector(toggleCopy) : nil)
-        menu.items.last?.state = copyUnsupported ? .on : .off
+        add("Floating draft", phase == .idle ? #selector(toggleFloating) : nil)
+        menu.items.last?.state = preferences.floating ? .on : .off
+        if !preferences.floating {
+            add("Stream into field", phase == .idle ? #selector(toggleLive) : nil)
+            menu.items.last?.state = liveText ? .on : .off
+            add("Copy when insertion unavailable", phase == .idle ? #selector(toggleCopy) : nil)
+            menu.items.last?.state = copyUnsupported ? .on : .off
+        }
         menu.addItem(.separator())
         func readLabel(_ key: Binding) -> String {
             if !keys.assigned(key), keys.desired(key) != nil { return "  ·  Shortcut unavailable" }
@@ -221,25 +278,11 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        clipboardKey: readLabel(.readClipboard), readerKey: readLabel(.reader))
         menu.addItem(.separator())
         add("Recent dictations" + keys.label(.drafts), #selector(showDrafts))
-        add("Copy last dictation" + keys.label(.copyLast), drafts.isEmpty ? nil : #selector(copyDraft))
-        if let last = drafts.first, last.text != last.original {
+        add("Copy last dictation" + keys.label(.copyLast), latestTake == nil ? nil : #selector(copyDraft))
+        if let last = latestTake, last.combined != last.original {
             add("Copy original words" + keys.label(.copyOriginal), #selector(copyOriginal))
         }
-        if drafts.count > 1 {
-            let recent = NSMenu()
-            for draft in drafts {
-                let time = draft.date.formatted(date: .omitted, time: .standard)
-                let label = draft.text.prefix(44).replacingOccurrences(of: "\n", with: " ")
-                let item = NSMenuItem(title: "\(time)   \(label)", action: #selector(copyRecent(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = draft.id
-                recent.addItem(item)
-            }
-            let parent = NSMenuItem(title: "Copy recent", action: nil, keyEquivalent: "")
-            menu.addItem(parent)
-            parent.submenu = recent
-        }
-        if phase == .idle { add("Forget recent dictations and voice history", #selector(forget)) }
+        if phase == .idle && editor == nil { add("Clear voice timeline", #selector(forget)) }
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Transcription service"))
         add("This Mac", phase == .idle ? #selector(service(_:)) : nil)
@@ -259,33 +302,28 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             recent.view = container
             menu.addItem(recent)
         }
-        add("Settings…", phase == .idle ? #selector(openSettings) : nil)
+        add("Settings…", (phase == .idle || floatingTake || rolling) ? #selector(openSettings) : nil)
         add("Edit replacements…", #selector(vocabulary))
         menu.addItem(.separator())
         add("Quit KKS Dictate", #selector(quit))
     }
 
-    func menuDidClose(_ menu: NSMenu) {
-        // AppKit can dispatch a selected submenu action after menuDidClose.
-        // Retire that exact submenu on the next turn, never a replacement.
-        let old = menu.items.first(where: { $0.title == "Copy recent" })?.submenu
-        DispatchQueue.main.async { old?.removeAllItems() }
-    }
 
     @objc private func toggleCopy() { preferences.copyFallback.toggle() }
+    @objc private func toggleFloating() { preferences.floating.toggle() }
     @objc private func toggleLive() { preferences.stream.toggle() }
     @objc private func service(_ sender: NSMenuItem) { preferences.remote = sender.tag == 1 }
-    @objc private func openSettings() { settingsWindow.show() }
+    @objc private func openSettings() { holdClock(); settingsWindow.show() }
 
     private func configure(_ command: Preferences.Command) {
         guard phase == .idle else { return }
         switch command {
-        case .record(let key, let pair):
+        case .record(let key):
             recorder.title = key.name
-            recorder.save = { [weak self] first, second in self?.set(first, second, for: key) ?? false }
-            recorder.present(pair: pair)
-        case .reset(let key): _ = set(key.standard, nil, for: key)
-        case .clear(let key): _ = set(nil, nil, for: key)
+            recorder.save = { [weak self] sequence in self?.set(sequence.first, Array(sequence.dropFirst()), for:key) ?? false }
+            recorder.present()
+        case .reset(let key): _ = set(key.standard, [], for: key)
+        case .clear(let key): _ = set(nil, [], for: key)
         case .access: accessibility()
         case .reveal: reveal()
         case .vocabulary: vocabulary()
@@ -294,8 +332,8 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func set(_ first: Shortcut?, _ second: Shortcut?, for key: Binding) -> Bool {
-        guard phase == .idle, keys.bind(first, to: key, second: second) else {
+    private func set(_ first: Shortcut?, _ tail: [Shortcut], for key: Binding) -> Bool {
+        guard phase == .idle, keys.bind(first, to:key, tail:tail) else {
             preferences.message = "Shortcut in use"
             return false
         }
@@ -335,6 +373,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notice("Access missing", "Re-add this build in Settings", alert: true)
             return
         }
+        if preferences.floating { notice("Access granted", "Press Dictate to insert a finished draft"); return }
         guard let target = Target.capture(), target.writable else {
             if let input = CursorInput() {
                 notice(input.name, cursorStreaming ? "Stream settled words" : "Type at stop")
@@ -369,16 +408,9 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch { notice("Couldn’t open replacements", error.localizedDescription, alert: true) }
     }
 
-    @objc private func copyRecent(_ sender: NSMenuItem) {
-        prune()
-        guard let id = sender.representedObject as? UUID,
-              let draft = drafts.first(where: { $0.id == id }) else { notice("Draft expired", "Choose a recent dictation"); return }
-        copy(draft.text)
-    }
-
-    @objc private func copyDraft() { prune(); if let draft = drafts.first { copy(draft.text) } }
-    @objc private func copyOriginal() { prune(); if let draft = drafts.first { copy(draft.original) } }
-    @objc private func forget() { drafts.removeAll(); timeline.forgetAll(); prune() }
+    @objc private func copyDraft() { if let take = latestTake { copy(take.combined) } }
+    @objc private func copyOriginal() { if let take = latestTake { copy(take.original) } }
+    @objc private func forget() { rewrite?.dismiss(); timeline.forgetAll() }
 
     @discardableResult private func copy(_ words: String) -> Bool {
         guard !words.isEmpty else { return false }
@@ -399,6 +431,8 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func sleeping() {
         keys.releasePressed()
         if phase != .idle { finish("Recording interrupted", insert: false) }
+        if editor != nil { closeEditor() }
+        history?.dismiss()
         chip.hide()
     }
 
@@ -450,24 +484,63 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .connecting: chip.show("", "Connecting…")
         case .listening:
             if muted { chip.notice("Silent input", "Check mute or input device", alert: true); return }
+            if floatingTake && (editor?.panel != nil || rewrite?.visible == true) {
+                chip.show("", "")
+                return
+            }
             let meter = UserDefaults.standard.bool(forKey: "meterOnly") && heading.isEmpty
             chip.show(heading, meter ? "" : (text.isEmpty ? "Listening…" : text))
-        case .finishing: chip.show("", "Finishing…")
+        case .finishing: chip.show("", pendingInsert == nil ? "Finishing…" : "Insert when ready")
         }
     }
 
     @objc private func toggle() {
         switch phase {
-        case .idle: begin()
+        case .idle:
+            if let editor {
+                if paused {
+                    paused = false
+                    held = false
+                    if floatingTake { editor.finish() } else { closeEditor() }
+                }
+                else { requestInsertion(editor) }
+            } else { begin() }
         case .authorizing, .connecting: finish(nil, insert: false)
         case .listening: stop()
-        case .finishing: break
+        case .finishing:
+            if let editor, floatingTake, !pausing, !asking, !saveOnly { requestInsertion(editor) }
         }
     }
 
-    private func begin(background: Bool = false, system: Bool = false) {
+    private func begin(background: Bool = false, system: Bool = false, resume: Bool = false, plain:Bool = false) {
+        guard phase == .idle, editor == nil || resume else { return }
+        preferences.gate.stop()
+        if !resume {
+            floatingTake = !background && !system && preferences.floating
+            if !background && !system {
+                var take = newTake()
+                if plain { take.passes = []; take.rewrite.when = .off; take.append.when = .off }
+                openEditor(take, floating:floatingTake)
+            }
+        }
+        if !asking {
+            countdown?.cancel()
+            paused = false
+            held = false
+            editor?.beginSpeech()
+        }
         output = system ? MacAudio() : nil
         lastAlert = nil
+        rewrite?.dismiss()
+        rewrite = nil
+        let enabled = UserDefaults.standard.bool(forKey: "liveRewrite")
+        if !background && !system && enabled && !floatingTake && !plain {
+            rewrite = RewritePreview(enabled: enabled, atEnd: UserDefaults.standard.bool(forKey: "rewriteAtEnd"),
+                                     insert: nil,
+                                     finish: { [weak self] in
+                                         if self?.phase == .listening { self?.stop() }
+                                     }, copy: { [weak self] in self?.copy($0) ?? false })
+        }
         rolling = background
         muted = false
         chipVisibleForRetry = false
@@ -476,13 +549,13 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hide?.cancel()
         chip.resize(small: small)
         keys.interceptEscape(!rolling)
-        field = rolling ? nil : Target.capture()
-        cursor = rolling || field?.writable == true ? nil : CursorInput()
+        field = rolling || floatingTake ? nil : Target.capture()
+        cursor = rolling || floatingTake || field?.writable == true ? nil : CursorInput()
         insertOnFinish = field?.writable == true || cursor != nil
         stream = liveText ? field?.stream() : nil
-        copyOnFinish = !rolling && !insertOnFinish && copyUnsupported
+        copyOnFinish = !rolling && !floatingTake && !insertOnFinish && copyUnsupported
         text = ""
-        original = ""
+        takeDraft = TakeDraft()
         chip.track(mouse ? nil : field?.caret())
         phase = .authorizing
         refreshIcon()
@@ -527,7 +600,16 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         current.onEnd = { [weak self] error in self?.finish(error, insert: false) }
         let configured = UserDefaults.standard.object(forKey: "voiceMinutes") as? Int ?? 15
         capture = VoiceHistory(minutes: rolling ? configured : 15, rolling: rolling, system: output != nil)
-        do { try current.start(remote: remote, rolling: rolling, system: output != nil) }
+        if !asking, let editor, audioMinutes != 0 {
+            let recovery = TakeAudio(directory: store.audio, id: editor.take.id, minutes: audioMinutes)
+            recovery.failed = { [weak self, weak editor] error in
+                guard let self, self.editor === editor else { return }
+                self.reportProblem(error)
+            }
+            capture?.referenceAudio = { recovery.excerpt($0) }
+            audio = recovery
+        }
+        do { try current.start(remote: remote, rolling: rolling, system: output != nil, recover: audio != nil) }
         catch { finish(error.localizedDescription, insert: false); return }
         timeout(25)
         guard field != nil || cursor != nil else { return }
@@ -566,9 +648,25 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func receive(_ event: Reading) {
         guard let capture else { return }
+        if event.kind == "gate" {
+            if let point = try? JSONDecoder().decode(GateReading.self,from:Data(event.text.utf8)) {
+                preferences.gate.status = event.original
+                preferences.gate.accept(point,at:event.level)
+                if !asking { editor?.activity(point.speech,at:event.level) }
+            }
+            return
+        }
+        if event.kind == "signal" && event.original == "words", preferences.gate.visible { preferences.gate.timing(event) }
+        if event.kind == "pcm" && !rolling {
+            do { try audio?.accept(event) }
+            catch { reportProblem(error.localizedDescription); audio = nil }
+            return
+        }
         do { try capture.accept(event) }
         catch { finish("Voice timeline interrupted", insert: false); return }
         switch event.kind {
+        case "channels", "deferred":
+            preferences.delivered(event)
         case "device":
             microphone = event.text
             if let output, let worker {
@@ -590,7 +688,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateChip()
             timeout(70)
         case "listening" where phase == .connecting:
-            timeline.add(capture)
+            if !asking { timeline.add(capture) }
             deadline?.cancel()
             phase = .listening
             if rolling { chip.stopTracking() }
@@ -603,6 +701,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if rolling { timeline.changed(capture) }
             else { chip.level(event.level) }
         case "retry":
+            if !rolling { takeDraft.retry() }
             if phase == .listening {
                 chipVisibleForRetry = true
                 chip.notice("Recovering", "Buffering audio…")
@@ -615,14 +714,24 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if muted && rolling { chip.follow(nil) }
                 updateChip()
             }
+        case "signal" where !rolling && !asking && event.original == "activity":
+            if let note = try? JSONDecoder().decode(ServiceActivity.self,from:Data(event.text.utf8)) {
+                editor?.serviceActivity(note.data.speaking,at:event.level + note.end)
+            }
         case "signal" where rolling && phase == .listening:
             if !muted && chipVisibleForRetry { chip.hide(); chipVisibleForRetry = false }
+        case "alignment" where !rolling && !asking:
+            editor?.align(event.text)
         case "segment":
+            takeDraft.settled()
             timeline.changed(capture, force: true)
         case "draft" where phase == .listening || phase == .finishing:
             if rolling { timeline.changed(capture, force: true); return }
+            guard takeDraft.accept(event) else { return }
             text = event.text
-            original = event.original
+            if asking { editor?.panel?.instructionRecording(true, words: text); return }
+            editor?.update(text, original: event.original)
+            rewrite?.update(text, final: false)
             if insertOnFinish, cursorStreaming, let cursor {
                 if !cursor.update(text, final: false) { loseField() }
             } else if insertOnFinish, let stream, let field {
@@ -636,9 +745,11 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateChip()
         case "final" where phase == .finishing:
             if rolling { finish(nil, insert: false); return }
-            if !event.text.isEmpty {
+            if event.text.contains(where: { !$0.isWhitespace }) {
+                takeDraft.accept(event)
                 text = event.text
-                original = event.original
+                if !asking { editor?.update(text, original: event.original, settled: true) }
+                rewrite?.update(text, final: true)
                 finish(nil, insert: insertOnFinish)
             } else { finish("No speech recognised", insert: false) }
         case "error": finish(event.text, insert: false)
@@ -647,6 +758,12 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func pause() {
+        if phase == .idle { closeEditor(); return }
+        saveOnly = true
+        pausing = false
+        askWhenPaused = false
+        rewrite?.dismiss()
+        rewrite = nil
         // Esc keeps the dictation as a draft. Withdraw just this take's
         // provisional text if the address and every character still agree.
         if insertOnFinish, let stream, stream.hasText, let field {
@@ -676,6 +793,16 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func finish(_ error: String?, insert: Bool) {
         guard phase != .idle else { return }
+        let saved = takeDraft.saved(interrupted: error != nil)
+        audio?.close()
+        audio = nil
+        takeDraft = TakeDraft()
+        if let saved, error != nil {
+            rewrite?.interrupted(saved.text)
+        } else if saved == nil {
+            rewrite?.dismiss()
+            rewrite = nil
+        }
         changes?.stop()
         changes = nil
         chip.stopTracking()
@@ -695,15 +822,53 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rolling = false
         phase = .idle
         refreshIcon()
-        defer { field = nil; cursor = nil; stream = nil; text = ""; original = ""; insertOnFinish = false; copyOnFinish = false }
+        defer { field = nil; cursor = nil; stream = nil; text = ""; insertOnFinish = false; copyOnFinish = false }
         let ready = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if ready || !original.isEmpty {
-            drafts.insert(Draft(text: ready ? text : original, original: original), at: 0)
-            drafts = Array(drafts.prefix(12))
-            prune()
+        if asking {
+            asking = false
+            editor?.panel?.instructionRecording(false, words: saved?.text)
+            if let error { editor?.panel?.message(error) }
+            chip.hide()
+            keys.interceptEscape(editor != nil)
+            saveOnly = false
+            return
+        }
+        if let editor {
+            if saved == nil, error == nil, editor.take.text.isEmpty, editor.take.versions.isEmpty {
+                let id = editor.take.id
+                closeEditor()
+                store.remove(id)
+                return
+            }
+            if let saved, error != nil {
+                editor.update(saved.text, original: saved.original, settled: true)
+            }
+            let wait = pausing && error == nil && !saveOnly
+            paused = wait
+            pausing = false
+            if wait || floatingTake { keys.interceptEscape(true) }
+            if saveOnly || wait || !floatingTake || error != nil { chip.hide() }
+            else { showFinishing() }
+            if saveOnly { editor.cancel() }
+            editor.stopped(error, alternatives: saved?.alternatives ?? [], pause: wait, keepOnly: saveOnly)
+            if saveOnly { closeEditor(); return }
+            if wait {
+                if !floatingTake && insert && ready {
+                    if let cursor { _ = cursor.update(text, final: true) }
+                    else if let field { _ = stream?.revise(text, in: field) ?? field.insert(text) }
+                }
+                if askWhenPaused { askWhenPaused = false; startInstruction() }
+                else { chip.notice("Paused", "Resume when ready") }
+                return
+            }
+            askWhenPaused = false
+            if !floatingTake { closeEditor() }
+            else if error == nil { return }
         }
         if let error {
-            notice(ready ? "Draft kept · mic menu" : "KKS Dictate", error, alert: true)
+            notice(saved != nil ? "Draft kept · Recent dictations" : "KKS Dictate", error, alert: true)
+        } else if ready && floatingTake && rewrite?.visible == true {
+            chip.hide()
         } else if ready && copyOnFinish {
             copy(text)
         } else if ready {
@@ -728,26 +893,378 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // A normal Quit can immediately follow Keep or Remove. Let the last
     // atomic replacement finish without blocking the main actor.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let library = activeWorkspace?.contexts, library.hasPendingWrites else { return .terminateNow }
+        if phase != .idle { finish("Recording interrupted", insert: false) }
+        closeEditor()
+        let library = activeWorkspace?.contexts
         let timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            library.cancelDrainNotification()
+            library?.cancelDrainNotification()
             self?.notice("History", "Still saving. Quit again when the write finishes.", alert: true)
             sender.reply(toApplicationShouldTerminate: false)
         }
-        library.whenDrained { saved in
-            if !timeout.isCancelled {
-                timeout.cancel()
-                sender.reply(toApplicationShouldTerminate: saved)
+        store.drain { saved in
+            TakeAudio.drain {
+                let complete: @MainActor (Bool) -> Void = { ok in
+                    if !timeout.isCancelled {
+                        timeout.cancel()
+                        sender.reply(toApplicationShouldTerminate: saved && ok)
+                    }
+                }
+                if let library, library.hasPendingWrites { library.whenDrained(complete) }
+                else { complete(true) }
             }
         }
         return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        rewrite?.dismiss()
         keys.close()
         activeWorkspace?.close()
         output?.stop(commit: false)
         worker?.close()
+    }
+}
+
+extension Dictate {
+    private func startStore() {
+        TakeAudio.prune(directory: store.audio)
+        store.onExpire = { [weak self] id in
+            if let self { TakeAudio.remove(directory: self.store.audio, id: id) }
+        }
+        store.problem = { [weak self] in self?.reportProblem($0) }
+        store.changed = { [weak self] in self?.history?.refresh() }
+        NotificationCenter.default.addObserver(self, selector: #selector(historySettings),
+                                               name: .takeRetentionChanged, object: nil)
+        store.load()
+    }
+
+    @objc private func historySettings() { store.expire() }
+
+    private func reportProblem(_ problem: String) {
+        lastAlert = problem
+        editor?.panel?.message(problem)
+        if phase == .idle { notice("Dictation", problem, alert: true) }
+    }
+
+    private func newTake() -> Take {
+        var take = Take(source: remote ? "Rocket Fish" : "This Mac")
+        if floatingTake {
+            take.passes = TakePresets.sequence
+            take.rewrite = TakePresets.preferred(append: false)
+            take.append = TakePresets.preferred(append: true)
+        }
+        return take
+    }
+
+    private func respond(_ reference: TakeReference) {
+        guard phase == .idle, editor == nil else {
+            editor?.panel?.message("Finish this take before dictating a new response.")
+            return
+        }
+        var value = Take(source: "Reader · " + (remote ? "Rocket Fish" : "This Mac"))
+        value.attach([reference])
+        openEditor(value, floating: true)
+        begin(resume: true)
+    }
+
+    private func openEditor(_ take: Take, floating: Bool) {
+        floatingTake = floating
+        let current = TakeEditor(take, store: store)
+        store.active = take.id
+        editor = current
+        guard floating else { return }
+        let panel = TakePanel(current)
+        current.panel = panel
+        panel.openSettings = { [weak self] in self?.holdClock(); self?.settingsWindow.showAppearance() }
+        panel.copy = { [weak self] in self?.copy($0) ?? false }
+        panel.attachments.sources = { [weak self] in
+            guard let self else { return [] }
+            var choices = self.workspace.references()
+            for old in self.store.takes where old.id != self.editor?.take.id {
+                let name = old.date.formatted(date: .abbreviated, time: .shortened)
+                let key = "dictation:" + old.id.uuidString
+                if !old.original.isEmpty {
+                    choices.append(TakeReference(title: "\(name) · Original", text: old.original, origin: key))
+                }
+                for version in old.versions.reversed() where !version.combined.isEmpty {
+                    choices.append(TakeReference(title: "\(name) · \(version.title)", text: version.combined,
+                                                 origin: key + ":" + version.id.uuidString))
+                }
+            }
+            return choices
+        }
+        current.read = { [weak self] words, origin in self?.workspace.readVersion(words, origin: origin) }
+        current.hold = { [weak self] in self?.holdClock() }
+        current.dismiss = { [weak self] in self?.pause() }
+        current.dictateInstruction = { [weak self] in self?.startInstruction() }
+        current.ready = { [weak self, weak current] success in
+            guard let self, let current, self.editor === current, self.phase == .idle, !self.paused else { return }
+            if success && !self.saveOnly && !current.take.text.isEmpty {
+                if current.panel?.isInteracting == true { self.holdClock() }
+                if let destination = self.pendingInsert {
+                    self.insertReview(current, into: destination)
+                    return
+                }
+                self.beginClock()
+                current.panel?.presentMarkdown()
+            } else {
+                self.pendingInsert = nil
+                self.held = true
+                self.chip.hide()
+            }
+        }
+        panel.show()
+        keys.interceptEscape(true)
+    }
+
+    private func closeEditor() {
+        pendingInsert = nil
+        countdown?.cancel()
+        countdown = nil
+        countdownEnd = nil
+        secondsLeft = 0
+        held = false
+        paused = false
+        pausing = false
+        saveOnly = false
+        asking = false
+        askWhenPaused = false
+        keys.interceptEscape(false)
+        chip.hide()
+        editor?.close()
+        editor = nil
+        store.active = nil
+        store.expire()
+    }
+
+    private func startInstruction() {
+        guard editor?.panel != nil else { return }
+        if asking {
+            if phase == .listening { stop() }
+            return
+        }
+        if phase == .listening {
+            askWhenPaused = true
+            pausing = true
+            stop()
+            return
+        }
+        guard phase == .idle else { return }
+        holdClock()
+        asking = true
+        editor?.panel?.instructionRecording(true)
+        begin(resume: true)
+    }
+
+    @objc private func toggleTakePanel() {
+        editor?.panel?.toggleVisibility()
+        updateChip()
+    }
+
+    @objc private func togglePause() {
+        guard editor != nil, !asking else { return }
+        if pendingInsert != nil || (phase == .finishing && !pausing) {
+            holdClock()
+        } else if phase == .listening {
+            pausing = true
+            stop()
+        } else if phase == .idle {
+            if paused { editor?.panel?.message(""); begin(resume: true) }
+            else if held {
+                guard editor?.needsReview != true else { return }
+                held = false
+                if editor?.isBusy != true {
+                    if secondsLeft <= 0 { beginClock() } else { runClock() }
+                }
+            } else { holdClock() }
+        }
+    }
+
+    private func beginClock() {
+        countdownLength = Double(min(30,max(1, UserDefaults.standard.object(forKey: "takeSeconds") as? Int ?? 5)))
+        secondsLeft = countdownLength
+        if held { chip.countdown(1, paused: true) }
+        else { runClock() }
+    }
+    private func holdClock() {
+        guard phase == .idle || phase == .finishing, !paused else { return }
+        pendingInsert = nil
+        held = true
+        if phase == .finishing || editor?.isBusy == true { chip.hide() }
+        if let end = countdownEnd {
+            let duration = ContinuousClock.now.duration(to: end).components
+            secondsLeft = max(0, Double(duration.seconds) + Double(duration.attoseconds) * 1e-18)
+        }
+        countdown?.cancel()
+        countdown = nil
+        countdownEnd = nil
+        if secondsLeft > 0 { chip.countdown(secondsLeft / countdownLength, paused: true) }
+    }
+    private func runClock() {
+        countdown?.cancel()
+        hide?.cancel()
+        // Bind before the countdown. Never follow focus to another field.
+        let auto = UserDefaults.standard.bool(forKey:"insertAtZero")
+        let destination = auto ? insertionDestination() : nil
+        let end = ContinuousClock.now.advanced(by: .seconds(secondsLeft))
+        countdownEnd = end
+        chip.countdown(secondsLeft / countdownLength, paused: false)
+        countdown = Task { [weak self] in
+            while let self, !Task.isCancelled, !self.held, self.editor != nil {
+                let duration = ContinuousClock.now.duration(to: end).components
+                let left = Double(duration.seconds) + Double(duration.attoseconds) * 1e-18
+                if left <= 0 {
+                    guard let current = self.editor else { return }
+                    if !auto { self.closeEditor() }
+                    else if let destination, !current.isBusy, !current.needsReview, current.panel?.isInteracting == false {
+                        self.insertReview(current,into:destination)
+                    } else {
+                        self.holdClock()
+                        current.panel?.message("No unchanged destination. Draft kept.")
+                    }
+                    return
+                }
+                self.chip.countdown(left / self.countdownLength, paused: false)
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+        }
+    }
+
+    private func showFinishing() {
+        hide?.cancel()
+        chip.show("", pendingInsert == nil ? "Finishing edits…" : "Insert when ready")
+        chip.track(nil)
+    }
+
+    private func requestInsertion(_ current: TakeEditor) {
+        guard let panel = current.panel else { return }
+        holdClock()
+        // No earlier request survives a failed turn. Only a new explicit
+        // keystroke may insert the reviewed, committed draft.
+        if current.needsReview && (phase != .idle || current.isBusy) {
+            panel.message("Wait for the current edit, then press Dictate to insert.")
+            return
+        }
+        guard let destination = insertionDestination() else {
+            panel.message("Place the cursor in a writable destination. Draft kept.")
+            return
+        }
+        if phase == .finishing || current.isBusy {
+            // One explicit request, never an instruction to use a future focus.
+            let expiry = ContinuousClock.now.advanced(by: .seconds(15))
+            pendingInsert = { ContinuousClock.now < expiry && destination($0) }
+            insertionTimeout = Task { [weak self] in
+                do { try await Task.sleep(until: expiry, clock: .continuous) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.holdClock()
+                self.editor?.panel?.message("Insertion expired. Draft held.")
+            }
+            showFinishing()
+            if phase == .idle { current.finish() }
+        } else {
+            insertReview(current, into: destination, explicit:true)
+        }
+    }
+
+    private func insertReview(_ current: TakeEditor, into destination: @MainActor (String) -> Bool, explicit:Bool = false) {
+        pendingInsert = nil
+        guard let panel = current.panel, !current.isBusy, explicit || !current.needsReview else { return }
+        holdClock()
+        current.flushEdit()
+        guard destination(panel.insertion) else {
+            chip.hide()
+            panel.message("Draft kept. Check the destination and press Dictate again.")
+            return
+        }
+        closeEditor()
+    }
+
+    @objc private func showDrafts() {
+        holdClock()
+        if history == nil {
+            let view = TakeHistory()
+            view.takes = { [weak self] in self?.store.takes ?? [] }
+            view.audio = { [weak self] id in
+                guard let self else { return (false,false) }
+                return (TakeAudio.available(directory: self.store.audio, id: id),
+                        TakeAudio.isKept(directory: self.store.audio, id: id))
+            }
+            view.copy = { [weak self] in self?.copy($0) ?? false }
+            view.action = { [weak self] take,version,action in self?.historyAction(take,version,action) }
+            history = view
+        }
+        history?.show()
+    }
+
+    private func historyAction(_ old: Take, _ version: TakeVersion?, _ action: String) {
+        let value = version?.combined ?? old.original
+        let origin = "Dictation \(old.id) · \(version?.id.uuidString ?? "original")"
+        if action == "read" { workspace.readVersion(value, origin: origin); return }
+        if action == "insert" {
+            if !CursorInput.insertAtCursor(value) { reportProblem("Place the cursor in a writable destination first.") }
+            return
+        }
+        guard phase == .idle, !retrying.contains(old.id) else { reportProblem("Finish the current recording or retry first."); return }
+        if editor?.take.id == old.id && editor?.isBusy == true { reportProblem("Finish the edit first."); return }
+        if editor != nil { closeEditor() }
+        guard var take = store.takes.first(where: { $0.id == old.id }) else { return }
+        switch action {
+        case "delete", "deleteAudio":
+            TakeAudio.remove(directory: store.audio, id: take.id)
+            if action == "delete" { store.remove(take.id) }
+            history?.refresh()
+        case "keepAudio":
+            let keep = !TakeAudio.isKept(directory: store.audio, id: take.id)
+            if !TakeAudio.setKept(keep, directory: store.audio, id: take.id, minutes: audioMinutes) {
+                reportProblem("Recording unavailable.")
+            }
+            history?.refresh()
+        case "retry":
+            retrying.insert(take.id)
+            notice("Retrying", remote ? "Rocket Fish" : "This Mac")
+            TakeAudio.retry(directory: store.audio, id: take.id, remote: remote) { [weak self] result in
+                guard let self else { return }
+                self.retrying.remove(old.id)
+                guard var restored = self.store.takes.first(where: { $0.id == old.id }) else { return }
+                switch result {
+                case .success(let words):
+                    restored.versions.append(TakeVersion(parent: nil, title: "Retranscribed", text: words,
+                                                         appendix: "", instruction: "", references: []))
+                    if restored.text.isEmpty { restored.text = words; restored.head = restored.versions.last?.id }
+                    self.store.save(restored)
+                    self.notice("Recovered", "New version in history")
+                case .failure(let error): self.reportProblem(error.localizedDescription)
+                }
+            }
+        case "transform":
+            // The chosen revision stays untouched. Do not resume its model
+            // session or silently forward any of its previous attachments.
+            let source = value
+            guard !source.isEmpty else { reportProblem("Choose a version with text."); return }
+            var copy = Take(source:"Transformation · " + old.source)
+            copy.original = source
+            copy.text = source
+            copy.interrupted = false
+            copy.passes = []
+            copy.snapshot("Source · " + origin)
+            history?.dismiss()
+            held = true
+            openEditor(copy,floating:true)
+            editor?.save()
+            editor?.panel?.showOperations(document:true)
+        case "open", "resume", "branch", "revert":
+            take.select(version, reverting: action == "revert")
+            if action == "branch" { take.snapshot("Branch · " + (version?.title ?? "Original"), force: true) }
+            history?.dismiss()
+            held = true
+            openEditor(take, floating: true)
+            if action == "resume" { begin(resume: true) }
+            else {
+                editor?.save()
+                editor?.panel?.message("Press Dictate to insert · Esc to save")
+            }
+        default: break
+        }
     }
 }

@@ -14,10 +14,11 @@ case "$prompt" in
     *"yellow bicycle"*) ;;
     *) exit 9 ;;
 esac
-case "$prompt" in
-    *"Mode: full reading."*) line="A complete reading." ;;
-    *"Mode: summary."*) line="A shorter reading." ;;
-    *"Mode: key points."*) line="Important points." ;;
+while [ "$#" -gt 0 ] && [ "$1" != "--system-prompt" ]; do shift; done
+case "$2" in
+    *"Tell the whole story"*) line="A complete reading." ;;
+    *"Lead with the outcome"*) line="A shorter reading." ;;
+    *"Pick the most important takeaways"*) line="Important points." ;;
     *) exit 10 ;;
 esac
 printf '%s\n' '{"event":{"type":"content_block_delta","delta":{"text":"<s i"}}}'

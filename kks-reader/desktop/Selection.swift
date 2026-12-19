@@ -35,6 +35,10 @@ struct SelectionCopy {
     }
 
     static func copyItem(_ pid: pid_t) -> AXUIElement? {
+        editItem(pid, title:"Copy", key:"C")
+    }
+
+    static func editItem(_ pid: pid_t, title:String, key:String) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         guard let value = Target.read(app, kAXMenuBarAttribute),
@@ -46,8 +50,8 @@ struct SelectionCopy {
         guard let edit = children(bar).first(where: { Target.read($0, kAXTitleAttribute) as? String == "Edit" }),
               let menu = children(edit).first else { return nil }
         return children(menu).prefix(64).first { entry in
-            Target.read(entry, kAXTitleAttribute) as? String == "Copy" &&
-            (Target.read(entry, kAXMenuItemCmdCharAttribute) as? String)?.uppercased() == "C" &&
+            Target.read(entry, kAXTitleAttribute) as? String == title &&
+            (Target.read(entry, kAXMenuItemCmdCharAttribute) as? String)?.uppercased() == key &&
             Target.read(entry, kAXEnabledAttribute) as? Bool == true
         }
     }

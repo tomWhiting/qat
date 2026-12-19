@@ -1,6 +1,6 @@
 # Lorien · A conceptual model
 
-*Second edition · 18 December 2026 · Working paper for the Liminal team*
+*Second edition · Updated 19 December 2026 · Working paper for the Liminal team*
 
 A pale blue dot can stand for an entire system. Follow it in. The dot divides into places. A station opens into an agent’s work. A line of activity becomes a running terminal. Follow a message to the change it describes, then come all the way back out.
 
@@ -29,9 +29,11 @@ Someone could ask either question aloud, choose it by keyboard or keep the views
 
 A program could follow the message to File B and give someone the route it took. They could enter at revision 17, branch off through File A and return to their own unfinished sentence. Sharing the route grants no new access.
 
-We call the feel of spatial travel **gravity**. The path curves gently towards the subject we set out for. A neighbour drifting closer doesn’t divert us. We can still steer elsewhere. Once we’re inside, the place we’ve entered no longer pulls us back.
+We can travel **across** a space, **in and out** of it, or **through time** to see it as it was. We might pan freely across a bank of instruments, follow a set path into each one and explore earlier versions of a recording. A guided introduction might offer only links.
 
-There’s a little resistance as the subject comes fully into view. One flick settles. Continued intent carries us through. A resting pointer takes us nowhere.
+We call the feel of spatial travel **gravity**. The path can run straight or curve towards the subject we set out for. A neighbour drifting closer doesn’t divert us. We can still steer elsewhere. Once we’re inside, the place we’ve entered no longer pulls us back.
+
+A space settles whole in the room available to it, whether that’s the screen or one side of a split. A little resistance can help us stay there. One flick settles. Continued intent carries us through where travel is free. A resting pointer takes us nowhere.
 
 ## Geometry
 
@@ -58,15 +60,21 @@ Six words help us describe what belongs together and what changes.
 
 A label can travel with a bending line, a train can also turn with it, and a band of colour can deform along its length. Belonging to the line leaves room for all three behaviours.
 
+**Containment** gives something room. Split a square in two and the square remains the parent of both regions. Split either half again and the original whole is still there. **Anchoring** gives something a place to follow. A label can sit above or below a timeline while its anchor stays at the exact instant of the event.
+
 ## Composition
 
 A **particle** is made of primitives. An **atom** brings primitives and particles together as one recognisable thing. A **space** gives things places of their own. It can contain primitives, particles, atoms and other spaces. Divide a workspace in two and each side can have its own arrangement and focus.
 
-Consider a recording represented by three short sections of a line.
+Imagine 500 modules arranged like a modular synthesizer. Each is one side of Duet. From a distance the bank looks like a field of stars. Every atom starts as a particle. The designer can provide one, or Lorien supplies a point.
 
-- A microphone turns into the line as recording begins. The expression changes. That’s **transformation**.
-- Follow one section down to a single wave. Its timing, shape and handles become clear. We’re still working with the same recording, even if the wave fills the screen. That’s **inspection**.
-- Follow the contributing voices. Each can now be explored in its own right. The recording has become a space in which we can work with them. That’s **unfolding**.
+- Approach a light and it resolves into a ring showing the signal level. Its expression changes. That’s **transformation**.
+- Come closer and the segments become distinct. Adjust the mix. We’re still working with one instrument, even if it fills the screen. That’s **inspection**.
+- Enter the ring. Its segments separate into tracks, each an atom with controls of its own. The instrument itself has become the space we work in. That’s **unfolding**.
+
+Another ring might stretch into the boundary of a room. Its designer can describe how it opens without knowing what will eventually inhabit it. We can reverse either journey at any point.
+
+**Everything has somewhere to go.** Visually, we can follow each part into its next form and back. A designer can also choose to carry that promise through navigation. Enter a station, enter a task, then follow the work further. A route can loop back to a familiar place. At the end of the present we might explore earlier versions of the same space.
 
 These roles depend on perspective. More detail alone needn’t turn an atom into a space. We’re leaving direct nesting of atoms open until an example distinguishes it from inspection or a space containing several atoms.
 

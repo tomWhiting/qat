@@ -10,7 +10,7 @@ swiftc -swift-version 6 -parse-as-library -warnings-as-errors -O \
   -module-cache-path ../target/swift-modules FieldStream.swift Worker.swift EventPipe.swift \
   ../../research/dictation-field.swift -o "$out/FieldTrial"
 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -O \
-  -module-cache-path ../target/swift-modules FieldStream.swift Target.swift CursorInput.swift Worker.swift EventPipe.swift \
+  -module-cache-path ../target/swift-modules FieldStream.swift Target.swift CursorInput.swift ClipboardPolicy.swift Selection.swift Worker.swift EventPipe.swift \
   ../../research/dictation-ax.swift -o "$out/AXTrial"
 cp "$out/AXTrial" "$app/Contents/MacOS/Fixture"
 cat > "$app/Contents/Info.plist" <<'PLIST'

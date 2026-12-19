@@ -48,9 +48,9 @@ struct Shortcut: Codable, Hashable {
 @MainActor
 final class ShortcutPanel: NSPanel {
     private let prompt = NSTextField(labelWithString: "Press a shortcut or Esc to cancel")
-    var save: ((Shortcut, Shortcut?) -> Bool)?
-    private var first: Shortcut?
-    private var pair = false
+    var save: (([Shortcut]) -> Bool)?
+    private var strokes:[Shortcut] = []
+    private var settle:Task<Void,Never>?
     override var canBecomeKey: Bool { true }
 
     init() {
@@ -64,16 +64,16 @@ final class ShortcutPanel: NSPanel {
         contentView?.addSubview(prompt)
     }
 
-    func present(pair: Bool) {
-        self.pair = pair
-        first = nil
-        prompt.stringValue = pair ? "Press the first shortcut · Esc cancels" : "Press a shortcut · Esc cancels"
+    func present() {
+        settle?.cancel()
+        strokes = []
+        prompt.stringValue = "Press up to four keys · Esc cancels"
         center()
         NSApp.activate()
         makeKeyAndOrderFront(nil)
     }
 
-    override func resignKey() { super.resignKey(); orderOut(nil) }
+    override func resignKey() { settle?.cancel(); super.resignKey(); orderOut(nil) }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         keyDown(with: event)
@@ -82,20 +82,27 @@ final class ShortcutPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         guard !event.isARepeat else { return }
         if event.keyCode == kVK_Escape { orderOut(nil); return }
-        guard let chord = Shortcut.chord(event, second: first != nil) else {
+        guard let chord = Shortcut.chord(event, second: !strokes.isEmpty) else {
             prompt.stringValue = "Include ⌃, ⌥ or ⌘, or use a function key"
             return
         }
         accept(chord)
     }
     func accept(_ key: Shortcut) {
-        if pair && first == nil {
-            first = key
-            prompt.stringValue = "\(key.label)    ›    Press the second key"
-            return
+        settle?.cancel()
+        if key.code == UInt32(kVK_Escape) && key.modifiers == 0 { orderOut(nil); return }
+        strokes.append(key)
+        prompt.stringValue = strokes.map(\.label).joined(separator:"  ›  ") + "   …"
+        if strokes.count == 4 { finishRecording(); return }
+        settle = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
+            self?.finishRecording()
         }
-        let accepted = save?(first ?? key, first == nil ? nil : key)
-        first = nil
+    }
+    private func finishRecording() {
+        guard isVisible, !strokes.isEmpty else { return }
+        let accepted = save?(strokes)
+        strokes = []
         if accepted == true { orderOut(nil) }
         else { prompt.stringValue = "Unavailable. Try another shortcut." }
     }
@@ -107,11 +114,11 @@ enum Binding: UInt32, CaseIterable {
     case dictate = 1, keep, workspace, read, drafts, copyLast, copyOriginal
     case history, reader, notes, addSelection, useClipboard, lastDraft
     case screenshot, recording, play, stop, back, forward, follow, copyReader, pin
-    case streaming, remember, addNote, rolling, timeline, macAudio, readClipboard, switchReading
+    case streaming, remember, addNote, rolling, timeline, macAudio, readClipboard, switchReading, pauseTake, toggleTake, dictateRaw
 
     var group: String {
         switch self {
-        case .dictate, .keep, .drafts, .copyLast, .copyOriginal, .streaming, .rolling, .timeline, .macAudio: "Dictation"
+        case .dictate, .dictateRaw, .pauseTake, .toggleTake, .keep, .drafts, .copyLast, .copyOriginal, .streaming, .rolling, .timeline, .macAudio: "Dictation"
         case .play, .stop, .back, .forward, .follow, .copyReader, .read, .reader, .pin, .readClipboard, .switchReading: "Reader"
         case .screenshot, .recording, .remember, .addSelection, .useClipboard, .lastDraft: "Capture"
         case .history, .workspace, .notes, .addNote: "Workspace"
@@ -119,7 +126,10 @@ enum Binding: UInt32, CaseIterable {
     }
     var name: String {
         switch self {
-        case .dictate: "Dictate / Finish"
+        case .dictate: "Dictate / Finish / Insert"
+        case .dictateRaw: "Start without cleanup or additions"
+        case .toggleTake: "Show / Hide Dictation"
+        case .pauseTake: "Pause / Resume"
         case .keep: "Keep as draft"
         case .workspace: "Show / Hide workspace"
         case .read: "Read selection"
@@ -155,6 +165,8 @@ enum Binding: UInt32, CaseIterable {
     var standard: Shortcut? {
         switch self {
         case .dictate: .standard
+        case .toggleTake: Shortcut(code: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey | shiftKey), label: "⌃⌥⇧D")
+        case .pauseTake: Shortcut(code: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥P")
         case .keep: Shortcut(code: UInt32(kVK_Escape), modifiers: 0, label: "Esc")
         case .reader: Shortcut(code: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥B")
         case .workspace: Shortcut(code: UInt32(kVK_ANSI_W), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥W")
@@ -170,8 +182,9 @@ final class HotKeys {
     private var handler: EventHandlerRef?
     private var refs = [Shortcut: (id: UInt32, ref: EventHotKeyRef)]()
     private var nextID: UInt32 = 0
-    private var seconds = [Binding: Shortcut]()
-    private var pending: Shortcut?
+    private var tails = [Binding:[Shortcut]]()
+    private var pending:[Shortcut] = []
+    var hint: ((String?) -> Void)?
     private var timeout: Task<Void, Never>?
     private var taking = false
     var recording: ((Shortcut) -> Bool)?
@@ -187,7 +200,7 @@ final class HotKeys {
     }
     func display(_ key: Binding) -> String? {
         guard let first = chords[key] else { return nil }
-        return first.label + (seconds[key].map { "  ›  " + $0.label } ?? "")
+        return ([first] + (tails[key] ?? [])).map(\.label).joined(separator:"  ›  ")
     }
     func suffix(_ id: UInt32) -> String { Binding(rawValue: id).map(label) ?? "" }
     func label(_ key: Binding) -> String { display(key).map { "     " + $0 } ?? "" }
@@ -225,7 +238,10 @@ final class HotKeys {
                 let second = defaults.data(forKey: key.preference + ".second").flatMap {
                     try? PropertyListDecoder().decode(Shortcut.self, from: $0)
                 }
-                _ = bind(value, to: key, second: second, save: false)
+                let rest = defaults.data(forKey:key.preference + ".tail").flatMap {
+                    try? PropertyListDecoder().decode([Shortcut].self,from:$0)
+                } ?? (second.map { [$0] } ?? [])
+                _ = bind(value,to:key,tail:rest,save:false)
             }
         }
         return assigned(.dictate)
@@ -242,10 +258,10 @@ final class HotKeys {
         return true
     }
 
-    private func active(_ key: Binding) -> Bool { key != .keep || taking }
+    private func active(_ key: Binding) -> Bool { (key != .keep && key != .pauseTake && key != .toggleTake) || taking }
 
     // Only the prefixes and single shortcuts stay registered. A plain
-    // second letter is captured just during the chord's short lifetime.
+    // follow-up letter is captured just during the chord's short lifetime.
     func releasePressed() {
         pressed.removeAll()
         reset()
@@ -254,7 +270,8 @@ final class HotKeys {
     func reset() {
         timeout?.cancel()
         timeout = nil
-        pending = nil
+        if !pending.isEmpty { hint?(nil) }
+        pending = []
         let needed = Set(chords.compactMap { active($0.key) ? $0.value : nil })
         for (key, entry) in refs where !needed.contains(key) {
             UnregisterEventHotKey(entry.ref)
@@ -265,50 +282,63 @@ final class HotKeys {
 
     func press(_ stroke: Shortcut) {
         if recording?(stroke) == true { reset(); return }
-        if let first = pending {
-            if stroke.code == UInt32(kVK_Escape), stroke.modifiers == 0 {
-                reset()
-                return
-            }
-            let key = seconds.first { active($0.key) && chords[$0.key] == first && $0.value == stroke }?.key
+        if !pending.isEmpty && stroke == Binding.keep.standard { reset(); return }
+        let prefix = pending + [stroke]
+        let matches = chords.keys.filter { key in
+            active(key) && chords[key] == prefix.first && (tails[key] ?? []).starts(with:prefix.dropFirst())
+        }.sorted { $0.rawValue < $1.rawValue }
+        let fallback = matches.first { tails[$0,default:[]].count + 1 == prefix.count }
+        let next = matches.filter { $0 != fallback }
+        if next.isEmpty {
+            let retry = !pending.isEmpty && fallback == nil
             reset()
-            if let key { action?(key); return }
+            if let fallback { action?(fallback) }
+            else if retry { press(stroke) }
+            return
         }
-        let matching = chords.keys.filter { active($0) && chords[$0] == stroke }
-        guard let first = matching.first else { return }
-        if seconds[first] == nil { action?(first); return }
-        for key in matching {
-            guard let follow = seconds[key], register(follow) else {
+        // Only the next strokes are global while a prefix is pending.
+        reset()
+        var labels:[String] = []
+        for key in next {
+            guard let tail = tails[key], register(tail[prefix.count-1]) else {
                 reset()
-                problem?("Second key unavailable")
+                problem?("Next key unavailable")
                 return
             }
+            let label = tail[prefix.count-1].label + "  " + (tail.count == prefix.count ? key.name : "…")
+            if !labels.contains(label) { labels.append(label) }
         }
         if let cancel = Binding.keep.standard { _ = register(cancel) }
-        pending = stroke
+        pending = prefix
+        if let fallback { labels.append("Wait  " + fallback.name) }
+        hint?(prefix.map(\.label).joined(separator:" › ") + "\n" + labels.prefix(6).joined(separator:"\n"))
         timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1400)) } catch { return }
-            self?.reset()
+            do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
+            guard let self, self.pending == prefix else { return }
+            self.reset()
+            if let fallback, self.active(fallback) { self.action?(fallback) }
         }
     }
 
-    func bind(_ value: Shortcut?, to key: Binding, second: Shortcut? = nil, save: Bool = true) -> Bool {
+    func bind(_ value: Shortcut?, to key: Binding, second: Shortcut? = nil, tail:[Shortcut] = [], save: Bool = true) -> Bool {
         guard handler != nil else { return false }
         reset()
+        let rest = second.map { [$0] } ?? tail
         if let value {
-            guard !chords.contains(where: { id, first in
-                id != key && first == value && (second == nil || seconds[id] == nil || seconds[id] == second)
-            }), register(value) else { return false }
-            if let second, !register(second) { reset(); return false }
+            guard rest.count <= 3, !rest.contains(where:{ $0 == Binding.keep.standard }),
+                  !chords.contains(where: { id, first in
+                    id != key && first == value && tails[id,default:[]] == rest
+                  }), register(value) else { return false }
         }
         chords[key] = value
-        seconds[key] = value == nil ? nil : second
+        tails[key] = value == nil ? nil : rest
         reset()
         if save {
             let encoder = PropertyListEncoder()
-            defaults.set(value.flatMap { try? encoder.encode($0) }, forKey: key.preference)
-            defaults.set(seconds[key].flatMap { try? encoder.encode($0) }, forKey: key.preference + ".second")
-            defaults.set(value == nil, forKey: key.preference + ".off")
+            defaults.set(value.flatMap { try? encoder.encode($0) },forKey:key.preference)
+            defaults.set(tails[key].flatMap { try? encoder.encode($0) },forKey:key.preference + ".tail")
+            defaults.removeObject(forKey:key.preference + ".second")
+            defaults.set(value == nil,forKey:key.preference + ".off")
         }
         return true
     }
@@ -317,10 +347,12 @@ final class HotKeys {
         taking = active
         reset()
         if active, let first = chords[.keep], !register(first) { problem?("Draft shortcut unavailable") }
+        if active, let first = chords[.toggleTake], !register(first) { problem?("Dictation panel shortcut unavailable") }
+        if active, let first = chords[.pauseTake], !register(first) { problem?("Pause shortcut unavailable") }
     }
 
     func close() {
-        timeout?.cancel()
+        reset()
         refs.values.forEach { UnregisterEventHotKey($0.ref) }
         refs.removeAll()
         if let handler { RemoveEventHandler(handler) }

@@ -35,7 +35,13 @@ Apply these criteria to the [query library experiments](queries.md).
 [One path](research/one-path.md) compares TypeScript, Wasm and native Rust for a bend.
 
 [Mac dictation](research/dictate.md) covers chip tracking, Swift storage
-and local transcription from generated speech.
+and local transcription from generated speech. The [finish and insert trial](research/dictate.md#finishing-a-dictation-19-december-2026)
+covers early key presses and interrupted rewrites. The [live panel trial](research/dictate.md#live-optics-and-progressive-cleanup-19-december-2026)
+compares real desktop filters and tests revised speech during cleanup.
+The [transformation trials](research/dictate.md#transformation-library-19-december-2026)
+follow a custom operation through dictation and linked reading.
+[Voicecore controls](research/dictate.md#native-voicecore-controls-19-december-2026)
+exercise subscription changes, shared reader controls and speech playback.
 
 | Task | Evidence |
 |---|---|

@@ -5,6 +5,85 @@ private final class NoteList: NSView {
     override var isFlipped: Bool { true }
 }
 
+// TextKit supplies the visible rectangles, including wrapped lines, tables
+// and bidirectional runs. Only the reading tint is feathered. Selection and
+// the document's own background colours continue through AppKit.
+final class ReadingLight: NSLayoutManager {
+    private var ink = OverlayInk()
+    private var tint = NSColor.systemTeal.withAlphaComponent(0.072)
+    func configure(_ value:OverlayInk) {
+        guard ink != value else { return }
+        let old = passages, spoken = word
+        show([])
+        ink = value
+        tint = value.passage.withAlphaComponent(value.glow)
+        show(old, word:spoken)
+    }
+    private(set) var passages = [NSRange]()
+    private(set) var word: NSRange?
+
+    @MainActor func install(on view: NSTextView) {
+        // Access layoutManager first to opt into TextKit 1 drawing hooks.
+        if view.layoutManager != nil { view.textContainer?.replaceLayoutManager(self) }
+    }
+
+    func show(_ ranges: [NSRange], word next: NSRange? = nil) {
+        let moved = ranges != passages
+        guard moved || word != next else { return }
+        if let previous = word {
+            removeTemporaryAttribute(.foregroundColor, forCharacterRange:previous)
+            removeTemporaryAttribute(.underlineStyle, forCharacterRange:previous)
+            if ink.fill > 0 {
+                removeTemporaryAttribute(.backgroundColor, forCharacterRange:previous)
+                if !moved && ink.glow > 0 {
+                    for span in passages {
+                        let overlap = NSIntersectionRange(previous,span)
+                        if overlap.length > 0 { addTemporaryAttribute(.backgroundColor,value:tint,forCharacterRange:overlap) }
+                    }
+                }
+            }
+        }
+        if moved {
+            for range in passages { removeTemporaryAttribute(.backgroundColor, forCharacterRange:range) }
+            if ink.glow > 0 {
+                for range in ranges { addTemporaryAttribute(.backgroundColor,value:tint,forCharacterRange:range) }
+            }
+            passages = ranges
+        }
+        word = next
+        if let next, next.length > 0 {
+            if ink.changeWord { addTemporaryAttribute(.foregroundColor,value:ink.word,forCharacterRange:next) }
+            if ink.underline { addTemporaryAttribute(.underlineStyle,value:NSUnderlineStyle.single.rawValue,forCharacterRange:next) }
+            if ink.fill > 0 { addTemporaryAttribute(.backgroundColor,value:ink.backing.withAlphaComponent(ink.fill),forCharacterRange:next) }
+        }
+    }
+
+    override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int,
+                                          forCharacterRange range: NSRange, color: NSColor) {
+        guard color == tint, let context = NSGraphicsContext.current?.cgContext else {
+            super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
+            return
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        // Six translucent contours give the edges a gentle falloff without
+        // capturing, blurring or compositing a bitmap of the text view.
+        let layers = ink.feather == 0 ? 1 : 6
+        let alpha = 1 - pow(1 - ink.glow,1 / Double(layers))
+        context.setFillColor(color.withAlphaComponent(alpha).cgColor)
+        for layer in 0..<layers {
+            let edge = CGFloat(layer) * ink.feather / 5
+            for i in 0..<count {
+                let r = rects[i].insetBy(dx: -edge, dy: 3 - edge)
+                guard !r.isEmpty else { continue }
+                let radius = min(4 + edge, min(r.width, r.height) / 2)
+                context.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            }
+            context.fillPath()
+        }
+    }
+}
+
 @MainActor
 final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let contexts: Contexts
@@ -40,12 +119,21 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let search = NSSearchField()
     private let table = NSTableView()
     private let content = CopyingTextView()
+    private var ink = OverlayInk.read(.reader)
+    private let originalLight = ReadingLight()
+    private let spokenLight = ReadingLight()
     private var document = ReaderMarkdown.style("")
     private let spoken = CopyingTextView()
+    private var selectedSpokenLast = false
+    private var recentReadings = Set<UUID>()
+    private lazy var reply = ActionButton("Dictate a reply to selection", "arrowshape.turn.up.left") { [weak self] in
+        self?.actionMenu()
+    }
     private lazy var transcript = textPane(spoken)
     private let versions = NSSegmentedControl(labels: ["Original", "Spoken", "Both"], trackingMode: .selectOne, target: nil, action: nil)
     private let divider = NSBox()
     private let feedback = NSTextField(wrappingLabelWithString: "")
+    private let liveWords = caption("")
     private struct SpokenLine {
         let start: Int
         let text: String
@@ -54,16 +142,32 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
     private var spokenLines = [SpokenLine]()
     private var scriptMode = ReadingMode.direct
-    private var condensed: Bool { scriptMode == .summary || scriptMode == .points }
+    private var condensed: Bool { scriptMode.transport == "summary" || scriptMode == .points }
     private var inspecting = false
     private var playing: ReadPosition?
-    private var spokenMark: NSRange?
-    private var spokenSentence: NSRange?
+    private var playingSource: NSRange?
     private let source = caption("Select text or read a copy")
     var selectionSource: @MainActor () -> (String, String)? = Target.selection
     var copySource: @MainActor () -> SelectionCopy? = SelectionCopy.foreground
     private var selectionTask: Task<Void, Never>?
     private let wording = NSPopUpButton()
+    private var modes = [ReadingMode]()
+    private var selectedMode: ReadingMode {
+        let index = wording.indexOfSelectedItem
+        return modes.indices.contains(index) ? modes[index] : .direct
+    }
+
+    @objc private func refreshModes() {
+        let prior = modes.isEmpty ? ReadingMode.preferred : selectedMode
+        modes = ReadingMode.allCases
+        wording.removeAllItems()
+        wording.addItems(withTitles:modes.map(\.title))
+        selectMode(prior)
+    }
+
+    private func selectMode(_ value: ReadingMode) {
+        wording.selectItem(at:modes.firstIndex(where: { $0.rawValue == value.rawValue }) ?? 0)
+    }
     private var readingPassage: Passage?
     private var defaultMode = "direct"
     private var modeForNextItem: ReadingMode?
@@ -90,7 +194,6 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     private var filterID = UUID()
     private var current: UUID?
     private var visibleID: UUID?
-    private var marked = [NSRange]()
     private var reference: Passage?
     private var editingID: UUID?
     private var pending: UUID?
@@ -103,6 +206,11 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     var report: ((String) -> Void)?
     var trackingChanged: ((Bool) -> Void)?
     var draft: (() -> String?)?
+    var act: ((TakeReference,String) -> Void)? { didSet { reply.toolTip = "Act on a selection or this document"; reply.image = NSImage(systemSymbolName:"sparkles",accessibilityDescription:reply.toolTip) } }
+    var editPrompts: (() -> Void)?
+    var respond: ((TakeReference) -> Void)? {
+        didSet { reply.isHidden = respond == nil }
+    }
     private var item: Material? { current.flatMap(contexts.find) }
     private var panels: [WorkspacePanel] { [history, page, notes] + services.map(\.panel) }
 
@@ -114,6 +222,12 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         makeNotes()
         contexts.update = { [weak self] in self?.refresh() }
         contexts.problem = { [weak self] reason in self?.issue(reason) }
+        reader.draft = { [weak self] draft in
+            guard let self else { return }
+            let text = draft.trimmingCharacters(in:.whitespacesAndNewlines)
+            self.liveWords.stringValue = text
+            self.liveWords.isHidden = text.isEmpty || self.current != self.reader.reading
+        }
         reader.line = { [weak self] in self?.appendSpoken($0, sources: $1) }
         reader.position = { [weak self] position, range in self?.progress(position, range) }
         reader.notice = { [weak self] text in
@@ -179,7 +293,6 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         let tools = row(ActionButton("History", "clock") { [weak self] in self?.showHistory() },
                      ActionButton("Back", "chevron.left") { [weak self] in self?.back() },
                      source, inspect, recorded, pin, ActionButton("Remove item", "trash") { [weak self] in self?.remove() })
-        page.add(tools)
         recorded.isHidden = true
         inspect.isHidden = true
         versions.controlSize = .small
@@ -188,35 +301,41 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         versions.setEnabled(false, forSegment: 2)
         versions.target = self
         versions.action = #selector(changeVersion)
-        wording.addItems(withTitles: ReadingMode.allCases.map(\.title))
+        refreshModes()
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshModes),name:.transformationsChanged,object:nil)
         wording.controlSize = .small
         wording.target = self
         wording.action = #selector(changeWording)
-        wording.toolTip = "Claude receives the selected passage or document. Changes apply to this item only."
+        wording.toolTip = "Claude receives the selected passage or document. Remember this choice for new readings."
+        wording.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        wording.widthAnchor.constraint(lessThanOrEqualToConstant:190).isActive = true
         wording.setContentHuggingPriority(.required, for: .horizontal)
-        wording.selectItem(at: ReadingMode.preferred.index)
-        page.add(row(versions, caption(""), wording))
+        selectMode(.preferred)
         let selectionButton = ActionButton("Read selection") { [weak self] in self?.selection(read: true) }
         let clipboardButton = ActionButton("Read clipboard") { [weak self] in self?.readClipboard() }
         let inputs = row(selectionButton, clipboardButton)
         inputs.distribution = .fillEqually
-        page.add(inputs)
-        let more = ActionButton("Reader tools", "ellipsis") { [weak tools, weak inputs] in
+        let more = ActionButton("Reader tools", "ellipsis.circle") { [weak page, weak tools, weak inputs] in
             tools?.isHidden.toggle()
             inputs?.isHidden = tools?.isHidden ?? false
+            page?.showPanelTools(tools?.isHidden == false)
         }
-        page.toolbarButton(more)
-        page.arrange = { [weak tools, weak inputs, weak more] sheet in
+        page.toolbarButton(ActionButton("Comment, tag or link", "text.bubble") { [weak self] in self?.annotate() })
+        page.arrange = { [weak page, weak tools, weak inputs, weak more] sheet in
             tools?.isHidden = sheet
             inputs?.isHidden = sheet
             more?.isHidden = !sheet
+            page?.showPanelTools(!sheet)
         }
         feedback.font = .systemFont(ofSize: 12)
         feedback.textColor = .secondaryLabelColor
         feedback.maximumNumberOfLines = 4
         feedback.isHidden = true
-        page.add(feedback)
         content.listenAtCharacter = { [weak self] index in self?.listen(at: index, spoken: false) }
+        content.copyMarkdown = { [weak self] selection in
+            guard let self, selection.length > 0, let text = selectedText() else { return }
+            contexts.copy(text)
+        }
         spoken.listenAtCharacter = { [weak self] index in self?.listen(at: index, spoken: true) }
         spoken.clickedCharacter = { [weak self] index in self?.inspectSource(at: index, reveal: true) }
         NotificationCenter.default.addObserver(self, selector: #selector(spokenSelection),
@@ -231,6 +350,8 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         page.add(divider)
         transcript.isHidden = true
         page.add(transcript)
+        originalLight.install(on: content)
+        spokenLight.install(on: spoken)
         let split = paper.heightAnchor.constraint(equalTo: transcript.heightAnchor)
         split.priority = .defaultHigh
         split.isActive = true
@@ -244,6 +365,18 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         movie.controlsStyle = .inline
         movie.isHidden = true
         page.add(movie)
+        liveWords.isHidden = true
+        liveWords.lineBreakMode = .byTruncatingHead
+        applyInk()
+        liveWords.toolTip = "Incoming wording · only completed sentences are playable"
+        page.add(liveWords)
+        page.add(feedback)
+        page.add(tools)
+        page.add(inputs)
+        reply.isHidden = respond == nil
+        reply.isEnabled = false
+        if act != nil { reply.toolTip = "Act on a selection or this document" }
+        page.add(row(versions, caption(""), reply, wording))
         page.dismissed = { [weak self] in self?.selectionTask?.cancel(); self?.movie.player?.pause() }
         NotificationCenter.default.addObserver(self, selector: #selector(selected),
             name: NSTextView.didChangeSelectionNotification, object: content)
@@ -251,6 +384,8 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             name: NSScrollView.willStartLiveScrollNotification, object: paper)
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
             name: NSScrollView.willStartLiveScrollNotification, object: transcript)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateTypography),
+            name: .readerTypographyChanged, object: nil)
         play = ActionButton("Read or pause", "play.fill") { [weak self] in self?.togglePlayback() }
         play.isEnabled = false
         scrub.controlSize = .small
@@ -272,9 +407,42 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             scrub, clock,
             ActionButton("Follow speech", "scope") { [weak self] in self?.resumeFollow() },
             ActionButton("Copy selection or item", "doc.on.doc") { [weak self] in self?.copyText() },
-            ActionButton("Comment, tag or link", "text.bubble") { [weak self] in self?.annotate() })
+            more)
         clock.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         page.add(controls)
+    }
+
+    private func applyInk() {
+        ink = .read(.reader)
+        liveWords.textColor = ink.accent
+        originalLight.configure(ink)
+        spokenLight.configure(ink)
+        ink.applyShadow(paper)
+        ink.applyShadow(transcript)
+    }
+
+    @objc private func updateTypography(_ notification:Notification) {
+        if notification.object as? String == GlassSide.draft.rawValue { return }
+        applyInk()
+        guard let item, item.media == nil else { return }
+        let updated = ReaderMarkdown.style(item.text,bodyColor:ink.body,accent:ink.accent)
+        // A font change preserves the displayed string. Retain the selection,
+        // inspected citations, timing and live script while changing layout.
+        guard updated.attributed.string.utf16.elementsEqual(content.string.utf16) else { return }
+        changing = true
+        defer { changing = false }
+        let selection = content.selectedRanges
+        let passages = originalLight.passages, word = originalLight.word
+        originalLight.show([])
+        document = updated
+        content.textStorage?.setAttributedString(updated.attributed)
+        content.selectedRanges = selection
+        originalLight.show(passages, word: word)
+        if let storage = spoken.textStorage, storage.length > 0 {
+            storage.addAttributes([.font:ReaderTypography.font(ReaderTypography.size),.foregroundColor:ink.body],
+                                 range: NSRange(location: 0, length: storage.length))
+        }
+        if follow { resumeFollow() }
     }
 
     private let clock = caption("")
@@ -426,13 +594,13 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         stop()
         clearSpoken()
         feedback.isHidden = true
-        if modeForNextItem == nil { wording.selectItem(at: ReadingMode.preferred.index) }
+        selectMode(modeForNextItem ?? .preferred)
         modeForNextItem = nil
         defaultMode = ReadingMode.preferred.rawValue
         wording.isEnabled = item?.media == nil
         visibleID = item?.id
         current = visibleID
-        document = ReaderMarkdown.style(item?.text ?? "")
+        document = ReaderMarkdown.style(item?.text ?? "",bodyColor:ink.body,accent:ink.accent)
         content.textStorage?.setAttributedString(document.attributed)
         content.setSelectedRange(NSRange(location: 0, length: 0))
         content.scrollToBeginningOfDocument(nil)
@@ -446,6 +614,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         gallery.isHidden = true
         movie.isHidden = true
         play.isEnabled = item?.media == nil && item != nil
+        reply.isEnabled = play.isEnabled
         if let item, let file = contexts.media(item) {
             if !FileManager.default.fileExists(atPath: file.path) {
                 content.string = "Capture unavailable"
@@ -487,6 +656,90 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         contexts.add(entry)
         open(entry.id)
         if read { togglePlayback() }
+    }
+
+    func readVersion(_ text: String, origin: String) {
+        selectionTask?.cancel()
+        pending = nil
+        // Replay only when the loaded script still covers this exact version.
+        if let item, item.source == origin, item.text.utf8.elementsEqual(text.utf8),
+           reader.loaded == item.id, readingPassage == nil, scriptMode == selectedMode {
+            page.show()
+            feedback.isHidden = true
+            inspecting = false
+            follow = true
+            reader.replay()
+            return
+        }
+        accept(text, from: origin, read: true)
+    }
+
+    private var usingSpeechSelection: Bool { showingSpoken || (both && selectedSpokenLast) }
+
+    // Both views can hold a selection. Keep the selected coordinate space
+    // explicit and keep unrelated text out of the attachment title.
+    private func selectedReference() -> TakeReference? {
+        guard let item, item.media == nil else { return nil }
+        let fromSpeech = usingSpeechSelection
+        let range = fromSpeech ? spoken.selectedRange() : originalSelection(in: item)
+        let source = fromSpeech ? spoken.string : item.text
+        guard range.length > 0, let selection = Range(range, in: source) else { return nil }
+        let text = String(source[selection])
+        guard text.contains(where: { !$0.isWhitespace }) else { return nil }
+        let kind = fromSpeech ? "reader-spoken" : "reader"
+        let preview = text.prefix(80).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return TakeReference(title: (fromSpeech ? "Spoken selection · " : "Selection · ") + preview,
+                             text: text, origin: "\(kind):\(item.id)", offset: range.location)
+    }
+
+    private func actionMenu() {
+        guard let act else { replyToSelection(); return }
+        guard let item, item.media == nil else { return }
+        let reference = selectedReference() ?? TakeReference(title:item.label,text:item.text,origin:"reader:\(item.id)")
+        let menu = NSMenu()
+        for (label,prompt) in [("Ask a question…",""),("Explain…","Explain this in plain language, with a concrete example."),
+            ("Check for conflicts…","Identify contradictions within and between the attached sources. Quote the conflicting passages and identify each source."),
+            ("Compose a reply…","Draft a reply to the first source. "),("Custom instruction…","")] {
+            menu.addItem(MenuAction(label) { [weak self] in
+                do { try TakeReference.validate([reference]) }
+                catch { self?.readerMessage(error.localizedDescription); return }
+                if self?.reader.reading != nil && self?.playing?.paused != true { self?.reader.control("pause") }
+                self?.recordingPlayer?.pause()
+                act(reference,prompt)
+            })
+        }
+        menu.addItem(.separator())
+        menu.addItem(MenuAction("Dictate a reply to selection") { [weak self] in self?.replyToSelection() })
+        menu.addItem(MenuAction("Manage reading prompts…") { [weak self] in self?.editPrompts?() })
+        menu.popUp(positioning:nil,at:NSPoint(x:0,y:reply.bounds.maxY),in:reply)
+    }
+
+    private func replyToSelection() {
+        guard let respond else { return }
+        guard let reference = selectedReference() else {
+            readerMessage("Select a passage to dictate a reply.")
+            return
+        }
+        do { try TakeReference.validate([reference]) }
+        catch { readerMessage(error.localizedDescription); return }
+        if reader.reading != nil && playing?.paused != true { reader.control("pause") }
+        recordingPlayer?.pause()
+        respond(reference)
+    }
+
+    func references() -> [TakeReference] {
+        var results = [TakeReference]()
+        if let selection = selectedReference() { results.append(selection) }
+        var seen = Set<UUID>()
+        func include(_ value: Material) {
+            guard value.media == nil, !value.text.isEmpty, seen.insert(value.id).inserted else { return }
+            results.append(TakeReference(title: value.label, text: value.text, origin: "reader:\(value.id)"))
+        }
+        if let item { include(item) }
+        // A transient clipboard entry only belongs here once it has been read.
+        for value in contexts.recent where recentReadings.contains(value.id) { include(value) }
+        for value in contexts.saved { include(value) }
+        return results
     }
 
     func selection(read: Bool) {
@@ -531,18 +784,20 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     private func clearSpoken() {
+        selectedSpokenLast = false
         versions.selectedSegment = 0
         versions.setEnabled(false, forSegment: 1)
         versions.setEnabled(false, forSegment: 2)
         divider.isHidden = true
         inspecting = false
         playing = nil
+        playingSource = nil
         clearMark()
         content.clearCitations()
+        liveWords.isHidden = true
         spokenLines.removeAll()
+        spokenLight.show([])
         spoken.string = ""
-        spokenMark = nil
-        spokenSentence = nil
         transcript.isHidden = true
         if item?.media == nil { paper.isHidden = false }
     }
@@ -550,12 +805,12 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     private func appendSpoken(_ text: String, sources: [NSRange]) {
         guard current == reader.reading, let storage = spoken.textStorage else { return }
         let ranges = sources.compactMap(document.display).sorted { $0.location < $1.location }
-        if !condensed { content.cite(ranges) }
+        if !condensed && scriptMode != .direct { content.cite(ranges) }
         let separator = storage.length == 0 ? "" : (scriptMode == .points ? "\n" : " ")
         spokenLines.append(SpokenLine(start: storage.length + separator.utf16.count, text: text, sources: ranges))
         if condensed && spokenLines.count == 1 { mark(ranges) }
         storage.append(NSAttributedString(string: separator + text, attributes: [
-            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor
+            .font: ReaderTypography.font(ReaderTypography.size), .foregroundColor: ink.body
         ]))
         versions.setEnabled(true, forSegment: 1)
         versions.setEnabled(true, forSegment: 2)
@@ -563,7 +818,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     private func listen(at index: Int, spoken inTranscript: Bool) {
         guard reader.loaded == current, let item, item.media == nil,
-              ReadingMode.allCases[wording.indexOfSelectedItem] == scriptMode else { return }
+              selectedMode == scriptMode else { return }
         if inTranscript {
             guard let i = spokenLines.lastIndex(where: { $0.start <= index }) else { return }
             let line = spokenLines[i]
@@ -587,7 +842,10 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     @objc private func spokenSelection() {
         let range = spoken.selectedRange()
-        if range.length > 0 { inspectSource(at: range.location, reveal: false) }
+        if range.length > 0 {
+            selectedSpokenLast = true
+            inspectSource(at: range.location, reveal: false)
+        }
     }
 
     // Inspect a point without seeking, changing the source selection, or
@@ -605,7 +863,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         let line = spokenLines[i]
         showSpoken(sentence: line.range, word: nil)
         mark(line.sources)
-        if let first = marked.first, !showingSpoken { content.scrollRangeToVisible(first) }
+        if let first = originalLight.passages.first, !showingSpoken { content.scrollRangeToVisible(first) }
     }
 
     private func highlightSpoken(_ event: ReadPosition?) {
@@ -614,7 +872,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             let line = spokenLines[i]
             let start = line.start, text = line.text
             sentence = line.range
-            if let offset = event.spokenOffset, let length = event.spokenLength,
+            if event.exactWord == true, let offset = event.spokenOffset, let length = event.spokenLength,
                offset >= 0, length > 0, offset <= text.utf8.count, length <= text.utf8.count - offset {
                 let lo = text.utf8.index(text.utf8.startIndex, offsetBy: offset)
                 let hi = text.utf8.index(lo, offsetBy: length)
@@ -628,19 +886,9 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     private func showSpoken(sentence: NSRange?, word: NSRange?) {
-        guard sentence != spokenSentence || word != spokenMark else { return }
-        if let old = spokenSentence {
-            spoken.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: old)
-        }
-        spokenSentence = sentence
-        spokenMark = word
-        if let sentence {
-            spoken.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.systemTeal.withAlphaComponent(0.13), forCharacterRange: sentence)
-            if let word {
-                spoken.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.systemTeal.withAlphaComponent(0.45), forCharacterRange: word)
-            }
-            if follow && (showingSpoken || both) { spoken.scrollRangeToVisible(word ?? sentence) }
-        }
+        guard sentence != spokenLight.passages.first || word != spokenLight.word else { return }
+        spokenLight.show(sentence.map { [$0] } ?? [], word: word)
+        if let sentence, follow && (showingSpoken || both) { spoken.scrollRangeToVisible(word ?? sentence) }
     }
 
     private func passage() -> Passage? {
@@ -648,18 +896,25 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         return Passage(document.source(content.selectedRange()), in: item.text)
     }
 
+    private func originalSelection(in item: Material) -> NSRange {
+        let selection = content.selectedRange()
+        if selection.length > 0, selection == NSRange(location: 0, length: content.string.utf16.count) {
+            return NSRange(location: 0, length: item.text.utf16.count)
+        }
+        return document.source(selection)
+    }
+
     private func selectedText() -> String? {
         guard let item else { return nil }
-        let selection = content.selectedRange()
-        if selection.length == 0 { return item.text }
-        let r = document.source(selection)
+        if content.selectedRange().length == 0 { return item.text }
+        let r = originalSelection(in: item)
         guard r.length > 0, Range(r, in: item.text) != nil else { return nil }
         return (item.text as NSString).substring(with: r)
     }
 
     private func copyText() {
         guard let item else { return }
-        if showingSpoken {
+        if usingSpeechSelection {
             let range = spoken.selectedRange()
             contexts.copy(range.length > 0 ? (spoken.string as NSString).substring(with: range) : spoken.string)
         } else if let media = contexts.media(item) {
@@ -670,7 +925,10 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     @objc private func selected() {
         guard !changing else { return }
-        if content.selectedRange().length > 0 { follow = false }
+        if content.selectedRange().length > 0 {
+            selectedSpokenLast = false
+            follow = false
+        }
         if comment.stringValue.isEmpty { resetReference() }
     }
     @objc private func scrolled() { follow = false }
@@ -679,18 +937,20 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         if inspecting {
             inspecting = false
             highlightSpoken(playing)
-            mark(sources(for: playing))
+            showOriginal()
         }
-        if showingSpoken || both, let span = spokenMark ?? spokenSentence { spoken.scrollRangeToVisible(span) }
-        if !showingSpoken, let first = marked.first { content.scrollRangeToVisible(first) }
+        if showingSpoken || both, let span = spokenLight.word ?? spokenLight.passages.first { spoken.scrollRangeToVisible(span) }
+        if !showingSpoken, let span = originalLight.word ?? originalLight.passages.first { content.scrollRangeToVisible(span) }
     }
 
     @objc private func changeWording() {
+        defaultMode = selectedMode.rawValue
+        UserDefaults.standard.set(defaultMode,forKey:"speechMode")
         guard let item else {
-            modeForNextItem = ReadingMode.allCases[wording.indexOfSelectedItem]
+            modeForNextItem = selectedMode
             return
         }
-        guard reader.reading != nil, scriptMode.index != wording.indexOfSelectedItem else { return }
+        guard reader.reading != nil, scriptMode != selectedMode else { return }
         // Keep the exact input, even if the user selected something else
         // while listening. Different scripts have different audio clocks.
         let target = readingPassage
@@ -707,11 +967,11 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             readerMessage("Select at most 8,192 characters for a passage")
             return
         }
-        if ReadingMode.preferred.rawValue != defaultMode {
+        if reader.loaded == nil && ReadingMode.preferred.rawValue != defaultMode {
             defaultMode = ReadingMode.preferred.rawValue
-            wording.selectItem(at: ReadingMode.preferred.index)
+            selectMode(.preferred)
         }
-        if reader.loaded == item.id, scriptMode.index == wording.indexOfSelectedItem,
+        if reader.loaded == item.id, scriptMode == selectedMode,
            target == nil || target == readingPassage {
             feedback.isHidden = true
             inspecting = false
@@ -725,7 +985,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     private func beginReading(_ item: Material, _ target: Passage?, view: Int = 0) {
         do {
             recordingPlayer?.stop()
-            let choice = ReadingMode.allCases[wording.indexOfSelectedItem]
+            let choice = selectedMode
             try reader.start(item, passage: target, mode: choice)
             readingPassage = target
             feedback.isHidden = true
@@ -738,6 +998,8 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             versions.selectedSegment = view
             changeVersion()
             contexts.keepOnRead(item)
+            recentReadings.insert(item.id)
+            recentReadings.formIntersection(contexts.recent.map(\.id))
             follow = true
             clock.stringValue = "Starting…"
         } catch { readerMessage(error.localizedDescription) }
@@ -754,6 +1016,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     private func resetPlayer() {
         if reader.loaded == nil { readingPassage = nil }
         playing = nil
+        playingSource = nil
         if !inspecting {
             clearMark()
             highlightSpoken(nil)
@@ -766,11 +1029,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     private func clearMark() {
         if condensed { content.clearCitations() }
-        for range in marked {
-            content.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
-            content.layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: range)
-        }
-        marked.removeAll()
+        originalLight.show([])
     }
 
     private func sources(for position: ReadPosition?) -> [NSRange] {
@@ -778,23 +1037,27 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         return spokenLines[i].sources
     }
 
-    private func mark(_ spans: [NSRange]) {
-        guard spans != marked else { return }
-        clearMark()
-        if condensed { content.cite(spans) }
-        for span in spans {
-            content.layoutManager?.addTemporaryAttribute(.underlineStyle,
-                value: NSUnderlineStyle.single.rawValue, forCharacterRange: span)
-            content.layoutManager?.addTemporaryAttribute(.backgroundColor,
-                value: NSColor.systemTeal.withAlphaComponent(0.42), forCharacterRange: span)
+    private func mark(_ spans: [NSRange], word: NSRange? = nil) {
+        guard spans != originalLight.passages || word != originalLight.word else { return }
+        if condensed && spans != originalLight.passages {
+            content.clearCitations()
+            content.cite(spans)
         }
-        marked = spans
-        if follow && !showingSpoken, let first = spans.first { content.scrollRangeToVisible(first) }
+        originalLight.show(spans, word: word)
+        if follow && !showingSpoken, let target = word ?? spans.first { content.scrollRangeToVisible(target) }
+    }
+
+    private func showOriginal() {
+        let spans = sources(for: playing)
+        let source = playingSource.flatMap(document.display)
+        let word = playing?.sourceWord == true ? source : nil
+        mark(spans.isEmpty ? (source.map { [$0] } ?? []) : spans, word: word)
     }
 
     private func progress(_ event: ReadPosition, _ span: NSRange?) {
         guard current == reader.reading else { return }
         playing = event
+        playingSource = span
         if !inspecting { highlightSpoken(event) }
         let time = event.ms / 1000
         if scrub.cell?.isHighlighted != true {
@@ -806,12 +1069,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         clock.stringValue = String(format: "%02d:%02d / %02d:%02d", time / 60, time % 60, total / 60, total % 60)
         play.image = NSImage(systemSymbolName: event.paused ? "play.fill" : "pause.fill",
                              accessibilityDescription: event.paused ? "Resume" : "Pause")
-        guard !inspecting else { return }
-        if let range = span.flatMap(document.display) {
-            mark([range])
-        } else {
-            mark(sources(for: event))
-        }
+        if !inspecting { showOriginal() }
     }
 
     private func resetReference() {
@@ -1053,6 +1311,9 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         add((page.presented ? "Hide Reader" : "Show Reader") + readerKey, { [weak self] in self?.perform(.reader) }, in: menu)
         add("Read selection" + readKey, { [weak self] in self?.selection(read: true) }, in: menu)
         add("Read clipboard" + clipboardKey, { [weak self] in self?.readClipboard() }, in: menu)
+        if respond != nil, page.presented, selectedReference() != nil {
+            add("Dictate a reply to selection", { [weak self] in self?.replyToSelection() }, in: menu)
+        }
         if reader.reading != nil {
             add("Pause / Resume", { [weak self] in self?.reader.control("pause") }, in: menu)
             add("Stop reading", { [weak self] in self?.halt() }, in: menu)

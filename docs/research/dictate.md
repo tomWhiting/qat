@@ -370,7 +370,7 @@ From `kks-reader/desktop`, run the native menu check with Accessibility
 access for the driver.
 
 ```sh
-MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -Onone -module-cache-path ../target/swift-modules FieldStream.swift Target.swift ClipboardPolicy.swift Selection.swift ../../research/reader-copy.swift -o ../target/measure/CopyTrial
+MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -Onone -module-cache-path ../target/swift-modules FieldStream.swift Target.swift ClipboardPolicy.swift Selection.swift CursorInput.swift ../../research/reader-copy.swift -o ../target/measure/CopyTrial
 ../target/measure/CopyTrial
 ```
 
@@ -535,3 +535,651 @@ checks, one at startup and one after the history search. The driver now
 clears earlier selection markers before waiting for clipboard playback.
 The original missed click remains unexplained. These are generated AppKit
 events and silent playback, without physical mouse or listening evidence.
+
+## Private admission and editable rewrites, 0.11.0
+
+18 December 2026, macOS desktop, working tree over 2b87b90.
+Voicecore can report `private admission refused` on first append after
+slot admission. The public error does not distinguish the reader's
+underlying startup failures. A silent probe succeeded locally and after
+five retries on the remote route. That probe did not establish the
+cause of the original refusal.
+
+Run `bun research/dictation-admission.mjs` with the release helper path
+as its argument. A local scripted listener refused the first append.
+The previous build stopped after one attempt. The revised packaged
+helper retried the same first packet, delivered 28,800 bytes to the
+accepting session and emitted one segment. Six consecutive refusals
+ended with an error naming This Mac. The test uses the Mac audio pipe
+with generated samples, without opening a device.
+
+Run `sh research/dictation-rewrites.sh` for the AppKit trial. A scripted
+Claude command required distinct system replacements for three Reader
+modes, a separate task, the selected model and an empty task for Dictation.
+The trial used custom preferences in a separate bundle, a copy callback,
+the source-click handler and silent playback. Replacing an already
+displayed draft removed its previous text and link. When two batches
+gave different meeting times, the initial final preview retained both
+“Eleven. Noon.”. Reconciling the take at finish produced “Noon.” with
+both original passages highlighted. The fixture controls the chosen
+words and references. It tests transport and display, not model judgement.
+
+Separately a live Haiku text-only request with generated prose corrected
+ten to eleven and kept the umbrella and tickets in separate sentences.
+The three UTF-8 source ranges were 0..59, 60..84 and 85..135. The
+library and binary unit suites passed 28 and 5 cases. No live microphone,
+user text, physical click, settings edit or audible review was exercised.
+
+## Reusing unchanged passages in Haiku replies
+
+18 December 2026. How much must the model repeat to preserve speech
+and links? On macOS arm64 over 2b87b90 with the working 0.11.0 prompts,
+Claude Code 2.1.352 reported claude-haiku-5-5. Reader release helper
+SHA-256 f12d6e1290ac2d4649368aa35241fe4584f5450bc35701313fb9390e02857b4a.
+Run from the checkout with a built helper and fresh output names.
+These commands make 31 provider calls with invented text.
+
+```sh
+node research/reader-formats.mjs trial1
+node research/reader-formats.mjs trial2 --revised
+node research/reader-formats.mjs trial3 --grounded
+```
+
+Round one ran four cases using the existing prompts or replacing their
+output rules. Round two repeated them with a common revised brief per
+case and added a garden trial. One observation per format per case per
+round, sequential, rotating the order. No cache reset or load isolation.
+The CLI ran with tools, hooks and session persistence off. Keep JSON
+requests, reply deltas and timings in the ignored target/measure folders.
+
+| Rounds one and two, nine replies each | Reply bytes | Reported output tokens | Median first complete passage | Median process exit |
+|---|---:|---:|---:|---:|
+| Reader sentence XML | 2,668 | 5,802 | 4.19 s | 5.16 s |
+| Passage XML with verbatim reuse | 2,125 | 7,413 | 4.53 s | 5.43 s |
+| Bracketed sources with verbatim reuse | 1,926 | 8,068 | 5.32 s | 5.96 s |
+
+First complete passage means the first streamed closing tag, self-closing
+element or newline measured from CLI launch. No KKS decoding, synthesis,
+playback or listening was timed. Output tokens are provider totals. Visible
+bytes alone cannot predict them. Timing ranges overlap. Different words
+and source choices also affect response length.
+
+Both rounds of the dictation case linked the corrected meeting time to
+blocks 1 and 3, leaving the intervening umbrella separate. Identical words
+after expansion took 190 bytes with sentence XML, 94 with self-closing
+passages and 49 with lines. In the first key-points run the stock reply
+cited only the original measurements for two before-and-after comparisons.
+Both alternatives included the revised measurements. With a common
+brief, sentence XML also got both pairs. The revised passage XML grouped
+two different tools into one highlight. A valid reference can still
+cover too much or too little.
+
+Asking what remained uncertain elicited unwarranted doubt about a paper
+tally. Round three compared sentence XML and lines on two summaries.
+Asking to preserve only expressed doubts removed that warning and kept the
+garden's competing explanation. Both formats still missed a source for
+one ferry time and exceeded the half-length aim. Revisit on longer source
+material before changing defaults. Test exact reference support separately
+from word count and retain explicit reuse so a truncated reply can never
+silently become a request to read the remaining original aloud.
+
+## Floating draft and passage references, 19 December 2026
+
+Desktop 0.12.0 adopts passage XML for explicit reuse and keeps support
+for older sentence prompts. The earlier comparison did not establish a
+speed improvement. The driver now pins the four original baseline prompts.
+
+Before the change the character-by-character reuse test failed. With the
+new parser, 29 library and 5 binary tests passed, as did acceptance cases
+sp01 through sp04 and sp07 (18 filtered). A live Haiku text-only run
+with generated dictation cited the first and third blocks for the changed
+meeting time. The key-points prompt cited both builds for each comparison
+and kept the single-file caveat. Neither used personal text or playback.
+
+The disposable AppKit trial in research/dictation-rewrites.sh checked
+floating drafts without model use, Finish, failed insertion with recovery,
+both insert choices, progressive and final-only rewrites, additional
+instructions, reuse and two separate source highlights. It checked the
+window could not become key, its controls fit and its borderless blur
+layer was separate from the content. The release bundle passed strict
+signature verification. Insertion here used a callback. Physical clicks,
+a real destination in Rex, live microphone speech and visual contrast
+over a user's desktop still need an interactive pass.
+
+## Keeping a reading after an interrupted reply, 19 December 2026
+
+A simulated CLI wrote two complete passages followed by a truncated JSON
+result of exactly 6,799 bytes. The 0.12.0 release helper sent both
+sentences and synthesised both, but exited 2 while playing the first.
+The audio cache died with it. This reproduces the reported symptom.
+The original failing event was unavailable, so its cause is unknown.
+
+A separate longstream case held the first sentence in synthesis until
+the provider finished a 512 KiB result. It timed out before the change.
+A dedicated reader now drains events, forwarding up to 2 MiB of queued
+text with an 8 MiB limit per JSON line. The producer is still stopped on
+cancellation. The test passed along with the other seven longstream
+cases, 29 library tests and five binary tests. This shows a blocked pipe
+was possible. It does not establish that it caused the truncated event.
+
+The disposable AppKit trial forced synthesis to fail immediately after
+displaying one rewritten sentence. Play launched a local replay using
+the exact spoken line and its source. The trial observed one rewrite,
+one failed and one successful speech call, one displayed sentence and
+a clock event linked to the original passage. No microphone, live model,
+personal reading or audible playback was used.
+
+Run `node research/reader-interrupted.mjs 'kks-reader/target/KKS Dictate.app/Contents/Helpers/kks-reader'`.
+On the signature-verified 0.12.1 bundle, the cut and clean replies both
+reached sentences zero and one twice with only one rewrite and two Koko
+calls, using mpv with null output. Only the cut case reported partial
+at both idle events. A cut with no speech still failed at byte 6,799.
+
+## Editing sessions and recovery, 19 December 2026
+
+Can a person change earlier words, keep talking and recover both versions
+after an interruption? Working tree over `2b87b90`, Darwin 25.6.0 arm64,
+KKS Dictate 0.13.0. The original, working version and appended text have
+different jobs. A delayed rewrite must leave a newer hand edit alone.
+A countdown with no action must leave a saved take and no insertion.
+
+- `sh research/dictation-session.sh` drove the app delegate with synthetic
+  speech events, an isolated store and a stand-in for the Claude CLI.
+  All 22 observations passed, including editing during capture, simulated
+  pause and resume, holding and expiring the clock, branching, progressive
+  and whole rewrites, append, selection edits, stale replies, undo and
+  redo, reopening an interrupted draft and recovering the agent session ID.
+  Inspecting the rendered panel exposed a stray button title and visible
+  Markdown delimiters. After correction the panel showed bold text and
+  selecting the formatted text returned the Markdown to a private copy
+  handler. With both panels visible, Reader filled the left edge and
+  the draft grew upwards from the lower right without moving its base.
+  Both used active behind-window material without a shadow. The first
+  rendering stretched Rewrite across the available space and gave Reader
+  a third row for three buttons. The repeat showed a compact Rewrite label
+  and two rows below Reader. Panel-only images exclude the desktop, so
+  the apparent strength of the blur over other apps remains unmeasured.
+- `sh research/dictation-recovery.sh` kept visible and raw words across
+  an interrupted preview, empty update and shortened final reply.
+  `sh research/context-workspace.sh` covered Reader selections, linked
+  replies and replay of a saved version. Foreground application identity
+  changed during the first run. The isolated repeat passed including focus.
+- In `kks-reader/recent`, `cargo test --locked --offline -j1 desktop::recovery::tests`
+  covered complete sample delivery, rejecting expired and malformed audio,
+  and minimum commit length on the last window. From the root,
+  `bun research/dictation-admission.mjs 'kks-reader/target/KKS Dictate.app/Contents/Helpers/kks-recent'`
+  exercised the release helper against a simulated private endpoint.
+  Retrying generated PCM delivered 28,800 bytes on the wire.
+
+These runs used no microphone or live transcription or rewrite service.
+They do not establish hardware resume, real session continuity, focus
+and insertion in another app, or durability of the newest change before
+its checkpoint. Recovery audio has a separate lifetime from saved text.
+See [the desktop controls](../../kks-reader/README.md) for retention and retry.
+
+## Combined drafts and reading light, 19 December 2026
+
+Working tree over `2b87b90`, Darwin 25.6.0 arm64, desktop 0.14.0.
+Can the visible output, insertion and history agree after a revision?
+Can the reader keep the eye on one word without claiming an alignment
+between a paraphrase and its source?
+
+- `sh research/dictation-session.sh`. The earlier version produced the
+  expected list, then failed “default insertion includes additions”.
+  The revised driver passed 35 observations. A simulated CLI checked the
+  fixed system instructions and session resume. Two serial edits, one
+  independent rendition, an introduction and two additions produced the
+  intended document. A subsequent hand edit refreshed the three additions
+  without changing the independent rendition. An in-flight reply illuminated
+  a single range in the live view, left the stored document untouched and
+  preserved later speech. Sentence and paragraph modes used distinct cuts.
+  A saved set of operations did not carry the generated contents forward.
+- `sh research/context-workspace.sh`. With generated inputs and silent
+  playback, both words of the two-word selection received a foreground
+  accent and neither received an underline. The continuous source light
+  stayed over the selection. Abridged and key-point playback kept disjoint
+  citations separate, with no claim of word alignment in the paraphrased
+  source. Replay, click, focus and dismissal checks passed.
+- `research/dictation-glass.swift` caught a saved manual height suppressing
+  growth. The repeat grew past the saved height, then returned to it when
+  content shrank. The two panels share native behind-window blur. Panel
+  images omit the actual desktop, so the visual result over another app
+  still needs a human check.
+- Compile `research/reader-markdown.swift` and `research/markdown-style.swift`
+  separately with `kks-reader/desktop/{ReaderMarkdown,Mermaid}.swift`.
+  Both Swift 6 trials passed. Light and dark fixtures included code,
+  tables and diagrams. `research/mermaid.swift` with Mermaid.swift rendered
+  eight diagrams and rejected fourteen unsupported or malformed inputs.
+  Use `-whole-module-optimization` for the case-insensitive filename pair.
+  The renderer accepts up to 8 KiB per diagram, 24 flow nodes or eight
+  sequence participants, and 32 edges. Layout may cross edges.
+
+These checks exercise generated replies, controlled audio and isolated
+AppKit views. They do not establish live transcription quality, long-running
+provider context, cross-application insertion or performance on a large
+archive. Local history can outlive a Claude session. The normal release
+build uses `sh kks-reader/desktop/build.sh`.
+
+## Editing a moving draft, 19 December 2026
+
+Desktop 0.15.0, working tree over `2b87b90`, macOS arm64. Can a speaker
+correct a sentence, add sections and keep talking while a response is in
+flight? Keep the hand edit. Spend a new turn on changed recognition only
+when the old turn covered different words.
+
+- `sh research/dictation-session.sh` drives the delegate with generated
+  speech events. Its simulated rewrite process logs each cleanup target
+  and waits 530 ms between a preview and the result. The earlier build
+  issued three cleanup requests for two sentences after two additions,
+  stalled after a recognition or manual correction, and discarded a
+  valid reply when text before its target moved.
+- The updated driver passed 45 observations. Two cleanup requests covered
+  two sentences when adding Key points and Tasks. The changed recognition
+  case took three, including the superseded request. A native text view
+  edit during a formatted preview kept the typed words and cleaned the
+  next sentence. An edit before the target moved it. A change of cadence
+  survived the outstanding response. All three took two requests each.
+  The short draft's 36 pt text pane began 34 pt above the bottom even
+  with 350 pt of reserved height. The controls opened during speech.
+- `research/dictation-glass.swift` with WorkspacePanel.swift and Chip.swift
+  caught the previous 12 pt inset. With the bottom right dock selected
+  both gaps are zero against the visible screen frame. The generated
+  mask measured 0, 0.50, 1 across the left fade and 0, 0.47, 1 down the
+  top fade. Blur and tint adjust independently. Reduced transparency,
+  keyboard focus eligibility, both Reader edges and resizing passed.
+- `research/dictation-preferences.swift` with the desktop Swift sources
+  except Dictate.swift reproduced the Rocket Fish selection reverting to
+  local. A fresh process now reads the explicit selection, field, chip,
+  clipboard fallback and exclusions from a disposable preferences suite.
+  Unknown providers resolve to local. Monitoring stays off.
+- `sh research/dictation-recovery.sh` passed interrupted, shorter, blank
+  and replay inputs. `sh research/context-workspace.sh` passed generated
+  workspace, Reader playback, selection, focus and dismissal cases.
+
+The Swift trials use Swift 6 with `-parse-as-library`. AppKit and
+cross-process preferences require a desktop session. These trials leave
+actual desktop compositing, a real reinstall, live services and physical
+typing with the microphone open unverified. Sentence protection uses
+punctuation and line breaks and can split at abbreviations.
+
+## Glass study, 19 December 2026
+
+Open [the standalone study](../../research/glass-study.html) in a desktop
+browser. Can the last word on each line stay legible while detail returns
+smoothly beyond the words? Compare Frost, Bokeh, Liquid and Veil over the
+same scene. Hold Space to remove the effects. Try the code editor and
+light page before choosing a setting. Copy settings includes both sides.
+Images dropped onto the page remain local and clear on reload.
+
+On the code backdrop the first fade exposed characters behind line endings.
+The revised fade extends beyond the text. Browser samples use a generated
+backdrop or local image and simulate the optics. The original macOS
+material has no direct conversion from opacity to these radii. See
+[Native appearance](#native-appearance-19-december-2026) for desktop controls.
+
+## Native appearance, 19 December 2026
+
+Desktop 0.16.0 over `2b87b90`, macOS arm64. The question from the
+[glass study](#glass-study-19-december-2026) was whether moving the
+strength slider would ever change the focus radius. The previous
+`NSVisualEffectView` path varied alpha alone. The Appearance section
+now separates radius, feather, strength and tint. Mac materials remain
+the default for the real desktop. Live optical processing requires a
+separate choice and Screen Recording access.
+
+- Compile `research/dictation-optics.swift` with
+  `kks-reader/desktop/{Glass,LiveGlass,GlassSettings,WorkspacePanel,Chip}.swift`
+  under Swift 6 with `-parse-as-library`. The isolated view rendered a
+  generated landscape. Against a generated grid of lights, Frost differed
+  from zero radius and the extreme Bloom and Bend values produced distinct
+  pixels. Switching through three presets retained Reader's custom Bloom
+  value and Dictation's independent selection. The Veil mask retained a
+  line and cleared a gap. The trial checked a secondary display crop, a
+  rejected two-display crop and the 480,000-pixel bound. The stream is
+  configured for up to 15 frames per second with no audio or cursor.
+- The same compilation with `research/dictation-glass.swift` passed edge,
+  resize, tint, reduced transparency, keyboard and countdown cases.
+  `sh research/dictation-session.sh` passed 45 observations.
+  `sh research/context-workspace.sh` passed the Reader, replay, focus,
+  annotation and workspace cases.
+
+The tests ran without desktop sampling. The unverified case is a moving
+background under a visible overlay with permission granted. Check image
+alignment at both screen scales, slider response, frame cost, clearing on
+access loss and stream teardown on dismissal. A changed synthetic image
+establishes that the control reaches the filter. Perceptual equivalence
+to the browser study remains open.
+
+## Finishing a dictation, 19 December 2026
+
+Desktop 0.17.0 over `2b87b90`, macOS 26.6.2 arm64. Run
+`sh research/dictation-session.sh` (Swift 6, unoptimised, isolated state,
+no audio, real fields or service). The fixture drives the app delegate and
+uses its own process as the rewrite command. Each delayed turn sends a
+preview, waits 530 ms and then writes the result. A recording destination
+captures the exact string that would be inserted.
+
+Before the change the key was ignored during both transcription settlement
+and an active rewrite. A failed command followed by Dictate inserted
+`rough`. With one pending request bound at key press, an early press
+delivered `Refined rough` once. A press during the preview delivered the
+revision with its key point. Refusal, incomplete reply after preview,
+interruption, changed destination, Pause, manual editing, Escape, stopping
+processing and expiry during transcription all left the destination empty.
+The 15-second limit bounds an unattended write without limiting the edit.
+The final trial printed 61 passing observations.
+
+For `One. Two. Three. Four.` pending at Stop in sentence mode, four
+processes took 2.49 s before the change. One turn for the untouched tail
+took 0.62–0.65 s across three runs. These times include up to 50 ms of
+observation delay. The last run measured 68 ms from the child starting
+its final reply write through process exit and the return of the countdown
+callback. This measures scheduling and UI work, not pixels on screen.
+The live cadence tests still exercised one sentence and one paragraph
+before stopping. Reopen batching if an instruction needs distinct outputs
+per sentence. Additions retain their separate calls.
+
+Repeat the native appearance trials above. At maximum feather a 390 pt
+wide docked draft faded over 63.9 pt at 142 pt high and 117 pt at full
+height. The revised mask measured 24 and 0 pt respectively. The bottom
+fade was zero in both. At zero feather the Veil footer's corner alpha was
+one when docked and zero when floating. Reader edge checks still passed.
+
+`sh kks-reader/desktop/build.sh` and strict deep signature verification
+passed. The release binary is optimised, unlike the fixture. Live model
+latency, microphone shutdown, real Accessibility and terminal insertion,
+desktop sampling, CPU and memory differences remain unmeasured. Reopen
+if a real delay persists after the final reply or the backing still pulls
+away from a usable display edge.
+
+## Live optics and progressive cleanup, 19 December 2026
+
+Desktop 0.18.0 over `2b87b90`, macOS 26.6.2 arm64. The Settings
+sample applied a filter even when the panels used fixed macOS materials.
+The native Bloom control had no effect and Bend changed only a corner
+radius. Keep desktop sampling opt-in. Put the switch, permission and
+live state before the sample. Within one crop, refilter the latest input
+during adjustment. Previously a continuous drag kept postponing capture
+startup by 160 ms. Bokeh now uses two disc sizes towards the exposed
+edge, and the preview aligns the Liquid displacement with that edge.
+
+Use the native appearance commands above. For the opt-in trial compile
+`research/dictation-live-glass.swift` with WorkspacePanel, Glass,
+LiveGlass and Chip, Swift 6, unoptimised, `-parse-as-library`. Run in
+a graphical session with existing screen access. It places an opaque
+generated test card under a 372 × 238 pt panel, uses process-only defaults
+and checks the panel's filtered layer in memory. No desktop image files.
+The event loop matters. Without it the test window remained occluded.
+Comparing frame identities alone also admitted an old frame.
+
+- The first luminance change during a drag was observed around 49 ms
+  on both panels in one trial. The standard deviation of 8-bit luminance
+  fell from 40.1 to 5.6 for Reader and 39.9 to 5.6 for Dictation when
+  Defocus moved from 2 to 38 pt. At fixed radius Bloom changed 87,229
+  pixels and Bend changed 2,327 by at least two levels on each panel.
+  Turning live optics off cleared the layer. These checks measure filter
+  output before the mask, tint and strength. The separate glass and
+  optics trials passed. Exact visual parity with the browser, permission
+  revocation mid-stream and moving between display scales remain open.
+- `sh research/dictation-session.sh` printed 66 passing observations.
+  With progressive cleaning, a final recognition that added a space
+  and extended the tail invalidated a pending cleanup. The simulated
+  retry echoed its input. Dictate inserted the original wording both
+  before and after the countdown. Retain a pending edit only if the
+  target still matches at its start allowing changed runs of spaces.
+  Both timings then inserted the cleaned words plus the tail and kept
+  Original separately. Changing blue to green used green. A final echo
+  conflicting with the streamed edit held the draft. A genuinely unchanged
+  response with no conflicting preview is still valid. Reopen if an
+  accepted edit disappears with identical target words.
+
+No microphone or provider run. The external insertion destination in the
+session trial was a recording closure. The optimised app built and passed
+strict deep signature verification.
+
+## Right edge, 19 December 2026
+
+Desktop 0.19.0 over `2b87b90`, macOS 26.6.2 arm64. A corner dock left
+837 points above a short draft on the trial display. Use Reader's sheet
+geometry for **Right edge** and let the text grow within it. **Bottom right**
+retains the compact window. Revisit if the glass pulls away from a docked
+edge when the usable display changes.
+
+- The [native appearance](#native-appearance-19-december-2026) glass trial
+  passed after switching from a saved floating position, changing width,
+  constructing a fresh window and switching back to the corner. It checks
+  the exposed edge mask, Veil margin and independence from Reader width.
+- `sh research/dictation-session.sh` passed 68 observations including a
+  short draft, a longer continuation with the same lower text boundary
+  and unchanged sheet frame, then a return to compact placement.
+  The release build passed strict deep signature verification. No live
+  microphone, desktop capture or provider was used in these trials.
+
+## Claude settings and guidance, 19 December 2026
+
+Desktop 0.19.1 over `2b87b90`, macOS arm64. The floating editor previously
+requested user settings. The bundled Field preview requested neither
+safe mode nor an empty settings list. This version kept the fixed editor
+prompt on the command line and operation guidance on standard input.
+[0.20.0](#transformation-library-19-december-2026) changes the prompt per job. Both launchers
+now request `--safe-mode --setting-sources ""`.
+
+- Run the commands in `research/dictation-agent.swift` for the Swift
+  transport. A separate synthetic two-turn draft also delivered a saved
+  Clean instruction, then a new instruction, prior guidance, a reference
+  and the cleaned target on resume with the same session ID.
+- From `kks-reader`, run `cargo test --offline --locked -j1 --test acceptance
+  sp01_modes_send_distinct_instructions_and_direct_sends_none -- --exact`.
+  One passed, 22 filtered. Three recorded calls and zero in Direct.
+  The bundled `desktop-read --text-only` recording preserved a custom
+  Field system prompt and task and disabled persistence. Keep stdin
+  open until the reply arrives or the reader can cancel the child.
+
+Release signing verified. No provider call. Recheck the effective prompt
+if a CLI update changes the handling of empty arguments or session resumes.
+
+## Transformation library, 19 December 2026
+
+Desktop 0.20.0 (26) over `2b87b90`, macOS arm64. Can one user-defined
+operation edit dictation and produce a linked reading, with the job at
+system priority and optional guidance on stdin? Give each destination its
+own format and keep cadence and placement outside the shared operation.
+The five existing choices retain compatibility keys. Thirteen additional
+[examples](../../kks-reader/desktop/Transformations) use the import format.
+
+- `sh research/dictation-session.sh` passed 86 checks. The stand-in
+  distinguished the active job in argv from steering on stdin even on
+  resume. The trial covered a portable round trip per example, combining
+  instructions, prompt size, history and named arrangements.
+- `sh research/dictation-rewrites.sh` passed. A renamed operation kept
+  its identity, linked to the selected source in Reader and worked in
+  Field. Full overrides and replay after an interrupted helper also passed.
+- In `kks-reader`, `cargo test --offline --locked -j1 --lib --bin kks-reader`
+  passed 30 library and five binary cases. The focused acceptance test
+  `sp01_modes_send_distinct_instructions_and_direct_sends_none` passed
+  with 22 filtered. A regression for an early position on resume reproduced
+  9 ms instead of the requested 2,540 ms before the fix. Skip pre-target
+  packets until playback reaches the requested time or EOF.
+- `sh research/context-workspace.sh` passed on the final build, including
+  Reader updates on add, rename and removal, linked replay across three
+  modes and five local clicks through rendered Markdown. Earlier trials
+  showed an early position on resume, an external focus change and one
+  click with no callback. The position regression above covers the first
+  symptom. The missed click remains unexplained. If it recurs, record
+  the selection and glyph at mouse-down and release before changing playback.
+- `sh kks-reader/desktop/build.sh` initially failed signing with examples
+  in the bundle root. After moving them under Contents/Resources, strict
+  signature verification passed. All 13 documents matched the source.
+  The trials used generated material and local stand-ins. No live provider
+  response, personal dictation or microphone input was tested.
+
+## Native Voicecore controls, 19 December 2026
+
+Desktop 0.21.0 (27), macOS arm64 over `2b87b90` with the local Voicecore
+checkout. Can delivery change during speech without interrupting the
+transcript or changing a shared reader? Can the same Reader follow Mouth
+word marks and retain the local Kokoro route?
+
+Build with `sh kks-reader/desktop/build.sh`, then run
+`sh research/voice-control.sh`. The Swift trial uses disposable settings.
+The [listener](../../research/voice-native.mjs) drives the signed helpers
+with generated samples on its own ephemeral loopback port. Playback uses
+mpv’s null audio output. No user audio, model or live service is required.
+
+- Authenticated discovery needed no append or reference. The worker used
+  the Mac playback pipe. The listener refused a replacement subscription
+  with a draft in flight. The draft arrived and the previous channels
+  remained confirmed. The next change to text alone succeeded. Explicit
+  text measurements did not become additional words. Commit completed.
+  A separate listener path declined discovery and the requested extras.
+  The text-only fallback still returned the final words.
+- The Swift controller showed an unavailable reader despite spare capacity.
+  It blocked a shared switch during a take, observed the changed signal flag
+  after HTTP 202 while the words model stayed fixed, refreshed on 409 and
+  recognised a fixed listener on 501. Both control frame formats passed.
+- The timeline kept overlapping sounds, withdrew a provisional speaker,
+  displayed abstention and removed emotion estimates on dismissal.
+- Mouth received two sentences on one connection with the chosen blend
+  and speed. The helper emitted timed positions. The adapter buffers one
+  validated sentence at a time before feeding the existing audio queue.
+- Standalone library and reader binary tests passed 30 and five cases
+  respectively. Recent release tests with `--features mouth-client` passed
+  three worker and five shared reader cases. Five listener-dependent tests
+  were ignored. Strict bundle signing and the bundled control trial passed.
+
+These checks cover client behaviour. Deployed listener capabilities, actual
+voice quality, acoustic latency, hardware capture and the appearance of the
+controls in a live session remain to be checked. Revisit on a protocol or
+clock change, a missing word highlight or delivery after a refused change.
+
+## Draft viewport and explicit insertion, 0.22
+
+19 December 2026, working tree over 2b87b90, Apple silicon macOS.
+Run `sh research/dictation-session.sh` and `sh research/dictation-rewrites.sh`
+from the repository root. For the Edit menu check use the CopyTrial command
+above. The trials use generated text, disposable preferences, a private
+pasteboard and a local replacement for the transformation command.
+
+With 140 lines and a final marker, the 949 pt screen originally held a
+2,887 pt window starting at y = −1,938. Give the viewport a preference
+below the window sizing priority and cap it to the room above the controls.
+The 458 pt right sheet and lower-right draft stayed at y = 0 with an
+892 pt viewport. The visible document reached past the last line for
+both source and rendered Markdown. A separate hide, update, reveal case
+checks that new words stay in the same take. One repeat exposed a move from
+the original display to a 1,410 pt display at y = 305 on reveal. Restore the
+original display if still connected. Check the revealed frame against its
+own earlier frame and measure Reader on its own screen. The trial starts
+in the corner before switching to the right sheet so a previous dock
+preference cannot turn the growth check into two identical frames.
+
+The two processing switches retain pass IDs, placement and cadence.
+The draft child checks a Sonnet override with adaptive thinking enabled
+and 8,192 tokens. The Reader and Field fixture checks a custom model with
+adaptive thinking disabled and a 6,172 token limit. These observations
+cover command arguments and environment. Provider support varies by model.
+
+A separate AppKit child received a heading, blank line, two checklist
+items and tab-indented detail through its Edit → Paste menu. Its private
+pasteboard returned to the earlier selection. A newer copy takes precedence
+over delayed restoration. A missing action and a pasted escape sequence
+must fail without typing a flattened substitute. Live typing still uses
+stable words. The application owning a terminal decides how it handles
+multiline paste. No live shell, personal clipboard or microphone was used.
+
+### 2026-12-19 · Live previews, speech detection and reading contrast
+
+Working tree over 2b87b90, macOS arm64, KKS Dictate 0.23.0 (29).
+`sh research/dictation-session.sh` passed 126 checkpoints. A synthetic
+provider waited for acknowledgement of two Reader fragments before it
+could complete the linked sentence. The trial also observed Dictation
+partials, a downstream revision across an overlap, controls remaining
+on screen, repaint of the current word and restoration of the previous
+word’s passage glow.
+
+From kks-reader, `cargo test --release --locked --offline --bin kks-reader desktop::tests`
+passed four cases. From kks-reader/recent, `cargo test --release --locked --offline --bin kks-recent -- --skip desktop::replay --include-ignored`
+passed five. WebRTC and Silero both admitted fixture speech and muted
+the quiet tail while preserving the original and sample count. Voicecore
+used fallback memory estimates for this ONNX Runtime build. The signed
+bundle built with `sh kks-reader/desktop/build.sh` passed strict signature
+verification. No live microphone, listener, recognition or model timing
+trial. Check room noise, soft speech and real provider cadence separately.
+
+### 2026-12-19 · Comparing detectors and hearing the result
+
+Working tree over 2b87b90, macOS arm64. In kks-reader/recent,
+`cargo test --release --offline --locked --bin kks-recent desktop::gate::tests -- --include-ignored --nocapture`
+first refused the new Both setting as unknown. After the change, both
+tests passed. On a 136,446-sample speech and quiet fixture the independent
+detectors disagreed at least once. Each combined 20 ms decision equalled
+the union or intersection of the two separate runs as selected. The muted
+tail, total sample count and replay matched in both modes.
+
+`bun research/dictation-admission.mjs --word-test` drove generated samples
+through the test capture loop against a disposable loopback listener.
+The listener saw a text-only subscription. Two distinct drafts arrived
+before the test sent Stop. The final wording was separate. No audio was
+emitted on the recovery pipe even when recovery was requested.
+
+`sh research/dictation-session.sh` passed 135 checkpoints, including
+hypothesis replacement, interrupted preview, clearing the tester, timing
+of a room-noise suggestion, setting migration and navigation searches.
+These trials used no microphone or deployed listener. The loopback
+fixture supplies the words. Check actual recognition, quiet speech and
+room noise with the selected listener before tuning thresholds.
+
+### 2026-12-19 · Word timing, editing and sheet controls
+
+Working tree over 0bd4a18, macOS arm64. The word test above now requests
+text and words. `bun research/dictation-admission.mjs --word-test` passed
+with that exact subscription, one timed measurement, two drafts, a final
+and no recovery export. In kks-reader/recent, `cargo test --release
+--locked --offline --bin kks-recent -- --skip desktop::replay --include-ignored`
+passed five tests with six filtered. The detector setup printed an
+unmeasured allocation warning. No inference speed or memory claim follows.
+
+The first `sh research/dictation-session.sh` run exposed a partial rewrite
+joining a new word to the suffix of an old one. Splicing at a whole-word
+boundary fixed that case. Another run timed out after the stop case. The
+partial-failure fixture now waits for observed preview before disconnecting.
+The rerun passed 146 checks, including revising a word at a nonzero
+item offset, preserving an edit over a pause, rejecting overlapping
+reference audio, passing two references to a Reader action, checking the
+countdown destination, changing the Space policy and locating the resize
+edge. The shortcut fixture in research/dictation-controls.swift passed
+with four strokes, shared prefix, Escape and saved bindings. Build it
+with the desktop Swift sources except Dictate.swift.
+
+No live listener, real speaker, microphone or third-party field was used.
+Verify word placement against soft speech, recognition across real takes,
+outside clicks across Spaces and visible motion under sustained dictation.
+
+The final app fixture passed 148 checks after adding a mismatched sample
+clock and locating word onset inside the third of five 20 ms intervals.
+The local 0.25.0 (31) bundle passed strict signature verification.
+
+### 2026-12-19 · Draft edits and ordered transformations
+
+Working tree over 0bd4a18, macOS arm64. Could a late recognition change
+across a pasted edit prevent a final addition? Before the change,
+`sh research/dictation-session.sh` failed the edited-draft case after
+27 successes. The uncertain join now holds automatic insertion and keeps
+the alternative in Original. The visible draft remains eligible for editing,
+processing and explicit insertion.
+
+The first grouped trial stalled because the synthetic provider matched an
+old instruction inside revision context. Matching only the current operation
+fixed the fixture. The final run passed 163 checks. It required both style
+instructions on the same live request, one grouped heading and addition for
+three paragraphs, the final short group, two heading-delimited sections,
+and two independent document requests that each waited for the other to
+start. It also exercised retry after typing, insertion after a failed edit,
+transforming a revision into a new draft, and matching catalogue identifiers
+without losing a custom reader.
+
+`sh kks-reader/desktop/build.sh` produced 0.26.0 (32). Strict signature
+verification passed. The trial used simulated recognition, model replies
+and insertion destinations. Real model adherence to multi-part replies,
+live catalogue availability and insertion in a third-party editor remain
+unverified. Check those with a live listener and a disposable document.

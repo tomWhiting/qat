@@ -121,25 +121,238 @@ granting it, return to your field and start again.
 **Settings…** opens a single scrolling page. The sidebar jumps to a section.
 
 - **Dictation** picks the input device, background history length and
-  the Mac or Rocket Fish for this session. The model
+  the Mac or Rocket Fish. The selection persists across launches. The model
   list comes from the selected listener. **Apply** changes transcription
   for everyone using that listener. Wait for the live name to change before
   starting. Refresh reads the current state without requesting a switch.
 - **Indicator** chooses text cursor or pointer, size and a meter-only view.
-- **Shortcuts** filters by action name. Click a key label or Record for
-  a single shortcut. For a chord, click Chord, press a modified key or
-  function key, then the second key. For example, assign ⌃⌥K then R to Reader
-  and ⌃⌥K then H to History. During use, allow at most 1.4 seconds between
-  strokes. Escape cancels a pending chord. A single action cannot share a
-  chord prefix. A refused change leaves the old binding intact. Clear or
-  reset a shortcut with the buttons on its row. Keep as draft is active
-  only during a take.
-- **Reader** sets the Kokoro voice or blend, speed and wording for the next
-  read. Local reads the original. The three Claude choices send the
-  selected passage or document to Claude for a spoken rewrite, an abridged
-  version or key points. Reader keeps the original in place.
+- **Shortcuts** filters by action name. Click Record once. Start with a
+  modified key or function key, then type up to three more strokes.
+  Wait 1.4 seconds to finish or press Escape to cancel. A shared prefix
+  shows its choices by the cursor. Waiting runs the shorter binding if
+  there is one. For example, assign ⌃⌥D to Dictate and ⌃⌥D then C to
+  Start without cleanup or additions. Clear or reset a shortcut on its row.
+  Keep as draft is active only during a take.
+- **Reader** sets the speech engine, voice or blend, speed and wording for the next
+  read. As written reads the original. Choosing a transformation sends the
+  selection or document to Claude. Reader keeps the original in place.
 - **Workspace** controls clipboard history for this session, the minimum
   number of characters to remember, app exclusions and Liminal widgets.
+
+### Transformations
+
+In **Settings → Transformations**, choose Haiku, Sonnet, Opus or enter a
+model ID. Adaptive thinking and the thinking token limit each default to
+inheriting the launch environment. Set either explicitly if the model supports
+it. Settings apply to the next transformation. In a floating draft, choose
+**… → Model for this dictation** for a one-off override without changing
+Reader or other drafts.
+
+Choose an operation and **Edit**,
+**Duplicate** it as a starting point, or choose **New**. Set where it
+appears with **Dictation**, **Reader** or **Both**. For example, duplicate
+[Explain](desktop/Transformations/explain.md), name it “Brief a colleague”
+and ask for the decision, its reason and one example. Add “Assume the
+reader already knows the project” as optional guidance.
+
+**System prompt** defines what the operation does. The app adds instructions
+shared by all operations to preserve meaning, figures and attribution and
+to treat source material as data. For Dictation it also preserves voice
+and corrections. For Reader it makes structure and notation clear by ear.
+The operation goes into Claude’s `--system-prompt`. Guidance goes on
+standard input with the source and context. Floating drafts return Markdown.
+Reader and Field preview return passages linked to numbered source blocks.
+Open **Effective system prompt** to compare what each destination sends.
+Both Claude paths use `--safe-mode` and an empty `--setting-sources`.
+
+**Add from…** copies another compatible operation’s prompt and guidance into
+the editor. You can then edit the combination as one job. For separate passes,
+arrange the operations in a floating draft. **Save Markdown…** and **Import…**
+share editable operations without a transcript, attachments or history.
+Import opens a draft for review. Save to make it available. The bundled
+[examples](desktop/Transformations) use the same format.
+
+### Dictating into a floating draft
+
+Choose **Settings → Dictation → Floating draft**. This is the default
+for a new installation. A saved Field preference still applies. Choose
+**Settings → Appearance → Dictation → Position → Right edge** to mirror
+Reader across the full usable height of the display. Only the inside
+edge fades. The words grow up from the controls at the bottom. Resize
+the width independently of Reader. Click the top grip to change position.
+
+**Bottom right** keeps a shorter backdrop that grows with the words.
+It meets the bottom and right edges of the usable display. Hover at the top to
+reveal the grip. Drag the centre to set a minimum height, double-click to
+fit the text again, drag either side to move, or secondary-click to dock.
+The draft fades over at most 24 points at the exposed top or bottom.
+At full height the backing reaches both edges of the usable display.
+Choose **Rewrite** or **Add**, then **Appearance & settings…** while speaking.
+This jumps to **Settings → Appearance** with Dictation selected. Pause
+before changing the microphone or transcription service.
+
+#### Appearance
+
+Choose **Reader** or **Dictation**. Changes apply to open overlays. Each
+side remembers its values for each look. **Match both** copies the visible
+choice and its values to the other side. **Reset** restores the current
+preset on the selected side. Existing blur and tint preferences carry over
+to Frost. The shared text defaults to 16 pt Palatino. Code stays monospaced.
+
+- **Frost** spreads detail evenly.
+- **Bokeh** gives points of light a circular shape. **Bloom** changes their emphasis.
+- **Liquid** bends the image towards the interior. **Bend** adjusts refraction.
+- **Veil** follows lines of text and controls, leaving the gaps clearer.
+
+**Defocus** sets the optical radius in points. **Feather** sets how far
+the effect fades along an exposed edge. **Strength** mixes in the effect.
+**Tint** adds darkness independently. The built-in preview uses a generated
+scene and needs no access to your desktop.
+
+For adjustable Defocus, Bloom and Bend on the overlays, turn on
+**Settings → Appearance → Live desktop optics**. Check for **Live optics
+active** beside the selected overlay. **Preview only** means the full
+effect is shown on the sample. Without a live stream, the desktop uses
+macOS material with fixed softness, including clear glass for Liquid on
+macOS 26. Feather, Strength and Tint still work.
+
+Enabling Live desktop optics
+requests Screen Recording access. The setting persists and applies to both
+overlays. The app filters the area behind each visible overlay locally.
+It excludes its own windows and the pointer, requests no audio for the
+effect and does not save or send the frames. The filter keeps the last
+input in memory during capture so you can tune a still background without
+restarting the stream.
+
+The app falls back to Mac materials during a resize, when a panel spans
+displays or when a stream is unavailable. Reduce Transparency leaves just
+the tint. Turn off Live desktop optics to stop both streams.
+
+| While | Dictate (⌃⌥D) | Pause (⌃⌥P) |
+| --- | --- | --- |
+| Idle | Start | Inactive |
+| Speaking | Finish | Stop capture and finish this segment |
+| Paused | Finish the take | Continue in the same take |
+| Finishing transcription or edits | Request one insertion here when ready | Cancel the request and hold the draft |
+| Reviewing | Insert the combined document at the current cursor | Hold or resume the countdown |
+
+Use **⌃⌥⇧D** (Show / Hide Dictation) or the mic menu to put the overlay
+away while speaking and bring it back. This leaves the microphone, editing
+and countdown alone. Set shortcuts or chords in **Settings → Shortcuts**.
+The transcript grows upward until it fills the available height. Further
+speech scrolls above the controls. Drag a sheet’s inside edge to set its width.
+In **Settings → Reader** and **Settings → Dictation**, choose All desktops,
+This desktop or Hide on outside click separately. Hiding leaves speech
+and recording running.
+
+After processing,
+a ring counts down from five seconds by default. Click in the destination
+and press Dictate. The view menu (Text or Combined) offers the original,
+transcript, individual results and separate copy commands. Choosing a **New version** result selects it for insertion.
+Other views default to the combined document. Toggle **Insert only this
+view** to change that choice. Nothing presses
+Return. At zero, the draft goes to history. Choose **Insert and keep** in
+**Settings → Floating draft** to also insert at the countdown’s original
+destination. A change of focus or intervening typing or clicks can hold
+the draft for manual insertion instead.
+Esc saves without inserting. A rejected insertion keeps the panel open.
+Check terminal input before retrying because a terminal can accept just
+part of a write.
+
+An early insertion request waits up to 15 seconds for the final transcript,
+rewrites and additions. Place the cursor **before** pressing Dictate.
+Clicking or typing elsewhere invalidates that request. Editing the draft
+or pressing Pause cancels it. If the destination changes or the request
+expires, the draft stays open. After an interruption, stopped operation or
+incomplete reply, automatic insertion stops. Use **… → Retry processing**
+on the current draft, copy it, or press Dictate again to insert it as it
+stands. A streaming preview never becomes the insertion payload.
+
+Edit while speaking, or pause for a longer change. When recognition revises
+already edited words, check Original for any differences. Select words in
+the transcript, choose the pencil, type a direction or record it with the small mic,
+then apply. Recording a direction pauses the main take. Finish the direction
+with the mic again or Dictate. Resume the take with Pause. Use **…** for
+Markdown source or preview, undo, redo, reading and saving.
+
+Click once in the formatted text to edit the underlying Markdown, or drag
+to select. Typing in a sentence protects it from automatic cleanup. If a
+reply is already on the way, the editor keeps your change and continues on
+the next passage. An earlier edit moves the pending passage with the text.
+Choose **Original** to inspect the recognition or **Transcript** to edit
+the working copy. Click an added section to edit it independently. Use
+**…** to return to formatted Markdown. Copying the whole preview keeps its
+Markdown syntax.
+
+Open **Transform** to choose instructions for the draft. The two quick
+switches independently suspend rewrites and additions. Finished edits stay
+in the transcript. Suspended additions are omitted from Combined.
+
+1. **As I speak** combines editing instructions in one model request for
+   each passage. Try Clean with a custom style or translation. Live editing
+   waits for eight substantive words or three at a pause. Shorter fragments
+   can finish at stop. Filler alone stays out of the editing request.
+   The model receives surrounding context and can reconsider up to two
+   earlier sentences by default. Manual edits and paragraphs already handed
+   to the next stage stay outside that overlap.
+2. **Paragraphs** follows the cleaned text. Choose a group size from 1 to
+   50. Blank lines, paragraph separators and sustained pauses divide groups.
+   Finish processes the last short group. Add Structure and Key points to
+   the same group to request a rewrite and a separate addition together.
+3. **Sections** splits on Markdown headings starting with one to six
+   hashes and a space outside fenced code. The next heading closes the
+   preceding section. Finish closes the last one.
+4. **Whole document** runs at finish. **New version** generates a separate
+   result from the processed transcript. Up to two versions run concurrently.
+   Choose one in the text menu to copy or insert it.
+
+Only configured stages run. **Transform** replaces the target passage.
+**Prepend** and **Append** collect additional text above or below the
+transcript, keeping each operation available separately. Instructions with
+the same target share one request, except for independent new versions.
+While stopped, configure the stages and choose **Run**.
+
+In **Recent Dictations**, select a revision and choose **Transform…**.
+The editor opens a separate copy of the selected text without its previous
+attachments or agent session. For example, choose **Whole document → New
+version → Project requirements** and **Run**. The saved source stays intact.
+
+If recognition changes across a manual edit and the join is uncertain,
+the draft keeps the edit. Check **Original** for alternative wording.
+Processing can still finish. The app waits for an explicit insert.
+Editing during a document rewrite discards the pending reply. Retry on
+the edited draft. The light behind the words marks the passage being
+edited. Single-output previews update at most once every 150 ms.
+Reduce Motion and multi-part replies wait for the completed result.
+
+Use the active row’s pencil to change the current draft. Choose **Use for
+new dictations** to save the operations, order, placement and timing.
+In **Settings → Floating draft → Saved arrangements**, name these defaults
+and choose **Save**. Choose **Use for new drafts** to switch back to that
+arrangement. Arrangements refer to library operations. Updating one affects
+future drafts. Previous revisions retain the prompts used to produce them.
+Words and attachments stay with their dictation. **Dictate a reply to selection** starts with the selected
+passage attached and no automatic operations.
+Automatic operations start off. Enabling them sends relevant text and
+attached context to Claude. Sequential edits share one conversation.
+Independent versions use fresh sessions. The app retains local history.
+Requests include bounded surrounding text and up to eight recent instructions
+or manual corrections from the active branch. If Claude reports that the
+session expired, the next attempt starts a new one with that context.
+
+Each clipboard attachment gets its own number and preview. Use the paperclip
+to inspect or remove attachments. Attach clipboard text,
+paths copied as text, a file chosen by name or dropped on the draft, or
+passages from previous reads and dictations. Use up to 12 references and
+128 KiB of UTF-8 text in total. The saved snapshot is independent of later
+file changes. Removing it affects future requests. Already sent context can
+remain in the Claude session. In Reader, use the action menu on a selection or the full text.
+Ask, explain, check for conflicts, draft a reply or supply your own
+instruction. Attach other sources before applying. The answer stays
+open for review. Dictate a reply to selection starts a new dictation
+with the selected source attached and rewrites off.
+
+For **Field** mode, follow these steps.
 
 1. Place the caret or select the words to replace. Press **Control–Option–D**
    by default, or choose **Dictate** in the mic menu. Wait for **Listening**.
@@ -166,7 +379,16 @@ the field can remain. Copy the full draft from the mic menu if needed.
 including formatted selections, and writable editors without the range
 access needed to check and revise drafts.
 
-When the focused surface has no writable selection, KKS uses the cursor.
+When you explicitly insert a multiline draft or history entry into a
+surface without a writable selection, KKS invokes the host’s **Edit → Paste**
+once. This preserves Markdown line breaks and tabs. Use a text prompt
+with safe multiline paste handling. The receiving terminal decides how
+to interpret pasted lines. KKS temporarily replaces the clipboard and
+restores the previous contents after half a second unless you copied
+something newer. With a protected or oversized clipboard, missing Paste
+action or focus change, the draft stays available for manual copying.
+
+For live Field dictation without a writable selection, KKS uses the cursor.
 With streaming enabled, KKS types complete words shared by two successive
 drafts and the remaining suffix on Stop. With streaming off it types once
 at Stop. These Unicode events go to the original foreground process.
@@ -187,25 +409,51 @@ under Dictation.
 **Draft only** means no insertion. Choose **Copy last dictation** and
 paste it yourself. This also works without Accessibility access. **Copy when
 insertion unavailable** opts into replacing the clipboard if there was
-no writable target at the outset. The chip then says **Clipboard**.
+no writable target at the outset. The preference persists across launches.
+The chip then says **Clipboard**.
 Changing apps disarms that copy. Neither an insertion failure nor a
 change of field triggers a paste elsewhere.
 
-**Recent dictations** opens a floating panel. Pick an earlier take and
-click **Copy** for the whole text or select a passage to copy just that
-part. **Copy original** is available for corrected takes. The app keeps
-up to 12 recent texts in memory for 15 minutes each. Quit or choose
-**Forget recent dictations and voice history** to clear them. Unsaved
-drafts cannot be recovered after a crash or quit.
+**Recent dictations** searches original text, versions, instructions and
+references. Filter by time, source or transformation. Select a version
+or Original, then open it for editing, resume speaking, branch, restore,
+read, copy Markdown or insert. Details shows instructions and references.
+An interrupted recording may have several recognitions. Check the earlier
+draft and last update before assuming words are gone.
 
-The app starts with the local Voicecore realtime listener on port 47444.
-**Transcription service → Rocket Fish** explicitly selects the GPU for subsequent
-takes in this session. Dictate connects directly through the private SSH
+Foreground sessions are checkpointed on this Mac under
+`$XDG_STATE_HOME/kks-reader/dictations` (default
+`~/.local/state/kks-reader/dictations`). A crash can still lose the
+newest update. Text, reference snapshots and versions stay until deletion
+by default. Set a number of days in Settings → History for expiry.
+Deleting a session also removes its recovery audio. It does not delete
+separately saved Reader items, clipboard copies or Claude's session files.
+
+Foreground audio recovery defaults to 15 minutes after the last write.
+Set 0 to disable it for new recordings, or choose 1–60 minutes. The
+history **…** menu can keep an individual recording until deletion, remove
+it or retry on the currently selected service. An expired file is removed
+on the next launch if the app was closed. Recovery is limited to an hour
+of mono audio per take. Retrying creates a new version. Words at the
+boundaries of long recordings can differ. The mic is never opened by retry.
+
+A fresh installation uses the local Voicecore realtime listener on port 47444.
+**Transcription service → Rocket Fish** selects the GPU for subsequent
+takes. The choice stays in macOS preferences when replacing the app under
+the same bundle identifier. Dictate connects directly through the private SSH
 forward on 127.0.0.1 port 47443. The Mac Voicecore listener can be offline.
 The tunnel must point to the trusted Rocket Fish listener. If it goes
 down, select **This Mac** to use the local service again. There is no
 automatic switch. Recent still uses the Mac relay for remote sessions
 unless you set `KKS_VOICE_TUNNEL_PORT` to a trusted local forward.
+If Voicecore has no free slot or refuses a private session, Dictate retries
+on the selected service up to five times, replaying the buffered audio
+for that item. If admission still fails, the message identifies the service.
+For “Missing or ambiguous selected transcript” it replays the current
+item once on the same service. Shorter drafts during replay wait until
+they catch up or the item settles. A recording retained by the desktop app can also be retried manually.
+This happens before any text rewrite.
+
 **Edit replacements** opens the same vocabulary as
 Recent. Changes apply to the next take. Audio goes to the selected listener.
 Listening starts with the first audio block. A silent input warning clears
@@ -219,6 +467,108 @@ Copy any wanted drafts before quitting and reopening after an update.
 generated speech and a separate AppKit editor. Microphone capture,
 shortcuts, permission prompts, individual third-party editors and
 caret tracking across displays await live use.
+
+### Speech detection and tuning
+
+Settings has separate pages for voice input, writing, reading and display,
+and general preferences. Search by topic (such as VAD, Rocket Fish or
+contrast) and press Return to open the first matching page. Mic & service
+selects the input and listener. Voicecore controls signal subscriptions.
+History holds retention and background limits.
+
+Open **Settings → Speech detection**. WebRTC Quality is the default.
+**Both** runs WebRTC and Silero on the same microphone samples.
+**Either hears it** accepts a frame if either detector flags it. **Both
+agree** requires both, which can reject more noise and lose soft speech.
+The two meters show independent decisions. Teal means speech. The orange
+line is the WebRTC level threshold or Silero's current probability threshold.
+
+1. Choose **Meter only** while idle. It stays local and restarts as you
+   tune. **Check room noise** samples four seconds. Stay quiet for that
+   interval. The advice uses the time each detector flagged speech.
+2. Stop the meter and choose **Test with words**. This sends one stream
+   to the selected listener on This Mac or Rocket Fish. The tester shows
+   raw drafts and corrections before vocabulary changes or rewriting.
+   The six-second chart aligns input peaks, detector readings and returned
+   word intervals. ≈ marks estimated timing. Scrub back after stopping.
+   Compare a familiar sentence spoken normally and softly. **Stop test**
+   requests the final words. A failed final leaves the last draft visible.
+3. A test lasts up to one minute. The word test uses no saved voice
+   references and creates no app history entry. Leaving the page, closing
+   Settings or starting dictation clears the preview and stops the test.
+   Changing tuning ends a word test. During dictation the meter follows
+   the active detector. Changes apply on the next start.
+
+- WebRTC offers four modes, noise margin and two controls for how quickly
+  the background estimate adapts.
+- Silero v5.1 uses Voicecore’s local model and ONNX Runtime. Choose the
+  pinned model and a trusted library if the checkout has moved. Adjust the
+  onset and release probabilities and hold time. Release must be lower.
+- Muting keeps the sample clock intact. It replaces excluded microphone
+  samples with silence in the outgoing copy. The default lead-in of 160 ms
+  delays transmission to preserve starts. The tail keeps 300 ms. Recovery
+  and timeline audio remain original. Disable muting for timing cues alone.
+- **Service only** leaves detection to the listener. The local detectors
+  apply to microphone input on either route. Mac playback uses the listener.
+  Cleanup defaults to 800 ms for a pause and 1,800 ms for a paragraph.
+
+### Voicecore controls
+
+Under **Settings → Mic & service**, select This Mac or Rocket Fish. Refresh to
+see the live words model, runtime, last reported reader availability and
+session use. **Model catalogue** searches the listener’s published files
+by name, family and reader ID. It shows file sizes and any matching readers.
+Only configured transcription IDs in the listener’s model list are selectable.
+Custom IDs without a catalogue entry still appear in the model picker.
+Choose **Select**, then **Apply** to change the shared listener. Discovery
+is a snapshot and reserves no session.
+
+Open **Settings → Voicecore** while idle. The first visit discovers signals
+automatically. **Discover signals** refreshes the list. A failed refresh
+retries twice and preserves the last result from that listener.
+This negotiates a private session without opening a recording device,
+sending voice references or appending samples. Each take discovers again.
+New installations request available channels. Existing choices stay in place.
+Choose individual channels, **Text only**, **Text & timing** or **All available**.
+**Save selection** remembers a separate choice per transcription service.
+**Apply to take** also updates the active microphone or Mac playback
+subscription. Check **Receiving** for the last acknowledged set. If a change
+is refused, the previous set remains active. Some channels can be selected
+and still produce no observations. An older listener may only support
+the compatible startup selection. Text always stays on. Anonymous tracks
+are requested by default. To restore them after choosing fewer channels,
+use **Settings → Speakers → Detect anonymous voices**. You can label a
+voice in this item without a reference. For automatic matching across
+future Mac takes use **Name & remember** with the speaker’s agreement.
+
+**Service readers** changes computation for everyone using the listener.
+Finish capture first, then confirm the individual switch. Check the returned
+reader flag. A busy service can refuse and a timed-out change can still
+finish later. Fixed listeners have no switch controls. Client delivery choices
+do not enable or disable shared readers.
+
+Under **Settings → Reader → Speech engine**, keep **Local Kokoro** (default)
+or choose **Voicecore Mouth**. Enter the local Mouth port and choose
+**Discover voices** to see the published models, runtime and styles.
+Choose a voice, leave the style empty for the service default or type a
+same-model blend such as `af_aoede.8+af_heart.2`. The first voice selects
+the model. Speed applies to both engines. Play a new reading to hear changes.
+Replay can use audio already in memory.
+
+Mouth receives the spoken text even in **As written** mode. It uses IPv4
+loopback and requires a separate, trusted forward for remote speech.
+The suggested port 8098 is on the machine running Mouth. Enter the Mac end
+of the forward when they differ. The transcription tunnel does not carry
+speech synthesis. No automatic route change or retry follows a failed say.
+The desktop helper uses the native Voicecore client and passes each complete
+sentence to the existing playback queue with its word marks.
+
+When authentication is configured, supply the appropriate raw bearer in
+the launching process environment. `KKS_VOICE_TOKEN` is for local realtime
+transcription, `KKS_VOICE_TUNNEL_TOKEN` for a direct transcription forward
+and `KKS_MOUTH_TOKEN` for Mouth. The optional `KKS_MOUTH_PORT` supplies the
+initial port. Trusted management routes remain separate from the realtime
+credentials. No tokens belong in style fields or voice reference files.
 
 ### Voice timeline
 
@@ -238,10 +588,19 @@ or **Read aloud** for a new reading. Ordinary field dictation keeps text
 and timing without a replayable recording.
 
 **Words**, **Speakers**, **Signals** and **Timing** show what the listener
-returned. Speaker numbers apply within one section. For optional names on
-the Mac, use **Settings → Dictation → Choose consented references** with
-the same list format as Recent below. Emotion labels are estimates. The
-face button removes them for that take. Earlier copies remain unchanged.
+returned. In **Speakers**, choose a numbered voice and **Name & remember…**.
+**Name only** labels this item. Leave it blank to remove the label. Anonymous
+numbers can restart in another item. When at least two seconds of uncontested
+audio are available, **Name & remember** can save a 2–3 second sample with
+the speaker’s permission. **Remember clip** also accepts a manual selection
+in background audio. Up to four named clips can be saved locally.
+**Settings → Speakers** lets you forget a voice or import
+a list in the format described below. Rocket Fish receives no reference clips.
+**Cleaned** is an optional listener text suggestion. App rewrites can work
+independently of speaker matching. Emotion labels are estimates. The
+face button removes them for that take. An inconclusive reading has no
+accepted label. Provisional speaker assignments can change on a later
+window. Concurrent sound labels can share the same time. Earlier copies remain unchanged.
 If an optional measurement fails, the worker can retry that section with
 fewer channels on the same listener.
 
@@ -259,13 +618,28 @@ and leave capture, shortcuts and streaming insertion to Dictate. An editor
 that owns provisional text, Finish and Cancel can use Voicecore realtime
 directly. Use one writer per draft.
 
+### Reading contrast and live rewrites
+
+**Settings → Appearance** has separate Reader and Dictation text colours,
+accents, shadows, glow and edge softness. In Reader set the current word
+colour, underline, background and fill independently. **High contrast**
+gives the word white lettering on a dark backing. **Reset text** restores
+the selected overlay’s defaults. Exact timing follows words in Spoken.
+A linked paraphrase can illuminate several passages in Original.
+
+During rewriting, Reader shows incoming words below the document. Complete
+sentences acquire links and enter the speech queue. Only complete rows are
+available for replay. In Dictation the working text appears in place or in a
+short caption while editing another view. Unconfirmed previews stay out of
+the insertion payload.
+
 ### Desktop workspace
 
 **⌃⌥B** shows or hides Reader without stopping speech. It slides in from
-the right by default. Use the dock icon or **Settings → Reader** to
+the left by default. Use **…** then the dock icon or **Settings → Reader** to
 choose the left edge, right edge or a floating panel. The sheet uses
 the available display height. Resize its width by dragging the edge.
-**…** reveals the history, source, keep, remove and input controls.
+**…** reveals history, source, keep, remove, input, comments, docking and hide.
 
 Highlight a paragraph in your current app and press **⌃⌥R**. Reader opens
 beside it and reads it aloud. KKS asks Accessibility for selected text or
@@ -281,15 +655,52 @@ This works with clipboard history off. A shortcut conflict appears in
 the mic menu. Reassign it under **Settings → Shortcuts**.
 
 Use the picker beside **Original / Spoken** to change how this item sounds.
-**Local · As written** uses Kokoro directly. **Rewrite**, **Abridged** and
-**Key points** send this passage or document to Claude. During a reading,
+**As written** uses the selected speech engine directly. **Rewrite**, **Abridged** and
+**Spoken key points** are among the available Claude operations. During a reading,
 changing the mode restarts the same passage with the new wording. While
-idle choose a mode and press Play. New documents use **Settings → Reader**.
+idle choose a mode and press Play. The choice also updates **Settings → Reader** for future documents.
+**Manage reading prompts…** opens Transformations for custom prompts.
 Original renders Markdown headings, emphasis, quotes, lists, links,
 code and pipe tables with a separator row. Source text, speech references
 and annotations retain the original Markdown offsets. The copy button
 uses the source. Documents over 256 KiB open as plain text. Tables are
 limited to 16 columns and 1,024 cells, with consistent row widths.
+Code fences use local syntax colours. Up to eight Mermaid fences can render
+as native flowcharts and basic sequence diagrams. Unsupported syntax stays
+as code. No browser, external script or diagram service is involved.
+
+**Settings → Transformations** lists the operations for Reader and
+the **Field operation** picker. Existing Reader system overrides keep
+their full instructions until restored. **Field cleanup · full override**
+remains available for the original Field cleanup. With a full override,
+include the link format yourself. Numbered `<b>` blocks arrive inside
+`<source_text>`. Each returned passage cites the blocks it draws on.
+
+- `<p from="2">Reworded text.</p>` cites one block.
+- `<p from="2 5">Combined finding.</p>` links two separate blocks.
+- `<p from="2"/>` reuses one block without asking Claude to repeat it.
+
+Old `<s id="2">` and `<s refs="2 5">` responses still work. Missing blocks
+are never automatically read. Valid edits apply to the next generation.
+The system prompt must be nonempty and fit in 32 KiB, the task and
+additions together in 16 KiB. **Restore** resets a bundled operation. A blank model uses `KKS_REWRITE_MODEL` or Haiku.
+**As written** bypasses Claude.
+
+**Preview Claude rewrites in Field mode** is off by default. Select
+**Only at stop** to send the final transcript or **As I speak** to send
+drafts too. Neither option includes background history or Mac audio.
+In Field mode the usual transcript goes to the destination and the
+separate preview has a **Copy rewrite** button. A Field preview closes at the
+next take or 15 minutes after finishing. Rewriting accepts up to
+64 KiB of source.
+
+The preview waits for a pause or up to ten seconds of continuous changes,
+with at least six seconds between draft submissions. Final text can run
+immediately. Only the new suffix is sent when the preceding text still
+matches at a word boundary. A correction to earlier text clears the old
+rewrite and rebuilds the links. At finish Claude sees the whole take
+to reconcile corrections across pauses. If one request already covered
+that exact text, its result is reused.
 
 **Both** puts the original above the streaming transcript. In **Abridged**
 and **Key points**, the teal line and highlight show the sources of the
@@ -297,10 +708,17 @@ current sentence. If a point uses two passages, both light up and the gap
 stays clear. Each key point starts on a separate line.
 
 Press Play again to replay the open reading from memory without another
-rewrite or synthesis. Stop cancels any unfinished generation. Replay then
-covers just the audio already made. A new item, mode or different selected
-passage starts a new reading. The audio cache ends when you leave the item
-or quit, even if you kept the original.
+rewrite or synthesis. If the rewrite stream breaks after producing audio,
+the remaining audio plays and stays available. **Partial reading** means
+completion was unconfirmed. Stop cancels any unfinished generation and
+retains just the audio already made.
+
+If the audio helper exits, Play can rebuild audio locally from the
+displayed spoken sentences and their original source links. This recovery
+does not call Claude. The backup is limited to 16,384 sentences and 4 MiB
+of encoded script. A new item, mode or different selected passage starts
+a new reading. Both caches end when you leave the item or quit, even if
+you kept the original.
 
 Click a word in **Spoken** or in an **As written** reading to listen from
 there. In a rewrite, click **Original** to hear the most specific sentence
@@ -316,8 +734,8 @@ highlight for those IDs.
 
 **Rewrite** keeps a running teal line beside cited blocks. Switch
 **Original / Spoken / Both** during playback without seeking. Spoken shows
-the words sent to Kokoro, with a sentence highlight and the current word
-when timed. Use Original to attach notes. Both Read clipboard and the
+the words sent to Kokoro. A faint glow tracks the passage. Only a precisely
+timed word changes colour, and Original only accents a word on an exact match. Use Original to attach notes. Both Read clipboard and the
 view switch can be rebound in Settings. Local speech is the default.
 Select a shorter passage in Original to play just those words. The slider covers audio generated
 so far. Scroll to look elsewhere, then click the crosshair to follow again.
@@ -547,7 +965,10 @@ Adapter contracts, exactly:
   Another player must speak that interface. There is no second player
   adapter and no clock other than the player's.
 - **rewrite**: `P -p --model M --output-format stream-json
-  --include-partial-messages …`, prompt on standard input, text deltas as
+  --include-partial-messages …`. Reader, Field preview and the floating
+  editor pass `--safe-mode --setting-sources ""` with tools disabled.
+  The empty string is a separate argument. The task and source travel
+  on standard input, with text deltas as
   `kks-live` reads them. A successful live rewrite ends with a
   `result` record with subtype `success`. The reader reports interrupted
   streams even if the process exited successfully. It reads the reply

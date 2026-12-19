@@ -17,3 +17,7 @@ path = "src/main.rs"
 [dependencies]
 qat-terminal = { path = "../crates/qat-terminal" }
 qat-view = { path = "../crates/qat-view" }
+
+# The desktop package also builds src/main.rs with Voicecore linked.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mouth-client"))'] }

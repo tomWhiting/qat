@@ -9,6 +9,9 @@ final class Chip: NSObject {
     private let line = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let bars = (0..<9).map { _ in NSView() }
+    private let ring = CAShapeLayer()
+    private let trackLayer = CAShapeLayer()
+    private let pauseGlyph = CAShapeLayer()
     private let ink = NSColor(calibratedRed: 0.45, green: 0.91, blue: 0.81, alpha: 1)
     private var signal: [9 of CGFloat] = .init(repeating: 0)
     private var link: CADisplayLink?
@@ -29,16 +32,18 @@ final class Chip: NSObject {
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
         panel.isOpaque = false
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.sharingType = .none
-        let view = NSView(frame: rect)
+        let view = NSVisualEffectView(frame: rect)
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.blendingMode = .behindWindow
+        view.material = .hudWindow
+        view.state = .active
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.1, blue: 0.13, alpha: 0.97).cgColor
         view.layer?.cornerRadius = 11
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        view.layer?.borderWidth = 1
+        view.layer?.masksToBounds = true
         panel.contentView = view
         title.textColor = ink
         line.textColor = .white
@@ -58,6 +63,14 @@ final class Chip: NSObject {
             bar.layer?.cornerRadius = 1
             bar.layer?.backgroundColor = ink.cgColor
             view.addSubview(bar)
+        }
+        for layer in [trackLayer, ring, pauseGlyph] {
+            layer.fillColor = nil
+            layer.lineWidth = 2
+            layer.lineCap = .round
+            layer.strokeColor = (layer === trackLayer ? NSColor.white.withAlphaComponent(0.25) : ink).cgColor
+            layer.isHidden = true
+            view.layer?.addSublayer(layer)
         }
         resize(small: false)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
@@ -80,6 +93,55 @@ final class Chip: NSObject {
     }
 
     private var oneLine = false
+    /// Reuse the chip and its pointer tracking. The caller owns the clock,
+    /// so a paused countdown needs no wakeups beyond following the pointer.
+    func countdown(_ fraction: Double, paused: Bool) {
+        guard fraction.isFinite else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if ring.isHidden {
+            title.isHidden = true
+            line.isHidden = true
+            message.isHidden = true
+            for bar in bars { bar.isHidden = true }
+            let size: CGFloat = small ? 26 : 32
+            panel.setContentSize(NSSize(width: size, height: size))
+            let centre = size / 2
+            let arc = CGMutablePath()
+            let flipped = panel.contentView?.isFlipped == true
+            let start: CGFloat = flipped ? -.pi / 2 : .pi / 2
+            arc.addArc(center: CGPoint(x: centre, y: centre), radius: centre - 5,
+                       startAngle: start, endAngle: start + (flipped ? 2 : -2) * .pi, clockwise: !flipped)
+            let pause = CGMutablePath()
+            for x in [centre - 2, centre + 2] {
+                pause.move(to: CGPoint(x: x, y: centre - 3))
+                pause.addLine(to: CGPoint(x: x, y: centre + 3))
+            }
+            for layer in [trackLayer, ring, pauseGlyph] {
+                layer.frame = CGRect(x: 0, y: 0, width: size, height: size)
+                layer.contentsScale = panel.backingScaleFactor
+                layer.path = layer === pauseGlyph ? pause : arc
+            }
+            trackLayer.isHidden = false
+            ring.isHidden = false
+            anchor = nil
+            track(nil)
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        }
+        ring.strokeEnd = CGFloat(min(1, max(0, fraction)))
+        pauseGlyph.isHidden = !paused
+    }
+
+    private func clearRing() {
+        guard !ring.isHidden else { return }
+        trackLayer.isHidden = true
+        ring.isHidden = true
+        pauseGlyph.isHidden = true
+        for bar in bars { bar.isHidden = false }
+        stopTracking()
+    }
+
     func level(_ value: Int) {
         for i in 0..<8 { signal[i] = signal[i + 1] }
         // One measured peak per worker interval. Expand conversational
@@ -98,6 +160,7 @@ final class Chip: NSObject {
     // Only the live transcript is a tail. Status and error text need the
     // whole panel. Measure the same cell AppKit draws, including wrapping.
     func notice(_ heading: String, _ text: String, alert: Bool = false) {
+        clearRing()
         let body = NSMutableAttributedString(string: heading, attributes: [
             .font: NSFont.systemFont(ofSize: small ? 11 : 12, weight: .semibold),
             .foregroundColor: alert ? NSColor.systemOrange : ink
@@ -125,6 +188,7 @@ final class Chip: NSObject {
     }
 
     func show(_ heading: String, _ text: String, alert: Bool = false) {
+        clearRing()
         let restoring = !message.isHidden
         if restoring {
             message.isHidden = true
@@ -196,6 +260,7 @@ final class Chip: NSObject {
     }
 
     func hide() {
+        clearRing()
         stopTracking()
         panel.orderOut(nil)
         line.stringValue = ""
