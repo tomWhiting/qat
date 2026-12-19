@@ -26,6 +26,18 @@ impl View {
             ..Default::default()
         };
 
+        // Whatever of a long conversation the frame will show is read
+        // before anything of the view is borrowed to draw it.
+        if h >= 6
+            && w >= 20
+            && self.output.is_none()
+            && self.details.is_none()
+            && self.find.is_none()
+            && self.hits.is_empty()
+            && self.picker.is_none()
+        {
+            self.reach(w, h);
+        }
         if h < 6 || w < 20 {
             field(&mut rows, 0, w, GOLD, "Resize terminal")?
         } else if self.output.is_some() {
@@ -124,6 +136,7 @@ impl View {
             let menu_height = menu.height(visible);
             let visible = visible - menu_height;
             self.page_rows = visible;
+            self.reach.shown = None;
             if visible == 0 {
                 // Only the menu fits above the composer.
             } else if self.messages.is_empty() {
@@ -223,6 +236,12 @@ impl View {
                         m.release();
                     }
                 }
+                // A page that the screen has left is made again if a walk
+                // comes back to it. A selection keeps the pages it spans.
+                if self.selection.idle() {
+                    window::trim(&mut self.messages, first..=last, chosen);
+                }
+                self.reach.shown = Some((first, last));
             }
             menu.draw(&mut rows, w, visible + 1, menu_height)?;
             self.scroll = 0;

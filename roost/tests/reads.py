@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """A stand-in backend names files and byte ranges. Roost reads them by position.
 
-Run all cases, or name one: preview, files, mixed, stream, tools, refused.
+Run all cases, or name one: preview, files, mixed, stream, tools, refused,
+late, shelf.
 """
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import time
 
@@ -37,9 +40,16 @@ def backend():
     def emit(**data):
         print(json.dumps(data), flush=True)
 
-    emit(version=1, provider="reads", capabilities=["resume"])
+    emit(version=1, provider="reads", capabilities=["resume", "references"])
+    (store / "host.pid").write_text(str(os.getppid()))
     for line in sys.stdin:
         op = json.loads(line)
+        if op["op"] == "reference":
+            # What a view asked to keep, as the backend is told it.
+            with open(store / "kept", "a") as kept_:
+                kept_.write(line)
+            emit(event="control", run=op["run"], result="Kept")
+            continue
         if op["op"] != "send":
             continue
         run = op["run"]
@@ -77,6 +87,26 @@ def backend():
             while not (store / "release").exists():
                 time.sleep(.005)
             kept("answer", "answer")
+        elif op["text"] == "late":
+            # A long turn. A draft and a call are sent early and change
+            # after six hundred later items have pushed them out of sight.
+            item("early", text="an early answer that stays as it is")
+            item("draft", text="draft, first version")
+            emit(event="tool", run=run, id="call-late", kind="command", name="Shell",
+                 label="sleep 600", status="running", parts=[["command", "sleep 600"]])
+            emit(event="tool", run=run, id="call-never", kind="command", name="Shell",
+                 label="never answered", status="running", parts=[["command", "wait"]])
+            for i in range(600):
+                item(f"f{i}", text=f"filler message {i:04}")
+            item("mark", text="everything before the release is sent")
+            while not (store / "release").exists():
+                time.sleep(.005)
+            item("draft", text="draft, final version")
+            emit(event="tool", run=run, id="call-late", status="completed", output="late-result-text")
+            item("after", text="sent after the late changes")
+        elif op["text"].startswith("fill "):
+            for i in range(int(op["text"].split()[1])):
+                item(f"s{i}", text=f"shelf message {i:04}")
         elif op["text"] == "vast":
             item("vast", file="/nowhere/at-all", start=0, end=2**64 - 1)
         elif op["text"] == "tools":
@@ -240,6 +270,47 @@ def find(view, marker):
         assert time.monotonic() < deadline, (marker, shown)
 
 
+def rows_of(key):
+    """Where the host's own numbering puts an item: its rows in the events of a fresh host view."""
+    rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
+    assert any(row["id"] == key for row in rows), key
+    # The export names items as the backend does. The host numbers them in
+    # order: the prompt is 1, and each item after it one more.
+    order = []
+    for row in reversed(rows):
+        if not order or order[-1] != row["id"]:
+            order.append(row["id"])
+    return [{"local": order.index(key) + 1}]
+
+
+def across(view, last):
+    """From the oldest row, page down to the newest. Every message is shown on the way."""
+    view.send(b"\x1b[5;2~")
+    view.until("oldest-plain-text-message")
+    seen, low, stalled, screen = set(), -1, 0, ""
+    deadline = time.monotonic() + 120
+    while len(seen) < last:
+        assert time.monotonic() < deadline, (len(seen), low)
+        view.send(b"\x1b[6~")
+        # One key, one page: wait for the page to be drawn, however busy
+        # the machine, so that none is passed unread.
+        drawn, before = time.monotonic() + 2, screen
+        while (screen := "\n".join(view.lines(.01))) == before and time.monotonic() < drawn:
+            pass
+        screen = "\n".join(view.lines(.01))
+        shown = [int(n) for n in re.findall(r"plain text message (\d{4})", screen)]
+        if shown:
+            # Reading only goes forward, and what is shown runs on.
+            assert min(shown) >= low - 1, (shown, low)
+            low = max(low, min(shown))
+        # A page that stays as it was is the end, reached too soon.
+        stalled = 0 if screen != before else stalled + 1
+        assert stalled < 3, ("scrolling stopped", sorted(set(range(last)) - seen)[:5], screen)
+        seen.update(shown)
+    assert seen == set(range(last)), sorted(set(range(last)) - seen)[:10]
+    assert "Reading history" not in view.until(f"plain text message {last - 1:04}")
+
+
 def mixed(store):
     """Short text items never push out an earlier file item or each other."""
     text = long_text()
@@ -254,7 +325,18 @@ def mixed(store):
             assert time.monotonic() < deadline, shown[-300:]
             time.sleep(.05)
         ready()
-        assert "evicted" not in shown and "oldest-plain-text-message" in shown, shown[:300]
+        # The host holds a window of 512 entries. A reader that is sent the
+        # window alone is told how many came before and who reaches them.
+        entries = 3 + last + (2 if first else 1) - 1
+        told = (f"[{entries - 512} earlier entries are not shown here · "
+                "the terminal view and the export reach them]")
+        shown = smoke.cli("show", "1")
+        assert "evicted" not in shown and shown.splitlines()[1] == told, shown[:300]
+        assert "oldest-plain-text-message" not in shown
+        events = [json.loads(row) for row in smoke.cli("events", "1", "--once").splitlines()]
+        items = [e for e in events if e["event"] == "item"]
+        assert len(items) == 513 and items[0]["kind"] == "system" and items[0]["text"] == told, items[0]
+        assert events[0]["evicted"] is False and events[0]["first"] == items[0]["local"], events[0]
         rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
         pages = [row["text"] for row in rows if row["id"] == "long"]
         assert "".join(reversed(pages)) == text, ("the file item left", len(pages), last)
@@ -273,10 +355,36 @@ def mixed(store):
         assert "line 02101 of one long" in find(view, MIDDLE)
         find(view, "oldest-plain-text-message")
         assert "plain text message 0000" in find(view, "message 0000")
+        if first:
+            # Keep on the old message the search opened and chose.
+            view.send(b"\x17ckeep as touchstone\r")
+            view.until("Kept")
+            asked = json.loads((store / "kept").read_text().splitlines()[-1])
+            assert asked["selection"] == [{"run": asked["selection"][0]["run"], "id": "t0",
+                                           "text": "plain text message 0000"}], asked
+            # And on a passage of the long message, by its place in it.
+            long = next(e["local"] for e in rows_of("long"))
+            at = text.encode().index(MIDDLE.encode())
+            reply = smoke.cli("touchstone", "1", "keep", f"{long}:{at}..{at + len(MIDDLE)}")
+            asked = json.loads((store / "kept").read_text().splitlines()[-1])
+            assert reply == "Kept" and len(asked["selection"]) == 1, (reply, asked)
+            chosen = asked["selection"][0]
+            assert (chosen["id"], chosen["start"], chosen["end"]) == ("long", at, at + len(MIDDLE))
+            assert "text" not in chosen, chosen
+            view.send(b"\x1b")
+            across(view, last)
         view.send(b"\x1b[F\x15")
         view.detach()
-    print("One file item then 513 and 4,000 text items: none left, oldest reached by jump, scroll and search OK",
-          flush=True)
+    # A second reader attaches while nothing is held for it, follows, and
+    # reaches the oldest entry by itself.
+    view = View("attach", "1")
+    view.until("plain text message 3999")
+    view.send(b"\x1b[5;2~")
+    view.until("oldest-plain-text-message")
+    view.send(b"\x15")
+    view.detach()
+    print("One file item then 513 and 4,000 text items: window of 512 held, none lost, oldest reached "
+          "by jump, every message crossed by scrolling, search and Keep on old messages OK", flush=True)
 
 
 def stream(store):
@@ -399,9 +507,147 @@ def tools(store):
           "search opened in place, edit noticed between draws OK", flush=True)
 
 
+def late(store):
+    """An entry that changes after it has left the window is shown once, in its final form."""
+    smoke.cli("ask", "late")
+    view = View("attach", "1")
+    view.until("everything before the release is sent")
+    # A reader goes back to the oldest entries while the turn still runs.
+    view.send(b"\x1b[5;2~")
+    shown = view.until("draft, first version")
+    assert "an early answer that stays" in shown and "2 tools · 2 running" in shown, shown
+    rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
+    assert [row["text"] for row in rows if row["id"] == "draft"] == ["draft, first version"]
+    # The turn is still running, so nothing of it can be kept yet.
+    reply = smoke.cli("touchstone", "1", "keep", "3", ok=False)
+    assert reply == "", reply
+    (store / "release").touch()
+    ready()
+    # The reader is still on the oldest piece. What was replaced has left it.
+    deadline = time.monotonic() + 5
+    while "draft, first version" in (shown := view.text()) or "running" in shown:
+        assert time.monotonic() < deadline, shown
+    assert "an early answer that stays" in shown and "Reading history" in shown, shown
+    assert "draft" not in shown and "sleep 600" not in shown, shown
+    # Every reader gets one version of each, the final one.
+    rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]
+    assert [row["text"] for row in rows if row["id"] == "draft"] == ["draft, final version"]
+    calls = [row["text"] for row in rows if row["id"] == "call-late"]
+    assert len(calls) == 1 and "late-result-text" in calls[0] and "\tstatus completed" in calls[0], calls
+    never = [row["text"] for row in rows if row["id"] == "call-never"]
+    assert len(never) == 1 and "\tstatus no-result" in never[0], never
+    assert len(rows) == 1 + 4 + 601 + 1, len(rows)
+    view.send(b"\x1b[F")
+    shown = view.until("sent after the late changes")
+    assert shown.count("draft, final version") == 1 and "first version" not in shown, shown
+    # Search finds the final form alone and opens it. Keep sends that form.
+    view.send(b"\x06\x15draft, f")
+    view.until("1/1")
+    view.send(b"\x1b")
+    assert "draft, final version" in find(view, "draft, final")
+    view.send(b"\x17ckeep as touchstone\r")
+    view.until("Kept")
+    asked = json.loads((store / "kept").read_text().splitlines()[-1])
+    assert [part["text"] for part in asked["selection"]] == ["draft, final version"], asked
+    # The number the draft had before it changed names nothing now.
+    old = subprocess.run([smoke.binary, "touchstone", "1", "keep", "3"], cwd=smoke.directory,
+                         env=smoke.env, capture_output=True, timeout=10)
+    assert old.returncode != 0 and b"Conversation or selection changed" in old.stderr, old
+    assert smoke.cli("touchstone", "1", "keep", "2") == "Kept"
+    asked = json.loads((store / "kept").read_text().splitlines()[-1])
+    assert [part["text"] for part in asked["selection"]] == ["an early answer that stays as it is"]
+    view.send(b"\x1b\x1b[F\x15")
+    view.detach()
+    print("A draft and a call changed after leaving the window: one final version in a held piece, "
+          "the export, search and Keep; an unanswered call marked at the turn's end OK", flush=True)
+
+
+def shelf(store):
+    """The files of earlier entries are private, cleared after a kill and removed at a stop."""
+    roost = smoke.directory / ".roost"
+
+    def shelves():
+        return sorted(path for path in roost.iterdir() if path.name.endswith(".earlier"))
+
+    smoke.cli("ask", "fill 2000")
+    ready()
+    held, = shelves()
+    assert held.name.count(".") >= 2, held.name
+    names = sorted(path.name for path in held.iterdir())
+    assert names == ["1", "1.keys", "roost-shelf"], names
+    assert held.stat().st_mode & 0o777 == 0o700
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in held.iterdir())
+    assert b"shelf message 0000" in (held / "1").read_bytes()
+    # A directory under the name a shelf once had, and files in the shelf
+    # that are not Roost's, belong to someone else.
+    other = roost / (held.name.split(".")[0] + ".earlier")
+    other.mkdir()
+    (other / "notes.txt").write_text("a user's notes")
+    (other / "1").write_text("a user's file")
+    (held / "notes.txt").write_text("not a record")
+    (held / "0001").write_text("nor this")
+    # A reader is on the oldest entries when the host is killed.
+    view = View("attach", "1")
+    view.until("shelf message 1999")
+    view.send(b"\x1b[5;2~")
+    view.until("shelf message 0000")
+    os.kill(int((store / "host.pid").read_text()), signal.SIGKILL)
+    view.until("Host closed")
+    view.send(b"\x1b[6~")
+    assert "shelf message 00" in view.text()
+    assert (held / "1").exists(), "a killed host removed its files"
+    # The next host removes what the killed one left, and nothing else.
+    smoke.cli("ask", "fill 3")
+    ready()
+    names = sorted(path.name for path in held.iterdir())
+    assert names == ["0001", "notes.txt", "roost-shelf"], names
+    # The old reader keeps what it holds and can still move within it. It
+    # cannot read on, and shows no part of another conversation instead.
+    shown = view.text()
+    assert "shelf message 00" in shown, shown
+    view.send(b"\x1b[6~" * 80)
+    shown = view.text()
+    held_to = max(int(n) for n in re.findall(r"shelf message (\d{4})", shown))
+    assert 20 < held_to < 1000 and "Host closed" in shown and "fill 3" not in shown, shown
+    view.send(b"\x1b[6~" * 5)
+    assert f"shelf message {held_to:04}" in view.text()
+    view.send(b"\x1b[5~" * 3)
+    shown = view.text()
+    back = [int(n) for n in re.findall(r"shelf message (\d{4})", shown)]
+    assert back and max(back) < held_to and "Host closed" in shown, shown
+    view.detach()
+    assert "shelf message 0002" in smoke.cli("show", "1")
+    smoke.cli("send", "1", "fill 700")
+    deadline = time.monotonic() + 10
+    while not (held / "1").exists():
+        assert time.monotonic() < deadline
+    view = View("attach", "1")
+    view.until("shelf message 0699")
+    view.send(b"\x1b[5;2~")
+    view.until("fill 3")
+    subprocess.run([smoke.binary, "stop", "--force"], cwd=smoke.directory, env=smoke.env,
+                   capture_output=True)
+    view.until("Host closed")
+    view.detach()
+    # A stopped host leaves only what was not its own.
+    assert sorted(path.name for path in held.iterdir()) == ["0001", "notes.txt"]
+    assert (other / "notes.txt").read_text() == "a user's notes"
+    assert (other / "1").read_text() == "a user's file"
+    # What is left is not a shelf any more. The next host says so and keeps
+    # every entry in memory, with nothing in the directory changed.
+    smoke.cli("ask", "fill 700")
+    ready()
+    shown = smoke.cli("show", "1")
+    assert "is not a directory Roost made" in shown and "earlier entries are not shown" not in shown
+    assert "shelf message 0000" in shown and "shelf message 0699" in shown
+    assert sorted(path.name for path in held.iterdir()) == ["0001", "notes.txt"]
+    print("Earlier entries: private files, a killed host's cleared at the next start, a stopped host's "
+          "removed, other files and directories untouched, a reader outlives both OK", flush=True)
+
+
 def test(cases):
     cases_ = (("preview", preview), ("files", files), ("mixed", mixed), ("stream", stream),
-              ("tools", tools), ("refused", refused))
+              ("tools", tools), ("refused", refused), ("late", late), ("shelf", shelf))
     for name, case in cases_:
         if cases and name not in cases:
             continue
@@ -412,7 +658,6 @@ def test(cases):
         try:
             case(store)
         finally:
-            import subprocess
             subprocess.run([smoke.binary, "stop", "--force"], cwd=smoke.directory, env=smoke.env,
                            capture_output=True)
             shutil.rmtree(smoke.directory)

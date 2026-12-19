@@ -209,13 +209,18 @@ def test(ts):
     assert (directory / "calls").read_text().splitlines() == [
         "first", "partial then stop", "commentary then stop", "last"]
 
-    # A long turn once pushed its own prompt and the earlier turns out of
-    # the display. A backend's conversation now keeps them all, and Keep
-    # with nothing selected still finds the newest answer.
+    # A long turn pushes its own prompt and the earlier turns out of the
+    # window the host holds, into its file of earlier entries. None leaves
+    # the conversation, and Keep with nothing selected still finds the
+    # newest answer.
     client("send", 1, "long question")
     state("ready")
     shown = items()
-    assert len([row for row in shown if row["kind"] == "you"]) == 5, "a prompt left the display"
+    assert shown[0]["kind"] == "system" and shown[0]["text"].endswith(
+        "earlier entries are not shown here · the terminal view and the export reach them]"), shown[0]
+    assert not [row for row in shown if row["text"] == "long question"], "the prompt is still held"
+    exported = [json.loads(row) for row in client("export", 1).splitlines()]
+    assert len([row for row in exported if row["kind"] == "you"]) == 5, "a prompt left the conversation"
     assert [row for row in shown if row["text"] == "answer to long question"]
     evicted = kept(client("touchstone", 1, "keep"))
     assert body(evicted) == "answer to long question"
@@ -225,10 +230,15 @@ def test(ts):
     view.expect(b"Kept")
     view.detach()
     assert body(pinned()[0]) == "answer to long question" and len(pinned()) == count + 2
+    # An answer that has left the window is still kept by its number, read
+    # from the file.
+    early = kept(client("touchstone", 1, "keep", "2"))
+    assert body(early) == "answer to first"
+    count = len(pinned())
     # A view names the generation it has seen, selection or not. One that
     # is behind keeps nothing.
     error = refused("touchstone", 1, f"{thread}\tkeep 1@")
-    assert "Conversation or selection changed" in error and len(pinned()) == count + 2, error
+    assert "Conversation or selection changed" in error and len(pinned()) == count, error
 
     # The backend offered these actions in its greeting. Roost only asked.
     assert "references" in client("capabilities").split()

@@ -2,13 +2,19 @@
 """Open one large conversation through a stand-in backend and measure Roost.
 
 From roost, on macOS:
-  ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py [--files|--mixed] COUNT HUGE_MIB
+  ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py [--files|--mixed] [--sparse] COUNT HUGE_MIB
 
 The backend sends COUNT short messages with one HUGE_MIB message in the middle.
 With --files every message is an `item` naming a file and a byte range. Without
 it every message is an `item` carrying text. With --mixed the short messages
-carry text and the long one names a file, as a recording backend sends them. Peak figures are each process's
-lifetime maximum physical footprint from proc_pid_rusage, in KiB.
+carry text and the long one names a file, as a recording backend sends them.
+With --sparse the long message's file has its length, half a mebibyte of text at
+each end and nothing between, so it can be terabytes long: nothing then searches
+or exports it. Peak figures are each
+process's lifetime maximum physical footprint from proc_pid_rusage, in KiB.
+
+After the conversation has loaded, a second turn streams 20,000 deltas into one
+reply. `loaded_s` and `stream_s` are the two measures of the live path.
 """
 import ctypes
 import json
@@ -57,14 +63,26 @@ def backend():
     def emit(**data):
         print(json.dumps(data), flush=True)
 
-    emit(version=1, provider="reads", capabilities=["resume"])
+    emit(version=1, provider="reads", capabilities=["resume", "references"])
     for line in sys.stdin:
         op = json.loads(line)
+        if op["op"] == "reference":
+            Path("kept").write_text(line)
+            emit(event="control", run=op["run"], result="Kept")
+            continue
         if op["op"] != "send":
             continue
         run = op["run"]
         emit(event="session", run=run, thread="reads-1")
         out = sys.stdout
+        if op["text"] == "stream":
+            for n in range(20000):
+                out.write('{"event":"delta","kind":"agent","id":"reply","run":%s,"text":"delta %05d of a streamed reply\\n"}\n'
+                          % (json.dumps(run), n))
+            out.flush()
+            emit(event="item", kind="agent", id="reply", run=run, text="the streamed reply, complete")
+            emit(event="done", run=run)
+            continue
         for i in range(count):
             if i == count // 2:
                 huge = store / "huge"
@@ -101,7 +119,7 @@ def children(pid):
     return [int(a) for a, b in (row.split() for row in table.splitlines()) if int(b) == pid]
 
 
-def drive(files, count, huge_bytes):
+def drive(files, count, huge_bytes, sparse=False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
     import smoke
     smoke.directory.mkdir(mode=0o700)
@@ -109,18 +127,47 @@ def drive(files, count, huge_bytes):
     store.mkdir()
     for i in range(count):
         (store / f"m{i}").write_text(text(i))
-    write_huge(store / "huge", huge_bytes)
+    if sparse:
+        write_huge(store / "ends", 1 << 20)
+        ends = (store / "ends").read_bytes()
+        with open(store / "huge", "wb") as out:
+            out.truncate(huge_bytes)
+            if huge_bytes >= len(ends):
+                out.write(ends[:len(ends) // 2])
+                out.seek(huge_bytes - len(ends) // 2)
+                out.write(ends[len(ends) // 2:])
+    else:
+        write_huge(store / "huge", huge_bytes)
     smoke.env.update(ROOST_PROVIDER=str(Path(__file__).resolve()), READS_COUNT=str(count),
                      READS_STORE=str(store), READS_FILES=str(int(files)))
-    result = dict(files=files, count=count, huge_bytes=(store / "huge").stat().st_size)
+    result = dict(files=files, count=count, huge_bytes=(store / "huge").stat().st_size, sparse=sparse)
+
+    def ready(limit):
+        deadline = time.monotonic() + limit
+        while json.loads(smoke.cli("list", "--json"))["slots"][0]["state"] != "ready":
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+
     try:
         started = time.monotonic()
         smoke.cli("ask", "seed")
-        deadline = time.monotonic() + 120
-        while json.loads(smoke.cli("list", "--json"))["slots"][0]["state"] != "ready":
-            assert time.monotonic() < deadline
-            time.sleep(.05)
+        ready(120)
         result["loaded_s"] = round(time.monotonic() - started, 2)
+        result["items_per_s"] = round(count / result["loaded_s"])
+        if not sparse:
+            # Everything a search reads: each short message once and every
+            # byte of the long one, in order.
+            started = time.monotonic()
+            export = subprocess.run([smoke.binary, "export", "1"], cwd=smoke.directory, env=smoke.env,
+                                    capture_output=True, timeout=600).stdout
+            result["export_s"] = round(time.monotonic() - started, 2)
+            rows = [json.loads(row) for row in export.splitlines()]
+            short = [row["text"] for row in rows if row["id"] != "huge" and row["kind"] == "agent"]
+            result["short_messages_exported"] = len(set(short) & {text(i) for i in range(count)})
+            result["short_rows_exported"] = len(short)
+            pages = [row["text"] for row in rows if row["id"] == "huge"]
+            result["huge_exported_exactly"] = "".join(reversed(pages)) == (store / "huge").read_text()
+            del export, rows, short, pages
         host = int((smoke.directory / "host.pid").read_text())
         shown = subprocess.run([smoke.binary, "show", "1"], cwd=smoke.directory, env=smoke.env,
                                capture_output=True, timeout=120).stdout.decode()
@@ -162,15 +209,48 @@ def drive(files, count, huge_bytes):
         # Shift-PageUp jumps to the oldest row where the view offers it.
         step("jump_to_oldest", b"\x1b[5;2~", "message 0 of the fixture", wait=6)
         step("follow_newest", b"\x1b[F", f"message {count - 1} of the fixture", wait=6)
-        # Search for each end and the middle of the long message, then open
-        # the hit in the conversation and require the text on screen there.
-        for name, marker in (("middle", MIDDLE), ("last", LAST), ("first", FIRST)):
-            step(f"search_{name}_of_huge", b"\x06\x15" + marker.encode(), "1/1", wait=30)
-            step(f"list_{name}_hit", b"\r", "History  1/1", wait=5)
-            step(f"show_{name}_of_huge_in_conversation", b"\r", marker, wait=30)
-        # From the first line of the long message, page down into its text.
-        step("page_down_inside_huge", b"\x1b[6~", "line 000000020 of one long", wait=6)
+        # Page down from the oldest row and say how far two hundred pages go.
+        step("jump_to_oldest_again", b"\x1b[5;2~", "message 0 of the fixture", wait=6)
+        import re
+        import select
+        begin = time.monotonic()
+        view.send(b"\x1b[6~" * 200)
+        drawn, last = b"", begin
+        while select.select([view.m], [], [], .5)[0]:
+            drawn = (drawn + os.read(view.m, 65536))[-400000:]
+            last = time.monotonic()
+        found = [int(n) for n in re.findall(rb"message (\d+) of the fixture", drawn)]
+        steps["two_hundred_pages_down"] = round(last - begin, 3)
+        result["message_reached_by_200_pages"] = found[-1] if found else None
+        step("follow_newest_again", b"\x1b[F", f"message {count - 1} of the fixture", wait=6)
+        if not sparse:
+            # Search for each end and the middle of the long message, then
+            # open the hit in the conversation and require the text there.
+            early = "message 3 of the fixture"
+            for name, marker in (("middle", MIDDLE), ("last", LAST), ("first", FIRST), ("early_short", early)):
+                step(f"search_{name}", b"\x06\x15" + marker.encode(), "1/1", wait=30)
+                step(f"list_{name}_hit", b"\r", "History  1/1", wait=5)
+                step(f"show_{name}_in_conversation", b"\r", marker, wait=30)
+            # Keep the old short message that the last search opened.
+            step("keep_old_message", b"\x17ckeep as touchstone\r", "Kept", wait=10)
+            kept = smoke.directory / "kept"
+            asked = json.loads(kept.read_text())["selection"] if kept.exists() else []
+            result["kept_old_message"] = [part.get("text") for part in asked] == [text(3)]
+            view.send(b"\x1b")
+            step("show_first_again", b"\x06\x15" + FIRST.encode(), "1/1", wait=30)
+            step("list_first_again", b"\r", "History  1/1", wait=5)
+            step("open_first_again", b"\r", FIRST, wait=30)
+            # From the first line of the long message, page down into its text.
+            step("page_down_inside_huge", b"\x1b[6~", "line 000000020 of one long", wait=6)
         view.send(b"\x1b[F")
+        time.sleep(.3)
+        # The live path: a reply of twenty thousand deltas while a view follows.
+        begin = time.monotonic()
+        smoke.cli("send", "1", "stream")
+        ready(120)
+        result["stream_s"] = round(time.monotonic() - begin, 3)
+        result["deltas_per_s"] = round(20000 / result["stream_s"])
+        step("streamed_reply_shown", b"", "the streamed reply, complete", wait=10)
         time.sleep(.3)
         result["steps_s"] = steps
         owner = children(view.p.pid)[0]
@@ -193,4 +273,4 @@ if __name__ == "__main__":
     else:
         args = [a for a in sys.argv[1:] if not a.startswith("--")]
         how = 2 if "--mixed" in sys.argv else int("--files" in sys.argv)
-        drive(how, int(args[0]), int(float(args[1]) * (1 << 20)))
+        drive(how, int(args[0]), int(float(args[1]) * (1 << 20)), "--sparse" in sys.argv)

@@ -140,31 +140,34 @@ drives both cases through the real binary.
 
 A backend can name a file and a byte range in place of an item's text or
 a call's output. The [adapter contract](plugins/README.md#text-kept-in-a-file)
-states the rules. The host records the position and reads nothing. A long
-range becomes consecutive [pages](core/source.rs) of 64 KiB at fixed
-offsets from the start of the item, one small entry each. Whoever reads a
-page moves each inner end forward to the next line start, by a rule that
-depends only on the bytes after that end. Neighbouring pages therefore
-agree without reading each other and cover the item exactly once.
+states the rules. The host records the position as one entry, whatever
+the length, and reads nothing. A reader takes a long range as consecutive
+[pages](core/source.rs) of 64 KiB at fixed offsets from the start of the
+item and numbers them itself. Whoever reads a page moves each inner end
+forward to the next line start, by a rule that depends only on the bytes
+after that end. Neighbouring pages therefore agree without reading each
+other and cover the item exactly once.
 
 - The [terminal view](terminal/ui/window.rs) asks the host for positions
-  with `/3` on its view request and reads a page when a frame reaches it.
-  It keeps the text of pages on screen and the height of pages it has
-  crossed. A page after the first has no heading and no gap, so an item
-  reads as one message. Jumping to the oldest row measures nothing on the
+  with `/3` on its view request. It holds an item as its last page and
+  makes any other page when a frame reaches it. It keeps the text of
+  pages on screen and lets go of pages the screen has left. A page after
+  the first has no heading and no gap, so an item reads as one message. Jumping to the oldest row measures nothing on the
   way. The file's size and time are compared on every look. A change lays
   the page out again and a range that no longer fits shows one line.
 - A call's record names its file in a `raw-file` section and holds the
   first 4 KiB of output. The [output pane](terminal/ui/output.rs) walks
-  the same pages from the call's details.
-- The [export](core/model.rs) that search reads streams every page in
-  bounded pieces and holds none of them. A hit opens at its line. A
-  call's row there leaves its output to the pages, so a line is found once.
+  the same pages from the call's details, made as they are reached.
+- The [export](core/model.rs) that search reads streams every entry and
+  every page and holds none of them. A page of a file is read by the
+  thread that writes it to the socket, outside the host's lock, through
+  one buffer on its stack. A hit opens at its line. A call's row there
+  leaves its output to the pages, so a line is found once.
 - A text item still streaming past the item limit holds its newest text
   within that limit, under one line that says the earlier text is not
   held. The complete item replaces it.
 - Readers that ask with `/2` or nothing, including the graphical view,
-  `show` and `events`, are sent text for the newest pages within the
+  `show` and `events`, are sent text for the newest bytes within the
   history limit and a one-line statement for the rest.
 - Keep names a selected item kept in a file by run, ID and range, with no
   text. The [daemon](daemon/host/references.rs) checks the range against
@@ -172,16 +175,65 @@ agree without reading each other and cover the item exactly once.
 
 The host asks once, when a backend names a file, whether it is a regular
 file that holds the range, and refuses the event otherwise. A real file
-therefore bounds the pages, and nothing else does: there is no largest
+therefore bounds an item, and nothing else does: there is no largest
 item. A text item keeps its limit of 32 KiB, or 128 KiB for a prompt.
-An adapter is not asked for older history again, so a conversation fed
-by one keeps every entry: text items push out neither pages in files nor
-each other. Codex pages older history from its own store, and a slot
-that follows another program's record has that record. Those keep a
-window of 512 items and 256 KiB. The host and the
-view hold one small entry for every item and page, and the text of every
-text item. Memory follows the number of entries and the text sent as
-text, never the bytes behind a file. The [measurements](research/README.md#conversations-kept-in-files--2026-12-20)
+
+## Entries that leave the window
+
+Every conversation holds a window of its newest 512 entries and 256 KiB
+of their text. Codex pages older history from its own store, and a slot
+that follows another program's record has that record, so those drop
+what leaves the window. An adapter is never asked for older history
+again. The host therefore writes each entry that leaves such a
+conversation's window to a [file of earlier entries](core/earlier.rs),
+one per conversation, and holds nothing for it. Short text that a backend
+sent inline has nowhere else to be read from. An entry whose text is in
+the backend's own file is written as its position.
+
+- A record carries its length before and after it, so the file is read in
+  either direction from any record's end, a bounded piece at a time. The
+  view's header names the file, the length written so far and how many
+  records no longer stand. A reader never looks past that length, so it
+  never reads a record that is still being written. Nothing is synced:
+  the file lives as long as its host, and the backend has the record.
+- The [terminal view](terminal/ui/earlier.rs) follows the window alone.
+  When its reader goes further back it reads the file a piece of 16 KiB
+  at a time, holds the pieces around the screen and lets the rest go,
+  the window included once the reader is a piece above it. Following
+  again holds the window alone. Jumping to the oldest entry reads the
+  first piece and nothing between. A search hit or a Keep on an earlier
+  entry finds it in the file.
+- The export walks the window and then the file, newest first, turning
+  each record into its row where it lies in the block that was read.
+- Readers that cannot follow the file, which are `show`, `events` and the
+  graphical view, are sent the window under one line: `[N earlier entries
+  are not shown here · the terminal view and the export reach them]`.
+- An entry can change for as long as its turn runs. A change to one that
+  has left the window marks its record as replaced and puts the entry
+  back as the newest, so there is one version and every reader sees the
+  final form. A second file beside the first, a [table of
+  places](core/earlier.rs) by a hash of turn and key, finds the record
+  without holding anything per entry. The table is emptied when no turn
+  with records runs. A call that left without its result is brought back
+  and marked `no-result` when its turn ends. An entry of a turn that has
+  ended does not change.
+- Keep [checks the selection](daemon/host/references.rs) under the host's
+  lock, reads the file once outside it and refuses as stale if the
+  conversation, its file or its count of replaced records changed
+  meanwhile.
+- The files hold conversation text. They live in a [directory beside the
+  host's socket](daemon/host/shelf.rs), named from the socket's whole
+  file name, with mode 0700 and a marker the host wrote. The files have
+  mode 0600 and numeric names. A host removes its files when it stops and
+  removes those a killed host left when it next starts. Before either it
+  proves, without following a link, that the directory is a real one it
+  made and its user owns. It removes only files with the names it writes
+  and unlinks one only when it is the file it has open. A path that fails
+  the proof is left as it is: the host says so once in each conversation
+  and keeps every entry in memory instead.
+
+Memory therefore follows the window, never the conversation's length or
+the bytes behind a file. The [measurements](research/README.md#conversations-kept-in-files--2026-12-20)
 give the figures and what remains.
 
 ## Extending Roost

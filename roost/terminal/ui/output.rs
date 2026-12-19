@@ -1,13 +1,14 @@
 //! The whole output of one call, read by page from the file its backend
 //! keeps. The record in the conversation holds only the head of it. This
 //! pane walks the same pages a long message uses, so nothing is cut and
-//! nothing is held beyond what is on screen.
+//! nothing is held beyond what is on screen. A page is made when a walk
+//! reaches it, so output of any length opens at once.
 use super::*;
 use roost_core::data::activity::kept;
 
 #[expect(
     clippy::disallowed_types,
-    reason = "one small record per 64 KiB page of the open output"
+    reason = "one small record for each page of the open output near the screen"
 )]
 pub(super) struct Output {
     title: String,
@@ -41,30 +42,25 @@ impl View {
         let title = found.body.lines().next().unwrap_or("");
         let title = String::from(title);
         let (observed, key) = (found.observed, found.key.clone());
+        // The last page stands for the output. The others are made as
+        // they are reached, the first one here.
+        let count = whole.count().min(window::PAGES);
         let mut pages = BTreeMap::new();
-        for (n, page) in roost_core::source::pages(&whole.item).enumerate() {
-            let mut message = Message::said(
-                observed,
-                "output".into(),
-                key.clone(),
-                String::new(),
-                String::new(),
-            );
-            message.file = Some(message::Held::new(roost_core::source::Source {
-                path: whole.path.clone(),
-                page,
-                item: whole.item.clone(),
-            }));
-            pages.insert(n as u64 + 1, message);
-        }
-        let mut anchor = Some((1, 0));
+        let mut message =
+            Message::said(observed, "output".into(), key, String::new(), String::new());
+        message.file = Some(message::Held::new(whole.nth(count - 1)));
+        pages.insert(count, message);
+        let mut anchor = Some((window::page(&mut pages, count, 0), 0));
         let cols = self.pointer.w.saturating_sub(2);
         if let Some(query) = seek.filter(|q| !q.is_empty()) {
             // Each page is read in turn and let go.
-            let hit = pages
-                .iter()
-                .find_map(|(&id, page)| page.text().contains(query).then_some(id));
-            if let Some(id) = hit {
+            let mut buffer = [0; (roost_core::source::PAGE + roost_core::source::LOOK) as usize];
+            let hit = (0..count).find(|n| {
+                let read = whole.nth(*n).read_into(&mut buffer);
+                read.is_ok_and(|text| text.contains(query))
+            });
+            if let Some(n) = hit {
+                let id = window::page(&mut pages, count, n);
                 let row = actions::passage(pages.get_mut(&id).unwrap(), cols, false, query);
                 anchor = Some((id, row.unwrap_or(0)));
             }
@@ -137,6 +133,7 @@ impl View {
                 page.release();
             }
         }
+        window::trim(&mut output.pages, first..=last, None);
         self.scroll = 0;
         let keys = "  ↑ ↓ PgUp PgDn scroll   Shift-PgUp start   End end   Esc back";
         field(rows, h - 1, w, DIM, keys)

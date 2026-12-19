@@ -62,6 +62,14 @@ impl Message {
             .first()
             .is_some_and(|c| Record::parse(&c.body).is_some())
     }
+    /// Whether the calls of `later` belong under this group's heading, as
+    /// they would had they arrived after it.
+    pub(super) fn continues(&self, later: &Self) -> bool {
+        self.structured()
+            && later.structured()
+            && self.turn == later.turn
+            && self.caller() == later.caller()
+    }
     /// The call a heading or details view speaks for.
     pub(super) fn subject(&self) -> Option<&Call> {
         match self.focus {

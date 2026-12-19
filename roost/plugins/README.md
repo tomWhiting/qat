@@ -492,7 +492,11 @@ request number (zero when absent). `events 3` follows one slot as JSONL.
 ```
 
 Replace a prior item with the same slot and local number within a host.
-The state field `first` gives the oldest retained local number. Clear old
+The state field `first` gives the oldest retained local number. `evicted`
+is true only when older items were dropped. A conversation that keeps its
+earlier items in the host's file sends, under `first`, one `system` item
+that reads `[N earlier entries are not shown here · the terminal view and
+the export reach them]`, and sends it again when N grows. Clear old
 view state on reconnect. Updates coalesce and contain display text. For
 durable references keep provider, thread, turn and item ID when present.
 Local notes may have empty IDs. Use export for a normalized history snapshot.
@@ -667,7 +671,8 @@ of `text` on an `item` event, and of `output` on a `tool` event.
   `id` and any `start` and `end`, counted from the start of the item, and
   no `text`. The backend's own recording is the text.
 
-Roost records the position and reads nothing when the event arrives. The
+Roost records the position as one entry and reads nothing when the event
+arrives, so an item of any length costs what a short one does. The
 [terminal view](../terminal/ui/message.rs) reads 64 KiB pages by position
 as they are drawn and gives them back when they leave the screen, so an
 item of any length is shown whole. A call's record holds the first 4 KiB
@@ -677,9 +682,17 @@ Other readers of the local socket are sent text: the newest pages within
 the history limit, and a one-line statement for older ones.
 
 Roost keeps every item an adapter sends for as long as the conversation
-is open. It holds the text of text items in memory, so send long text by
-position. An `agent` item replaced by empty text is withdrawn. It leaves the
-conversation and is not shown as an empty row.
+is open. It holds the newest 512 in memory and writes each one that
+leaves them to a [private file of its own](../ARCHITECTURE.md#entries-that-leave-the-window),
+text included, so send long text by position. The terminal view, search,
+Keep and the export read that file. `show`, `events` and the graphical
+view are sent the newest items under one line that counts the rest. An
+item or a call may still change after it has left the newest 512, for as
+long as its run has not ended: the changed form takes its place as the
+newest item and the earlier form is not shown again. A call still
+without a result when its run ends is marked `no-result`. An `agent` item
+replaced by empty text is withdrawn. It leaves the conversation and is
+not shown as an empty row.
 
 ### Tool calls
 

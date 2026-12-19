@@ -524,6 +524,7 @@ pub(super) fn page(thread: &str, v: Value<'_>) -> Result<data::Page, String> {
         }
     }
     Ok(data::Page {
+        last: None,
         rows,
         next: result.text("nextCursor"),
     })

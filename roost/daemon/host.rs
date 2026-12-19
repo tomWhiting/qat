@@ -24,6 +24,9 @@ struct Host {
     revision: u64,
     stopping: Option<Arc<UnixStream>>,
     offline: Option<String>,
+    /// Where rooms write what leaves their windows. Without it they keep
+    /// every entry, and each new room says why.
+    shelf: Result<shelf::Shelf, String>,
 }
 #[expect(
     clippy::disallowed_types,
@@ -107,7 +110,11 @@ impl Host {
             .parse()
             .unwrap_or(0);
         let room = self.rooms.get(n).ok_or("no such slot")?;
-        let first = room.entries.front().map_or(0, |m| m.id);
+        let earlier = room.earlier();
+        // A reader that is sent the window alone gets one line before it
+        // that counts the earlier entries, numbered as the first item.
+        let line = u64::from(!files && earlier.is_some());
+        let first = room.entries.front().map_or(0, |m| m.id) - line;
         let mut out = format!(
             "{}\t{first}\t{}\t{}\t{}",
             room.rev,
@@ -123,6 +130,18 @@ impl Host {
             }
             // A view that reads files itself can ask again with `/3`.
             out.push_str("\tfiles");
+            // Such a view reads the earlier entries itself: how much of
+            // their file is written, how many of its records were
+            // replaced, and where it is.
+            if let Some(earlier) = earlier.filter(|_| files) {
+                let _ = write!(
+                    out,
+                    "\t{}\t{}\t{}",
+                    earlier.len,
+                    room.replaced(),
+                    earlier.path
+                );
+            }
         }
         out.push('\0');
         for r in &self.rooms {
@@ -315,11 +334,20 @@ impl Host {
                 if r.dropped {
                     out.push_str("\n[older items evicted]")
                 }
+                if let Some(line) = r.earlier_line() {
+                    let _ = write!(out, "\n{line}");
+                }
                 // This reply is built whole under the host lock, so only
-                // the newest pages kept in files are read into it.
-                let inline = r.inline_from();
+                // the newest text kept in files is read into it.
+                let (edge, part) = r.inline();
                 for m in r.entries.iter().filter(|m| !m.gone) {
-                    let _ = write!(out, "\n\n{}  {}", m.kind, m.text(m.id >= inline));
+                    let take = match m.id.cmp(&edge) {
+                        std::cmp::Ordering::Greater => u64::MAX,
+                        std::cmp::Ordering::Equal => part,
+                        std::cmp::Ordering::Less => 0,
+                    };
+                    let _ = write!(out, "\n\n{}  ", m.kind);
+                    m.write(&mut out, take);
                 }
                 return Ok(out);
             }
@@ -378,7 +406,13 @@ impl Host {
             if op == "resume" && self.rooms.iter().any(|r| r.thread == arg) {
                 return Err("this thread is already open".into());
             }
-            self.rooms.push(Room::default());
+            let mut room = Room::default();
+            match &mut self.shelf {
+                Ok(shelf) => room.earlier = shelf.log(),
+                Err(reason) if !reason.is_empty() => room.note("system", reason),
+                Err(_) => {}
+            }
+            self.rooms.push(room);
             self.rooms.len() - 1
         } else {
             slot
@@ -467,6 +501,7 @@ mod references;
 mod requests;
 mod server;
 mod settings;
+mod shelf;
 mod workspace;
 use server::client;
 /// The caller owns process configuration. The daemon owns the runtime.
@@ -538,6 +573,7 @@ pub fn serve_with<R>(
         revision: 0,
         stopping: None,
         offline: None,
+        shelf: shelf::Shelf::beside(path),
     }));
     let state = shared.clone();
     let mut app_server = None;
@@ -621,6 +657,12 @@ pub fn serve_with<R>(
     let stopping = {
         let mut host = shared.lock().unwrap();
         host.provider.shutdown();
+        // The earlier entries go with the host. A view that is still
+        // reading them is told so by its next read.
+        for room in &mut host.rooms {
+            room.earlier = None;
+        }
+        host.shelf = Err(String::new());
         host.stopping.clone()
     };
     for client in clients.into_iter().filter_map(|c| c.upgrade()) {
@@ -696,6 +738,7 @@ mod tests {
             revision: 0,
             stopping: None,
             offline: None,
+            shelf: Err(String::new()),
         }
     }
 

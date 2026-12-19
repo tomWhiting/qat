@@ -103,7 +103,7 @@ fn regular(meta: &std::fs::Metadata) -> io::Result<()> {
 /// Open a regular file and nothing else. The type is checked before the
 /// open, which would wait on a pipe with no writer, and again on the open
 /// file in case the path changed in between. That open cannot wait either.
-fn open(path: &str) -> io::Result<(File, std::fs::Metadata)> {
+pub(crate) fn open(path: &str) -> io::Result<(File, std::fs::Metadata)> {
     use std::os::unix::fs::OpenOptionsExt;
     regular(&std::fs::metadata(path)?)?;
     let file = File::options()
@@ -164,7 +164,41 @@ fn cut(file: &File, at: u64, item: &Range<u64>) -> io::Result<u64> {
     Ok(at + inside.count() as u64)
 }
 
+/// A character [`crate::wire::safe`] replaces.
+fn unfit(c: char) -> bool {
+    c.is_control() && !matches!(c, '\n' | '\t')
+}
+
 impl Source {
+    /// How many pages the item has. An empty item has one empty page.
+    pub fn count(&self) -> u64 {
+        self.len().div_ceil(PAGE).max(1)
+    }
+    /// Page `n` of the item, counted from zero. Nothing is read.
+    pub fn nth(&self, n: u64) -> Self {
+        let from = self
+            .item
+            .start
+            .saturating_add(n.saturating_mul(PAGE))
+            .min(self.item.end);
+        Self {
+            path: self.path.clone(),
+            page: from..from.saturating_add(PAGE).min(self.item.end),
+            item: self.item.clone(),
+        }
+    }
+    /// Which page of its item this is.
+    pub fn index(&self) -> u64 {
+        (self.page.start - self.item.start) / PAGE
+    }
+    /// The last `take` bytes of the item as one stretch, from a line start.
+    pub fn tail(&self, take: u64) -> Self {
+        Self {
+            path: self.path.clone(),
+            page: self.item.end.saturating_sub(take).max(self.item.start)..self.item.end,
+            item: self.item.clone(),
+        }
+    }
     /// A page other than the first of its item.
     pub fn continued(&self) -> bool {
         self.page.start != self.item.start
@@ -219,6 +253,46 @@ impl Source {
         reason = "one buffer of at most `limit` bytes"
     )]
     pub fn read_within(&self, limit: u64) -> io::Result<Read> {
+        let (file, stamp, at) = self.span()?;
+        let mut bytes = vec![0; (at.end - at.start).min(limit) as usize];
+        file.read_exact_at(&mut bytes, at.start)?;
+        // Text that is already fit to show is the buffer it was read into.
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        Ok(Read {
+            text: if text.contains(unfit) {
+                crate::wire::safe(&text)
+            } else {
+                text
+            },
+            offset: at.start - self.item.start,
+            stamp,
+        })
+    }
+
+    /// Read this page into `buffer` and return the text [`Self::read`]
+    /// gives when the buffer holds `PAGE + LOOK` bytes. Text that is fit
+    /// to show as it stands is the buffer and nothing else is held.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "a copy of one page only when its bytes are not text fit to show"
+    )]
+    pub fn read_into<'a>(&self, buffer: &'a mut [u8]) -> io::Result<std::borrow::Cow<'a, str>> {
+        let (file, _, at) = self.span()?;
+        let n = (at.end - at.start).min(buffer.len() as u64) as usize;
+        let bytes = &mut buffer[..n];
+        file.read_exact_at(bytes, at.start)?;
+        let text = String::from_utf8_lossy(bytes);
+        Ok(if text.contains(unfit) {
+            crate::wire::safe(&text).into()
+        } else {
+            text
+        })
+    }
+
+    /// The open file, its stamp and the bytes of this page, with each
+    /// inner end moved to a line start.
+    fn span(&self) -> io::Result<(File, Stamp, Range<u64>)> {
         let (file, meta) = open(&self.path)?;
         let stamp = stamp(&meta)?;
         if self.item.end > stamp.len {
@@ -229,13 +303,7 @@ impl Source {
         }
         let from = cut(&file, self.page.start, &self.item)?;
         let to = cut(&file, self.page.end, &self.item)?.max(from);
-        let mut bytes = vec![0; (to - from).min(limit) as usize];
-        file.read_exact_at(&mut bytes, from)?;
-        Ok(Read {
-            text: crate::wire::safe(&String::from_utf8_lossy(&bytes)),
-            offset: from - self.item.start,
-            stamp,
-        })
+        Ok((file, stamp, from..to))
     }
 
     /// One line for a page that cannot be read.
@@ -305,6 +373,23 @@ mod tests {
         };
         let text = source.read().unwrap().text;
         assert!(text.starts_with("before \u{fffd}") && text.contains(" after\n"));
+        // A page read into a caller's buffer is the same text, and so is
+        // one whose control characters are replaced.
+        let mut buffer = [0; (PAGE + LOOK) as usize];
+        assert_eq!(source.read_into(&mut buffer).unwrap(), text);
+        let bytes = b"bell \x07 nul \0 tab\tline\nesc \x1b[1m";
+        let path = fixture("control", bytes);
+        let source = Source {
+            path: path.as_str().into(),
+            page: 0..bytes.len() as u64,
+            item: 0..bytes.len() as u64,
+        };
+        let text = source.read().unwrap().text;
+        assert_eq!(
+            text,
+            "bell \u{fffd} nul \u{fffd} tab\tline\nesc \u{fffd}[1m"
+        );
+        assert_eq!(source.read_into(&mut buffer).unwrap(), text);
     }
 
     fn fixture(name: &str, bytes: &[u8]) -> String {
@@ -342,6 +427,8 @@ mod tests {
             let read = source.read().unwrap();
             assert_eq!(read.offset as usize, joined.len());
             assert!(read.text.len() as u64 <= PAGE + LOOK);
+            let mut buffer = [0; (PAGE + LOOK) as usize];
+            assert_eq!(source.read_into(&mut buffer).unwrap(), read.text);
             assert!(!read.text.contains('\u{fffd}'), "a page split a character");
             joined.push_str(&read.text);
             count += 1;
