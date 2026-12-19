@@ -39,6 +39,10 @@ D87 retired the separate recording.
 [Recording cost](../touchstone/history/research/record.md) measures a Roost
 turn and the first history page as the private Git repository grows.
 
+[Output as files](../touchstone/history/research/output.md) measures peak
+memory and time for a Shell command printing up to 1 GiB and for reading
+a byte range of the recording.
+
 [One path](research/one-path.md) compares TypeScript, Wasm and native Rust for a bend.
 
 [Mac dictation](research/dictate.md) covers chip tracking, Swift storage

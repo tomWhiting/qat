@@ -176,9 +176,32 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
         client.act(&id, "open", &both)?,
         Ok(format!("Touchstone {both}\nfirst\nanswer to first"))
     );
+    // With no text the client shows the recorded file itself. The same
+    // run and item resolve it, and the range counts bytes of that file.
+    let unshown = r#""run":"one","id":"answer""#;
+    let direct = kept(client.ask(
+        &id,
+        &format!(r#""action":"keep","argument":"","selection":[{{{unshown},"start":7,"end":9}}]"#),
+    )?);
+    assert_eq!(
+        client.act(&id, "open", &direct)?,
+        Ok(format!("Touchstone {direct}\nto"))
+    );
+    let entire = kept(client.ask(
+        &id,
+        &format!(r#""action":"keep","argument":"","selection":[{{{unshown}}}]"#),
+    )?);
+    assert_eq!(
+        client.act(&id, "open", &entire)?,
+        Ok(format!("Touchstone {entire}\nanswer to first"))
+    );
     let count = bindings(&client.act(&id, "list", "")?.expect("list"));
-    assert_eq!(count, 3);
+    assert_eq!(count, 5);
     for refused in [
+        r#""selection":[{"run":"one","id":"answer","start":9,"end":7}]"#,
+        r#""selection":[{"run":"one","id":"answer","start":0,"end":99}]"#,
+        r#""selection":[{"run":"one","id":"commentary-1"}]"#,
+        r#""selection":[{"run":"zero","id":"answer"}]"#,
         r#""selection":[{"run":"one","id":"answer","text":"answer to something else"}]"#,
         r#""selection":[{"run":"one","id":"answer","text":"answer to first","start":9,"end":7}]"#,
         r#""selection":[{"run":"one","id":"answer","text":"answer to first","start":0,"end":99}]"#,
@@ -242,7 +265,7 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
             .is_err()
     );
     let count = bindings(&client.act(&id, "list", "")?.expect("list"));
-    assert_eq!(count, 4);
+    assert_eq!(count, 6);
 
     // A failed launcher leaves partial output under the answer's key.
     let failed = client.send(&id, "two", "partial then stop")?;
@@ -285,6 +308,19 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
         assert!(
             reply.as_ref().is_err_and(|e| e.contains("nothing kept")),
             "selected {run} {reply:?}"
+        );
+    }
+    // Naming the recorded file with no text is the same choice.
+    for run in ["two", "three"] {
+        let reply = client.ask(
+            &id,
+            &format!(
+                r#""action":"keep","argument":"","selection":[{{"run":"{run}","id":"answer"}}]"#
+            ),
+        )?;
+        assert!(
+            reply.as_ref().is_err_and(|e| e.contains("nothing kept")),
+            "unshown {run} {reply:?}"
         );
     }
     // The prompt of that turn and an earlier turn's answer are still choices.

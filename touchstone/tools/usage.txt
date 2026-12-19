@@ -6,9 +6,13 @@ agent         prompt, anchor?, profile?       background via the active provider
 bind          refs (array), name?
 follow        ref (one or many), input?       input requires a single advertised action
 
+              ts read COMMIT:stdout[:START..END]   recorded output as exact bytes
+
 Follow messages, actions, agents or bindings to start. Pipe receipts with |
 or put the next call in "pipe". Use an array to run pipelines concurrently.
 Results keep request order.
+Shell keeps output of any size as files. A long result shows its first and
+last lines, its size and the reference that reaches every byte.
 Use ts --prompt for the selected session or default. ts init prints a checkout
 under ~/.touchstone/sessions if TOUCHSTONE_HISTORY is unset. Select that
 path with TOUCHSTONE_HISTORY. ts --stdio serves client turns.

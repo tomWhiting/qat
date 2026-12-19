@@ -90,7 +90,7 @@ following in the same shell after the first example.
 
 | Tool | Beyond description | Behaviour |
 | --- | --- | --- |
-| `shell` | `command`, optional `background` | Run Bash in the current project directory. Piped items arrive as JSON Lines on stdin. |
+| `shell` | `command`, optional `background` | Run Bash in the current project directory. Piped items arrive as JSON Lines on stdin. [Output](#output-of-any-size) is kept as files. |
 | `agent` | `prompt`, optional `anchor` and `profile` | Commission background work through the same provider. |
 | `bind` | `refs` array or pipe, optional `name` | Keep an ordered association of pinned commits. No inference or rewriting. |
 | `follow` | `ref` string, array or pipe, optional `input` | Inspect. Only explicit input to a single advertised action can launch work. |
@@ -108,18 +108,53 @@ status remain available there even when a filter returns only a few rows.
 Commands inside one Bash invocation can discard data before capture. Use
 separate calls where the intermediate evidence matters.
 
-Follow an advertised retry reference to inspect its schema. Pass a new
-command or prompt as `input` to start a fresh, linked attempt. A retry uses
-the current working directory, launcher and named profile. To start from
-the original agent's exact history, use its pinned anchor explicitly.
-The following uses `jq` to select the action actually offered.
+## Output of any size
+
+Shell keeps everything a command prints and holds none of it. Both streams
+go to files as they arrive, through one 64 KiB buffer each.
+
+Text of up to 32 KiB per stream reaches the model whole in `text` and
+`stderr`. It is recorded with the result event as before, at no further
+cost in Git. Anything larger, or any output that is not UTF-8, is committed
+as files. Git hashes them from disk into an output commit with the paths
+`stdout` and `stderr`. The result event names that commit and takes it as
+a second parent, so the bytes travel with the branch. Its message then
+holds only the status, exit and sizes.
+
+A committed output arrives as its first lines in `text` (up to 16 KiB) and
+its last in `tail` (up to 8 KiB), cut at line ends and never inside a
+character. A `note` states the size, the byte ranges shown and how to reach
+the rest. `stderr` and `stderr_tail` follow the same rule. Each stream has
+a reference and a size under `output`. Nothing is cut from what is kept.
+Text shown in part never stands in for the output. A filter's unchanged
+rows are read from the whole stream, however stderr was stored, and a
+reference array for the next Follow counts only when all of it is shown.
 
 ```sh
-receipt=$("$TS" shell '{"description":"Try a lookup","command":"grep missing README.md"}')
-retry=$(printf '%s' "$receipt" | jq -r '.actions[0].ref')
-"$TS" follow "{\"description\":\"Inspect the action\",\"ref\":\"$retry\"}"
-"$TS" follow "{\"description\":\"Correct the search\",\"ref\":\"$retry\",\"input\":{\"command\":\"grep Touchstone README.md\"}}"
+receipt=$("$TS" shell '{"description":"Count far","command":"seq 1 5000000"}')
+out=$(printf '%s' "$receipt" | jq -r '.items[0].output.stdout.ref')
+"$TS" read "$out:1000000..1000100"       # exactly those bytes
+"$TS" read "$out" | wc -l                # all of it, into any command
+"$TS" follow "{\"description\":\"Read a passage\",\"ref\":\"$out:0..4096\"}"
 ```
+
+A reference is `COMMIT:stdout` or `COMMIT:stderr` with an optional
+half-open byte range `:START..END`. `ts read` writes the bytes unchanged to
+its standard output and records nothing. Inside a Shell command use
+`"$TOUCHSTONE_TOOLS" read`. Follow returns a passage as text in a recorded
+receipt, at most 32 KiB per call, with the total size and a `next` reference
+for the remainder. A range outside the output is refused.
+
+Every finished Shell call also has `output.stdout.file` and
+`output.stderr.file` with `bytes` beside each. `file` is an absolute path
+to a read-only plain copy of the stream under the shared Git directory.
+Its bytes in `0..bytes` are exactly what the command printed and never
+change. Open it directly for a pager, a search or a display. The copy is
+a cache. Touchstone reads it only as a regular file in real directories.
+A link or anything else in its place counts as missing. Where it is missing, for example in a clone, the receipt omits
+`file`. Recorded text is still in the receipt, and a committed output
+streams from the Git object with the bytes before a range discarded as
+they pass.
 
 ## Pipes and parallel work
 
@@ -216,7 +251,8 @@ Roost reads no history itself. `ts --stdio` advertises `references` and
 are `list`, `open`, `preview`, `keep`, `path`, `messages` and `append`.
 None starts a turn or contacts a provider. A selection names each message
 by run and item ID with the text Roost displayed. A difference from the
-recording is refused. With no selection, `keep` takes the run Roost names
+recording is refused. An item sent without text names the recorded file
+itself, so only its byte range is checked against that file. With no selection, `keep` takes the run Roost names
 as newest and requires the reply that run recorded under `answer` with a
 successful exit. A failed turn records a receipt or partial output under
 the same key, so the key alone proves nothing. Keep then refuses. It never
@@ -285,11 +321,16 @@ before retrying an interrupted turn.
 ## Limits
 
 Use a private checkout. Prompts, commands and captured results can contain
-sensitive information. Shell drains stdout and stderr through EOF. Follow can reopen
-the complete text. Background workers are reaped as they finish. Stray non-UTF-8
-bytes display as replacement characters. For binary data or output too
-large to hold in memory, redirect it to a file in the command. Tool calls,
-receipts and provider frames use memory proportional to their contents.
+sensitive information. Shell drains stdout and stderr through EOF into
+[files](#output-of-any-size) and keeps every byte, including binary data.
+Stray non-UTF-8 bytes display as replacement characters in receipt text
+and stay exact in the file. Background workers are reaped as they finish.
+A kept output uses disk for the plain copy and for Git's compressed object.
+Reads of the plain copy are not rehashed. Run `git fsck` to verify objects.
+An Agent launcher's reply is still held in memory and recorded as a message.
+A reference array for the next Follow must fit in the 32 KiB shown inline.
+Tool calls, receipts and provider frames use memory proportional to their
+contents, which for Shell output is now bounded.
 The OS still governs process creation, argument and environment sizes.
 A provider can reject a request that exceeds its context window.
 

@@ -25,6 +25,18 @@ pub fn save(h: &History, meta: &str) -> Result<String> {
     }
 }
 
+/// As [`save`], keeping an output commit reachable from the event.
+pub fn save_output(h: &History, meta: &str, output: &str) -> Result<String> {
+    let _guard = lock(h)?;
+    loop {
+        let base = h.tip(h.branch())?;
+        match h.output_event(h.branch(), &base, meta, output) {
+            Err(_) if h.tip(h.branch())? != base => (),
+            result => return result,
+        }
+    }
+}
+
 pub fn items(response: &str) -> Result<Value<'_>> {
     object(response)?
         .get("items")
@@ -85,6 +97,20 @@ fn rows(iter: impl Iterator<Item = Result<String>>) -> Result<String> {
     Ok(out)
 }
 
+// What a row repeats from a run's result, including where the rest is.
+const SHOWN: [&str; 10] = [
+    "status",
+    "result",
+    "text",
+    "stderr",
+    "exit",
+    "error",
+    "tail",
+    "stderr_tail",
+    "output",
+    "note",
+];
+
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Summary,
@@ -113,7 +139,7 @@ fn row(h: &History, id: &str, event: &str, view: View, mut links: String) -> Res
                         .as_ref()
                         .is_some_and(|target| v.get("ref").is_some_and(|r| r.equals_str(target)))
                 });
-            for key in ["status", "result", "text", "stderr", "exit", "error"] {
+            for key in SHOWN {
                 if let Some(value) = receipt.get(key).or_else(|| output.and_then(|v| v.get(key))) {
                     let _ = write!(extra, ",\"{key}\":{}", raw(value));
                 }
@@ -125,8 +151,10 @@ fn row(h: &History, id: &str, event: &str, view: View, mut links: String) -> Res
             let path = source.path;
             extra = format!(",\"path\":{},\"text\":{}", quote(path), quote(&text));
         } else if let Some(output) = field(event, "Output: ") {
-            let data = object(output)?;
-            for key in ["status", "text", "stderr", "exit", "error"] {
+            let action = field(event, "Result: ").unwrap_or_default();
+            let expanded = super::run::expanded(h, action, object(output)?)?;
+            let data = object(&expanded)?;
+            for key in SHOWN.into_iter().filter(|key| *key != "result") {
                 if let Some(value) = data.get(key) {
                     let _ = write!(extra, ",\"{key}\":{}", raw(value));
                 }
@@ -163,7 +191,7 @@ pub fn inspect(h: &History, id: &str) -> Result<String> {
         data.into()
     } else if let Some(result) = field(&event, "Output: ") {
         let action = field(&event, "Result: ").ok_or_else(|| bad("missing action"))?;
-        super::run::result_items(id, action, object(result)?)?
+        super::run::result_items(h, id, action, object(result)?)?
     } else if let Some(members) = field(&event, "Members: ") {
         expand(h, members.split_whitespace())?
     } else if let Some(target) = field(&event, "Target: ") {
@@ -239,7 +267,7 @@ pub fn follow(h: &History, refs: &[String]) -> Result<String> {
     let targets = refs
         .iter()
         .map(String::as_str)
-        .filter(|id| !id.starts_with("retry:"))
+        .filter(|id| !id.starts_with("retry:") && super::run::output_ref(id).is_none())
         .collect::<Vec<_>>();
     let mut reverse = Vec::new();
     let mut more = String::new();
@@ -261,6 +289,9 @@ pub fn follow(h: &History, refs: &[String]) -> Result<String> {
     rows(refs.iter().map(|id| {
         if let Some(prior) = id.strip_prefix("retry:") {
             return retry(h, prior);
+        }
+        if super::run::output_ref(id).is_some() {
+            return super::run::passage(h, id);
         }
         let event = h.description(id)?;
         let mut edges = links(&event);

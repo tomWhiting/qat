@@ -359,7 +359,9 @@ disconnect rather than automatically rerunning it.
 Capture only output available at the observation point. If a pipeline has
 already discarded lines, the record cannot supply them. Keep large payloads
 out of the ordinary Markdown checkout. Preserve retrievable data within the
-configured limits and expose omissions. Keep history private by default.
+configured limits and expose omissions. Shell output of any size is kept as
+[files in an output commit](tools/README.md#output-of-any-size) and read by
+commit, path and byte range. A receipt shows a bounded part and states the size. Keep history private by default.
 Sharing a result must not publish the repository or unrelated credentials.
 
 ## Roost and Codex

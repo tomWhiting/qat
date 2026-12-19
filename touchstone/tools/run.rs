@@ -3,10 +3,18 @@ use super::{Fields, History, Result, Value, bad, field, object, quote, raw, read
 use std::fmt::Write as _;
 use std::{
     env,
-    io::Write,
+    fs::File,
+    io::{self, Write},
+    path::Path,
     process::{Command, Stdio},
     thread,
 };
+
+/// An output up to this size reaches the model whole. A larger one arrives
+/// as its first and last lines with its size and the reference to the rest.
+pub const INLINE: u64 = 32 * 1024;
+const HEAD: u64 = 16 * 1024;
+const TAIL: u64 = 8 * 1024;
 
 pub fn start(
     h: &History,
@@ -152,18 +160,23 @@ pub fn worker(h: &History, id: &str, task: &str) -> Result<String> {
     if args.need(kind)? != task || h.find_event(&key)?.is_some() {
         return Err(bad("mismatched or finished action"));
     }
-    let result = match execute(h, id, &event, task) {
+    let (result, output) = match execute(h, id, &event, task) {
         Ok(result) => result,
-        Err(error) => format!(
-            "{{\"status\":\"incomplete\",\"error\":{}}}",
-            quote(&error.to_string())
+        Err(error) => (
+            format!(
+                "{{\"status\":\"incomplete\",\"error\":{}}}",
+                quote(&error.to_string())
+            ),
+            None,
         ),
     };
-    save(
-        h,
-        &format!("Observation: {key}\nResult: {id}\nOutput: {result}"),
-    )
-    .map_err(|e| bad(&format!("cannot record outcome for {id}: {e}")))?;
+    let meta = format!("Observation: {key}\nResult: {id}\nOutput: {result}");
+    output
+        .map_or_else(
+            || save(h, &meta),
+            |output| records::save_output(h, &meta, &output),
+        )
+        .map_err(|e| bad(&format!("cannot record outcome for {id}: {e}")))?;
     Ok(String::new())
 }
 
@@ -179,7 +192,62 @@ pub fn selection(h: &History, event: &str) -> Result<String> {
     Ok(data)
 }
 
-fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
+// A Shell command's streams go to files as they arrive. Only the selection
+// piped in is held, so a filter's unchanged rows can keep their identity.
+// Text the model receives whole is recorded with the event, at no further
+// cost in Git. Anything larger, or not UTF-8, is committed as files.
+fn shell(
+    h: &History,
+    id: &str,
+    command: &mut Command,
+    data: &str,
+) -> Result<(String, Option<String>)> {
+    let spool = h.spool(id)?;
+    let kept = spooled(command, data.to_owned(), &spool).and_then(|(status, out, err)| {
+        let text = |name: &str, size: u64, limit: u64| {
+            if size > limit {
+                return Ok(None);
+            }
+            std::fs::read(spool.join(name)).map(|bytes| String::from_utf8(bytes).ok())
+        };
+        // Unchanged rows cannot outgrow the selection they came from.
+        let stdout = text("stdout", out, INLINE.max(data.len() as u64))?;
+        let stderr = text("stderr", err, INLINE)?;
+        let input = data.lines().collect::<std::collections::HashSet<_>>();
+        let filtered = status.success()
+            && !input.is_empty()
+            && stdout
+                .as_ref()
+                .is_some_and(|out| !out.is_empty() && out.lines().all(|line| input.contains(line)));
+        let exit = quote(&status.to_string());
+        let status = if status.success() { "done" } else { "failed" };
+        let start = format!("{{\"status\":\"{status}\",\"exit\":{exit},\"filtered\":{filtered}");
+        if let (Some(stdout), Some(stderr)) = (&stdout, &stderr)
+            && (filtered || out <= INLINE)
+        {
+            h.keep_copy(&spool, id)?;
+            return Ok((
+                format!(
+                    "{start},\"text\":{},\"stderr\":{}}}",
+                    quote(stdout),
+                    quote(stderr)
+                ),
+                None,
+            ));
+        }
+        let output = h.keep_output(&spool, id)?;
+        Ok((
+            format!("{start},\"output\":\"{output}\",\"bytes\":{out},\"stderr_bytes\":{err}}}"),
+            Some(output),
+        ))
+    });
+    if kept.is_err() {
+        let _ = std::fs::remove_dir_all(&spool);
+    }
+    kept
+}
+
+fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<(String, Option<String>)> {
     let mut history = None;
     let (mut command, mut stdin) = if let Some(origin) = field(event, "Origin: ") {
         let branch = format!("job-{id}");
@@ -210,6 +278,9 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
         (cmd, String::new())
     };
     let data = selection(h, event)?;
+    if history.is_none() {
+        return shell(h, id, &mut command, &data);
+    }
     // Only unchanged source rows may retain their identity through a filter.
     let input = data.lines().collect::<std::collections::HashSet<_>>();
     stdin.push_str(&data);
@@ -233,7 +304,258 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<String> {
         quote(&out),
         quote(&err?)
     );
-    Ok(output)
+    Ok((output, None))
+}
+
+// Drain one stream to its file through a fixed buffer, up to EOF.
+fn drain(mut from: impl io::Read, path: &Path) -> Result<u64> {
+    let mut file = File::create(path)?;
+    touchstone_history::copy(&mut from, u64::MAX, &mut file)
+}
+
+/// Run a command with both streams kept as files in `spool`. Returns the
+/// exit status and the size of each stream. Nothing of either is held.
+fn spooled(
+    command: &mut Command,
+    data: String,
+    spool: &Path,
+) -> Result<(std::process::ExitStatus, u64, u64)> {
+    let mut child = command
+        .env_remove("TS_PENDING_PROFILE")
+        .env_remove("TS_PENDING_SYSTEM")
+        .stdin(if data.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    let stderr = child.stderr.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
+    let writer = stdin.map(|mut pipe| thread::spawn(move || pipe.write_all(data.as_bytes())));
+    let path = spool.join("stderr");
+    let errors = thread::spawn(move || drain(stderr, &path));
+    let out = drain(stdout, &spool.join("stdout"));
+    let status = child.wait()?;
+    let err = errors.join().expect("stderr reader");
+    if let Some(writer) = writer
+        && let Err(e) = writer.join().expect("stdin writer")
+        && e.kind() != io::ErrorKind::BrokenPipe
+    {
+        return Err(e);
+    }
+    Ok((status, out?, err?))
+}
+
+// The length of `data` without a character cut off at its end.
+const fn whole(data: &[u8]) -> usize {
+    match std::str::from_utf8(data) {
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        _ => data.len(),
+    }
+}
+
+struct Shown {
+    text: String,
+    head: u64,
+    tail: Option<(u64, String)>,
+}
+
+// What one stream contributes inline. Read by position, cut at line ends
+// where the window has one and never inside a character.
+fn shown(h: &History, output: &str, name: &str, bytes: u64) -> Result<Shown> {
+    if bytes <= INLINE {
+        let data = h.read_output(output, name, 0..bytes)?;
+        return Ok(Shown {
+            text: String::from_utf8_lossy(&data).into_owned(),
+            head: bytes,
+            tail: None,
+        });
+    }
+    let mut head = h.read_output(output, name, 0..HEAD)?;
+    let cut = head
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or_else(|| whole(&head), |i| i + 1);
+    head.truncate(cut);
+    let tail = h.read_output(output, name, bytes - TAIL..bytes)?;
+    let skip = tail
+        .iter()
+        .position(|b| *b == b'\n')
+        .filter(|i| i + 1 < tail.len())
+        .map_or_else(
+            || {
+                tail.iter()
+                    .take(3)
+                    .take_while(|b| **b & 0xC0 == 0x80)
+                    .count()
+            },
+            |i| i + 1,
+        );
+    Ok(Shown {
+        text: String::from_utf8_lossy(&head).into_owned(),
+        head: head.len() as u64,
+        tail: Some((
+            bytes - TAIL + skip as u64,
+            String::from_utf8_lossy(&tail[skip..]).into_owned(),
+        )),
+    })
+}
+
+/// A stored result as the receipt shows it. Text recorded with the event
+/// passes through, with the plain copy of each stream where one is kept. A
+/// result kept as files gains bounded text read from them, the size of each
+/// stream and the references that reach every byte.
+pub fn expanded(h: &History, action: &str, stored: Value<'_>) -> Result<String> {
+    let Some(output) = stored.text("output")? else {
+        let mut item = String::from(raw(stored));
+        let mut files = String::new();
+        for name in touchstone_history::STREAMS {
+            if let Some(path) = h.output_file(action, name)? {
+                let _ = write!(
+                    files,
+                    "{}\"{name}\":{{\"bytes\":{},\"file\":{}}}",
+                    if files.is_empty() { "" } else { "," },
+                    h.output_len(action, name)?,
+                    quote(&path.to_string_lossy())
+                );
+            }
+        }
+        if !files.is_empty() {
+            item.pop();
+            let _ = write!(item, ",\"output\":{{{files}}}}}");
+        }
+        return Ok(item);
+    };
+    let mut item = String::from("{");
+    for key in ["status", "exit", "filtered"] {
+        if let Some(value) = stored.get(key) {
+            let _ = write!(item, "\"{key}\":{},", raw(value));
+        }
+    }
+    let mut streams = String::new();
+    let mut tails = String::new();
+    let mut note = String::new();
+    for (name, size, text, tail) in [
+        ("stdout", "bytes", "text", "tail"),
+        ("stderr", "stderr_bytes", "stderr", "stderr_tail"),
+    ] {
+        let bytes = stored
+            .get(size)
+            .and_then(|v| raw(v).parse::<u64>().ok())
+            .ok_or_else(|| bad("missing output size"))?;
+        let part = shown(h, &output, name, bytes)?;
+        let _ = write!(item, "\"{text}\":{},", quote(&part.text));
+        let _ = write!(
+            streams,
+            ",\"{name}\":{{\"ref\":\"{output}:{name}\",\"bytes\":{bytes}"
+        );
+        if let Some(path) = h.output_file(&output, name)? {
+            let _ = write!(streams, ",\"file\":{}", quote(&path.to_string_lossy()));
+        }
+        streams.push('}');
+        if let Some((start, last)) = part.tail {
+            let _ = write!(tails, ",\"{tail}\":{}", quote(&last));
+            let _ = write!(
+                note,
+                "{name} is {bytes} bytes: {text} holds bytes 0..{} and {tail} holds bytes {start}..{bytes}, the other {} are not shown. ",
+                part.head,
+                start - part.head
+            );
+        }
+    }
+    let _ = write!(item, "\"output\":{{\"ref\":\"{output}\"{streams}}}{tails}");
+    if !note.is_empty() {
+        let _ = write!(
+            note,
+            "Nothing was discarded. Follow {output}:stdout:START..END (or stderr) for any byte range. In Shell, \\\"$TOUCHSTONE_TOOLS\\\" read {output}:stdout writes every byte to a pipe."
+        );
+        let _ = write!(item, ",\"note\":\"{note}\"");
+    }
+    item.push('}');
+    Ok(item)
+}
+
+/// An output commit, a stream and an optional byte range.
+type Passage<'a> = (&'a str, &'a str, Option<(u64, u64)>);
+
+/// `COMMIT:stdout` or `COMMIT:stderr`, with an optional `:START..END`.
+pub fn output_ref(reference: &str) -> Option<Passage<'_>> {
+    let mut parts = reference.splitn(3, ':');
+    let (commit, name) = (parts.next()?, parts.next()?);
+    if commit.len() != 40
+        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+        || !touchstone_history::STREAMS.contains(&name)
+    {
+        return None;
+    }
+    let span = match parts.next() {
+        Some(span) => {
+            let (start, end) = span.split_once("..")?;
+            Some((start.parse().ok()?, end.parse().ok()?))
+        }
+        None => None,
+    };
+    Some((commit, name, span))
+}
+
+fn span(h: &History, reference: &str) -> Result<(String, &'static str, u64, u64, u64)> {
+    let (commit, name, span) = output_ref(reference).ok_or_else(|| {
+        bad("expected COMMIT:stdout or COMMIT:stderr with an optional :START..END")
+    })?;
+    let name = if name == "stdout" { "stdout" } else { "stderr" };
+    let total = h.output_len(commit, name)?;
+    let (start, end) = span.unwrap_or((0, total));
+    if start > end || end > total || (span.is_some() && start == end) {
+        return Err(bad(&format!(
+            "expected a nonempty byte range inside 0..{total}"
+        )));
+    }
+    Ok((commit.into(), name, start, end, total))
+}
+
+/// Follow a byte range of recorded output. One answer carries at most
+/// [`INLINE`] bytes, says how many there are and names the next range.
+pub fn passage(h: &History, reference: &str) -> Result<String> {
+    let (commit, name, start, end, total) = span(h, reference)?;
+    let stop = end.min(start + INLINE);
+    let mut data = h.read_output(&commit, name, start..stop)?;
+    if stop < total {
+        let keep = whole(&data);
+        if keep > 0 {
+            data.truncate(keep);
+        }
+    }
+    let stop = start + data.len() as u64;
+    let next = if stop < end {
+        format!(",\"next\":\"{commit}:{name}:{stop}..{end}\"")
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "{{\"ref\":{},\"title\":\"{name} bytes {start}..{stop} of {total}\",\"links\":[{{\"ref\":\"{commit}\",\"relation\":\"source\"}}],\"actions\":[],\"text\":{},\"bytes\":{total},\"range\":[{start},{stop}]{next}}}",
+        quote(reference),
+        quote(&String::from_utf8_lossy(&data))
+    ))
+}
+
+/// Write a byte range of recorded output to stdout, exactly and unheld.
+pub fn read_out(h: &History, reference: &str) -> Result<()> {
+    let (commit, name, start, end, _) = span(h, reference)?;
+    #[cfg(unix)]
+    let mut out = {
+        use std::os::fd::AsFd;
+        File::from(io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(not(unix))]
+    let mut out = io::stdout().lock();
+    match h.copy_output(&commit, name, start..end, &mut out) {
+        // A reader that has seen enough may close the pipe.
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e),
+        _ => Ok(()),
+    }
 }
 
 pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
@@ -247,7 +569,7 @@ pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
     let output = object(result)?;
     let status = quote(&output.need("status")?);
     let result_id = found.as_ref().map_or(id, |(rev, _)| rev);
-    let items = result_items(result_id, id, output)?;
+    let items = result_items(h, result_id, id, output)?;
     let mut links = records::links(event);
     if let Some((id, _)) = &found {
         records::push_edge(&mut links, "result", id);
@@ -260,30 +582,47 @@ pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
     ))
 }
 
-pub fn result_items(result_id: &str, action: &str, output: Value<'_>) -> Result<String> {
-    let text = output.text("text")?.unwrap_or_default();
-    // A filter may return a subset of the original JSON lines. Leave all other
-    // output intact as text, including diagnostics, whitespace and final LF.
-    Ok(
-        if output.get("filtered").is_some_and(|v| raw(v) == "true")
+pub fn result_items(
+    h: &History,
+    result_id: &str,
+    action: &str,
+    stored: Value<'_>,
+) -> Result<String> {
+    // A filter may return a subset of the original JSON lines. Its rows are
+    // the result, so take them from the whole stream however the streams
+    // were stored. Text shown in part never stands in for them.
+    if stored.get("filtered").is_some_and(|v| raw(v) == "true") {
+        let whole = match stored.text("output")? {
+            Some(output) => {
+                let bytes = stored
+                    .get("bytes")
+                    .and_then(|v| raw(v).parse::<u64>().ok())
+                    .ok_or_else(|| bad("missing output size"))?;
+                String::from_utf8(h.read_output(&output, "stdout", 0..bytes)?).ok()
+            }
+            None => stored.text("text")?,
+        };
+        if let Some(text) = whole
             && !text.is_empty()
             && text
                 .lines()
                 .all(|s| object(s).is_ok_and(|v| v.get("ref").is_some()))
         {
-            format!("[{}]", text.lines().collect::<Vec<_>>().join(","))
-        } else {
-            let links = if result_id == action {
-                String::from("[]")
-            } else {
-                format!(r#"[{{"relation":"result_of","ref":{}}}]"#, quote(action))
-            };
-            format!(
-                "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
-                &raw(output)[1..]
-            )
-        },
-    )
+            return Ok(format!("[{}]", text.lines().collect::<Vec<_>>().join(",")));
+        }
+    }
+    // Leave all other output intact as text, including diagnostics,
+    // whitespace and final LF, or as the bounded account of its files.
+    let expanded = expanded(h, action, stored)?;
+    let links = if result_id == action {
+        String::from("[]")
+    } else {
+        format!(r#"[{{"relation":"result_of","ref":{}}}]"#, quote(action))
+    };
+    Ok(format!(
+        "[{{\"ref\":\"{result_id}\",\"links\":{links},\"actions\":[],{}]",
+        &expanded[1..]
+    ))
 }
 
 pub fn action(id: &str, event: &str) -> Result<String> {

@@ -357,9 +357,30 @@ fn shell_drains_both_streams_and_follow_keeps_the_tail() {
     );
     assert!(f.0.join("finished").exists());
     let saved = f.wait(id(&large));
+    // A receipt is bounded. It keeps the end of each stream, states the
+    // size and names the file that holds every byte.
+    let mut reference = String::new();
     for receipt in [large, saved] {
-        assert!(receipt.contains(&format!("{}xEND", " ".repeat(1_499_999))));
-        assert!(receipt.contains(&format!("{}yERR", " ".repeat(1_099_999))));
+        assert!(receipt.len() < 96 * 1024, "{} bytes", receipt.len());
+        assert!(receipt.contains(&format!(r#""tail":"{}xEND""#, " ".repeat(8188))));
+        assert!(receipt.contains(&format!(r#""stderr_tail":"{}yERR""#, " ".repeat(8188))));
+        assert!(receipt.contains(r#":stdout","bytes":1500003"#), "{receipt}");
+        assert!(receipt.contains(r#":stderr","bytes":1100003"#), "{receipt}");
+        let end = receipt
+            .find(r#":stdout","bytes""#)
+            .expect("output reference");
+        reference = receipt[end - 40..end].to_owned();
+    }
+    for (stream, expected) in [
+        ("stdout", format!("{}xEND", " ".repeat(1_499_999))),
+        ("stderr", format!("{}yERR", " ".repeat(1_099_999))),
+    ] {
+        let out = f
+            .child("read", &format!("{reference}:{stream}"))
+            .output()
+            .expect("read");
+        assert!(out.status.success());
+        assert!(out.stdout == expected.as_bytes(), "{stream} differs");
     }
 }
 

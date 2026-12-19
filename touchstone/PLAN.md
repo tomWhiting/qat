@@ -193,3 +193,9 @@ Each owner runs focused checks. The integrator runs shared checks once.
   explicit input and reject input applied to multiple references.
 - [x] Verify actual overlap, request order at the join, and partial errors
   in [parallel pipelines](tools/tests/pipes.rs).
+- [x] [Keep Shell output of any size as files](tools/tests/output.rs).
+  Print 1 GiB within one hundredth of it in peak memory. Read any byte
+  range by reference and pipe all of it onward exactly, with and without
+  the plain copy. See the [measurements](history/research/output.md).
+- [ ] Keep an Agent launcher's reply and a message read off the heap too.
+  Run when a reply or a recorded message can exceed a provider's context.

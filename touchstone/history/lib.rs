@@ -29,7 +29,9 @@ impl<'a> Snapshot<'a> {
 mod checkout;
 mod git;
 mod home;
+mod output;
 pub use home::{begin, home, item_key, resume, session, sessions, stamp};
+pub use output::{CHUNK, STREAMS, copy};
 
 #[derive(Clone, Copy)]
 enum Edit<'a> {
