@@ -377,6 +377,9 @@ export function margin(
     after = null
     core.lorien_intervene()
   }
+  // Focus can arrive through assistive or programmatic input without a
+  // key, pointer or text edit. Our own return consumes its bookmark first.
+  document.addEventListener('focusin', interruptFocus)
   for (const type of ['pointerdown', 'keydown']) {
     document.addEventListener(type, (e) => {
       if (e.type === 'pointerdown' || e.key === 'Tab' || e.target === draft) interruptFocus()

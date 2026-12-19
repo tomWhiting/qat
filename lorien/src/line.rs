@@ -283,15 +283,20 @@ impl<'a> Line<'a> {
             } else {
                 (a, b, start, end)
             };
-            let (t, score) = projection(a, b, query);
+            let (t, score, reversed) = projection(a, b, query);
             if score < best {
                 best = score;
-                selected = Some((a, b, start, end, t));
+                selected = Some(if reversed {
+                    (b, a, end, start, t)
+                } else {
+                    (a, b, start, end, t)
+                });
             }
         });
         let Some((a, b, start, end, t)) = selected else {
             return Ok(self.locate(0.));
         };
+        let t = t.ok_or(Error::Precision)?;
         let fraction = (mix(start, end, t) / self.length()).clamp(0., 1.);
         let hit = self.locate(fraction);
         // A cut or reversal can leave less address space than the original
@@ -327,7 +332,9 @@ impl<'a> Line<'a> {
     }
 }
 
-fn projection(a: Point, b: Point, query: Point) -> (f64, f64) {
+// Keep the fraction relative to the nearer end. Subtracting a tiny
+// remainder from the whole edge can turn an interior pick into a corner.
+fn projection(a: Point, b: Point, query: Point) -> (Option<f64>, f64, bool) {
     // The coordinate budget prevents overflow. Keep scaled hypot for
     // distances whose squares lose precision near zero.
     let distance = |v: Point| {
@@ -340,17 +347,32 @@ fn projection(a: Point, b: Point, query: Point) -> (f64, f64) {
     };
     let edge = b.difference(a);
     let offset = query.difference(a);
-    let dot = edge.x.mul_add(offset.x, edge.y * offset.y);
+    // A small edge and a still smaller offset can have a representable
+    // ratio even when their product underflows. Scale one factor exactly.
+    let scale = if edge.x.abs().max(edge.y.abs()) < 1. {
+        2_f64.powi(480)
+    } else {
+        1.
+    };
+    let axis = Point::new(edge.x * scale, edge.y * scale);
+    let along = |p: Point| p.cross(Point::new(-axis.y, axis.x));
+    let norm = along(edge);
+    let dot = along(offset);
+    let reversed = dot > norm * 0.5;
+    let (offset, dot) = if reversed {
+        let back = b.difference(query);
+        (back, along(back))
+    } else {
+        (offset, dot)
+    };
     if dot <= 0. {
-        return (0., distance(offset));
-    }
-    let norm = edge.x.mul_add(edge.x, edge.y * edge.y);
-    if dot >= norm {
-        return (1., distance(query.difference(b)));
+        return (Some(0.), distance(offset), reversed);
     }
     // Measure perpendicular distance directly. Rounding a reconstructed
     // point along the edge can otherwise make a parallel return win.
-    (dot / norm, offset.cross(edge).abs() / norm.sqrt())
+    let t = dot / norm;
+    let score = offset.cross(axis).abs() / (norm * scale).sqrt();
+    ((t > 0.).then_some(t), score, reversed)
 }
 
 // Test the segment directly. The uncertainty box around the query must

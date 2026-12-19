@@ -234,6 +234,25 @@ impl Area<'_> {
         }
     }
 
+    /// Local rounding allowance at a boundary of constant x ([`Axis::Across`])
+    /// or y ([`Axis::Down`]). Use an inclusive comparison against the boundary
+    /// plus this value to match the first child's ownership in [`Division::pick`].
+    /// This is numerical uncertainty, independent of a control's hit radius.
+    #[must_use]
+    pub fn boundary_tolerance(&self, axis: Axis) -> f64 {
+        self.crossing_error(axis, 0.).x
+    }
+
+    fn crossing_error(&self, axis: Axis, slope: f64) -> Point {
+        let local = axis.orient(self.tolerance());
+        // In the worst direction a small error along the line also moves
+        // the crossing by slope × error. Normalising a child amplifies both.
+        Point::new(
+            4.0_f64.mul_add(f64::EPSILON, slope.mul_add(local.y, local.x)),
+            local.y,
+        )
+    }
+
     /// Divide across either pair of opposite edges in *local* coordinates.
     /// # Errors
     /// Rejects a fold, a collapsed child, wrong endpoints or exhausted depth.
@@ -242,13 +261,7 @@ impl Area<'_> {
             return Err(Error::Depth);
         }
         let cut = Cut::new(line)?;
-        let local = cut.axis.orient(self.tolerance());
-        // In the worst direction a small error along the line also moves
-        // the crossing by slope × error. Normalising a child amplifies both.
-        let error = Point::new(
-            4.0_f64.mul_add(f64::EPSILON, cut.slope.mul_add(local.y, local.x)),
-            local.y,
-        );
+        let error = self.crossing_error(cut.axis, cut.slope);
         if error.x > MAX_ERROR * cut.shares[0].min(cut.shares[1]) {
             return Err(Error::Precision);
         }

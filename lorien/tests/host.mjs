@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { approach, scrollIntent, travel, wheelLanding } from '../web/travel.mjs'
+import { approach, division, scrollIntent, travel, wheelLanding } from '../web/travel.mjs'
 import { combine, track } from '../web/voice.mjs'
 
 test('reversal starts with the current position and velocity and respects the bounds', () => {
@@ -116,6 +116,13 @@ test('Wasm keeps the old view on refusal, including mixed audio profile', async 
   const { instance: { exports: g } } = await WebAssembly.instantiate(bin)
   assert.equal(g.lorien_anchor(0, 0), 0)
   assert.equal(g.lorien_nearest(1, 0, 0), -1)
+  for (const ends of [[-6, 0, 5, 0], [5, 0, -6, 0]]) {
+    assert.equal(g.lorien_distance(4.999999999999999, 0, ...ends), 0)
+    assert.equal(g.lorien_distance(5, 0, ...ends), 0)
+  }
+  assert.equal(g.lorien_distance(-1e-15, 0, -100, 0, 0, 0), Infinity)
+  assert.equal(g.lorien_distance(2 ** -670, 0, 0, 0, 2 ** -460, 0), 0)
+  assert.equal(g.lorien_distance(2 ** -670, 0, 2 ** -460, 0, 0, 0), Infinity)
   const n = g.lorien_count()
   const pose = [1280, 720, .55, .35, 1, 0, 1, .56, 0, 0, 0]
   const address = g.lorien_pose(...pose)
@@ -220,4 +227,16 @@ test('the three source envelopes measure the sounding notes, including wrap and 
   assert(all.sources[2][0] > 0)
   assert(all.change(1, notes))
   assert(!all.change(1, notes))
+})
+
+test('the chosen row gathers before dividing, without losing its extent', () => {
+  for (let i = 0; i <= 100; i++) {
+    const [gather, spread] = division(i / 100)
+    assert.ok(gather >= 0 && gather <= 1 && spread >= 0 && spread <= 1)
+    assert.ok(spread === 0 || gather === 1)
+    const reverse = division(1 - i / 100)
+    assert.ok(Math.abs(1 - reverse[1] - gather) < 1e-14)
+    assert.ok(Math.abs(1 - reverse[0] - spread) < 1e-14)
+  }
+  assert.deepEqual(division(.5), [1, 0])
 })

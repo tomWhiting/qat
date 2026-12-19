@@ -238,10 +238,47 @@ async function follow() {
   assert.equal(Number((await box(third)).value), Number(value) - 25)
   await key('Escape')
   await settled()
+  assert.equal(await read('document.activeElement.id'), third, 'return to the point of entry')
   await key('Enter')
   await settled()
   assert.equal(await read('document.activeElement.id'), third)
-  console.log('Enter on the third mark, edit, return by name, same subject')
+  console.log('Enter on the third mark, edit, return through the same mark')
+}
+
+// Enter on one mark, inspect another and edit a third. These are three
+// distinct places, even after the layout turns through ninety degrees.
+async function retrace() {
+  const [a, b, c] = ['note-0-2', 'note-0-1', 'note-0-0']
+  const land = async (view, id) => {
+    await settled()
+    assert.equal(await mode(), view)
+    assert.equal(await read('document.activeElement.id'), id)
+    assert((await box(id)).hit)
+  }
+  await hit(a)
+  await land('voice', a)
+  await hit(b)
+  await land('detail', b)
+  await key('Enter')
+  await land('sources', b)
+  await hit(c)
+  const value = Number((await box(c)).value)
+  await key('ArrowRight')
+  await frame()
+  await screen(390, 844)
+  await frame()
+  await key('Escape')
+  await land('detail', b)
+  await key('Escape')
+  await land('voice', b)
+  await key('Escape')
+  await land('mix', a)
+  assert.equal(Number((await box(c)).value), value + 25)
+  await hit('tide')
+  await settled()
+  await key('Escape')
+  await land('mix', 'tide')
+  console.log('Entry, inspection and contributor kept separate across a resize and a fresh trip')
 }
 
 const noteText = (id) =>
@@ -497,6 +534,100 @@ async function resume() {
   } finally {
     await read('clock.restore()')
   }
+}
+
+// While the sheet is moving, a caller may move a selection using the
+// platform text API without sending a key or typing. The new place wins.
+async function multiline() {
+  for (const id of ['launcher', 'expand']) {
+    await hit(id)
+    await until("document.querySelector('#margin').dataset.settled==='true'")
+  }
+  const words = 'First line.\nSecond line.\nLast line.'
+  await send('Input.insertText', { text: words })
+  const range = () =>
+    read(`(()=>{
+    const d=document.getElementById('draft')
+    return [d.value,d.selectionStart,d.selectionEnd,d.selectionDirection,document.activeElement.id]
+  })()`)
+  await read(`document.getElementById('draft').setSelectionRange(5,19,'backward')`)
+  const before = await range()
+  assert.deepEqual(before, [words, 5, 19, 'backward', 'draft'])
+  const land = () => until("document.querySelector('#margin').dataset.settled==='true'")
+  await hit('tuck')
+  await land()
+  await hit('peek')
+  await land()
+  assert.deepEqual(await range(), before)
+  await key('ArrowRight', 8)
+  assert.deepEqual((await range()).slice(1, 4), [6, 19, 'backward'])
+  await hit('tuck')
+  await land()
+  await read(`(()=>{
+    const d=document.getElementById('draft')
+    document.getElementById('peek').click()
+    d.focus({preventScroll:true})
+    d.setSelectionRange(2,2,'none')
+  })()`)
+  const fresh = await range()
+  assert.deepEqual(fresh.slice(1, 3), [2, 2])
+  await land()
+  assert.deepEqual(await range(), fresh, 'caret moved without typing during return')
+  await hit('tuck')
+  await land()
+  await read(`(()=>{
+    document.getElementById('peek').click()
+    document.getElementById('help').focus()
+  })()`)
+  await land()
+  assert.equal(await read('document.activeElement.id'), 'help', 'return stole a newer focus choice')
+  console.log('Multiline selection returned backwards, then a new caret and a new focus won')
+}
+
+// Keep a pushed sheet beside the work right up to the last subpixel.
+// A failed frame used to strand the scheduler with no further frame queued.
+async function pushed() {
+  for (const id of ['launcher', 'expand']) {
+    await hit(id)
+    await until("document.querySelector('#margin').dataset.settled==='true'")
+  }
+  for (const [w, h] of [[1920, 740], [390, 844]]) {
+    await screen(w, h)
+    await frame()
+    const [middle, end, back] = await read(`(()=>{
+      const el=id=>document.getElementById(id)
+      const queue=[], original=window.requestAnimationFrame
+      let time=performance.now()
+      const tick=ms=>{
+        time+=ms
+        const fn=queue.shift()
+        if(!fn)throw Error('No frame at '+ms)
+        fn(time)
+        const a=el('work').getBoundingClientRect(), b=el('sheet').getBoundingClientRect()
+        return [innerWidth<740?a.bottom-b.top:a.right-b.left,a.width,a.height,el('margin').dataset.settled]
+      }
+      window.requestAnimationFrame=fn=>queue.push(fn)
+      performance.now=()=>time
+      try{
+        el('tuck').click()
+        const mid=tick(205)
+        tick(204.975)
+        const end=tick(.025)
+        el('peek').click()
+        return [mid,end,tick(411)]
+      }finally{
+        window.requestAnimationFrame=original
+        delete performance.now
+      }
+    })()`)
+    close(middle[0], 0, .02)
+    assert.equal(middle[3], 'false')
+    assert.deepEqual(end.slice(1), [w, h, 'true'])
+    close(back[0], 0, .02)
+    assert.equal(back[3], 'true')
+    assert(back[1] < w || back[2] < h)
+  }
+  console.log('Shared edge, subpixel tuck and next return at 1920 and 390')
 }
 
 // Force a frame within half a millisecond of the end. The CSSOM may
@@ -919,8 +1050,89 @@ async function through() {
   assert.equal(await read('document.activeElement.id'), 'note-0-' + closest)
   await snapshot('inside')
   assert.deepEqual(await travel(14, 'mix'), ['sources', 'detail', 'voice', 'mix'])
+  assert.equal(await read('document.activeElement.id'), 'note-0-1', 'wheel entry survives latching')
   close((await box('note-0-1')).x, start.x)
 }
+// The inspected time window and the edited onset need not coincide.
+// Cancelling a source drag has to restore both, including the waveform.
+async function sourceCancel() {
+  const note = 'note-0-1'
+  await hit(note)
+  await settled()
+  await key('Enter')
+  await settled()
+  const centre = await box(note)
+  const clip = { x: 510, y: 240, width: 500, height: 240, scale: 1 }
+  const ink = async () => (await send('Page.captureScreenshot', { clip, format: 'png' })).data
+  const original = await ink()
+  await key('ArrowRight', 8)
+  await frame()
+  const shifted = await box(note)
+  close(shifted.x - centre.x, 1140 / 16)
+  const before = await ink()
+  assert(before !== original, 'shift must change the sampled ink')
+  await key('Enter')
+  await settled()
+  assert.equal(await mode(), 'sources')
+  const start = await box(note)
+  await drag(note, 80, 0, true)
+  assert.deepEqual(await box(note), start)
+  await key('Escape')
+  await settled()
+  assert.equal(await mode(), 'detail')
+  const returned = await box(note)
+  assert.equal(returned.value, shifted.value)
+  close(returned.x, shifted.x)
+  assert(await ink() === before, 'waveform moved in a cancelled edit')
+  await key('Enter')
+  await settled()
+  await drag(note, 80, 0)
+  const changed = await box(note)
+  assert.notEqual(changed.value, start.value)
+  await key('Escape')
+  await settled()
+  close((await box(note)).x, centre.x)
+  assert.equal((await box(note)).value, changed.value)
+  await hit('undo')
+  await settled()
+  close((await box(note)).x, shifted.x)
+  assert.equal((await box(note)).value, shifted.value)
+  await hit(note)
+  await settled()
+  const oldPitch = await noteText(note)
+  await key('ArrowUp')
+  await frame()
+  assert.notEqual(await noteText(note), oldPitch)
+  await key('Escape')
+  await settled()
+  close((await box(note)).x, shifted.x)
+  await hit('undo')
+  await settled()
+  close((await box(note)).x, shifted.x)
+  assert(await ink() === before, 'the edited pitch should undo without moving the time window')
+  // Undo after leaving and re-entering the same note. A 20 ms move
+  // leaves the old onset visible. A 100 ms move puts it out of reach.
+  for (const [modifier, offset] of [[8, -1140 / 8], [0, 0]]) {
+    await hit(note)
+    await settled()
+    assert.equal(await mode(), 'sources')
+    await key('ArrowRight', modifier)
+    await frame()
+    assert.notEqual((await box(note)).value, shifted.value)
+    for (const action of ['Escape', 'Escape', 'Enter']) {
+      await key(action)
+      await settled()
+    }
+    assert.equal(await mode(), 'detail')
+    close((await box(note)).x, centre.x)
+    await hit('undo')
+    await settled()
+    assert.equal((await box(note)).value, shifted.value)
+    close((await box(note)).x, centre.x + offset)
+  }
+  console.log('Source cancellation, time commit, pitch and undo preserve the inspection window')
+}
+
 async function sources() {
   await hit('note-0-1')
   await settled()
@@ -1244,6 +1456,8 @@ try {
       'selection',
       'reload',
       'balance',
+      'sourceCancel',
+      'retrace',
       'coastQuiet',
     ].includes(
       which,
@@ -1264,10 +1478,13 @@ try {
     touch,
     reverse: reversal,
     precision,
+    pushed,
+    multiline,
     resume,
     recovery,
     interrupt,
     follow,
+    retrace,
     overview,
     pitch,
     glide,
@@ -1285,6 +1502,7 @@ try {
     continuousWheel,
     through,
     sources,
+    sourceCancel,
     balance,
     smallWheel,
     coast,

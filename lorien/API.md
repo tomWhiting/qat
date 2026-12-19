@@ -1,6 +1,45 @@
 # Draw something and put something there
 
-A point has a position. A line adds a way along. An area adds an inside. The caller decides which positions carry an action, a sound, a name or ink. No callbacks, clocks or global tables live in the geometry.
+A point gives a position. A line adds a way along. A region adds an inside. Any of the three can be drawn, provide a place for something else, or do both.
+
+## A first particle and atom
+
+Imagine a meter. A tick is a particle made from two points and a line. The meter is an atom with a value, a track and ticks. Its track can be invisible and still place the ticks and handle input. These roles need no registration.
+
+```rust
+use lorien::{Area, Error, Line, Point, Trace};
+
+fn tick(track: Line<'_>, value: f64) -> Result<Trace<2>, Error> {
+    let at = track.at(value)?;
+    let p = at.point;
+    let d = at.direction;
+    let tip = Point::new(p.x + 6. * d.y, p.y - 6. * d.x);
+    Trace::through(&[p, tip])
+}
+
+let meter = Area::rect(Point::default(), 200., 60.)?;
+let rail = Trace::<2>::through(&[meter.at(0.1, 0.5)?, meter.at(0.9, 0.5)?])?;
+let track = rail.line();
+let pointer = Point::new(60., 32.);
+let value = track.nearest(pointer)?.fraction;
+let needle = tick(track, value)?;
+assert_eq!(value, 0.25);
+assert_eq!(needle.line().at(0.)?.point, Point::new(60., 30.));
+# Ok::<(), Error>(())
+```
+
+Keep the value with the meter. When its region changes, measure the rail again and place the same value on it. A keyboard adjustment changes that same value. The host decides how close a pointer must be to start a drag. Capture the subject at pickup so a later rearrangement cannot redirect the edit.
+
+| Need | Use |
+|---|---|
+| A position in a coordinate system | `Point` and `Frame` |
+| Travel or pick along a route | `Line::at` and `Line::nearest` |
+| Membership inside a closed line | `Line::enclose` and `Outline::contains` |
+| Placement and input inside a mapped region | `Area::at` and `Area::local` |
+| Two neighbours with one shared edge | `Area::divide` and `Division::pick` |
+| Parts with independent movement | [Give each a slot](#move-divide-and-gather) |
+
+## A shared boundary
 
 ```rust
 use lorien::{Area, Error, Knot, Line, Point};
@@ -29,7 +68,7 @@ Move the boundary by changing the input and evaluating again. A division borrows
 
 ## One line for drawing, attachment and input
 
-The [dial](examples/dial.rs) is a complete public caller. In this smaller example the measured rim is angular. A mark a quarter of the way around is also the place nearest the pointer.
+In this example the measured rim is angular. A mark a quarter of the way around is also the place nearest the pointer.
 
 ```rust
 use lorien::{Error, Point, Trace};
@@ -76,6 +115,142 @@ assert_eq!(samples[80], playhead.point);
 - An `Area` has a two-way coordinate map. A root can be any well-conditioned affine `Frame`, including a reflected or skewed one. The divider is expressed in its parent's **local** coordinates. It must cross opposite edges exactly once along each row or each column, with strictly increasing or decreasing progress on that axis. A loop still works as a line or outline.
 - `division.edge(t)` measures progress along the **crossing axis**. `division.line().at(t)` measures the local seam's **length**. For a [nested division](tests/divide.rs), a straight local seam can project to a curve. Sample `division.edge(t)` at the resolution needed for the drawing. To place a handle by distance on screen, measure that projected trace. A stretched frame generally changes the answer.
 - Both children include the seam. `pick` gives ties to the left or upper child, including the calculated round-off band. Both selection and child admission compare in the parent’s coordinates. The chosen child accepts the point. Querying outside returns `Error::Outside`.
+
+## Arrange a page
+
+[`Rows`](components/src/rows.rs) in `lorien-components` borrows an `Area` and a count. A row can carry a waveform or locate a change in a list. `rows.at(index, along)` returns a position on its centre line. `rows.pick(point)` returns the zero-based index in this drawing. Resolve that position to a stable subject while the current ordering still applies. The [revision exercise](components/tests/revision.rs) shows how replaying either the point or the index after an insertion would open the wrong file.
+
+Rows have equal height in the local region. Rotation and bent dividers carry them with it. At each shared boundary the earlier row wins, as in `Division::pick`. For a custom layout using a constant local coordinate, `area.boundary_tolerance(axis)` gives the same rounding allowance. Compare against the local boundary plus that value. Sloped dividers use their own calculation.
+
+A page accepts 0–65,535 rows. Empty pages have no positions. Larger counts return `Capacity`. Missing rows and outside hits return `Outside`. Placement checks that the result picks the same row or returns `Precision`. There is no per-row storage. A pick takes one inverse mapping and at most 16 boundary comparisons. This is a numerical bound. The caller decides how many rows a person can actually use.
+
+## Move, divide and gather
+
+`Motion` connects the same small set of attachment points across a change. A line supplies a point through `line.at(f)?.point`, a region through `area.at(u, v)?`. Here a stop gives its position to two labels.
+
+```rust
+use lorien::{Error, Motion, Point, Target::{At, Joined}};
+
+let stop = Point::new(60., 40.);
+let closed = Motion::from_point(stop)?;
+let open = closed.to([At(stop), At(Point::new(60., 64.)), At(Point::new(60., 82.))])?;
+let [_, name, time] = open.at(0.5)?;
+assert_eq!(name.point(), Point::new(60., 52.));
+let type_size = 14. * time.separation();
+assert_eq!(type_size, 7.);
+let back = open.to([At(stop), Joined(0), Joined(0)])?;
+assert_eq!(back.at(0.5)?, open.at(0.5)?);
+# Ok::<(), Error>(())
+```
+
+Every slot starts on the first point. When planning ahead, each leg starts at the preceding destinations. An independent point moves. A joined point separates from its parent or stays with it. A gathering point meets its destination before losing its extent. The parent of a separating or gathering part must survive the leg. A missing parent, cycle or direct exchange fails with `Error::Unrelated`. Reverse an unfinished leg by sampling it at decreasing fractions.
+
+For interactive work, call `present` on the retained movement. The first attempt ends planning ahead. Each subsequent `to` starts at the last successful pose, including a partly separated label. Before the first success that means the starting arrangement. A preview with `at` never advances playback. Build into scratch storage and publish only on success. The core cannot roll back writes the caller already made.
+
+```rust
+use lorien::{Error, Motion, Point, Target::{At, Joined}};
+let stop = Point::default();
+let mut opening = Motion::from_point(stop)?.to([At(stop), At(Point::new(0., 40.))])?;
+let position = opening.present(0.25, |[_, label]| Ok(label.point()))?;
+let back = opening.to([At(stop), Joined(0)])?;
+assert_eq!(back.at(0.)?[1].point(), position);
+assert_eq!(back.at(0.)?[1].separation(), 0.25);
+# Ok::<(), Error>(())
+```
+
+### When the host rebuilds each frame
+
+Keep one `Option<Motion<N>>` with the component and use `present_after`. The first accepted plan establishes the view. Repeating that plan can move forward or backward. Changing it requires exactly the last accepted starting positions, extents and parent assignments.
+
+```rust
+use lorien::{Error, Motion, Point, Target::At};
+
+let root = Point::default();
+let pair = |x| [At(root), At(Point::new(x, 0.))];
+let plan = |a, b| Motion::from_point(root)?.to(pair(a))?.to(pair(b));
+let mut last = None; // Keep this across frames.
+plan(30., 30.)?.present_after(&mut last, 1., |_| Ok(()))?;
+let jump = plan(290., 290.)?.present_after(&mut last, 0.01, |_| Ok(()));
+assert_eq!(jump, Err(Error::Unrelated));
+let x = plan(30., 290.)?.present_after(&mut last, 0.01, |[_, part]| Ok(part.point().x))?;
+assert_eq!(x, 32.6);
+# Ok::<(), Error>(())
+```
+
+To redirect midway, call `to` on the retained movement. It carries partially opened parts into the next plan. Return an error from the drawing callback to keep the previous pose. Publish drawing and hit positions together after success.
+
+### What stays attached
+
+The callback receives a `Slot` for each declared part. Keep the same slot for the same subject when the drawing order changes. Use `slot.ink()` for geometry local to this frame, such as the strokes in a station symbol. That gives a `Placement`, which cannot become a slot. A station that travels independently needs its own slot.
+
+These examples must fail to compile. A fresh branch cannot replace a declared part.
+
+```compile_fail,E0599
+use lorien::{Motion, Point};
+let mut motion = Motion::from_point(Point::default()).unwrap();
+motion.present(0.5, |[root]| {
+    let _child = root.branch(Point::new(290., 0.), 1.)?;
+    Ok(())
+}).unwrap();
+```
+
+Even a branch of the right slot is local ink.
+
+```compile_fail,E0308
+use lorien::{Motion, Point, Slot};
+fn station(_anchor: Slot<'_>) {}
+let mut motion = Motion::from_point(Point::default()).unwrap();
+motion.present(0.5, |[root]| {
+    station(root.ink().branch(Point::new(290., 0.), 1.)?);
+    Ok(())
+}).unwrap();
+```
+
+A second seed at identical coordinates cannot supply ink to this presentation.
+
+```compile_fail,E0521
+use lorien::{Motion, Point};
+let a = Point::default();
+let [other] = Motion::from_point(a).unwrap().at(0.).unwrap();
+let mut motion = Motion::from_point(a).unwrap();
+motion.present(1., |[root]| {
+    root.ink().require_same_origin(other)?;
+    Ok(())
+}).unwrap();
+```
+
+A branch can also follow an existing measured line. The part already covered keeps its bends. Start a second line at the returned tip and it will follow the first one home.
+
+```rust
+use lorien::{Error, Motion, Point, Trace};
+
+let a = Point::default();
+let route = Trace::<3>::through(&[a, Point::new(4., 0.), Point::new(4., 4.)])?;
+let [root] = Motion::from_point(a)?.at(0.)?;
+let tip = root.follow(route.line(), 0.75, |_| {})?;
+assert_eq!(tip.point(), Point::new(4., 2.));
+let label = tip.branch(Point::new(8., 2.), 0.5)?;
+assert_eq!(root.require_same_origin(label)?.point(), Point::new(6., 2.));
+# Ok::<(), Error>(())
+```
+
+- `follow` visits the start, every interior knot of the prefix and its tip. Zero distance emits the start once. It checks the cut and exact start before making any calls. A folded mark must separate before it can travel independently.
+- `branch` uses the parent's separation times the requested fraction for both displacement and extent. At zero the child remains on the parent. A fraction outside 0–1 or an invalid destination fails even at zero extent.
+- `require_same_origin` admits a placement descended from the same geometric point, including across legs. Between unscoped previews this only checks coordinates. Use `present` for drawing. [The shared drawing code](research/rendering-trial/ink.rs) applies this check before writing ink.
+
+Work and storage are linear in the slot count with no heap allocation. The checks cover declared parts in one retained history. The caller still chooses the subject, progress and local drawing. Starting a fresh history, replacing a subject in place or redrawing unrelated detail inside a slot defeats that continuity.
+
+### Rust and Wasm
+
+The examples above use the Rust crate. Run `cargo test --locked --offline -p lorien --doc` here. The same code compiles to Wasm. The gallery exposes study-specific host calls. In [Relay](web/examples/relay_ink.rs), the six overview stations retain slots for one mounted layout. A resize or leaving the overview starts a fresh layout. [The caller test](tests/relay.mjs) checks the actual Wasm packet, including a reordered drawing and a refused jump. Run `just check` to build and exercise it.
+
+## Enter through a mark
+
+The [passage component](components/src/passage.rs) works with points, lines and regions. `approach(size, anchor, pointer, ratio, progress)` returns the parent frame. Anchor and pointer are fractions of the parent. Keep both from the start of the gesture. For keyboard entry use the anchor for both. Magnification begins around the pointer and settles on the anchor. At progress 1 a ratio of 0.25 puts a quarter of the parent across the view. Retrace the same progress values to return.
+
+`span(v, progress)` gives the fraction of the width available at row `v` in the opening. Centre that span on the horizontal midpoint. `perimeter(centre, size, progress)` gives the matching closed `Trace<261>`. Each quarter ellipse uses up to 64 intervals with a target chord error of 0.25 logical pixels. Exceeding that budget returns `Capacity`. At progress 1 all four corners are exact and the first vertex repeats to close the line. The boundary can locate content without any stroke.
+
+In [Wasm](web/src/abi.rs), `lorien_approach` takes width, height, anchor x and y, ratio, progress, then pointer x and y. It returns a pointer to four doubles holding centre x and y, width and height. `lorien_perimeter` returns a pointer to a double holding the vertex count followed by that many pairs of doubles. Each view lasts until the next successful call of that function. Both return null on error. `lorien_span` returns NaN on error.
 
 ## Bounds
 

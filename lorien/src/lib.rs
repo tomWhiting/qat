@@ -5,10 +5,12 @@
 
 mod area;
 mod line;
+mod motion;
 mod point;
 
 pub use area::{Area, Axis, Division, MAX_DEPTH};
 pub use line::{Knot, Line, Location, Outline, Trace};
+pub use motion::{Motion, Placement, Slot, Target};
 pub use point::{Frame, Point};
 
 /// Refusals leave the caller free to keep its last good geometry.

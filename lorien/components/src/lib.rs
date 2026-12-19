@@ -20,3 +20,11 @@
 
 pub mod margin;
 pub use margin::{Layout, Margin};
+
+mod attachment;
+pub use attachment::Attachment;
+
+mod rows;
+pub use rows::Rows;
+
+pub mod passage;

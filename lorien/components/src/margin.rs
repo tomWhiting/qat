@@ -62,18 +62,22 @@ impl Margin {
             0.
         };
         let root = Area::rect(Point::default(), w, h)?;
-        let (work, docked) = if reserve > 1e-8 {
+        // Divide at the usable dock size. During travel we only need the
+        // position of its edge. The last sliver cannot supply a reliable
+        // inverse coordinate system of its own.
+        let (work, docked) = if reserve > 0. {
             let mut scratch = [Knot::default(); 2];
             let boundary = Line::sample(&mut scratch, |t| {
                 if bottom {
-                    Point::new(t, 1. - reserve * depth / h)
+                    Point::new(t, 1. - depth / h)
                 } else {
-                    Point::new(1. - reserve * wide / w, t)
+                    Point::new(1. - wide / w, t)
                 }
             })?;
             let cut = root.divide(boundary)?;
             let [work, sheet] = cut.parts();
-            (rectangle(&work)?, rectangle(&sheet)?)
+            let end = Point::new(w, h).toward(work.at(1., 1.)?, reserve);
+            ([0., 0., end.x, end.y], rectangle(&sheet)?)
         } else {
             (rectangle(&root)?, [0.; 4])
         };
@@ -87,10 +91,13 @@ impl Margin {
             x: width,
             y: height,
         } = compact.toward(expanded, self.full);
+        // The compact note has a gap to clear. The expanded sheet already
+        // touches the edge and must travel exactly as far as the work.
+        let inset = 1. - self.full;
         let shift = if bottom {
-            Point::new(0., (height + 105.) * self.tuck)
+            Point::new(0., 105.0_f64.mul_add(inset, height) * self.tuck)
         } else {
-            Point::new((width + 12.) * self.tuck, 0.)
+            Point::new(12.0_f64.mul_add(inset, width) * self.tuck, 0.)
         };
         let anchor = Point::new(w - 34. + shift.x, h - 34. + shift.y);
         let angle = std::f64::consts::FRAC_PI_2 * self.full;

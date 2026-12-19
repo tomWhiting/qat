@@ -128,6 +128,9 @@ const pos = {
 let drag, frame, lanes, dirty = true, valuesChanged = true
 let focusAfter = null, tooltip = null, groupedEdit
 let examined = -1, address = 0
+// The mark used to enter the part can differ from both the inspected
+// onset and the last contributor edited. These controls live with the score.
+let mixEntry
 const place = [0, 0]
 stage.addEventListener('focusin', ({ target }) => {
   if (target.dataset.index !== undefined && !feedback.isPicking) {
@@ -199,10 +202,6 @@ function clearGrips() {
 // All three notes open onto one shared time axis. The onset, line,
 // moving playhead and drag inverse use this same frame.
 let sourceFrame
-function sourceY(j) {
-  const top = Math.min(40, H * .12)
-  return lerp(H / 2, top + (H - top) * (j + .5) / 3, sourceFrame.fan)
-}
 function layout() {
   const framePtr = core.lorien_pose(
     W,
@@ -222,14 +221,11 @@ function layout() {
     : approach(Math.abs(pos.entry), entryAim, W, H, stacked)
   sourceFrame = null
   if (pos.sources > 0 && pos.detail === 1) {
-    const t = pos.sources, fan = ease(t / .65), expand = ease((t - .21) / .79)
-    const pad = Math.min(46, W * .1)
-    // The phrase widens by equal ratios. Keep the same onset in view
-    // as it slides from the lens to its address in the whole phrase.
-    const span = W - 2 * pad
-    const width = 25 * W * (span / (25 * W)) ** expand
-    const left = lerp(W * .32, pad + address * span, expand) - address * width
-    sourceFrame = { fan, expand, width, left, part: Number(pos.entry > 0) }
+    const p = core.lorien_sources(W, H, address, pos.sources)
+    if (!p) throw Error('Source layout refused')
+    const view = new Float64Array(core.memory.buffer, p, 7)
+    const [left, width, fan, expand, ...rows] = view
+    sourceFrame = { left, width, fan, expand, rows, part: Number(pos.entry > 0) }
   }
   const clearance = ease((pos.open - .7) / .3) * (1 - ease(pos.detail))
   for (const [i, group] of pins.entries()) {
@@ -237,7 +233,7 @@ function layout() {
       ;[p.x, p.y, p.dx, p.dy] = at(i + 1, state.notes[i][j].time)
       if (sourceFrame?.part === i) {
         p.x = sourceFrame.left + sourceFrame.width * state.notes[i][j].time
-        p.y = sourceY(j)
+        p.y = sourceFrame.rows[j]
         p.dx = 1
         p.dy = 0
       }
@@ -373,7 +369,7 @@ function strands(i, excursion) {
   const selected = place[i]
   const from = Math.max(0, left) * expand, to = lerp(W, Math.min(W, left + width), expand)
   for (let j = 0; j < 3; j++) {
-    const y = sourceY(j), row = track.sources[j]
+    const y = sourceFrame.rows[j], row = track.sources[j]
     const ink = blend(p.light, selected === j ? p.light : p.mid, fan)
     const bin = (to - from) / row.length
     let lastX, lastY
@@ -493,8 +489,8 @@ function inkVoice(i, spread) {
     if (split) {
       const x = sourceFrame.left + played * sourceFrame.width
       const h = reach * .5 + 10 * spread
-      stroke(x, sourceY(0) - h, x, sourceY(2) + h, 1.5, 0xffffff)
-      for (let j = 0; j < 3; j++) point(x, sourceY(j), 7, 0xffffff)
+      stroke(x, sourceFrame.rows[0] - h, x, sourceFrame.rows[2] + h, 1.5, 0xffffff)
+      for (let j = 0; j < 3; j++) point(x, sourceFrame.rows[j], 7, 0xffffff)
       return
     }
     const [x, y, dx, dy] = at(i + 1, played)
@@ -806,7 +802,7 @@ function go(next, which = -1, focus = true, duration = 700) {
   const focusTarget = part >= 0
     ? markers[part][(mode === 'detail' || wasDetail) && part === previous ? examined : place[part]]
     : previous >= 0 && mode === 'mix'
-    ? names[previous]
+    ? mixEntry
     : hub
   focusAfter = focus ? focusTarget : null
   if (focus) stage.focus({ preventScroll: true })
@@ -971,6 +967,7 @@ function hideTip() {
   tooltip = null
   tip.dataset.open = false
 }
+let departure = 0
 function pressPlay() {
   if (starting) return
   if (playing) {
@@ -978,8 +975,9 @@ function pressPlay() {
     return
   }
   starting = true
+  const visit = departure
   sound.play().then((ok) => {
-    if (!ok || mode === 'dot' || document.hidden) {
+    if (!ok || mode === 'dot' || document.hidden || visit !== departure) {
       sound.pause()
       return
     }
@@ -1012,13 +1010,29 @@ function pause() {
 function remember(before) {
   if (JSON.stringify(before) === JSON.stringify(state)) return
   if (history.length === 32) history.shift()
-  history.push(before)
+  // Only committing a moved onset in the four-second view relocates
+  // the inspection window. Pitch, other contributors and previews leave it alone.
+  const saved = { score: before }
+  if (
+    mode === 'sources' && before.notes[part][examined].time !== state.notes[part][examined].time
+  ) {
+    saved.aim = detailAim
+    saved.address = address
+    address = state.notes[part][examined].time
+  }
+  history.push(saved)
   undo.disabled = false
   saveScore()
 }
 function restore(saved) {
-  state = saved
-  if (mode === 'detail' || mode === 'sources') address = state.notes[part][examined].time
+  state = saved.score
+  if (mode === 'detail' || mode === 'sources') {
+    const time = state.notes[part][examined].time
+    // Undo from another visit must not restore its camera. Keep the
+    // current window unless the restored onset would be out of reach.
+    if (saved.aim && saved.aim === detailAim) address = saved.address
+    else if (clamp(time, ...inspectionBounds()) !== time) address = time
+  }
   saveScore()
   bend(340)
 }
@@ -1051,9 +1065,12 @@ function preset(value) {
   } else changeCurl(value, true)
   remember(before)
 }
+function inspectionBounds() {
+  return [Math.max(0, address - .009), Math.min(1, address + .023)]
+}
 function bounds(i, j) {
   if (mode === 'detail' && part === i && j === examined) {
-    return [Math.max(0, address - .009), Math.min(1, address + .023)]
+    return inspectionBounds()
   }
   return [0, 1]
 }
@@ -1068,7 +1085,6 @@ function moveNote(i, j, time, step) {
   step = clamp(step, 0, steps.length - 1)
   if (time === note.time && step === note.step) return
   note.time = time
-  if (mode === 'sources' && time !== address && j === examined) address = time
   note.step = step
   invalidate()
 }
@@ -1090,7 +1106,6 @@ function cancel() {
   const { before, journey } = release()
   if (journey) rewind(journey)
   state = before
-  if (mode === 'sources' && !journey) address = state.notes[part][examined].time
   invalidate()
 }
 function here(event) {
@@ -1119,17 +1134,18 @@ function aim(i, j, x, y) {
     shift: i ? -state.middle / 2 : (1 - state.middle) / 2,
   }
 }
-function enterPart(i, j, x, y) {
+function enterPart(i, through, x, y) {
+  mixEntry = through
+  if (through.dataset.index !== undefined) place[i] = +through.dataset.index
   if (mode === 'mix' && !pos.entry) {
-    entryAim = aim(i, j, x, y)
+    entryAim = aim(i, place[i], x, y)
   }
   go('voice', i)
 }
 function enterNote(el, x, y) {
   const i = +el.dataset.part, j = +el.dataset.index
   if (mode === 'mix') {
-    place[i] = j
-    enterPart(i, j, x, y)
+    enterPart(i, el, x, y)
   } else if (mode === 'detail' && !camera.moving) go('sources', part)
   else magnify(j, x, y)
 }
@@ -1141,6 +1157,7 @@ function journey(x, y, note) {
     address,
     examined,
     sideAtGrab: side,
+    through: note ?? names[side],
     nearest,
     aim: aim(side, nearest, x, y),
   }
@@ -1179,7 +1196,10 @@ function glide(x, y, dy) {
   preview(drag.journey, clamp(dy / Math.min(H * .34, 210), -1, 1), 0)
 }
 function arrive(j) {
-  if (mode === 'mix' && j.next === 'voice') place[j.side] = j.nearest
+  if (mode === 'mix' && j.next === 'voice') {
+    place[j.side] = j.nearest
+    mixEntry = j.through
+  }
   go(j.next, j.side, true, 460)
 }
 function rewind(j) {
@@ -1343,7 +1363,7 @@ stage.addEventListener('pointerup', (event) => {
   else if (!moved && mode === 'mix') {
     const i = sideAt(x, y)
     place[i] = nearestNote(i, x, y)
-    enterPart(i, place[i], x, y)
+    enterPart(i, names[i], x, y)
   } else if (!moved && mode === 'detail') go('sources', part)
   else if (!moved && mode === 'voice') magnify(nearestNote(part, x, y), x, y)
 })
@@ -1451,7 +1471,7 @@ hub.addEventListener('click', (e) => {
   if (mode === 'dot' && e.detail === 0) go('mix')
 })
 names.forEach((el, i) =>
-  el.onclick = (event) => enterPart(i, place[i], ...(event.detail ? here(event) : []))
+  el.onclick = (event) => enterPart(i, el, ...(event.detail ? here(event) : []))
 )
 curl.addEventListener('input', () => {
   groupedEdit ??= structuredClone(state)
@@ -1473,11 +1493,14 @@ help.onclick = () => showGuide(guide.dataset.open !== 'true')
 undo.onclick = undoEdit
 globalThis.addEventListener('blur', cancel)
 globalThis.addEventListener('resize', resize)
+function leaveView() {
+  departure++
+  cancel()
+  pause()
+}
+globalThis.addEventListener('lorien:leave', leaveView)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    cancel()
-    pause()
-  }
+  if (document.hidden) leaveView()
 })
 quiet.addEventListener('change', () => {
   request()
@@ -1504,14 +1527,14 @@ const feedback = margin({
   locate(id) {
     if (id === 'tide' || id === 'ember') {
       const i = Number(id === 'ember')
-      enterPart(i, place[i])
+      enterPart(i, names[i])
     } else if (id.startsWith('note-')) {
       const note = document.getElementById(id)
-      enterPart(+note.dataset.part, +note.dataset.index)
+      enterPart(+note.dataset.part, note)
       focusAfter = note
     } else {
       go('mix')
-      if (id !== 'duet') focusAfter = document.getElementById(id)
+      focusAfter = id === 'duet' ? hub : document.getElementById(id)
     }
   },
 })

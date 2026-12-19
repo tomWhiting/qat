@@ -14,3 +14,12 @@ workspace = true
 lorien-components = { path = "../components" }
 lorien = { path = ".." }
 one-path = { path = "../one-path" }
+
+[[example]]
+name = "source-samples"
+path = "../research/sources.rs"
+
+[[example]]
+name = "relay_ink"
+path = "examples/relay_ink.rs"
+crate-type = ["cdylib"]

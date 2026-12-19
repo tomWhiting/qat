@@ -133,3 +133,11 @@ export function approach(t, aim, w, h, stacked, anchor) {
   }
   return { scale: 1 + gain, dx, dy }
 }
+
+// Enter a row in two connected movements. Other rows join the subject in
+// full, then its intervals stretch to their new places. Reverse by passing
+// the same progress values in the other order. No clock or domain state.
+export function division(progress) {
+  const smooth = (x) => x * x * (3 - 2 * x)
+  return [smooth(Math.min(1, progress * 2)), smooth(Math.max(0, progress * 2 - 1))]
+}

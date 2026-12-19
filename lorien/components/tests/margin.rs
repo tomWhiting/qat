@@ -174,3 +174,57 @@ fn a_return_belongs_to_one_editor_and_can_land_only_once() {
     assert!(a.reveal());
     assert_eq!(a.take_return(), Some((4, 6)));
 }
+
+#[test]
+fn pushed_sheet_and_work_keep_one_boundary_until_the_last_frame() -> Result<(), Error> {
+    for (width, height) in [
+        (1920., 740.),
+        (390., 844.),
+        (16384., 16384.),
+        (280., 16384.),
+    ] {
+        let setup = Margin {
+            tools: 1.,
+            note: 1.,
+            full: 1.,
+            ..begin(width, height)
+        };
+        let axis = usize::from(width < 740.);
+        let edge = [width, height][axis];
+        let extent = setup.layout()?.sheet[axis + 2];
+        let mut last = 0.;
+        for elapsed in [0., 205., 409.5, 409.97, 409.975, 409.98, 410.] {
+            let t = elapsed / 410.;
+            let tuck = t * t * 2.0_f64.mul_add(-t, 3.);
+            let frame = Margin { tuck, ..setup }.layout()?;
+            let expected = extent.mul_add(tuck - 1., edge);
+            let boundary = frame.work[2 + axis];
+            assert!(boundary >= last && boundary <= edge);
+            assert!((boundary - expected).abs() < 1e-9);
+            assert!(
+                (frame.sheet[axis] - boundary).abs() < 1e-9,
+                "{width}x{height} at {elapsed}: {} vs {boundary}",
+                frame.sheet[axis]
+            );
+            last = boundary;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_vanishing_reservation_does_not_require_a_new_coordinate_system() -> Result<(), Error> {
+    let t = 409.975 / 410.;
+    let tuck = t * t * 2.0_f64.mul_add(-t, 3.);
+    let full = Margin {
+        tools: 1.,
+        note: 1.,
+        full: 1.,
+        ..begin(1920., 740.)
+    };
+    let near = Margin { tuck, ..full }.layout()?;
+    assert!(near.work[2] < 1920.);
+    let end = Margin { tuck: 1., ..full }.layout()?;
+    assert_eq!(end.work[2].to_bits(), 1920.0_f64.to_bits());
+    Ok(())
+}

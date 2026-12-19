@@ -21,3 +21,14 @@ path = "../research/margin.rs"
 name = "margin-bridge"
 path = "../bridge/margin.rs"
 crate-type = ["staticlib"]
+
+[[example]]
+name = "ribbon"
+path = "examples/ribbon/main.rs"
+crate-type = ["staticlib", "cdylib"]
+test = true
+
+[[bench]]
+name = "rows"
+path = "../research/rows.rs"
+harness = false

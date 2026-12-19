@@ -1,33 +1,53 @@
 # Run without network access. The release pack is local and serves no requests.
 default: check
 
-check: lint test pack weave
+check: lint test gallery
     node --test tests/host.mjs
+    node tests/continuity.mjs
+    node tests/agents.mjs
+    node tests/relay.mjs
     node tests/portable.mjs
+    node research/margin-edge.mjs
+    node tests/bend.mjs
     node research/coast.mjs
     node research/fit.mjs
     node research/grips.mjs
     node research/weave.mjs
+    node research/ribbon.mjs
 
 lint:
     cargo fmt --all --check
+    cd research/rendering-trial && cargo fmt --all --check && cargo clippy --offline --locked --target wasm32-unknown-unknown --features lines --lib -- -D warnings
     cargo clippy --locked --offline --workspace --all-targets -- -D warnings
-    cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien-web --lib -- -D warnings
+    cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien-web --lib --example relay_ink -- -D warnings
     cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien --example weave -- -D warnings
-    deno fmt --no-config --check --no-semicolons --single-quote --line-width 100 web/*.mjs research/*.mjs tests/*.mjs examples/weave/pack.mjs
-    deno lint --no-config web/*.mjs research/*.mjs tests/*.mjs examples/weave/pack.mjs
+    cargo clippy --locked --offline --target wasm32-unknown-unknown -p lorien-components --example ribbon -- -D warnings
+    deno fmt --no-config --check --no-semicolons --single-quote --line-width 100 web/*.mjs research/*.mjs research/rendering-trial/*.mjs tests/*.mjs examples/weave/pack.mjs
+    deno lint --no-config web/*.mjs research/*.mjs research/rendering-trial/*.mjs tests/*.mjs examples/weave/pack.mjs
 
 test:
     cargo test --locked --offline --workspace
+    cd research/rendering-trial && cargo test --offline --locked && cargo test --offline --locked --features lines
 
 pack:
     cargo build --locked --offline --release --target wasm32-unknown-unknown -p lorien-web
     node web/pack.mjs
 
+gallery: pack weave ribbon
+    cargo build --locked --offline --release --target wasm32-unknown-unknown -p lorien-web --example relay_ink
+    if [ -z "${LORIEN_ATLAS:-}" ]; then clang -Wall -Wextra -Werror web/atlas.c -framework CoreText -framework CoreGraphics -framework CoreFoundation -o target/atlas && target/atlas >target/font.bin; fi
+    cd research/rendering-trial && cargo build --locked --offline --release --target wasm32-unknown-unknown --features lines
+    node research/rendering-trial/pack.mjs lines "${LORIEN_ATLAS:-target/font.bin}"
+    node web/pack-gallery.mjs
+
+[positional-arguments]
+gallery-browser chromium: gallery
+    node tests/gallery.mjs "$1"
+
 # A fresh, bounded browser per journey. Each uses the same local file.
 [positional-arguments]
 browser chromium: pack
-    for journey in navigate keys touch reverse interrupt resume precision follow seam widths crowded overview pitch glide labels division approach smallWheel continuousWheel through sources balance coast coastQuiet wheel detail zoom margin phone selection reload blocked audio; do node tests/browser.mjs "$1" "$journey" || exit 1; done
+    for journey in navigate keys touch reverse interrupt resume precision pushed multiline follow retrace seam widths crowded overview pitch glide labels division approach smallWheel continuousWheel through sources sourceCancel balance coast coastQuiet wheel detail zoom margin phone selection reload blocked audio; do node tests/browser.mjs "$1" "$journey" || exit 1; done
 
 # This additional check needs an actual WebGPU adapter.
 [positional-arguments]
@@ -36,6 +56,7 @@ recovery chromium: pack
 
 bench: pack
     cargo bench --locked --offline --bench follow --bench batch
+    cargo bench --locked --offline -p lorien-components --bench rows
     node research/frame.mjs
 
 # Check the existing Rust, JS and Wasm clients after moving or changing One Path.
@@ -46,10 +67,6 @@ legacy:
 gaps:
     @awk -F'|' '$2 ~ /^ L[0-9]+ / && $3 !~ /Guard/ { print $2 " · " $3 " · " $4 }' docs/design.md
 
-dial:
-    mkdir -p target
-    cargo run --offline --locked -p lorien --example dial >target/dial.svg
-
 # macOS only. Link the exact margin bridge used by the Wasm caller.
 native-build:
     cargo build --offline --locked --release -p lorien-components --example margin-bridge
@@ -57,6 +74,11 @@ native-build:
 
 native: native-build
     ./target/return-macos
+
+swift:
+    cargo build --offline --locked --release -p lorien-components --example margin-bridge
+    swiftc -import-objc-header bridge/margin.h tests/macos/layout.swift target/release/examples/libmargin_bridge.a -o target/layout-swift
+    ./target/layout-swift
 
 # A separate caller. Leave the packed instrument in place.
 weave:
@@ -66,3 +88,32 @@ weave:
 [positional-arguments]
 weave-browser chromium: weave
     node tests/weave.mjs "$1"
+
+ribbon:
+    cargo build --offline --locked --release --target wasm32-unknown-unknown -p lorien-components --example ribbon
+    node web/pack-ribbon.mjs
+
+ribbon-native:
+    cargo build --offline --locked --release -p lorien-components --example ribbon
+    clang -fobjc-arc -Wall -Wextra -Werror components/examples/ribbon/macos.m target/release/examples/libribbon.a -framework MetalKit -framework Metal -framework AppKit -framework QuartzCore -o target/ribbon-macos
+
+[positional-arguments]
+ribbon-browser chromium renderer="canvas": ribbon
+    node tests/ribbon.mjs "$1" "$2"
+
+ribbon-compare: ribbon ribbon-native
+    node tests/ribbon-parity.mjs
+    ./target/ribbon-macos --check
+
+# Bound each set of journeys with the shared browser deadline.
+[positional-arguments]
+studies chromium renderer="canvas": gallery
+    if [ "$2" = webgpu ]; then for width in 320 390 1280; do node tests/relay-browser.mjs "$1" "$width" webgpu || exit 1; done; fi
+    for width in 320 390 1200; do node tests/workstation.mjs "$1" "$2" "$width" || exit 1; done
+    for width in 390 1200; do for group in data pulse sound; do node tests/studies.mjs "$1" "$2" "$width" "$group" || exit 1; done; done
+
+# Observe contexts, paint calls and submissions on the packed application.
+[positional-arguments]
+renderers chromium renderer="webgpu": gallery
+    node tests/renderers.mjs "$1" "$2"
+    if [ "$2" = canvas ]; then node tests/relay-browser.mjs "$1" 320 unavailable; fi

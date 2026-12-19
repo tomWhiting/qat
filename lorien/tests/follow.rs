@@ -424,6 +424,33 @@ fn adding_a_radius_never_loses_a_corner_hit() -> Result<(), Error> {
 }
 
 #[test]
+fn picking_just_before_a_corner_cannot_change_direction() -> Result<(), Error> {
+    let mut buf = [Knot::default(); 3];
+    let line = Line::through(&mut buf, &[[-6., 0.], [5., 0.], [5., 5.]])?;
+    let corner = 11.0_f64 / 16.;
+    for f in [
+        corner.next_down().next_down(),
+        corner.next_down(),
+        corner,
+        corner.next_up(),
+    ] {
+        let mark = line.at(f)?;
+        let picked = line.nearest(mark.point)?;
+        assert_eq!(picked.point, mark.point);
+        assert_eq!(picked.direction, mark.direction);
+    }
+    let too_close = pt(-1e-15, 0.);
+    let mut scratch = [Knot::default(); 2];
+    let rail = Line::through(&mut scratch, &[[-100., 0.], [0., 0.]])?;
+    for span in [rail, rail.reverse()] {
+        assert_eq!(span.nearest(too_close).err(), Some(Error::Precision));
+        assert_eq!(span.nearest(pt(0., 0.))?.point, pt(0., 0.));
+        assert_eq!(span.nearest(pt(1., 0.))?.point, pt(0., 0.));
+    }
+    Ok(())
+}
+
+#[test]
 fn projection_must_never_alias_a_different_corner() -> Result<(), Error> {
     let r = 8e11_f64;
     let step = r.next_up() - r;
@@ -542,6 +569,13 @@ fn product_rounding_cannot_give_a_flat_triangle_area() -> Result<(), Error> {
 fn nearest_can_distinguish_endpoints_even_when_squares_underflow() -> Result<(), Error> {
     let gap = 1e-200;
     let mut buf = [Knot::default(); 4];
+    let tiny = Line::through(&mut buf, &[[0., 0.], [2_f64.powi(-460), 0.]])?;
+    let sample = tiny.at(2_f64.powi(-210))?;
+    assert_eq!(tiny.nearest(sample.point)?.point, sample.point);
+    assert_eq!(
+        tiny.reverse().nearest(sample.point).err(),
+        Some(Error::Precision)
+    );
     let line = Line::through(
         &mut buf,
         &[[0., 2. * gap], [1., 2. * gap], [1., 1.], [0., gap]],
