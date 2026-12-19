@@ -213,6 +213,38 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
         assert!(reply.is_err(), "{refused} {reply:?}");
     }
 
+    // The file on screen was edited to other words of the same length. A
+    // range counts bytes of what was shown, which is no longer the recording,
+    // so it is refused. The whole message is still the recording.
+    fn shown_file(dir: &Path) -> Option<PathBuf> {
+        fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            if entry.file_name() == ".git" {
+                None
+            } else if path.is_dir() {
+                shown_file(&path)
+            } else {
+                (fs::read(&path).ok()? == b"answer to first").then_some(path)
+            }
+        })
+    }
+    let edited = shown_file(&dir).expect("the dated file of the answer");
+    fs::write(&edited, "answer TO first")?;
+    let ranged =
+        format!(r#""action":"keep","argument":"","selection":[{{{unshown},"start":7,"end":9}}]"#);
+    let reply = client.ask(&id, &ranged)?;
+    assert!(reply.is_err(), "a range of edited text was kept: {reply:?}");
+    let recorded = kept(client.ask(
+        &id,
+        &format!(r#""action":"keep","argument":"","selection":[{{{unshown}}}]"#),
+    )?);
+    assert_eq!(
+        client.act(&id, "open", &recorded)?,
+        Ok(format!("Touchstone {recorded}\nanswer to first"))
+    );
+    fs::write(&edited, "answer to first")?;
+    kept(client.ask(&id, &ranged)?);
+
     // A Git address needs no display. The first column of a row is one.
     let messages = client.act(&id, "messages", "")?.expect("messages");
     let mut rows = messages.lines();
@@ -265,7 +297,7 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
             .is_err()
     );
     let count = bindings(&client.act(&id, "list", "")?.expect("list"));
-    assert_eq!(count, 6);
+    assert_eq!(count, 8);
 
     // A failed launcher leaves partial output under the answer's key.
     let failed = client.send(&id, "two", "partial then stop")?;

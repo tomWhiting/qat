@@ -174,13 +174,18 @@ fn selected(h: &History, selection: Value<'_>) -> Result<Vec<Input>> {
             (None, None) => None,
             _ => return Err(bad("Expected a nonempty byte range START..END")),
         };
-        if shown.is_none() {
-            let recorded = Source {
-                bytes: span.clone(),
-                ..pin.source()
-            };
-            h.read(&recorded)
-                .map_err(|_| bad("Expected a byte range inside the recorded message"))?;
+        if shown.is_none()
+            && let Some(span) = &span
+        {
+            // A range counts bytes of the dated file as shown. Once that
+            // file differs from the recording, the range names other words.
+            let body = h.read(&pin.source())?;
+            if !h.unchanged(&pin.path, &body) {
+                return Err(bad(STALE));
+            }
+            if body.get(span.clone()).is_none() {
+                return Err(bad("Expected a byte range inside the recorded message"));
+            }
         }
         inputs.push((pin, span));
     }
