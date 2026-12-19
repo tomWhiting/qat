@@ -22,8 +22,39 @@ def wait(name):
 
 
 args = dict(description="Read the sample", command="python3 peer shell")
-intro = "Checking…"
+# Both the update and the correcting item can cross a scalar or JSON escape.
+intro = "Checking…" + '🦖"\\\n' * 9000
 answer = 'Sample: "42"\n'
+
+
+# The tool result is a JSON receipt for the model and a file for the reader.
+prompt = 'Question "π"\\\n' * 23999 + r"\uD800" + "x" * 9
+reply = 'Answer "λ"\\\n' * 3600
+
+
+def recorded(call):
+    history = Path(os.environ["TOUCHSTONE_HISTORY"])
+    if history.name.startswith("job-"):
+        return reply
+    first = call("list", "follow", ref="messages")["items"][0]["ref"]
+    row = call("question", "follow", ref=first)["items"][0]
+    assert row["text"] == prompt
+    job = call("start", "agent", prompt="write sample")["ref"]
+    signal.alarm(15)
+    for i in range(100):
+        result = call(f"poll-{i}", "follow", ref=job)["items"][0]
+        if result["status"] != "unknown":
+            break
+    signal.alarm(0)
+    assert result["text"] == reply
+    item = call("reply", "follow", ref=result["result"])["items"][0]
+    assert item["text"] == reply
+    both = call("both", "follow", ref=[first, job])["items"]
+    assert [row["text"] for row in both] == [prompt, reply]
+    wait("display")
+    (history / row["path"]).write_text(prompt.replace("Q", "X"))
+    assert call("edited", "follow", ref=first)["items"][0]["text"] == prompt
+    return answer
 
 
 def codex():
@@ -49,12 +80,21 @@ def codex():
         emit(method="item/agentMessage/delta", params=dict(**here, itemId=key, delta=body[5:]))
         emit(method="item/completed", params=dict(**here, item=dict(item, text=body)))
 
-    text("c", "commentary", intro, "comment")
-    emit(id=42, method="item/tool/call", params=dict(**here, tool="shell", callId="call7", arguments=args))
-    result = json.loads(input())["result"]
-    assert result["success"] and json.loads(result["contentItems"][0]["text"])["items"][0]["text"] == "42\n"
-    wait("result")
-    text("a", "final_answer", answer, "answer")
+    def call(key, name, **kw):
+        arguments = {"description": key, **kw}
+        emit(id=42, method="item/tool/call", params=dict(**here, tool=name, callId=key, arguments=arguments))
+        result = json.loads(input())["result"]
+        assert result["success"], result
+        return json.loads(result["contentItems"][0]["text"])
+
+    if Path("display").exists():
+        item = dict(type="agentMessage", id="a", phase="final_answer", text=recorded(call))
+        emit(method="item/completed", params=dict(**here, item=item))
+    else:
+        text("c", "commentary", intro, "comment")
+        assert call("call7", "shell", **args)["items"][0]["text"] == "42\n"
+        wait("result")
+        text("a", "final_answer", answer, "answer")
     emit(method="turn/completed", params=dict(threadId="th", turn=dict(id="one", status="completed")))
 
 
@@ -78,30 +118,87 @@ def claude():
     json.loads(input())
     config = json.loads(sys.argv[sys.argv.index("--mcp-config")+1])["mcpServers"]["touchstone"]
     emit(type="system", subtype="init", tools=sys.argv[sys.argv.index("--allowedTools")+1].split(","))
+    def call(key, name, **kw):
+        arguments = {"description": key, **kw}
+        assistant("m1", dict(type="tool_use", id=key, name="mcp__touchstone__"+name, input=arguments))
+        packet = dict(jsonrpc="2.0", method="tools/call", id=89, params=dict(name=name, arguments=arguments))
+        data = subprocess.check_output([config["command"], *config["args"]], input=json.dumps(packet)+"\n",
+                                       text=True, env={**os.environ, **config["env"]}, timeout=10)
+        result = json.loads(data)["result"]
+        assert not result["isError"], result
+        emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=key,
+                                                    content=result["content"], is_error=False)]))
+        receipt = result["content"][0]["text"]
+        if key == "question":
+            # A lone surrogate is not a literal backslash and five letters.
+            invalid = receipt.replace(r"\\uD800", r"\uD800")
+            assert invalid != receipt
+            emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="malformed",
+                                                        content=invalid, is_error=False)]))
+        return json.loads(receipt)
+
+    if Path("display").exists():
+        emit(type="result", subtype="success", result=recorded(call), is_error=False)
+        return
     stream("content_block_delta", index=0, delta=dict(type="thinking_delta", thinking="hidden"))
     emit(type="assistant", parent_tool_use_id="child", message=dict(content=[dict(type="text", text="nested")]))
     text("m1", intro, "comment")
     tool = dict(type="tool_use", id="call7", name="mcp__touchstone__shell", input={})
     stream("content_block_start", index=1, content_block=tool)
-    assistant("m1", dict(tool, input=args))
-    packet = dict(jsonrpc="2.0", method="tools/call", id=89, params=dict(name="shell", arguments=args))
-    reply = subprocess.check_output([config["command"], *config["args"]], input=json.dumps(packet)+"\n",
-                                    text=True, env={**os.environ, **config["env"]}, timeout=10)
-    result = json.loads(reply)["result"]
-    assert not result["isError"] and json.loads(result["content"][0]["text"])["items"][0]["text"] == "42\n"
-    emit(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="call7",
-                                                content=result["content"], is_error=False)]))
+    assert call("call7", "shell", **args)["items"][0]["text"] == "42\n"
     wait("result")
     text("m2", answer, "answer")
     emit(type="result", subtype="success", result=answer, is_error=False)
 
 
-def client(binary, provider, root):
+def check_files(binary, root, env):
+    with (root/"display").open("w") as gate, subprocess.Popen(
+        [binary, "--stdio"], cwd=root, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as ts:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        print(json.dumps(dict(op="send", run="r1", text=prompt)), file=ts.stdin, flush=True)
+        ts.stdin.close()
+        seen = set()
+        assert json.loads(ts.stdout.readline())["provider"] == "touchstone"
+        try:
+            for line in ts.stdout:
+                event = json.loads(line)
+                assert event["event"] != "error", str(event)[:200]
+                if event["event"] == "done":
+                    break
+                if event["event"] != "tool" or event["status"] == "running":
+                    continue
+                key = event["id"]
+                if key in ("question", "reply") or (key.startswith("poll-") and "notes" in event):
+                    data = (prompt if key == "question" else reply).encode()
+                    assert "file" in event and "output" not in event, (key, list(event), len(line))
+                    assert event["start"] == 0 and event["end"] == len(data)
+                    assert Path(event["file"]).read_bytes() == data
+                    seen.add("poll" if key.startswith("poll-") else key)
+                    if key == "reply":
+                        gate.close()
+                elif key in ("both", "edited", "malformed"):
+                    assert "file" not in event
+                    seen.add(key)
+            else:
+                raise AssertionError("no completion")
+        finally:
+            gate.close()
+        assert ts.wait(timeout=10) == 0
+        expected = {"question", "poll", "reply", "both", "edited"}
+        if env["TOUCHSTONE_PROVIDER"] == "claude":
+            expected.add("malformed")
+        assert seen == expected, seen
+
+
+def client(binary, provider, root, files=False):
     peer = root / "peer"
     peer.write_bytes(Path(__file__).read_bytes())
     peer.chmod(0o700)
     env = dict(PATH="/usr/bin:/bin", HOME=str(root), TOUCHSTONE_HOME=str(root/"home"),
                TOUCHSTONE_PROVIDER=provider, TOUCHSTONE_CODEX=str(peer), TOUCHSTONE_CLAUDE=str(peer))
+    if files:
+        return check_files(binary, root, env)
     gates = {}
     for name in ("comment", "shell", "result", "answer"):
         gates[name] = (root/name).open("w")
@@ -118,6 +215,7 @@ def client(binary, provider, root):
         try:
             for line in ts.stdout:
                 event = json.loads(line)
+                assert len(line.encode()) < 65536, ("unsplit preview", len(line.encode()))
                 assert "hidden" not in line and "nested" not in line, event
                 assert event["run"] == "r1", event
                 kind = event["event"]
@@ -179,4 +277,4 @@ elif sys.argv[1] == "shell":
     print("42")
 else:
     with tempfile.TemporaryDirectory(dir=Path("../target").resolve()) as directory:
-        client(*sys.argv[1:], Path(directory))
+        client(*sys.argv[1:3], Path(directory), sys.argv[3:] == ["files"])

@@ -367,6 +367,7 @@ fn reject_symlinked_checkout_files_and_directories() -> std::io::Result<()> {
     let draft = repo.0.join("draft");
     fs::rename(&file, &draft)?;
     symlink(&draft, &file)?;
+    assert!(!h.matches(&pin.path, |_, _| panic!("followed a symlink")));
     assert!(h.capture("main", &pin.source()).is_err());
     assert!(h.record("main", &pin.source(), B).is_err());
     assert_eq!(h.read(&pin.source())?, A);

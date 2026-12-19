@@ -291,8 +291,13 @@ Follow the assignment's `Input` references for the selection. Older material
 remains in Git and reachable through Follow. The provider sees reconstructed
 text, with no guarantee of exact native replay or cache reuse.
 Roost shows [commentary, tool calls, results and reply text as they arrive](tests/stream.rs)
-from Codex and Claude. Each tool result joins its call by ID. Display previews
-are bounded to Roost’s 32 KiB item budget. The model gets the original receipt.
+from Codex and Claude. Each tool result joins its call by ID. A Follow of one
+recorded message or Agent answer over 16 KiB can name its dated file
+when the bytes match. Compound results and unverified files keep the
+structured preview, marked when clipped. The model gets the original
+receipt. Large text previews use successive deltas under the same ID.
+[Measurements](../history/research/reply.md) include the memory cost
+of receiving and recording a complete native reply.
 Claude identifies the final text only at the end, so its last preview is
 cleared when the saved answer arrives. Only the [completed answer](tests/codex.rs)
 enters conversation history and replay. Custom launchers send the final reply

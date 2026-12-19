@@ -1,23 +1,46 @@
 //! Display only. The interactive child writes one complete object at a time.
 //! No event enters the prompt, tool response, or committed answer.
 use crate::{Fields, Result, Value, object, quote, raw};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 // One final answer per run. Commentary starts at one.
 pub(super) const ANSWER: usize = 0;
 
-pub(super) fn text(event: &str, number: usize, text: Value<'_>) -> Result<()> {
+pub(super) fn text(mut event: &str, number: usize, text: Value<'_>) -> Result<()> {
+    // Validate before publishing any prefix. A provider can repeat a whole
+    // message in one field. Carry the same ID across escape-safe pieces.
     if text.decode(|_, _| {}).is_err() {
         return Ok(());
     }
     let mut out = io::stdout().lock();
-    write!(out, r#"{{"event":"{event}","id":""#)?;
-    if number == ANSWER {
-        write!(out, "answer")?;
-    } else {
-        write!(out, "commentary-{number}")?;
+    let mut send = |kind: &str, body: &str| {
+        write!(out, r#"{{"event":"{kind}","id":""#)?;
+        if number == ANSWER {
+            write!(out, "answer")?;
+        } else {
+            write!(out, "commentary-{number}")?;
+        }
+        writeln!(out, r#"","kind":"agent","text":"{body}"}}"#)
+    };
+    let token = raw(text);
+    let mut rest = &token[1..token.len() - 1];
+    if rest.len() <= LIMIT {
+        return send(event, rest);
     }
-    writeln!(out, r#"","kind":"agent","text":{}}}"#, raw(text))
+    let mut decoder = text.decoder().expect("validated string");
+    loop {
+        let mut bytes = 0;
+        let done = decoder
+            .advance(|span, _| bytes += span.end - span.start)
+            .expect("validated string");
+        let (part, next) = rest.split_at(usize::try_from(bytes).expect("one JSON checkpoint"));
+        send(event, part)?;
+        if done {
+            return Ok(());
+        }
+        rest = next;
+        event = "delta";
+    }
 }
 
 // The bridge rejects an invalid ID for the entire connection. Never let
@@ -30,8 +53,8 @@ fn valid(id: &str) -> bool {
         && !id.starts_with("commentary-")
 }
 
-// Roost shows at most 32 KiB per item. Bound the display copy before
-// escaping it. The provider still gets the complete receipt.
+// Bound structured previews that have no single file behind them. The
+// provider still gets the complete receipt.
 const LIMIT: usize = 32 * 1024;
 
 fn preview(s: &str) -> String {
@@ -95,7 +118,14 @@ pub(super) fn finish(id: &str, failed: bool, output: &str) -> Result<()> {
     if !valid(id) {
         return Ok(());
     }
-    writeln!(io::stdout().lock(), "{}", finished(id, failed, output))
+    let file = (output.len() as u64 > INLINE && !failed)
+        .then(|| recorded(id, Receipt::Plain(output.as_bytes())))
+        .flatten();
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        file.unwrap_or_else(|| finished(id, failed, output))
+    )
 }
 
 fn finished(id: &str, failed: bool, output: &str) -> String {
@@ -155,6 +185,196 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
     )
 }
 
+// MCP wraps a Touchstone receipt in another JSON string. Visit its bytes
+// in place, even when the text alone is larger than the receipt preview.
+#[derive(Clone, Copy)]
+enum Receipt<'a> {
+    Plain(&'a [u8]),
+    Mcp(Value<'a>),
+}
+
+impl Receipt<'_> {
+    fn visit(&self, mut feed: impl FnMut(&[u8])) -> Option<()> {
+        match self {
+            Self::Plain(bytes) => feed(bytes),
+            Self::Mcp(value) => value.decode(|_, part| feed(part)).ok()?,
+        }
+        Some(())
+    }
+
+    // Keep only the envelope around a single text field, so the ordinary
+    // receipt parser can read the links, exit code and other small fields.
+    fn envelope(&self) -> Option<(Vec<u8>, std::ops::Range<usize>)> {
+        use lodestone_json::{
+            Selector,
+            Step::{Each, Key},
+        };
+        let mut text = Selector::new(&[Key("items"), Each, Key("text")], 1).ok()?;
+        let mut len = 0;
+        self.visit(|part| {
+            let _ = text.feed(part);
+            len += part.len();
+        })?;
+        let range = text.finish().ok()?.pop()?;
+        let range = usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?;
+        let size = len - range.len();
+        if range.len() as u64 <= INLINE + 2 || size > RECEIPT {
+            return None;
+        }
+        let mut envelope = Vec::with_capacity(size + 2);
+        let mut pos = 0;
+        self.visit(|part| {
+            let end = pos + part.len();
+            if pos < range.start {
+                envelope.extend_from_slice(&part[..range.start.min(end) - pos]);
+                if end >= range.start {
+                    envelope.extend_from_slice(b"\"\"");
+                }
+            }
+            if end > range.end {
+                envelope.extend_from_slice(&part[range.end.saturating_sub(pos)..]);
+            }
+            pos = end;
+        })?;
+        Some((envelope, range))
+    }
+
+    fn matches(&self, range: &std::ops::Range<usize>, mut file: std::fs::File, len: u64) -> bool {
+        // Compare the receipt exactly as Touchstone wrote it. Quoting one
+        // page at a time avoids a second copy and never turns an isolated
+        // surrogate escape into the literal six bytes of its spelling.
+        if len <= INLINE {
+            return false;
+        }
+        let mut left = len;
+        let mut page = [0; 8195];
+        let mut expected = std::iter::from_fn(|| {
+            let mut n = usize::try_from(left.min(8192)).ok()?;
+            if n == 0 {
+                return None;
+            }
+            file.read_exact(&mut page[..n]).ok()?;
+            let text = loop {
+                match str::from_utf8(&page[..n]) {
+                    Ok(text) => break text,
+                    Err(e) if e.error_len().is_none() && n < page.len() && (n as u64) < left => {
+                        file.read_exact(&mut page[n..=n]).ok()?;
+                        n += 1;
+                    }
+                    Err(_) => return None,
+                }
+            };
+            left -= n as u64;
+            let quoted = quote(text).into_bytes();
+            let size = quoted.len() - 2;
+            Some(quoted.into_iter().skip(1).take(size))
+        })
+        .flatten();
+        let mut pos = 0;
+        let mut same = true;
+        let decoded = self.visit(|part| {
+            let end = pos + part.len();
+            if pos <= range.start && range.start < end {
+                same &= part[range.start - pos] == b'"';
+            }
+            if same && pos < range.end - 1 && end > range.start + 1 {
+                let bytes =
+                    &part[(range.start + 1).saturating_sub(pos)..(range.end - 1).min(end) - pos];
+                same = expected
+                    .by_ref()
+                    .take(bytes.len())
+                    .eq(bytes.iter().copied());
+            }
+            pos = end;
+        });
+        decoded.is_some() && same && expected.next().is_none() && left == 0
+    }
+}
+
+// Follow can name a job or its result. Both point back to the same
+// assignment branch, whose assistant message is already a dated file.
+fn document(item: Value<'_>) -> Option<(crate::History, String)> {
+    let history = crate::history().ok()?;
+    if let Some(path) = item.text("path").ok()? {
+        return Some((history, path));
+    }
+    let job = if item.get("result").is_some() {
+        item.need("ref").ok()?
+    } else {
+        item.get("links")?
+            .children()
+            .find(|link| {
+                link.value
+                    .get("relation")
+                    .is_some_and(|r| r.equals_str("result_of"))
+            })?
+            .value
+            .need("ref")
+            .ok()?
+    };
+    if job.len() != 40 || !job.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let root = history.root().parent()?.join(format!("job-{job}"));
+    let linked = crate::History::linked(&root).ok()?;
+    if linked.root() != root {
+        return None;
+    }
+    let tip = linked.tip(linked.branch()).ok()?;
+    let ids = linked.event_page(&tip, "Result-For: ", &[&job]).ok()?;
+    let answer = linked.description(ids.lines().next()?).ok()?;
+    if crate::records::field(&answer, "Result-For: ")? != job {
+        return None;
+    }
+    let path = crate::records::field(&answer, "Body: ")?;
+    Some((linked, path.into()))
+}
+
+fn recorded(id: &str, receipt: Receipt<'_>) -> Option<String> {
+    let (envelope, range) = receipt.envelope()?;
+    let mut items = Value::parse(&envelope).ok()?.get("items")?.children();
+    let item = items.next()?.value;
+    if items.next().is_some() || item.get("output").is_some() {
+        return None;
+    }
+    let (history, name) = document(item)?;
+    let file = history.root().join(&name);
+    let file = file.to_str()?;
+    if !file.starts_with('/') || file.len() > 1024 || file.contains(char::is_control) {
+        return None;
+    }
+    let mut size = 0;
+    if !history.matches(&name, |input, len| {
+        size = len;
+        receipt.matches(&range, input, len)
+    }) {
+        return None;
+    }
+    let notes = match (item.get("exit"), item.get("stderr")) {
+        (Some(exit), Some(err)) if [exit, err].iter().all(|v| v.decode(|_, _| {}).is_ok()) => {
+            format!(
+                r#","notes":[["exit",{}]],"parts":[["stderr",{}]]"#,
+                code(exit),
+                raw(err)
+            )
+        }
+        _ => String::new(),
+    };
+    let status = if item
+        .get("status")
+        .is_some_and(|s| s.equals_str("failed") || s.equals_str("incomplete"))
+    {
+        "failed"
+    } else {
+        "completed"
+    };
+    Some(format!(
+        r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}"{notes},"file":{},"start":0,"end":{size}}}"#,
+        quote(id),
+        quote(file)
+    ))
+}
+
 // A client reads the exit note as a bare code, where "0" is success. The
 // recorded form stays as the platform words it.
 fn code(exit: Value<'_>) -> String {
@@ -198,6 +418,22 @@ pub(super) fn result(id: &str, failed: bool, content: Value<'_>) -> Result<()> {
         }
     } else {
         append(content);
+    }
+    if size > RECEIPT && !failed && valid(id) {
+        let single = if content.raw()[0] == b'[' {
+            let mut blocks = content.children();
+            blocks
+                .next()
+                .and_then(|b| b.value.get("text"))
+                .filter(|_| blocks.next().is_none())
+        } else {
+            Some(content)
+        };
+        if let Some(text) = single
+            && let Some(event) = recorded(id, Receipt::Mcp(text))
+        {
+            return writeln!(io::stdout().lock(), "{event}");
+        }
     }
     finish(
         id,

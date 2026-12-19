@@ -381,6 +381,10 @@ Touchstone regardless of the provider. Restore the recorded provider and model
 on resume unless the caller explicitly chooses a different route. Repeating
 a run ID in the same session must never dispatch the same work again.
 
+A display update can span several events under one item ID. A single
+recorded tool result may travel by file range while its bytes still
+match the receipt. The model receives the original receipt.
+
 A client links no Touchstone code. It reaches a history only by asking
 this backend over the [provider protocol](../roost/plugins/README.md#provider).
 `ts --stdio` advertises `references` and answers one `reference` request
