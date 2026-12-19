@@ -81,8 +81,11 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var field: Target?
     private var stream: FieldStream?
     private var cursor: CursorInput?
-    private var liveText: Bool { preferences.stream }
-    private var cursorStreaming: Bool { liveText && !UserDefaults.standard.bool(forKey: "terminalAtStop") }
+    private var directField = false
+    private var skipRewrite = false
+    private var fieldStreaming = true
+    private var liveText: Bool { directField ? fieldStreaming : preferences.stream }
+    private var cursorStreaming: Bool { directField ? fieldStreaming : (liveText && !UserDefaults.standard.bool(forKey: "terminalAtStop")) }
     private var floatingTake = false
     private var insertOnFinish = false
     private var text = ""
@@ -154,10 +157,14 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             shortcutHint.track(nil)
         }
         keys.problem = { [weak self] in self?.notice("Shortcut", $0, alert: true) }
+        keys.launch = { [weak self] profile in self?.useProfile(profile) }
         keys.action = { [weak self] key in
             guard let self else { return }
             switch key {
             case .dictate: toggle()
+            case .directField: begin(plain:true,direct:true)
+            case .finish, .finishInsert:
+                finishShortcut(insert:key == .finishInsert)
             case .dictateRaw: if self.phase == .idle && self.editor == nil { self.begin(plain:true) }
             case .rolling: background()
             case .macAudio: macOutput()
@@ -193,6 +200,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             preferences.updatingChannels = false
             preferences.channelsMessage = ""
         }
+        keys.listeningForFinish(phase == .listening && !rolling && !asking)
         preferences.active = phase != .idle
         let icon = switch phase {
         case .idle: "mic"
@@ -230,7 +238,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let canQueue = floatingTake && editor != nil && !pausing && !asking && !saveOnly
         let command = switch phase {
         case .idle where paused: "Finish dictation"
-        case .idle where editor == nil: "Dictate"
+        case .idle where editor == nil: keys.preferred.map { "Dictate · " + $0.title } ?? "Dictate"
         case .idle: editor?.isBusy == true ? "Insert when ready" : "Insert at cursor"
         case .authorizing, .connecting: "Cancel"
         case .listening: rolling ? (output == nil ? "Stop microphone transcription" : "Stop Mac playback transcription") : "Finish dictation"
@@ -246,6 +254,15 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if cursor?.waiting == true { add("Waiting for a clear place to resume typing", nil) }
         }
         if phase == .idle && editor == nil {
+            let presets = NSMenu()
+            presets.addItem(MenuAction("Direct to field · no transformations") { [weak self] in
+                self?.begin(plain:true,direct:true)
+            })
+            for profile in keys.profiles {
+                let suffix = profile.strokes.isEmpty ? "" : "     " + profile.strokes.map(\.label).joined(separator:" › ")
+                presets.addItem(MenuAction(profile.title + suffix) { [weak self] in self?.useProfile(profile) })
+            }
+            menu.addItem(withTitle:"Presets",action:nil,keyEquivalent:"").submenu = presets
             add("Transcribe microphone in background" + keys.label(.rolling), #selector(background))
             add("Transcribe Mac playback" + keys.label(.macAudio), #selector(macOutput))
         }
@@ -319,6 +336,15 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func configure(_ command: Preferences.Command) {
         guard phase == .idle else { return }
         switch command {
+        case .recordProfile(let id):
+            guard let profile = keys.profiles.first(where:{ $0.id == id }) else { return }
+            recorder.title = profile.title
+            recorder.save = { [weak self] strokes in
+                guard let self, var current = keys.profiles.first(where:{ $0.id == id }) else { return false }
+                current.strokes = strokes
+                return keys.saveProfile(current)
+            }
+            recorder.present()
         case .record(let key):
             recorder.title = key.name
             recorder.save = { [weak self] sequence in self?.set(sequence.first, Array(sequence.dropFirst()), for:key) ?? false }
@@ -505,7 +531,8 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if floatingTake { editor.finish() } else { closeEditor() }
                 }
                 else { requestInsertion(editor) }
-            } else { begin() }
+            } else if let preset = keys.preferred { useProfile(preset) }
+            else { begin() }
         case .authorizing, .connecting: finish(nil, insert: false)
         case .listening: stop()
         case .finishing:
@@ -513,14 +540,42 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func begin(background: Bool = false, system: Bool = false, resume: Bool = false, plain:Bool = false) {
+    private func useProfile(_ profile:ShortcutProfile) {
+        if profile.kind.reading {
+            guard let mode = ReadingMode.allCases.first(where:{ $0.rawValue == profile.mode }) else {
+                notice(profile.title,"Reading prompt unavailable. Update this shortcut.",alert:true)
+                return
+            }
+            if profile.kind == .selection { workspace.selection(read:true,mode:mode) }
+            else { workspace.readClipboard(mode:mode) }
+            return
+        }
+        guard phase == .idle, editor == nil else { return }
+        if profile.kind == .field { begin(plain:true,direct:true,profile:profile); return }
+        guard let steps = profile.resolvedSteps() else {
+            notice(profile.title,"Check the missing or empty transformation in Dictation settings.",alert:true)
+            return
+        }
+        begin(profile:profile,steps:steps)
+    }
+
+    private func begin(background: Bool = false, system: Bool = false, resume: Bool = false,
+                       plain:Bool = false, direct:Bool = false, profile:ShortcutProfile? = nil,
+                       steps:[TakePass]? = nil) {
         guard phase == .idle, editor == nil || resume else { return }
         preferences.gate.stop()
         if !resume {
-            floatingTake = !background && !system && preferences.floating
+            directField = direct
+            fieldStreaming = profile?.streamField ?? true
+            skipRewrite = plain || direct
+            floatingTake = !background && !system && !direct && (profile != nil || preferences.floating)
             if !background && !system {
                 var take = newTake()
-                if plain { take.passes = []; take.rewrite.when = .off; take.append.when = .off }
+                if let steps { take.passes = steps }
+                if let model = profile?.model.trimmingCharacters(in:.whitespacesAndNewlines), !model.isEmpty {
+                    take.modelOverride = model
+                }
+                if skipRewrite { take.passes = []; take.rewrite.when = .off; take.append.when = .off }
                 openEditor(take, floating:floatingTake)
             }
         }
@@ -535,7 +590,7 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rewrite?.dismiss()
         rewrite = nil
         let enabled = UserDefaults.standard.bool(forKey: "liveRewrite")
-        if !background && !system && enabled && !floatingTake && !plain {
+        if !background && !system && enabled && !floatingTake && !skipRewrite {
             rewrite = RewritePreview(enabled: enabled, atEnd: UserDefaults.standard.bool(forKey: "rewriteAtEnd"),
                                      insert: nil,
                                      finish: { [weak self] in
@@ -787,6 +842,14 @@ final class Dictate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func finishShortcut(insert:Bool) {
+        guard phase == .listening, !rolling, !asking else { return }
+        stop()
+        if insert, phase == .finishing, floatingTake, let editor {
+            requestInsertion(editor)
+        }
+    }
+
     private func stop() {
         meterDeadline?.cancel()
         phase = .finishing
@@ -1026,6 +1089,8 @@ extension Dictate {
     }
 
     private func closeEditor() {
+        directField = false
+        skipRewrite = false
         pendingInsert = nil
         countdown?.cancel()
         countdown = nil

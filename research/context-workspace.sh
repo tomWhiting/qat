@@ -11,9 +11,12 @@ mkdir -p "$app/Resources/Transformations"
 cp Transformations/*.md "$app/Resources/Transformations/"
 cp ../target/release/kks-reader "$app/Helpers/"
 printf '%s\n' '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Trial</string><key>CFBundleIdentifier</key><string>au.ablative.kks.workspace.trial</string><key>LSUIElement</key><true/></dict></plist>' > "$app/Info.plist"
-MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -O -module-cache-path ../target/swift-modules \
-    Take.swift TransformationSettings.swift TakePresets.swift Transformations.swift Contexts.swift ClipboardPolicy.swift Worker.swift EventPipe.swift VoiceHistory.swift OverlayInk.swift Workspace.swift WorkspacePanel.swift Glass.swift LiveGlass.swift Selection.swift ReaderMarkdown.swift Mermaid.swift ShelfReader.swift Target.swift HotKeys.swift \
-    FieldStream.swift LiminalWidgets.swift TakeAttachments.swift ../../research/context-workspace.swift -o "$app/MacOS/Trial"
+set --
+for file in *.swift; do
+    if [ "$file" != Dictate.swift ]; then set -- "$@" "$file"; fi
+done
+MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -module-cache-path ../target/swift-modules \
+    "$@" ../../research/context-workspace.swift -o "$app/MacOS/Trial"
 cd ..
 calls="$PWD/target/measure/rewrite-calls-$$.log"
 : > "$calls"

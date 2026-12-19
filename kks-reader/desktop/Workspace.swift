@@ -647,7 +647,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
     }
 
-    private func accept(_ text: String, from origin: String, read: Bool, protected: Bool = false) {
+    private func accept(_ text: String, from origin: String, read: Bool, protected: Bool = false, mode:ReadingMode? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf8.count <= 1_048_576 else { readerMessage("Select up to 1 MiB of text"); return }
         feedback.isHidden = true
@@ -655,7 +655,10 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         if protected || ClipboardPolicy.excludedApp() { entry.manualKeepOnly = true }
         contexts.add(entry)
         open(entry.id)
-        if read { togglePlayback() }
+        if read {
+            if let mode { selectMode(mode) }
+            togglePlayback()
+        }
     }
 
     func readVersion(_ text: String, origin: String) {
@@ -742,10 +745,10 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         return results
     }
 
-    func selection(read: Bool) {
+    func selection(read: Bool, mode:ReadingMode? = nil) {
         selectionTask?.cancel()
         if let (text, app) = selectionSource() {
-            accept(text, from: app, read: read)
+            accept(text, from: app, read: read, mode:mode)
             return
         }
         let hint = read ? "Copy the passage in your app, then choose Read clipboard." :
@@ -759,17 +762,17 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             let value = await request.capture()
             guard let self, !Task.isCancelled else { return }
             guard let (text, app) = value else { readerMessage(hint); return }
-            accept(text, from: app, read: read)
+            accept(text, from: app, read: read, mode:mode)
         }
     }
 
-    private func readClipboard(read: Bool = true) {
+    func readClipboard(read: Bool = true, mode:ReadingMode? = nil) {
         selectionTask?.cancel()
         guard let copy = clipboardSource(), !copy.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             readerMessage("Copy some text first.")
             return
         }
-        accept(copy.text, from: "Clipboard", read: read, protected: copy.protected)
+        accept(copy.text, from: "Clipboard", read: read, protected: copy.protected, mode:mode)
     }
 
     private var showingSpoken: Bool { versions.selectedSegment == 1 }
@@ -1211,6 +1214,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         let file = "\(id)." + (video ? "mov" : "png")
         let url = contexts.root.appendingPathComponent(file)
         let job = Process()
+        job.environment = HelperEnvironment.values.filter { !$0.key.hasPrefix("KKS_") }
         job.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         job.arguments = (video ? ["-i", "-v", "-V120", "-x"] : ["-i", "-x", "-t", "png"]) + [url.path]
         job.standardError = FileHandle.nullDevice
@@ -1360,7 +1364,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
 }
 
 @MainActor
-private final class MenuAction: NSMenuItem {
+final class MenuAction: NSMenuItem {
     let callback: () -> Void
     init(_ label: String, _ callback: @escaping () -> Void) {
         self.callback = callback

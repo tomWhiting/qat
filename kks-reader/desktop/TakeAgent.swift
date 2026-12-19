@@ -102,7 +102,7 @@ private final class Turn {
     }
 
     func start(resume: Bool, system: String, request: String, model override: String?) {
-        var env = ProcessInfo.processInfo.environment
+        var env = HelperEnvironment.values
         let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
         for key in ["KKS_MOUTH_TOKEN","KKS_VOICE_TOKEN","KKS_VOICE_TUNNEL_TOKEN"] { env.removeValue(forKey:key) }
         env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":\(bin):/opt/homebrew/bin:/usr/local/bin"

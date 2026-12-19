@@ -353,6 +353,12 @@ fn dictate<Device>(
                     }
                     item.accept(&value, voice.sealed, &mut history.words, &rules)
                         .map_err(io::Error::other)?;
+                    if value.get("type").and_then(Json::str) == Some("voicecore.measurement_unavailable") {
+                        let mut gap = String::new();
+                        value.write(&mut gap);
+                        emit("signal", &gap, "unavailable", item.base)?;
+                        continue;
+                    }
                     if value.get("type").and_then(Json::str) == Some("measurement") {
                         let channel = value.get("channel").and_then(Json::str).unwrap_or("");
                         if channel != "text" {

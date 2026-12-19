@@ -129,8 +129,20 @@ enum TakePresets {
 
     static var sequence: [TakePass]? {
         let book = library
+        return resolve(book, book.sequence)
+    }
+
+    // A shortcut reads a named chain without recalling it into the user's defaults.
+    static func sequence(named name:String) -> [TakePass]? {
+        let book = library
+        guard let choices = book.arrangements?[name], let passes = resolve(book,choices),
+              passes.count == choices.count else { return nil }
+        return passes
+    }
+
+    private static func resolve(_ book:Library,_ choices:[Choice]?) -> [TakePass]? {
         let rules = book.rules.filter(\.writes)
-        return book.sequence?.compactMap { step in
+        return choices?.compactMap { step in
             guard let placement = step.placement,
                   var rule = rules.first(where: { $0.name == step.name }) else { return nil }
             rule.when = step.when

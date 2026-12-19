@@ -192,6 +192,8 @@ struct SpeechDestination: View {
         let loading, refused: String?
         let models, voices: [String]
     }
+    @State private var profiles = [MouthProfile]()
+    @State private var candidate:MouthProfile?
     @State private var roster: Roster?
     @State private var loading = false
     @State private var error = ""
@@ -208,14 +210,26 @@ struct SpeechDestination: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text("127.0.0.1")
-                TextField("Port",text:$port).frame(width:75).onChange(of:port) { _,_ in roster=nil; error="" }
-                Button(loading ? "Checking…" : "Discover voices",action:discover).disabled(loading)
+                TextField("Port",text:$port).frame(width:75).disabled(loading).onChange(of:port) { _,_ in roster=nil; profiles=[]; candidate=nil; error="" }
+                Button(loading ? "Checking…" : "Discover voices",action:{ discover() }).disabled(loading)
             }
             if let roster {
                 Text(roster.live + " · " + roster.runtime).bold()
                 Text("Published · " + roster.models.joined(separator:", ")).font(.caption)
                 if let loading = roster.loading { Text("Loading " + loading) }
                 if let refused = roster.refused { Text(refused).foregroundStyle(.orange) }
+                if !profiles.isEmpty {
+                    Menu("Replace shared speech model…") {
+                        ForEach(profiles) { profile in Button(profile.id) { candidate = profile } }
+                    }.disabled(loading || roster.loading != nil)
+                    .confirmationDialog("Replace all published voices?",isPresented:SwiftUI.Binding(
+                        get:{candidate != nil}, set:{ if !$0 { candidate = nil } }),titleVisibility:.visible,presenting:candidate) { profile in
+                        Button("Load " + profile.id,role:.destructive) { discover(switchTo:profile) }
+                        Button("Cancel",role:.cancel) {}
+                    } message: { profile in
+                        Text("This replaces every speech model on port \(profile.port) for everyone using it.")
+                    }
+                }
                 Menu("Choose voice") {
                     Button("Service default") { style = "" }
                     ForEach(roster.voices,id:\.self) { voice in Button(voice) { style = voice } }
@@ -227,8 +241,9 @@ struct SpeechDestination: View {
         }
     }
 
-    private func discover() {
+    private func discover(switchTo profile:MouthProfile? = nil) {
         guard let number=UInt16(port),number>0 else { error="Enter a port from 1 to 65535."; return }
+        guard !loading, profile == nil || profile?.port == number else { return }
         loading = true
         let address = port
         error = ""
@@ -236,11 +251,18 @@ struct SpeechDestination: View {
         Task {
             defer { loading = false }
             do {
+                if let profile {
+                    do { try await profile.activate() }
+                    catch { self.error = error.localizedDescription }
+                }
                 let data = try await Task.detached {
                     try Helper.collect("kks-voice-reader",arguments:["mouth-voices",address],limit:2097152)
                 }.value
                 guard address == port else { return }
                 roster = try JSONDecoder().decode(Roster.self,from:data)
+                if let profile, self.error.isEmpty, roster?.live == profile.id { style = "" }
+                do { profiles = try MouthProfile.configured(address) }
+                catch { profiles = []; self.error = error.localizedDescription }
             } catch {
                 if port == address { self.error = "Voicecore Mouth unavailable. Check the speech port and its tunnel." }
             }
@@ -250,13 +272,30 @@ struct SpeechDestination: View {
 
 struct ModelCatalogue: View {
     @ObservedObject var prefs:Preferences
+    let visible:Bool
     @State private var query = ""
+    @State private var expanded = false
+    @StateObject private var transfers = ListenerDownloads()
     var body:some View {
-        let entries = prefs.catalogue ?? []
+        let published = prefs.catalogue ?? []
+        let ids = Set(published.map(\.id))
+        let extra = transfers.items.values.filter { !ids.contains($0.id) }.sorted { $0.id < $1.id }
+        let entries = published + extra.map {
+            VoiceModels.Artifact(id:$0.id,title:$0.title,family:"Download",artifact_bytes:$0.total_bytes,fetchable:true)
+        }
         let service = prefs.models
-        DisclosureGroup("Model catalogue · \(entries.count) published · \(service?.words.count ?? 0) transcription choices") {
+        DisclosureGroup("Model catalogue · \(entries.count) entries · \(service?.words.count ?? 0) transcription choices",isExpanded:$expanded) {
             VStack(alignment:.leading, spacing:8) {
-                Text("Sizes cover published model files. Select a configured reader, then choose Apply.").font(.caption)
+                Text("Install on " + (prefs.remote ? "Rocket Fish" : "this Mac") + ". Select a configured reader and choose Apply separately.").font(.caption)
+                HStack {
+                    Text(transfers.status).font(.caption)
+                    Spacer()
+                    Button("Refresh downloads") { refresh() }.disabled(transfers.posting)
+                }
+                if let job = transfers.active {
+                    Text(job.title + " · " + job.state).font(.callout)
+                    TransferProgress(item:job)
+                }
                 TextField("Find a model, family or reader",text:$query)
                 ForEach(entries) { entry in
                     let readers = service?.readers(for:entry) ?? []
@@ -271,6 +310,18 @@ struct ModelCatalogue: View {
                             }
                         }
                         Text(entry.family+" · "+entry.id).font(.caption).foregroundStyle(.secondary)
+                        if let item = transfers.items[entry.id] {
+                            HStack {
+                                Text(item.state.capitalized)
+                                if let error = item.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled) }
+                                Spacer()
+                                if ["absent","present","failed"].contains(item.state) {
+                                    Button(item.state == "present" ? "Verify" : item.state == "failed" ? "Retry" : "Download") {
+                                        refresh(item.id)
+                                    }.disabled(!transfers.canStart)
+                                }
+                            }.font(.callout)
+                        }
                         if readers.isEmpty {
                             Text(service?.details == nil ? "Listener mapping unavailable" : "No matching configured reader").font(.caption)
                         }
@@ -289,6 +340,17 @@ struct ModelCatalogue: View {
                 }
             }
         }
+        .onChange(of:expanded && visible,initial:true) { _,active in
+            if active { refresh() } else { transfers.stop() }
+        }
+        .onDisappear { transfers.stop() }
         if !prefs.catalogueMessage.isEmpty { Text(prefs.catalogueMessage).font(.caption) }
+    }
+    private func refresh(_ id:String? = nil) {
+        let remote = prefs.remote
+        transfers.start(remote:remote, install:id) { [weak prefs] in
+            guard let prefs, prefs.remote == remote, !prefs.busy else { return }
+            prefs.refresh(preserveChoice:true)
+        }
     }
 }

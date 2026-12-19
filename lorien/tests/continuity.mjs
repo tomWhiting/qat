@@ -1,8 +1,12 @@
 // Run the real scores at exact fractions. No scheduler, layout engine or GPU
 // here. The browser journey checks actual controls and drawing separately.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { studies } from '../web/scores.mjs'
 import { division, travel } from '../web/travel.mjs'
+const { instance: { exports: core } } = await WebAssembly.instantiate(
+  readFileSync('target/wasm32-unknown-unknown/release/lorien_web.wasm'),
+)
 globalThis.document = { activeElement: null }
 const errors = new Set()
 function separation(point, segments) {
@@ -41,6 +45,7 @@ const setup = (kind, width, height = 450) => {
     height,
     division,
     travel,
+    distance: core.lorien_distance,
     quiet: true,
     mix: (x, y, t) => x + (y - x) * t,
     clamp: (v, l = 0, h = 1) => Math.max(l, Math.min(h, v)),
@@ -76,7 +81,7 @@ const setup = (kind, width, height = 450) => {
     invalidate() {},
     retarget() {},
   }
-  const score = studies[kind](stage)
+  const score = studies[kind](stage, core)
   if (kind === 'Pulse') {
     for (let i = 0; i <= 36; i++) score.sample(i * 10 + (i === 12 ? 5 : 0), 1, 2)
   }
@@ -90,6 +95,14 @@ const setup = (kind, width, height = 450) => {
   }
   function step(action) {
     const before = draw(), leg = stage.depth
+    if (kind === 'Station') {
+      const x = width * .35, y = height * .9
+      for (const [u, v] of [[-1, y], [width, y], [x, -1], [x, height]]) {
+        score.press(x, y).end(u, v)
+        assert.equal(stage.depth, leg, 'release outside Station entered the next space')
+        assert.equal(score.press(u, v), undefined)
+      }
+    }
     buttons[action]()
     assert.equal(stage.depth, leg + 1, kind + ' ' + action)
     const pose = (f) => {
@@ -250,6 +263,56 @@ const setup = (kind, width, height = 450) => {
     }
     stage.depth++
     pose(1)
+    if (kind === 'Station' && leg === 0) {
+      const held = { Console: buttons.terminal, heading: buttons.next }
+      for (const route of ['route-0-1', 'route-1-0']) {
+        buttons[route]()
+        draw()
+        for (const [name, activate] of Object.entries(held)) {
+          activate()
+          assert.equal(stage.depth, 1, 'stale ' + name + ' after ' + route)
+        }
+      }
+    }
+    if (kind === 'Station' && leg === 1) {
+      const point = (i) => [width * .65, height * (.10 + i * .124)]
+      const previous = score.press(...point(1))
+      buttons['route-0-2']()
+      draw()
+      buttons['route-2-0']()
+      draw()
+      previous.end(...point(1))
+      assert.equal(score.travelling, false, 'round trip revived a cancelled press')
+      const cancelled = score.press(...point(1))
+      cancelled.cancel()
+      cancelled.end(...point(1))
+      assert.equal(score.travelling, false, 'a cancelled press activated')
+      const held = score.press(...point(1))
+      held.end(...point(2))
+      assert.equal(score.travelling, false, 'a different rail inherited the press')
+      const old = score.press(...point(1))
+      const route = (name) => [...marks].find(([, m]) => m.tag === 'button' && m.label === name)[0]
+      const nova = route('Nova'), pressed = buttons[nova]
+      buttons[route('Astra')]()
+      draw()
+      assert.equal(marks.get('command').label, 'Local command for Astra')
+      assert.notEqual(route('Desi'), nova, 'the replacement reused a pressed label')
+      pressed()
+      assert.equal(score.travelling, false, 'a retired label still activated')
+      old.end(...point(1))
+      assert.equal(
+        score.travelling,
+        false,
+        'the replacement at the same address inherited the press',
+      )
+      const fresh = score.press(...point(1))
+      old.end(...point(1))
+      draw()
+      fresh.end(...point(1))
+      assert.equal(score.travelling, true)
+      draw()
+      assert.equal(marks.get('command').label, 'Local command for Desi')
+    }
   }
   return step
 }

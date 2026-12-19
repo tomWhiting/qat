@@ -199,7 +199,7 @@ Keep the four candidate modules private to the trial. A shared interface would b
 
 ## 2026-12-19 · Leave from here or retrace a visit
 
-One stack previously chose both the destination of a wheel gesture and the previous visit. After crossing a line the two destinations can differ. A click or keyboard activation follows a relationship. Zoom leaves the current subject for its surroundings. Escape retraces the visit. Retain the trail during a partial exit so reversal has the same destination. Revisit when a subject has several containing spaces and a choice becomes necessary.
+One stack previously chose both the destination of a wheel gesture and the previous visit. After crossing a line the two destinations can differ. A click or keyboard activation follows a relationship. Zoom leaves the current subject for its surroundings. Escape retraces the visit. Retain the trail during a partial exit so reversal has the same destination. Revisit when a subject has several containing spaces and a choice becomes necessary. This remains [specific to Relay](../REQUIREMENTS.md#thoughts-to-revisit).
 
 ## 2026-12-19 · Require an origin for a movement
 
@@ -228,3 +228,33 @@ A common root admitted a fully visible child at 30 and then 290. Assign each ind
 ## 2026-12-19 · Direction at a turn
 
 An [interior point](../tests/follow.rs) picked up the following edge’s direction when rounding erased its distance to the corner. Measure from the nearer end. Scale a small edge by an exact power of two to preserve a tiny projection. A snapping tolerance would hide the error. Revisit if the [Wasm caller](../tests/host.mjs) recovers another direction or loses a representable address.
+
+## 2026-12-19 · From particle to space
+
+Keep one atom across its useful scales. Let its dock choose the detail. A size threshold alone cannot distinguish adjusting a mix from entering the tracks, as the [Duet bank](../SPEC.md#from-particle-to-space) illustrates. Use the existing geometry for containment and anchoring. Revisit if a placement requires a relationship these geometries cannot express.
+
+Require visual continuity and let designers opt into navigational continuity. A station can promise a way through every task while an editable meter can stand alone. Let spaces settle in their allotted region. Separate attraction on approach from hold after arrival. Revisit if the same settings cannot distinguish a fading flick from continued travel across nested spaces. The general meaning of Back across links and the sharing of state across simultaneous views remain [open](../REQUIREMENTS.md#thoughts-to-revisit).
+
+## 2026-12-19 · Reversing across a join
+
+Replacing a movement at its end loses the preceding route. Keep a bounded sequence of existing movements with a single progress value. [Exact joins and their neighbours](../tests/motion.rs) must remain distinct. The [composition](../components/src/composition.rs) pairs the last accepted pose with stable subject IDs. A new task can take a position without inheriting a [held press](../components/tests/station.rs). Revisit the fixed budget if an ordinary station cannot fit its visible parts or routes.
+
+## 2026-12-19 · Keep a press within its visit
+
+Matching a subject and depth at release revived a cancelled press after leaving and returning. A reused Console button could also open another subject. [Station](../web/scores.mjs) gives each visit its own control lifetime and uses the [composition](../components/src/composition.rs) to capture the selected rail. Repainting within a visit preserves the press. Changing its destination cancels it. Revisit if a live source changes a relationship within one visit. [Caller checks](../tests/continuity.mjs) · [Storage](research.md#journey-storage).
+
+## 2026-12-19 · One drawing for two journeys
+
+Nesting two independent submissions lost a held step when the outer drawing failed. A single flat plan required the station to know the steps of every task. [Unfold](../components/src/composition.rs) matches the task root to its existing mark, samples both routes and accepts both only after the common builder succeeds. The [caller](../components/tests/unfold.rs) chooses between two tasks after arrival and reverses through either with one progress value. Revisit if a third independently moving composition needs to participate in the same submission.
+
+## 2026-12-19 · Keep the open task and the exact join
+
+Two [failures](../components/tests/unfold.rs) survived ordinary round trips. Another instance with the same ID could replace an open task. Rounding the child progress could leave a fully gathered part selectable. Keep a checked pairing key until both journeys return to the map. Recognise the exact address of a child stop in the whole route. An epsilon would swallow real samples on either side. Revisit if an open pair needs to be transferred between hosts.
+
+## 2026-12-19 · Fit and travel independently
+
+The [bank](../web/tests/bank.rs) fits an edited instrument to a changing dock while the viewport stays fixed. Select a presentation from the dock and let a separate gesture enter the track. Keep shared [landing behaviour](../components/src/navigation.rs) in Rust so each page can supply its own destinations without copying a wheel filter. Revisit if a recorded gesture disagrees with the [synthetic traces](research.md#coasting-at-a-landing).
+
+## 2026-12-19 · Local room and arrival
+
+A narrow part of a parent outside a dock suppressed a usable ring. Measure only the [occupied interval](../components/tests/dock.rs). Keep the strict coordinate domain. Round a [landing](../components/src/passage.rs) inward only when its computed ends would miss the view. For [wheel input](research.md#coasting-at-a-landing), retain the peak for fresh impulses and follow recent pace for continued effort. Revisit if further bends hide a fitting control or recorded coasting crosses a stop.

@@ -116,6 +116,14 @@ assert_eq!(samples[80], playhead.point);
 - `division.edge(t)` measures progress along the **crossing axis**. `division.line().at(t)` measures the local seam's **length**. For a [nested division](tests/divide.rs), a straight local seam can project to a curve. Sample `division.edge(t)` at the resolution needed for the drawing. To place a handle by distance on screen, measure that projected trace. A stretched frame generally changes the answer.
 - Both children include the seam. `pick` gives ties to the left or upper child, including the calculated round-off band. Both selection and child admission compare in the parent’s coordinates. The chosen child accepts the point. Querying outside returns `Error::Outside`.
 
+## Fit an atom to its dock
+
+Pass the actual child of a division to `lorien_components::detail`. Give it pairs of minimum size and presentation, in preference order. For example, use `(Point::new(320., 200.), "mix")` followed by `(Point::new(64., 64.), "ring")`. The first fit wins. A smaller dock returns `Detail::Particle(centre)`. Draw that point or put your own particle there. The selector chooses a presentation. The author carries the same subject and edit through the change and [connects each form to the previous pose](#move-divide-and-gather). Entry is a separate action.
+
+`Area::spans()` measures the local axes. Rectangular cuts give the actual width and height. For a nested dock, each curved cut contributes its narrowest share over the interval the dock occupies. A pinch elsewhere in the parent has no effect. With successive bends the product of these minima can still be conservative. These scales do not guarantee a rectangular text box will fit a warped shape. For a [timeline label](components/tests/dock.rs), keep the event fraction and change only the normal offset.
+
+The [bank exercise](web/tests/bank.rs) visits 500 point-sized docks and builds one Duet score. Run `cargo test --offline --locked -p lorien-web --test bank`.
+
 ## Arrange a page
 
 [`Rows`](components/src/rows.rs) in `lorien-components` borrows an `Area` and a count. A row can carry a waveform or locate a change in a list. `rows.at(index, along)` returns a position on its centre line. `rows.pick(point)` returns the zero-based index in this drawing. Resolve that position to a stable subject while the current ordering still applies. The [revision exercise](components/tests/revision.rs) shows how replaying either the point or the index after an insertion would open the wrong file.
@@ -157,6 +165,40 @@ assert_eq!(back.at(0.)?[1].point(), position);
 assert_eq!(back.at(0.)?[1].separation(), 0.25);
 # Ok::<(), Error>(())
 ```
+
+### Across several movements
+
+Keep a `Journey<N, LEGS>` for one reversible route. Plan once. Each destination takes an equal share of progress from 0 to 1. For two movements the join is at 0.5. Reverse by decreasing progress, even halfway through the second movement. The host decides how fast to travel.
+
+```rust
+use lorien::{Error, Journey, Point, Target::{At, Joined}};
+let root = Point::default();
+let task = Point::new(40., 20.);
+let mut route = Journey::<3, 2>::new(root)?;
+route.plan(&[
+    [At(root), At(task), Joined(1)],
+    [At(root), At(task), At(Point::new(80., 20.))],
+])?;
+let mut draw = |t| route.present(t, |[_, _, step]| Ok((step.point(), step.separation())));
+assert_eq!(draw(0.75)?, (Point::new(60., 20.), 0.5));
+assert_eq!(draw(0.5)?, (task, 0.));
+assert_eq!(draw(0.)?, (root, 0.));
+# Ok::<(), Error>(())
+```
+
+Call `plan` again only to redirect from the last accepted pose. This replaces the route, including its earlier stops. If you redirect at the map, reversing to 0 now takes you to the map. Include the original dot as a destination to reach it again. An invalid plan leaves the previous route intact.
+
+Each plan needs 1 to `min(LEGS, 65535)` destinations. Sampling goes straight to the requested movement. Storage is fixed at `N` slots for every reserved leg, including unused legs. Planning builds a second array before accepting a replacement. [Measured sizes](docs/research.md#journey-storage) can help choose a budget.
+
+For input, keep a [`Composition`](components/src/lib.rs) from `lorien-components`. Assign a distinct stable ID to each slot. Move subjects by changing their destinations. Only a fully folded slot can take a replacement ID. `press` tests visible slots in order against the last accepted drawing. `release` returns the original subject once, even if another moved under the pointer. Folding it or calling `cancel` ends the gesture. Even if two frames skip over a fold and reopening, the press ends. While a press is held, `Journey::present_tracking` checks just that slot at the stops crossed in either direction. The host supplies the hit shape and checks the action is still available. See the [station with an arriving task](components/tests/station.rs).
+
+### Enter an independently authored part
+
+The [station](components/tests/unfold.rs) can offer Sound without knowing how Sound opens. Give Sound the same root ID as its mark on the map. Write its journey around its own starting point. When someone chooses Sound, call [`map.unfold(t, &mut sound, build)`](components/src/composition.rs). The map travels from 0 to ½. Sound travels from ½ to 1. If the map is already open, start at ½. Decrease the same value to go back. Timing stays with the caller.
+
+The builder receives both sets of slots in map coordinates. Sound’s first slot and its mark on the map are the same moving point. Draw it once, for example with `map.into_iter().chain(sound.into_iter().skip(1))`. Both sets of hit positions follow the drawing. Return a finished packet or an error from this one builder. Separate calls to `present` commit independently. A later host failure cannot roll back a returned packet.
+
+Keep both instances until you fold back to the map. Above ½, an independent presentation, replan or substitute instance returns `Unrelated`, even with matching IDs. For stop i of n in the child, use the whole address `(n+i)/(2*n)`. Only that exact stop counts as the join. An inner route must begin gathered at its original point. An explicit `plan` still replaces that journey’s earlier stops. The pair needs no extra retained history or heap allocation. Scratch space is linear in the two slot counts. Only held subjects need checks across skipped stops.
 
 ### When the host rebuilds each frame
 
@@ -244,6 +286,8 @@ Work and storage are linear in the slot count with no heap allocation. The check
 
 The examples above use the Rust crate. Run `cargo test --locked --offline -p lorien --doc` here. The same code compiles to Wasm. The gallery exposes study-specific host calls. In [Relay](web/examples/relay_ink.rs), the six overview stations retain slots for one mounted layout. A resize or leaving the overview starts a fresh layout. [The caller test](tests/relay.mjs) checks the actual Wasm packet, including a reordered drawing and a refused jump. Run `just check` to build and exercise it.
 
+[Station](web/src/abi.rs) keeps one composition per Wasm instance. `lorien_station(progress)` returns ten triples of normalised x, y and separation, valid until the next accepted frame. Zero signals refusal. Slot 0 is the root, 1–3 are readings, 4–6 their captions and 7–9 rail endpoints. The [host](web/scores.mjs) tests the drawn rails and passes the slot to `lorien_station_press` and `lorien_station_release`. Release succeeds once on a matching slot. When a rail changes destination, call `lorien_station_cancel` and retire the old controls. Returning to the same agent starts a fresh visit.
+
 ## Enter through a mark
 
 The [passage component](components/src/passage.rs) works with points, lines and regions. `approach(size, anchor, pointer, ratio, progress)` returns the parent frame. Anchor and pointer are fractions of the parent. Keep both from the start of the gesture. For keyboard entry use the anchor for both. Magnification begins around the pointer and settles on the anchor. At progress 1 a ratio of 0.25 puts a quarter of the parent across the view. Retrace the same progress values to return.
@@ -252,10 +296,20 @@ The [passage component](components/src/passage.rs) works with points, lines and 
 
 In [Wasm](web/src/abi.rs), `lorien_approach` takes width, height, anchor x and y, ratio, progress, then pointer x and y. It returns a pointer to four doubles holding centre x and y, width and height. `lorien_perimeter` returns a pointer to a double holding the vertex count followed by that many pairs of doubles. Each view lasts until the next successful call of that function. Both return null on error. `lorien_span` returns NaN on error.
 
+### Choose a route and settle
+
+Keep a [Navigation](components/src/navigation.rs) value per view. Set `across`, `depth` and `time` independently. Ask `depth.allows(false)` for free movement or `depth.allows(true)` for a provided link. A guided view admits only links. A disabled direction admits neither. Keep explicit exit available separately. The application supplies accessible destinations and version data.
+
+For continuous navigation, call `check_routes(root, here, way_out, destinations)` with the steps home in order and one optional destination per atom. This checks the declarations only. Each supplied atom needs a destination, depth must allow the link, and a non-root exit must end at the root. The host must supply every atom, verify that each step connects and check access at use. A list ending at home can still contain a broken link. Omit the check for a standalone control.
+
+Capture `passage::Approach` at pickup. Choose `Straight`, `Gentle` or `Late`. For a [nested space](components/tests/navigation.rs), call `frame` with a unit size and pass the visible fractions through the current dock. Reuse the same anchor on resize. End the approach on arrival.
+
+`Stop::new(dead_zone, hold)` takes a distance and a fraction. Pass total displacement from rest to `drag`. A hold of 1 leaves only explicit actions. For a wheel, call `land(signed_peak, time_ms, cancelled)` at a crossing. Pass each signed pixel delta, timestamp and moving flag to `roll`. Zero stays put. Use the first admitted delta once, then retire the landing. A fresh push can bypass the coast buffer. Sustained input is judged against recent speed, so a slower steady roll can continue after a hard first push. The gallery uses 80 pixels and zero additional hold. Its Wasm adapter keeps one active wheel stream per viewport instance.
+
 ## Bounds
 
 Each coordinate entering a measured line or frame is finite with magnitude at most 10¹². A line accepts 1–65,535 samples and coalesces coincident neighbours. A nonzero segment shorter than 10⁻¹⁴⁰ or too small to advance accumulated length is refused. A zero-length line remains a valid address. The fixed owner `Trace<N>` uses inline storage. For long traces use `Line` over caller-provided storage. Failed measurement may leave scratch partly written. Use a spare buffer to keep a previous frame available.
 
 Up to 24 divisions can be nested. Frames reject singular and poorly conditioned bases. Input uncertainty is estimated per axis through each transform, including the steepest crossing and narrowest part. A division that would exceed one part per million of either child's local coordinates is refused. This is a conservative numerical check, not a formal error proof.
 
-A measured line takes one pass. Arbitrary placement costs a binary search, a dense batch one directed walk plus its output. Sparse placement switches back to indexed queries. Projection to the nearest segment and containment scan the span. Crossing a divided area takes one binary search per level. All results borrow or use caller storage.
+A measured line takes one pass. Arbitrary placement costs a binary search, a dense batch one directed walk plus its output. Sparse placement switches back to indexed queries. Projection to the nearest segment and containment scan the span. Crossing a divided area takes one binary search per level. Measuring a nested dock uses cached extrema for full edges. For a clipped edge it locates the ends by binary search and visits the knots between them. All results borrow or use caller storage.

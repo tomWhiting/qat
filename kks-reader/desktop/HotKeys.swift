@@ -115,10 +115,11 @@ enum Binding: UInt32, CaseIterable {
     case history, reader, notes, addSelection, useClipboard, lastDraft
     case screenshot, recording, play, stop, back, forward, follow, copyReader, pin
     case streaming, remember, addNote, rolling, timeline, macAudio, readClipboard, switchReading, pauseTake, toggleTake, dictateRaw
+    case directField, finish, finishInsert
 
     var group: String {
         switch self {
-        case .dictate, .dictateRaw, .pauseTake, .toggleTake, .keep, .drafts, .copyLast, .copyOriginal, .streaming, .rolling, .timeline, .macAudio: "Dictation"
+        case .dictate, .directField, .finish, .finishInsert, .dictateRaw, .pauseTake, .toggleTake, .keep, .drafts, .copyLast, .copyOriginal, .streaming, .rolling, .timeline, .macAudio: "Dictation"
         case .play, .stop, .back, .forward, .follow, .copyReader, .read, .reader, .pin, .readClipboard, .switchReading: "Reader"
         case .screenshot, .recording, .remember, .addSelection, .useClipboard, .lastDraft: "Capture"
         case .history, .workspace, .notes, .addNote: "Workspace"
@@ -127,6 +128,9 @@ enum Binding: UInt32, CaseIterable {
     var name: String {
         switch self {
         case .dictate: "Dictate / Finish / Insert"
+        case .directField: "Dictate directly into field · no AI edits"
+        case .finish: "Finish · while dictating"
+        case .finishInsert: "Finish & insert when ready · while dictating"
         case .dictateRaw: "Start without cleanup or additions"
         case .toggleTake: "Show / Hide Dictation"
         case .pauseTake: "Pause / Resume"
@@ -177,8 +181,123 @@ enum Binding: UInt32, CaseIterable {
     }
 }
 
+struct ShortcutProfile: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable, CaseIterable {
+        case draft = "Floating dictation", field = "Direct to field", selection = "Read selection", clipboard = "Read clipboard"
+        var reading:Bool { self == .selection || self == .clipboard }
+    }
+    var id = UUID()
+    var name = ""
+    var kind = Kind.draft
+    var arrangement = ""
+    // nil preserves a legacy link to defaults or a saved arrangement.
+    // An explicit empty list means no transformations.
+    var steps: [PresetStep]?
+    var streamField: Bool?
+    var model = ""
+    var mode = "direct"
+    var strokes = [Shortcut]()
+    var title:String { name.isEmpty ? kind.rawValue : name }
+}
+
 @MainActor
-final class HotKeys {
+final class HotKeys: ObservableObject {
+    private struct Route {
+        let keys: [Shortcut]
+        let label: String
+        let run: () -> Void
+    }
+    @Published private(set) var profiles = [ShortcutProfile]()
+    @Published private(set) var unavailable = Set<UUID>()
+    @Published private(set) var defaultPreset:UUID?
+    func setDefault(_ id:UUID?) {
+        defaultPreset = id
+        defaults.set(id?.uuidString,forKey:"shortcut.defaultPreset")
+    }
+    var preferred:ShortcutProfile? { profiles.first { $0.id == defaultPreset && !$0.kind.reading } }
+
+    @Published private(set) var quickFinish = true
+    var launch: ((ShortcutProfile) -> Void)?
+    private var listening = false
+    private var startingKeys = [Shortcut]()
+
+    func setQuickFinish(_ value:Bool) {
+        quickFinish = value
+        defaults.set(value,forKey:"shortcut.quickFinish")
+        reset()
+    }
+    func listeningForFinish(_ value:Bool) {
+        guard value != listening else { return }
+        listening = value
+        reset()
+        if value {
+            for key in [Binding.finish, .finishInsert] {
+                if let first = chords[key], !register(first) { problem?("Finish shortcut unavailable") }
+            }
+        }
+    }
+
+    @discardableResult
+    func saveProfile(_ value:ShortcutProfile, remove:Bool = false) -> Bool {
+        reset()
+        let strokes = value.strokes
+        let rebinding = profiles.first(where:{ $0.id == value.id })?.strokes != strokes
+        if !remove, rebinding, let first = strokes.first {
+            guard strokes.count <= 4, !strokes.dropFirst().contains(where:{ $0 == Binding.keep.standard }),
+                  !profiles.contains(where:{ $0.id != value.id && $0.strokes == strokes }),
+                  !chords.keys.contains(where:{ sequence($0) == strokes }),
+                  register(first) else { return false }
+        }
+        if remove { profiles.removeAll { $0.id == value.id } }
+        else if let i = profiles.firstIndex(where:{ $0.id == value.id }) { profiles[i] = value }
+        else { profiles.append(value) }
+        if remove || rebinding { unavailable.remove(value.id) }
+        if remove && defaultPreset == value.id { setDefault(nil) }
+        defaults.set(try? PropertyListEncoder().encode(profiles),forKey:"shortcut.profiles")
+        reset()
+        return true
+    }
+    private func sequence(_ key:Binding) -> [Shortcut] {
+        guard let first = chords[key] else { return [] }
+        return [first] + (tails[key] ?? [])
+    }
+
+    // Resolve in the current capture context. Never steal a separately assigned single stroke.
+    private func routes() -> [Route] {
+        let trigger = sequence(.dictate)
+        func quick(_ keys:[Shortcut]) -> Bool {
+            keys.count == 2 && keys[0] == keys[1] && triggersQuickFinish(keys[0])
+        }
+        var list = Binding.allCases.compactMap { key -> Route? in
+            guard active(key), chords[key] != nil, !(key == .dictate && quick(trigger)) else { return nil }
+            if taking && (key == .directField || key == .dictateRaw) { return nil }
+            return Route(keys:sequence(key),label:key.name) { [weak self] in
+                if let self, !taking, [.directField,.dictateRaw,.dictate].contains(key) {
+                    startingKeys = sequence(key)
+                }
+                self?.action?(key)
+                if self?.taking == false { self?.startingKeys = [] }
+            }
+        }
+        for profile in profiles where !profile.strokes.isEmpty && !unavailable.contains(profile.id) {
+            if !profile.kind.reading && taking { continue }
+            list.append(Route(keys:profile.strokes,label:profile.title) { [weak self] in
+                if !profile.kind.reading { self?.startingKeys = profile.strokes }
+                self?.launch?(profile)
+                if self?.taking == false { self?.startingKeys = [] }
+            })
+        }
+        if listening, !startingKeys.isEmpty, startingKeys != trigger, !quick(startingKeys),
+           !list.contains(where:{ $0.keys == startingKeys }) {
+            list.append(Route(keys:startingKeys,label:"Finish") { [weak self] in self?.action?(.finish) })
+        }
+        let triggers = startingKeys == trigger ? [trigger] : [trigger,startingKeys]
+        for trigger in triggers where quick(trigger) {
+            list.append(Route(keys:[trigger[0]],label:"Finish") { [weak self] in self?.action?(.finish) })
+            list.append(Route(keys:trigger,label:"Finish & insert") { [weak self] in self?.action?(.finishInsert) })
+        }
+        return list
+    }
     private var handler: EventHandlerRef?
     private var refs = [Shortcut: (id: UInt32, ref: EventHotKeyRef)]()
     private var nextID: UInt32 = 0
@@ -244,6 +363,18 @@ final class HotKeys {
                 _ = bind(value,to:key,tail:rest,save:false)
             }
         }
+        defaultPreset = defaults.string(forKey:"shortcut.defaultPreset").flatMap(UUID.init(uuidString:))
+        quickFinish = defaults.object(forKey:"shortcut.quickFinish") as? Bool ?? true
+        if let data = defaults.data(forKey:"shortcut.profiles"),
+           let saved = try? PropertyListDecoder().decode([ShortcutProfile].self,from:data) {
+            profiles = saved
+            for profile in saved {
+                if let first = profile.strokes.first,
+                   chords.keys.contains(where:{ sequence($0) == profile.strokes }) || !register(first) {
+                    unavailable.insert(profile.id)
+                }
+            }
+        }
         return assigned(.dictate)
     }
 
@@ -258,7 +389,10 @@ final class HotKeys {
         return true
     }
 
-    private func active(_ key: Binding) -> Bool { (key != .keep && key != .pauseTake && key != .toggleTake) || taking }
+    private func active(_ key: Binding) -> Bool {
+        if key == .finish || key == .finishInsert { return listening }
+        return (key != .keep && key != .pauseTake && key != .toggleTake) || taking
+    }
 
     // Only the prefixes and single shortcuts stay registered. A plain
     // follow-up letter is captured just during the chord's short lifetime.
@@ -272,7 +406,7 @@ final class HotKeys {
         timeout = nil
         if !pending.isEmpty { hint?(nil) }
         pending = []
-        let needed = Set(chords.compactMap { active($0.key) ? $0.value : nil })
+        let needed = Set(chords.compactMap { active($0.key) ? $0.value : nil } + profiles.compactMap { $0.strokes.first })
         for (key, entry) in refs where !needed.contains(key) {
             UnregisterEventHotKey(entry.ref)
             pressed.remove(entry.id)
@@ -280,19 +414,24 @@ final class HotKeys {
         }
     }
 
+    private func triggersQuickFinish(_ stroke:Shortcut) -> Bool {
+        guard listening, quickFinish, chords[.finish] == nil, chords[.finishInsert] == nil else { return false }
+        return (sequence(.dictate) == [stroke,stroke] || startingKeys == [stroke,stroke])
+            && !chords.keys.contains(where:{ sequence($0) == [stroke] })
+            && !profiles.contains(where:{ $0.strokes == [stroke] })
+    }
+
     func press(_ stroke: Shortcut) {
         if recording?(stroke) == true { reset(); return }
         if !pending.isEmpty && stroke == Binding.keep.standard { reset(); return }
         let prefix = pending + [stroke]
-        let matches = chords.keys.filter { key in
-            active(key) && chords[key] == prefix.first && (tails[key] ?? []).starts(with:prefix.dropFirst())
-        }.sorted { $0.rawValue < $1.rawValue }
-        let fallback = matches.first { tails[$0,default:[]].count + 1 == prefix.count }
-        let next = matches.filter { $0 != fallback }
+        let matches = routes().filter { $0.keys.starts(with:prefix) }
+        let fallback = matches.first { $0.keys.count == prefix.count }
+        let next = matches.filter { $0.keys.count > prefix.count }
         if next.isEmpty {
             let retry = !pending.isEmpty && fallback == nil
             reset()
-            if let fallback { action?(fallback) }
+            if let fallback { fallback.run() }
             else if retry { press(stroke) }
             return
         }
@@ -300,23 +439,25 @@ final class HotKeys {
         reset()
         var labels:[String] = []
         for key in next {
-            guard let tail = tails[key], register(tail[prefix.count-1]) else {
+            let stroke = key.keys[prefix.count]
+            guard register(stroke) else {
                 reset()
                 problem?("Next key unavailable")
                 return
             }
-            let label = tail[prefix.count-1].label + "  " + (tail.count == prefix.count ? key.name : "…")
+            let label = stroke.label + "  " + (key.keys.count == prefix.count+1 ? key.label : "…")
             if !labels.contains(label) { labels.append(label) }
         }
         if let cancel = Binding.keep.standard { _ = register(cancel) }
         pending = prefix
-        if let fallback { labels.append("Wait  " + fallback.name) }
-        hint?(prefix.map(\.label).joined(separator:" › ") + "\n" + labels.prefix(6).joined(separator:"\n"))
+        if let fallback { labels.append("Wait  " + fallback.label) }
+        hint?(prefix.map(\.label).joined(separator:" › ") + "\n" + labels.prefix(8).joined(separator:"\n"))
+        let delay = prefix.count == 1 && triggersQuickFinish(prefix[0]) ? 480 : 1400
         timeout = Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
+            do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
             guard let self, self.pending == prefix else { return }
             self.reset()
-            if let fallback, self.active(fallback) { self.action?(fallback) }
+            fallback?.run()
         }
     }
 
@@ -326,6 +467,7 @@ final class HotKeys {
         let rest = second.map { [$0] } ?? tail
         if let value {
             guard rest.count <= 3, !rest.contains(where:{ $0 == Binding.keep.standard }),
+                  !profiles.contains(where:{ $0.strokes == [value] + rest }),
                   !chords.contains(where: { id, first in
                     id != key && first == value && tails[id,default:[]] == rest
                   }), register(value) else { return false }
@@ -345,6 +487,7 @@ final class HotKeys {
 
     func interceptEscape(_ active: Bool) {
         taking = active
+        if !active { startingKeys = [] }
         reset()
         if active, let first = chords[.keep], !register(first) { problem?("Draft shortcut unavailable") }
         if active, let first = chords[.toggleTake], !register(first) { problem?("Dictation panel shortcut unavailable") }

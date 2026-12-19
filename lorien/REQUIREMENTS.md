@@ -1,10 +1,10 @@
 # Lorien · Architecture requirements
 
-*First draft · 18 December 2026 · Companion to the [second edition](FOUNDATIONS.md)*
+*Updated 19 December 2026 · Companion to the [second edition](FOUNDATIONS.md)*
 
 This is a contract for observable behaviour. **Must** is required when a capability is offered. **May** leaves a choice to the composition or host. **Must not** identifies a failure even when the result looks convincing. A capability can be absent from a small composition. For example, a slider needs no network service, and a decorative mark needs no keyboard stop.
 
-The [specification](SPEC.md) names the outcomes. The [progress table](docs/design.md) distinguishes exercised cases from targets. The three-primitive limit is agreed. New cross-system requirements below are proposed for review. They do not prescribe a wire format, class hierarchy, solver or window manager.
+The [specification](SPEC.md) names the outcomes. The [progress table](docs/design.md) distinguishes exercised cases from targets. The geometric vocabulary, composition, placement and spatial travel below are agreed design targets. Cross-system proposals remain under review. These requirements leave the wire format, class hierarchy, solver and window manager open.
 
 ## Responsibility
 
@@ -36,6 +36,14 @@ A primitive can supply a visible element, a location, or both. Placement must wo
 
 **Check · L1, L2, L4.** Bend the line carrying a label, a train and a coloured band. The label stays upright, the train follows the tangent where defined and the band deforms. Edit an inner division, move its parent and cancel. Keep the inner edit and the original outer route.
 
+## Containment and anchoring
+
+Use the same point, line and region for layout and drawing. Dividing a region must preserve the parent and give the children a shared boundary. Either child can in turn contain a division. A space must be able to describe how it fits the region it receives, including when that region changes.
+
+An atom can dock at a point, at a measured position along a line, or in a region. A boundary line can supply many anchors. An attachment can sit on the line or to either side of it. Moving the attachment for legibility must preserve the underlying address. Four pips around an agent can show progress on four tasks without allocating four separate panels.
+
+**Check · L2, L4.** Split a square and split one half again. Resize the parent. The three leaves still cover it without gaps or overlap. Move a timeline label from above to below its line. Picking the event must still recover the same instant.
+
 ## Composition
 
 | Role at this perspective | Must | May | Must not |
@@ -44,7 +52,13 @@ A primitive can supply a visible element, a location, or both. Placement must wo
 | Atom | Present a coherent subject through primitives and particles | Expose handles, actions and several levels of detail in place | Require entry into another space just to inspect or edit it |
 | Space | Provide places and a way to orient, select and return among independently reachable contents | Contain primitives, particles, atoms and nested spaces. Allocate a region to a hosted surface | Force every descendant into memory or confuse the current focus with ownership |
 
-A role is local to a presentation. One subject may have several presentations at once. Direct atom nesting remains open. Before introducing a new structural distinction, demonstrate an interaction that cannot be expressed by more detail within an atom or by a space of independently reachable subjects.
+A role is local to a presentation. Direct atom nesting remains open.
+
+Every atom must have a particle form. The author may supply it. Otherwise Lorien supplies a point. A view can start at any supported scale without playing an opening animation or loading every descendant.
+
+An author may specify one or more useful scales and the information and actions available at each. The enclosing space chooses a fitting presentation using the actual dock or region, even when the wider viewport has room for more. A resize alone must never enter a space or redirect an edit.
+
+An atom unfolds when it becomes the frame for independently reachable contents. Its parts may become atoms, or its geometry may become the boundary around contents supplied later. The author can describe the opening independently of the eventual occupants.
 
 Each interactive composition must let the host recover the following information at the point of use. A simple control can derive it from its parent. The model leaves storage and encoding open.
 
@@ -68,13 +82,51 @@ Each interactive composition must let the host recover the following information
 | Unfold | The relation from the source to the subjects now reachable, and a way back | Who or what can be explored | Moving the selected subject aside and replacing it with an unrelated view |
 | Return | The route and valid private place, including intervening edits | Layout after resize and permitted content after change | A late callback replacing newer typing, focus or selection |
 
-Leaving a place for its surroundings and retracing a visit are separate intentions. After crossing from one agent to another, zoom out from the second agent. Explicit Back can still return to the first.
+### Two senses of continuity
 
-Spatial travel must begin with intent. It may curve towards the chosen subject and settle as it becomes whole. A resting pointer must not start travel. One flick must settle without its tail choosing the next subject. Sustained input must continue from the current position without a pointer nudge. Reversal must start from the displayed state. Reduced or disabled motion must preserve destination, focus, meaning and cancellation.
+**Visual continuity applies throughout ordinary movement.** Every moving part must have a source and a destination. It may travel, divide, transform or reunite. Drawing and picking must agree on the presented state. Resolve the subject at pickup. If it moves, keep the subject or cancel safely. A replacement under the pointer must never inherit the gesture.
 
-During ordinary travel, marks move, split, change or reunite with an intelligible source. Creation, discovery, deletion and loss of access have different meanings. A live update may arrive independently. Indicate only what is known and safe to disclose. An item leaving the viewport must not imply deletion.
+A journey may span several movements. Reversing anywhere, including across a join, must retrace a continuous path. A changed plan must start from the last presented state. A fresh layout must not conceal a jump. With motion disabled, preserve destination, focus, meaning and cancellation.
+
+**Navigational continuity is configurable.** Where enabled, every atom must unfold into a space. Every entered space must offer a way out, all the way to the first pale blue dot. The root alone needs no outward route. A path may revisit a familiar space. Where history exists, a space may offer travel through versions when there is nothing further to explore in the present. A loop must still allow exit.
+
+**Check · L3.** Enter a station, then a task within it. Reverse while the task is opening and continue back through the station. Repeat with a new task arriving during a press. A guided loop must retain an exit. With navigational continuity switched off, a meter can remain an editable atom.
+
+### Freedom of movement
+
+Designers can set each direction independently for the application, a space or an individual element. Each can allow free travel, restrict travel to provided links, or disable travel in that direction. The required way out must remain available as an explicit action even when free travel is disabled.
+
+| Direction | What changes | Example |
+|---|---|---|
+| Across | Position in the current space | Pan across a bank of modules |
+| In and out | The space being inhabited | Follow a fixed path into a module and fold it back up |
+| Through time | The version of the space being explored | Visit the same bank before an edit |
+
+A guided introduction can expose only its links. Following a link must be possible with the supported nonvisual inputs too. Travelling through history must leave the current version intact.
+
+### Attraction and settling
+
+Spatial travel begins with intent. A resting pointer takes us nowhere. A neighbour passing closer must not redirect the journey. The person can steer elsewhere where movement is free.
+
+| Choice | Observable effect |
+|---|---|
+| Attraction curve | Travel straight, bend gently from far away or pull in steeply near arrival. Once inside, that space stops attracting the traveller. |
+| Fit | Settle the chosen space whole within its allotted region. The region may be the screen or a nested dock. Inspection can rest at an intermediate magnification. |
+| Dead zone | Set how far a drag can travel after settling before the view begins to move. |
+| Hold strength | Set resistance beyond the dead zone. It can vary with scale. One agent filling a view might hold firmly, four sharing it lightly. Maximum hold requires following a link or explicitly leaving. |
+
+**Check · L3, L6.** Where travel is free, one flick must settle without its tail choosing the next subject. Sustained input must continue without a pointer nudge. Repeat inside a split, then resize it during travel. At maximum hold the same input stays put and an explicit exit works. Compare the destination and focus across wheel, pinch, keyboard and reduced motion.
+
+### Live changes
+
+Creation, discovery, deletion and loss of access can each have a different expression. A live update may arrive independently. Indicate only what is known and safe to disclose. An item leaving the viewport must not imply deletion.
 
 **Check · L3, L7.** Reverse halfway through a split. Repeat with motion off. Compare subject, edit and return point. Present an old record newly discovered and a newly created record. A creation time must never be inferred from when it first appeared.
+
+### Thoughts to revisit
+
+- **Leaving and returning.** The shared contract covers zooming in and out for now. [Relay](docs/decisions.md#2026-12-19--leave-from-here-or-retrace-a-visit) distinguishes leaving for the current surroundings from retracing a visit. How this should work across links and versions remains open.
+- **Simultaneous views.** A distant particle, a pinned instrument and an open mixer could refer to one source of truth, each with its own view and focus. How they share state across views remains open.
 
 ## Associations and routes
 
@@ -105,7 +157,7 @@ Meaning belongs to the composition. Each host must expose that meaning through t
 | When present | Must expose | Must not require |
 |---|---|---|
 | A meaningful subject | A usable name, role, current state or value, and context that distinguishes similar items | Seeing its colour, position or animation |
-| A collection or space | An entry point, meaningful reading order, available branches, current place and a way back | Traversing the whole network or following one compulsory sequence |
+| A collection or space | An entry point, meaningful reading order, available branches, current place and a way out except at the root | Traversing the whole network to discover the available choices |
 | An operation | A discoverable name, target, effect, availability, help on demand and an accessible outcome | Hover, precise dragging, speech, vision or an assistant as the sole route |
 | A running operation | Progress when useful, whether it can still be stopped, what completed and how to recover | Guessing whether interruption reversed a committed effect |
 

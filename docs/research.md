@@ -42,6 +42,8 @@ The [transformation trials](research/dictate.md#transformation-library-19-decemb
 follow a custom operation through dictation and linked reading.
 [Voicecore controls](research/dictate.md#native-voicecore-controls-19-december-2026)
 exercise subscription changes, shared reader controls and speech playback.
+[Downloads and shortcut profiles](research/dictate.md#downloads-and-shortcut-profiles)
+covers installation, signal gaps and one-off settings.
 
 | Task | Evidence |
 |---|---|

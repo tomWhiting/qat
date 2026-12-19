@@ -13,7 +13,15 @@ set --
 for file in *.swift; do
     if [ "$file" != Dictate.swift ]; then set -- "$@" "$file"; fi
 done
-sed '/^@main$/d' Dictate.swift > "$dir/Session.swift"
+# Exercise the real profile resolution and draft setup. Cut away the
+# destination lookup, permission prompt and device setup before compiling.
+awk '
+    /^@main$/ { next }
+    /^        rolling = background$/ { skip = 1; cuts++; next }
+    skip && /^    }$/ { skip = 0 }
+    !skip { print }
+    END { if (cuts != 1 || skip) exit 1 }
+' Dictate.swift > "$dir/Session.swift"
 cat >> "$dir/Session.swift" <<'SWIFT'
 
 @main @MainActor struct SessionTrial {
@@ -704,8 +712,10 @@ extension Dictate {
             inserted.removeAll()
             let words = test == "tail" ? "One. Two. Three. Four." : "rough"
             event("draft",words)
-            toggle()
-            if ["final","interrupt","expiry"].contains(test) { toggle() }
+            if test == "final" { finishShortcut(insert:true) }
+            else { toggle() }
+            if ["interrupt","expiry"].contains(test) { toggle() }
+            if test == "final" { expect(pendingInsert != nil,"finish shortcut arms insertion before final words") }
             if test == "expiry" {
                 expect(pendingInsert != nil,"early press armed")
                 try await Task.sleep(for:.milliseconds(15_300))
@@ -876,6 +886,23 @@ extension Dictate {
         expect(saved.count == 2 && saved[0].result.isEmpty && saved[0].rule.when == .sentences && saved[1].placement == .after,"saved operations exclude dictation contents")
         TakePresets.remember("Measurements")
         TakePresets.use(nil)
+        expect(TakePresets.sequence(named:"Measurements")?.map(\.rule) == saved.map(\.rule) && TakePresets.sequence == nil,"profile resolves the saved steps without changing defaults")
+        phase = .idle
+        let oldFloating = preferences.floating
+        let oldStream = preferences.stream
+        preferences.floating = true
+        preferences.stream = false
+        useProfile(ShortcutProfile(kind:.field))
+        expect(!floatingTake && liveText && cursorStreaming && skipRewrite && rewrite == nil && editor?.passes.isEmpty == true,"field shortcut bypasses all edits and forces live delivery")
+        closeEditor()
+        expect(!liveText && preferences.floating,"field shortcut leaves delivery defaults alone")
+        preferences.floating = false
+        useProfile(ShortcutProfile(kind:.draft,arrangement:"Measurements",model:"sonnet"))
+        expect(floatingTake && editor?.passes.map(\.rule) == saved.map(\.rule) && editor?.take.modelOverride == "sonnet","draft shortcut applies only its own arrangement and editing model")
+        closeEditor()
+        expect(!preferences.floating && TakePresets.sequence == nil,"draft shortcut keeps defaults")
+        preferences.stream = oldStream
+        preferences.floating = oldFloating
         TakePresets.recall("Measurements")
         expect(TakePresets.sequence?.map(\.rule) == saved.map(\.rule),"arrangement restores prompts and timing")
         TakePresets.use(nil)

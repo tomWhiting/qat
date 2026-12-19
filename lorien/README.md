@@ -16,6 +16,8 @@ Start with the [meter](API.md#a-first-particle-and-atom). Its value survives a r
 
 For a component of your own, keep its identity, state, actions and help together. Use Lorien to measure the shapes, place the parts and map input back to them. When parts move independently, [carry the last presented frame forward](API.md#move-divide-and-gather) so a reversal starts where the person saw it. The host supplies drawing, time, focus and platform accessibility.
 
+Try the [500-module exercise](web/tests/bank.rs) for [detail within a dock](API.md#fit-an-atom-to-its-dock) and the [navigation checks](components/tests/navigation.rs) for [guided entry and settling](API.md#choose-a-route-and-settle).
+
 ## Call Rust from Swift
 
 On macOS with Rust, just and the Apple developer tools, run `just swift` from `lorien/`. This command builds a Rust static library and runs a [Swift caller](tests/macos/layout.swift) without opening a window. It checks that a writing margin shares the right edge on a wide view and the bottom edge on a narrow one. A zero width must fail.

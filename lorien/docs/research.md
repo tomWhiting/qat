@@ -156,6 +156,10 @@ Use `node tests/browser.mjs "$CHROME" coast` and `coastQuiet` for the actual pag
 
 Final pack 320,225 bytes, SHA-256 `52b69ac7c76550735fecd47b3fda8f59a15e0c66539e6b975c6bf0d84d836611`. The 35 Rust and 12 host tests passed. All 32 journeys passed with each renderer. The [browser driver](../research/browser.mjs) measured p95 Divide / Enter callback times of 1.60 / 1.00 ms for Canvas and 1.00 / 0.60 ms for WebGPU. Both stopped drawing for all 15 idle opportunities. The first `just bench` geometry sample set had p95 175.46 µs and maximum 1,179.04 µs, beyond the 1 ms aim. Two subsequent isolated `node research/frame.mjs` runs had p95 119.00 and 119.08 µs and maxima 199.71 and 189.17 µs. Each comprised 5,000 samples. The cause of the outlier is unknown. Geometry sampling excludes browser input.
 
+19 December 2026, working tree on `41a6290162f8`, arm64 macOS. The sweep above now runs through [Rust compiled to Wasm](../web/src/abi.rs). All 1,500 fading, 180 sustained and 800 irregular cases passed. After `just check`, run `node tests/studies.mjs "$CHROME" webgpu 390 sound` and repeat for `pulse`, then both at 1200. Both widths passed the same fixed-pointer sequence through two levels and back. Duet passed `wheel`, `through`, `continuousWheel`, `coast`, `coastQuiet` and `smallWheel` on WebGPU. Relay passed at 390. The isolated headless profiles used the build directory. Display-link warnings preclude conclusions about physical cadence. The [500-module case](../web/tests/bank.rs) checks the public Rust score and dock choices without running 500 audio engines or measuring GPU throughput.
+
+A 16 ms input stream with 320 ms of flight exposed a stuck landing. The first implementation required 92% of the peak forever. After 40 → 36 or 60 → 40 pixels per event, nothing passed in 4.8 seconds. Resetting the reference every 260 ms leaked 36 of 1,500 flicks and blocked 6 of 180 sustained rolls. A 280 ms falling reference leaked two flicks. With a 400 ms falling reference the [compiled sweep](../research/coast.mjs) admitted 40 → 40 at 352 ms, 40 → 36 at 352 ms and 60 → 40 at 736 ms. All previous schedules passed. These are synthetic event timestamps.
+
 ## Do the same margin landmarks survive extraction?
 
 On the host and parent revision above, preserved the packed page and release Wasm before extracting the margin. The reference Wasm SHA-256 was `e7736224aa2888ac25611b6448f3da1f338a1bebe4ba295097a4fb59a4c5cd53`. The new release Wasm was `61f5d4d6e29dda68310d304284d9361c7ab390fb5b0ec32f62de8ff4159b8264`.
@@ -392,3 +396,22 @@ Repeat the [two host checks](../research/rendering-trial/README.md) for Playback
 Working tree on `2b87b90`, arm64 macOS, rustc 1.100.1 and Node 26.13.1. Run `just check`, `just bench` and `node research/nearest.mjs`. On three poses, 300 queries each, the largest difference from the exhaustive distance was 1.14 × 10⁻¹³ logical pixels. The 5,000 warmed geometry frames used a fixed 1,179,648 byte Wasm buffer. Median was 114 µs, p95 127 µs, maximum 336 µs. This measures the instrument geometry only.
 
 The [packet test](../tests/relay.mjs) refuses a fresh child at 290 after 30, accepts 32.6 at 1% and rejects a misplaced centre while retaining the prior motion. It reorders the strokes and reverses a redirected leg. The Relay instance held 3,276,800 bytes without growth. Run `node tests/relay-browser.mjs "$CHROME" 390 webgpu` and repeat at 320 and 1280. All three passed in isolated headless Chrome. A profile under the build directory was used. The sandboxed launch stalled before context creation. The isolated retry emitted display-link warnings, so these journeys establish interaction and WebGPU submission only. Physical gesture feel, refresh rate and continuity across separate layouts remain unverified.
+
+## Dock and destination checks
+
+19 December 2026. On the same working tree, [a child dock](../components/tests/dock.rs) reported 40 × 150 instead of 220 × 150 before clipping the parent edge to the occupied interval. [Decimal zoom ratios](../components/tests/navigation.rs) previously returned `Fraction` at arrival. All four corners now enter a strict child dock across eight ratios and three attraction curves.
+
+To challenge the [bank test](../web/tests/bank.rs), change the sign of entry in the visit, then separately substitute 0.75 for the camera address. The previous round trip accepted both. The original pick must reach (256, 225) in the inspection view. The wrong track landed near (−339, 175), the wrong time near (−7244, 225). Both altered callers now fail.
+
+## Journey storage
+
+19 December 2026. Working tree on `41a6290162f8`, arm64 macOS 26.6.2, rustc 1.100.1. Run `cargo run --release --locked --offline -p lorien-components --example journey-size`. The [driver](../research/journey-size.rs) uses `size_of` with one-byte subject IDs. Release executable SHA-256 `e0c155a4e82fcdc35cce56303260e9716a7e14e0479bab74be2044e215db0679`.
+
+| Slots | Reserved legs | Journey bytes | Composition bytes including journey | Candidate leg array bytes |
+|---:|---:|---:|---:|---:|
+| 7 | 2 | 888 | 1,088 | 848 |
+| 10 | 2 | 1,224 | 1,504 | 1,184 |
+| 10 | 8 | 4,776 | 5,056 | 4,736 |
+| 100 | 2 | 11,304 | 13,832 | 11,264 |
+
+Protecting a pair while open adds 24 bytes per journey on this host. Adding the three rail endpoints to Station costs 416 bytes per native composition. The candidate array grows by 336 bytes. It lets a refused plan preserve the old route. Reserve only the legs needed for the reversible journey. Revisit storage if callers need many mostly empty routes. These are inline type sizes. They exclude packets and say nothing about peak stack, WebAssembly layout or process memory.

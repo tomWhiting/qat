@@ -47,7 +47,8 @@ impl Backend {
     }
 }
 
-const CHUNK: u64 = RATE / 10;
+// 40 ms per packet. The minimum item length is independent of pacing.
+const CHUNK: u64 = RATE / 25;
 const CHANNELS: &str = "text activity words pitch prosody rhythm turns energy rate scores sounds mood annotations emotions diarization speakers voice_tracks";
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
@@ -600,7 +601,7 @@ impl Live {
     ) -> io::Result<Self> {
         let (wake, mut notify) = io::pipe()?;
         let (changes, updates) = mpsc::sync_channel(1);
-        let (send, audio) = mpsc::sync_channel(12);
+        let (send, audio) = mpsc::sync_channel(30); // 1.2 s of queued audio
         let (output, events) = mpsc::sync_channel(32);
         let active = Arc::new(AtomicBool::new(true));
         let running = active.clone();
@@ -749,7 +750,7 @@ fn stream(
             }
             match audio.recv_timeout(Duration::from_millis(100)) {
                 Ok(block) if block.is_empty() => {
-                    if count < CHUNK as usize {
+                    if count < (RATE / 10) as usize {
                         return Err(io::Error::other("Need at least 100 ms of speech"));
                     }
                     resampler.process_into(&[last], &mut converted);

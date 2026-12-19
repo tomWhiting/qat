@@ -1,8 +1,9 @@
-import { division, travel, wheelLanding } from './travel.mjs'
+import { division, landings, travel } from './travel.mjs'
 /* study imports */
 const { instance: { exports: core } } = await WebAssembly.instantiate(
   Uint8Array.from(atob('/* wasm */'), (c) => c.charCodeAt(0)),
 )
+const wheelLanding = landings(core)
 const $ = (s) => document.querySelector(s)
 const stage = $('main'), quiet = matchMedia('(prefers-reduced-motion: reduce)')
 let W, H, dpr, surface = $('canvas')
@@ -111,7 +112,7 @@ function back() {
   restore = origins[depth - 1] || 'next'
   move(depth - 1)
 }
-function heading(context, title, status, next, go, action, act) {
+function heading(context, title, status, next, go, action, act, reverse = go === back) {
   write($('#context'), context)
   write($('h1'), title)
   write($('output'), status)
@@ -119,7 +120,7 @@ function heading(context, title, status, next, go, action, act) {
     const b = $(id)
     b.inert = !text
     b.classList.toggle('stowed', !text)
-    b.onclick = id === '#next' && go !== back
+    b.onclick = id === '#next' && !reverse
       ? () => {
         if (!motion.moving) click?.()
       }
@@ -185,6 +186,30 @@ const api = {
 }
 const mount = /* make study */ null
 const score = mount(name, api, core)
+// Native buttons can keep their DOM identity while their action changes.
+// Guard the browser's deferred activation as well as the score's own press.
+if ('presentation' in score) {
+  let pointer, space
+  addEventListener('pointerdown', (e) => {
+    if (e.isPrimary && !e.button) pointer = score.presentation
+  }, true)
+  addEventListener('click', (e) => {
+    if (!e.detail || !e.target.closest('button')) return
+    if (pointer !== score.presentation) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }, true)
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.repeat && e.target.closest('button')) e.preventDefault()
+    if (e.key === ' ' && !e.repeat) space = score.presentation
+  }, true)
+  addEventListener('keyup', (e) => {
+    if (e.key === ' ' && e.target.closest('button') && space !== score.presentation) {
+      e.preventDefault()
+    }
+  }, true)
+}
 function compose(now) {
   try {
     if (score.layers) {
@@ -304,6 +329,8 @@ stage.onlostpointercapture = stage.onpointercancel = (e) => {
   if (e.pointerId === drag?.id) cancel()
 }
 stage.onclick = (e) => {
+  // A captured press already resolved or cancelled its own release.
+  if (score.press && e.detail) return
   if (e.target === surface && !motion.moving) score.hit?.(...xy(e))
 }
 stage.addEventListener('wheel', (e) => {

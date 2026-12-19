@@ -1217,3 +1217,56 @@ bursts on the socket thread. It is not a throughput measurement. Revisit
 it with a long backlog on a loaded listener if recovery overruns again.
 No live microphone, personal recording, actual model request or paste
 into a third-party terminal was used for these regressions.
+
+## Downloads and shortcut profiles
+
+19 December 2026 · KKS Dictate 0.27.0 (34), working tree over 41a6290.
+The [controls](../../kks-reader/README.md#kks-dictate-for-mac) separate
+file installation, shared model selection and per-take editing. Several
+readers can share one download. Only an explicit switch changes the shared
+model. A shortcut resolves a saved arrangement on use, preserving the
+normal defaults. Revisit the 480 ms double-tap interval if single presses
+feel delayed or second presses often miss.
+
+- After `sh kks-reader/desktop/build.sh`, the app passed strict, deep
+  signature verification. `sh research/voice-control.sh` compiles the
+  client fixture and runs `node research/voice-native.mjs --controls`.
+  The disposable listener exercised opaque IDs, separate keys, a 5 GB
+  byte count still verifying, reconciliation after a lost POST, a failed
+  verification, empty timing series, shared reader conflicts and a
+  port-specific Mouth declaration. One missing measurement between two
+  consecutive successful sequences left the draft and final intact.
+- `bun research/dictation-admission.mjs` passed with 40 ms packets.
+  The separate `--overrun-test` recovered all 15 source blocks with one
+  final. The `--word-test` received timing, two drafts and completion.
+  The queue still holds 1.2 seconds of full packets. The lower packet
+  duration does not establish a latency gain on a live deployment.
+- Compile `research/dictation-controls.swift` with the same desktop sources
+  and flags as the voice-control driver. Its AppKit run passed shared
+  prefixes, hint text, profile persistence, single and double finish,
+  disabling quick finish and cancellation on a phase change.
+  `sh research/dictation-session.sh` passed 176 checks including raw field
+  setup, saved steps and model isolation, and an insertion armed before
+  final words. The fixture cuts off capture before device and field access.
+- `sh research/context-workspace.sh` passed one-shot clipboard summary and
+  selected key points, source ranges and replay without another rewrite.
+  The old driver omitted VoiceDelivery and expected manual menu changes to
+  disappear. The updated test distinguishes saved manual choices from
+  per-reading overrides. Tests used generated data and silent playback.
+  Real installation, microphone, shared services and physical key delivery
+  to another application remain untested.
+
+### Dictation presets, 19 December 2026 · 0.27.1 (35)
+
+An existing shortcut can still follow its saved arrangement. A new preset
+owns its steps, local guidance and timing, resolving shared prompts by ID.
+An empty list explicitly runs without transformations. Direct field delivery
+skips the list without deleting it. Reopen this choice if a field adapter
+can safely replace reviewed text in a changing destination.
+
+The AppKit controls fixture above reloaded an independent default preset,
+combined two live instructions, resolved an append every three paragraphs
+and a separate whole-document version, rejected an empty custom instruction,
+and bypassed the steps for Field. Removing the default cleared its selection.
+The signed build passed. This did not exercise a live microphone or editing
+service or drive the new settings controls with a mouse.

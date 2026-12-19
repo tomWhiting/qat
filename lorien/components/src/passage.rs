@@ -15,26 +15,95 @@ pub fn approach(
     ratio: f64,
     progress: f64,
 ) -> Result<Frame, Error> {
-    if !((0.0..=1.0).contains(&progress) && ratio > 0.0 && ratio <= 1.0) {
-        return Err(Error::Fraction);
+    Approach {
+        anchor,
+        pointer,
+        ratio,
+        attraction: Attraction::Gentle,
     }
-    let view = Area::rect(Point::default(), size.x, size.y)?;
-    let start = view.at(anchor.x, anchor.y)?;
-    let scale = ratio.powf(-progress);
-    let settle = progress * progress * 2.0f64.mul_add(-progress, 3.);
-    let pick = view.at(pointer.x, pointer.y)?;
-    let near = pick.toward(start, scale);
-    let position = near.toward(view.at(0.5, 0.5)?, settle);
-    Frame::new(
-        Point::new(
-            start.x.mul_add(-scale, position.x),
-            start.y.mul_add(-scale, position.y),
-        ),
-        Point::new(size.x * scale, 0.0),
-        Point::new(0.0, size.y * scale),
-    )
+    .frame(size, progress)
 }
 
+/// Capture the chosen subject and pointer in parent fractions at pickup.
+/// Only the allotted size and progress change during the approach.
+#[derive(Clone, Copy, Debug)]
+pub struct Approach {
+    pub anchor: Point,
+    pub pointer: Point,
+    pub ratio: f64,
+    pub attraction: Attraction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Attraction {
+    Straight,
+    Gentle,
+    Late,
+}
+
+impl Approach {
+    /// Use unit size for a nested dock and map the result through `Area::at`.
+    /// # Errors
+    /// Same checked domain as [approach].
+    pub fn frame(self, size: Point, progress: f64) -> Result<Frame, Error> {
+        let Self {
+            anchor,
+            pointer,
+            ratio,
+            attraction,
+        } = self;
+        if !((0.0..=1.0).contains(&progress) && ratio > 0.0 && ratio <= 1.0) {
+            return Err(Error::Fraction);
+        }
+        let view = Area::rect(Point::default(), size.x, size.y)?;
+        let start = view.at(anchor.x, anchor.y)?;
+        let scale = ratio.powf(-progress);
+        let smooth = |t: f64| t * t * 2_f64.mul_add(-t, 3.);
+        let pick = view.at(pointer.x, pointer.y)?;
+        if progress >= 1. {
+            // A decimal window can round just outside a strict child dock.
+            // Keep exact fits. Otherwise reserve only floating-point roundoff
+            // at the two edges, without widening the dock's input domain.
+            let fit = |at: f64, extent: f64| {
+                let half = ratio * 0.5;
+                let (lo, hi) = (at - half, at + half);
+                let span = extent * scale;
+                let origin = at.mul_add(-span, extent * 0.5);
+                if lo.mul_add(span, origin) >= 0. && hi.mul_add(span, origin) <= extent {
+                    return (origin, span);
+                }
+                let pad = 4. * f64::EPSILON * span;
+                let inner = 2_f64.mul_add(-pad, extent) / (hi - lo);
+                (lo.mul_add(-inner, pad), inner)
+            };
+            let (x, w) = fit(anchor.x, size.x);
+            let (y, h) = fit(anchor.y, size.y);
+            if !(w > 0. && h > 0.) {
+                return Err(Error::Precision);
+            }
+            return Frame::new(Point::new(x, y), Point::new(w, 0.), Point::new(0., h));
+        }
+        let position = if attraction == Attraction::Straight {
+            start.toward(view.at(0.5, 0.5)?, progress)
+        } else {
+            let settle = smooth(if attraction == Attraction::Late {
+                progress.powi(3)
+            } else {
+                progress
+            });
+            let near = pick.toward(start, scale);
+            near.toward(view.at(0.5, 0.5)?, settle)
+        };
+        Frame::new(
+            Point::new(
+                start.x.mul_add(-scale, position.x),
+                start.y.mul_add(-scale, position.y),
+            ),
+            Point::new(size.x * scale, 0.0),
+            Point::new(0.0, size.y * scale),
+        )
+    }
+}
 /// Four arcs with up to 64 intervals each, four tangents and closure.
 pub const CAPACITY: usize = 261;
 

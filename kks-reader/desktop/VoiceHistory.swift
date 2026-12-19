@@ -265,7 +265,11 @@ final class VoiceHistory {
             add(lo,hi,"Voice \(voiceNumbers[key]!)" + detail)
             marks[marks.count-1].voiceKey = key
         }
-        if channel == "emotions", let batch = data as? Object, let readings = batch["readings"] as? [Object] {
+        if channel == "unavailable" {
+            if let reader = fields["reader"] as? String, let status = fields["status"] as? String {
+                add(a,b,reader + " · " + status)
+            }
+        } else if channel == "emotions", let batch = data as? Object, let readings = batch["readings"] as? [Object] {
             for reading in readings {
                 let source = reading["reader"] as? String ?? "Emotion"
                 let late = batch["late"] as? Bool == true ? " · late" : ""

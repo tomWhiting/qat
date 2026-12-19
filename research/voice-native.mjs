@@ -12,16 +12,40 @@ import {mkdirSync} from 'node:fs'
 const helpers = resolve('kks-reader/target/KKS Dictate.app/Contents/Helpers')
 const work = resolve('kks-reader/target/measure/native-voice')
 mkdirSync(work,{recursive:true})
-let switches=0, refreshed=0
+let switches=0, refreshed=0, installs=0, checked=0, mouthChanges=0
+const declaration={styles:['alpha'],voice:{name:'fixture-model',admission:{voice:'alpha'}}}
 const server = createServer(async(req,res)=>{
+  if(req.url==='/v1/downloads'){
+    assert.equal(req.headers.authorization,'Bearer download-only')
+    const item={id:'tiny.en',title:'Tiny',received_bytes:5000000000,total_bytes:5000000000,state:'present'}
+    if(req.method==='POST'){
+      const data=[]
+      for await(const chunk of req)data.push(chunk)
+      assert.deepEqual(JSON.parse(Buffer.concat(data)),{id:'tiny.en'})
+      installs++
+      checked=0
+      if(installs===2){req.socket.destroy();return}
+      res.statusCode=202
+      return res.end(JSON.stringify({...item,state:'verifying'}))
+    }
+    if(installs===1) item.state=++checked===1?'verifying':'installed'
+    if(installs===2) {item.state='failed';item.error='fixture mismatch'}
+    return res.end(JSON.stringify({active:item.state==='verifying'?item.id:null,items:[item]}))
+  }
+  if(req.url==='/v1/realtime/metrics'){
+    assert.equal(req.headers.authorization,'Bearer fixture')
+    return res.end(JSON.stringify({items:{started:5},first_draft_ms:{count:0,p50:null},
+      readers:{'custom-1':{outcomes:{skipped:2},work_ms:{count:2,p95:30}}}}))
+  }
   if(!req.headers.authorization){
+    if(req.url==='/v1/catalogue')return res.end(JSON.stringify([{id:'tiny.en',family:'words',title:'Tiny',artifact_bytes:5000000000}]))
     res.setHeader('Content-Type','application/json')
     if(req.url==='/health'){
       res.statusCode=503
       return res.end(JSON.stringify({reader:'unavailable',sessions:{active:0,capacity:1}}))
     }
     assert.equal(req.url,'/v1/models')
-    const reply={live:'same',words:['same'],signals:[{name:'emotion',kind:'Scores',enabled:switches===0}]}
+    const reply={live:'same',words:['same','custom'],details:[{id:'custom',catalogue_id:'tiny.en'}],signals:[{name:'emotion',kind:'Scores',enabled:switches===0}]}
     if(req.method==='POST'){
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
@@ -36,6 +60,20 @@ const server = createServer(async(req,res)=>{
     return res.end(JSON.stringify(reply))
   }
   assert.equal(req.headers.authorization,'Bearer fixture')
+  if(req.url==='/v1/models' && req.method==='POST'){
+    const chunks=[]
+    for await(const chunk of req)chunks.push(chunk)
+    const data=Buffer.concat(chunks)
+    assert.equal(Number(req.headers['content-length']),data.length)
+    assert.equal(req.headers['transfer-encoding'],undefined)
+    assert.deepEqual(JSON.parse(data),declaration)
+    mouthChanges++
+    res.statusCode=202
+    return res.end(JSON.stringify({live:'test',loading:'fixture-model',runtime:'cpu',outcome:'loading'}))
+  }
+  if(req.url==='/v1/models' && mouthChanges){
+    return res.end(JSON.stringify({models:['fixture-model'],live:'fixture-model',runtime:'cpu',outcome:'live'}))
+  }
   const out=JSON.stringify(req.url==='/v1/models' ? {models:['test'],live:'test',runtime:'cpu'} : {voices:['alpha','beta']})
   res.writeHead(200,{'Content-Length':Buffer.byteLength(out),'Content-Type':'application/json','Connection':'close'})
   res.end(out)
@@ -104,6 +142,8 @@ server.on('upgrade',(req,socket)=>{
         if(older) {legacyAppends++;return}
         if(++appends===1) {
           send({type:'measurement',channel:'text',item_id,start:0,end:1,sample_rate:16000,sequence:sequence++,data:'duplicate'})
+          assert(Buffer.from(m.audio,'base64').length<=1920)
+          send({type:'voicecore.measurement_unavailable',item_id,reader:'emotion',status:'skipped',start:0,end:1,sample_rate:16000,event_id:'evt_2'})
           send({type:'measurement',channel:'words',item_id,start:0,end:1,sample_rate:16000,sequence:sequence++,data:[]})
           send({type:'voicecore.draft',item_id,transcript:'hello'})
         }
@@ -136,7 +176,7 @@ server.listen(0,'127.0.0.1')
 await once(server,'listening')
 const port=String(server.address().port)
 const env={PATH:process.env.PATH,HOME:work,TMPDIR:work,XDG_CONFIG_HOME:work,KKS_DICTATION:'local',
-  KKS_VOICE_TOKEN:'fixture',KKS_MOUTH_TOKEN:'fixture',KKS_VOICE_PORT:port,KKS_MOUTH_PORT:port,
+  [`KKS_MOUTH_PROFILES_${port}`]:JSON.stringify([declaration]),KKS_VOICE_TOKEN:'fixture',KKS_VOICE_DOWNLOAD_TOKEN:'download-only',KKS_MOUTH_TOKEN:'fixture',KKS_VOICE_PORT:port,KKS_MOUTH_PORT:port,
   KKS_VOICE:'alpha.8+beta.2',KKS_SPEED:'1.15',KKS_SPEECH:'voicecore',KKS_MPV_ARGS:'--ao=null',
   KKS_VOICE_CHANNELS:'words sounds recognition'}
 async function run(name,args,begin,event){
@@ -152,7 +192,7 @@ try {
   assert.equal(attempts,0)
   assert.equal(appends,0)
   console.log('Authenticated voice and channel discovery, no capture')
-  let final=false, sawDraft=false, sawWords=false
+  let final=false, sawDraft=false, sawWords=false, sawGap=false
   function choose(s,names){
     const bytes=Buffer.from(names)
     s.write(Buffer.concat([Buffer.from([255,255,255,255,bytes.length,0]),bytes]))
@@ -166,6 +206,7 @@ try {
       for(let i=0;i<4;i++)s.write(block)
     }
     if(m.kind==='signal'){
+      if(m.original==='unavailable'){assert.equal(JSON.parse(m.text).reader,'emotion');sawGap=true;return}
       assert.equal(m.original,'words')
       assert.equal(JSON.parse(m.text).sequence,1)
       sawWords=true
@@ -187,7 +228,7 @@ try {
     }
     if(m.kind==='final') {assert.equal(m.text,'final words'); final=true}
   })
-  assert(final && sawDraft && sawWords && attempts===3)
+  assert(final && sawDraft && sawWords && sawGap && attempts===3)
   console.log('Unavailable and unconsented signals excluded, refusal retained words, next change accepted, one final')
   older=true
   await run('kks-recent',['--voice-capabilities','local'],s=>s.end(),m=>assert.equal(m.info,null))
@@ -208,6 +249,8 @@ try {
   if(process.argv.includes('--controls')){
     const child=spawn(resolve('kks-reader/target/measure/voice-control'),[port],{env,stdio:'inherit',timeout:20000})
     assert.deepEqual(await once(child,'close'),[0,null])
+    assert.equal(mouthChanges,1)
+    assert.equal(installs,2)
     assert.equal(switches,3)
     assert.equal(refreshed,1)
   }

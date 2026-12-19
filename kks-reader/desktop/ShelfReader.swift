@@ -8,7 +8,7 @@ enum Helper {
         p.arguments = arguments
         p.standardInput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        var env = ProcessInfo.processInfo.environment
+        var env = HelperEnvironment.values
         if name != "kks-recent" || arguments.last != "local" { env.removeValue(forKey:"KKS_VOICE_TOKEN") }
         if name != "kks-recent" || arguments.last != "remote" { env.removeValue(forKey:"KKS_VOICE_TUNNEL_TOKEN") }
         if name == "kks-recent", arguments == ["--voice-capabilities","remote"] {

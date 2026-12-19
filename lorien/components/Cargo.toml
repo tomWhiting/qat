@@ -18,6 +18,10 @@ name = "margin-samples"
 path = "../research/margin.rs"
 
 [[example]]
+name = "journey-size"
+path = "../research/journey-size.rs"
+
+[[example]]
 name = "margin-bridge"
 path = "../bridge/margin.rs"
 crate-type = ["staticlib"]

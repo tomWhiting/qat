@@ -30,6 +30,31 @@ async function choose(which) {
   assert.equal(await read(doc + '.documentElement.scrollWidth'), width)
   await shot(which)
 }
+// Use a fixed pointer and clock in both studies. Let the first level
+// settle before the tail so an animation cannot conceal a second entry.
+async function wheelStops() {
+  const roll = (deltas, start) =>
+    read(`(()=>{
+      const host=${stage}, r=host.getBoundingClientRect()
+      for (const [i, deltaY] of [${deltas}].entries()) {
+        const event=new WheelEvent("wheel",{deltaY,clientX:r.left+8,clientY:r.top+8,cancelable:true})
+        Object.defineProperty(event,"timeStamp",{value:${start}+i*40})
+        host.dispatchEvent(event)
+      }
+      return new Promise(resolve=>host.ownerDocument.defaultView.requestAnimationFrame(()=>resolve(true)))
+    })()`)
+  await roll([-40], 0)
+  await at(1)
+  await roll([-35, -28, -20, -16, -12, -10, -8, -6, -4, -3], 40)
+  await at(1)
+  await roll([-40], 440)
+  await at(2)
+  await roll([60], 480)
+  await at(1)
+  // A deliberate slower roll still has to leave this landing.
+  await roll(Array(20).fill(40), 520)
+  await at(0)
+}
 const click = async (id, n) => {
   await read(el(id) + '.click()')
   await at(n)
@@ -52,11 +77,14 @@ const mouse = (type, x, y) =>
     buttons: type === 'mouseReleased' ? 0 : 1,
     clickCount: 1,
   })
-async function pull(id, dx, dy, cancel = false) {
-  const [x, y] = await read(
+function centre(id) {
+  return read(
     '(()=>{const a=' + frame + '.getBoundingClientRect(),b=' + el(id) +
       '.getBoundingClientRect();return [a.x+b.x+b.width/2,a.y+b.y+b.height/2]})()',
   )
+}
+async function pull(id, dx, dy, cancel = false) {
+  const [x, y] = await centre(id)
   for (const [i, event] of ['mousePressed', 'mouseMoved', 'mouseReleased'].entries()) {
     if (cancel && i === 2) await key('Escape', 27)
     await send('Input.dispatchMouseEvent', {
@@ -169,6 +197,7 @@ try {
   }
   if (!['data', 'sound'].includes(process.argv[5])) {
     await choose('pulse')
+    await wheelStops()
     await click('next', 1)
     await until(el('peak') + '!==null')
     await shot('graph')
@@ -209,11 +238,45 @@ try {
     await click('action', 3)
     await until(frame + '.contentWindow.audio?.state==="running"')
     await choose('station')
+    await wheelStops()
     await until(
       'document.querySelector(\'iframe[title="Mixer"]\').contentWindow.audio.state==="suspended"',
     )
     await click('next', 1)
     await shot('map')
+    // The browser dispatches click to the current handler on the reused button.
+    // Hold through a change of subject, then through a return to the same one.
+    const follow = async (route, name) => {
+      await read(el(route) + '.click()')
+      await until(doc + '.querySelector("h1").textContent.includes("' + name + '")')
+      await at(1)
+    }
+    const consolePoint = await centre('terminal')
+    const stillOnMap = async () => {
+      await read(
+        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+      )
+      assert.equal(await read(stage + '.dataset.depth'), '1')
+    }
+    await mouse('mousePressed', ...consolePoint)
+    await follow('route-0-1', 'Nova')
+    await mouse('mouseReleased', ...consolePoint)
+    await stillOnMap()
+    await read(el('next') + '.focus()')
+    const space = (type) =>
+      send('Input.dispatchKeyEvent', {
+        type,
+        key: ' ',
+        code: 'Space',
+        windowsVirtualKeyCode: 32,
+      })
+    await space('keyDown')
+    await follow('route-1-0', 'Desi')
+    await follow('route-0-1', 'Nova')
+    assert.equal(await read(doc + '.activeElement.id'), 'next')
+    await space('keyUp')
+    await stillOnMap()
+    await follow('route-1-0', 'Desi')
     if (width > 600) {
       await read(
         '(()=>{const win=' + frame +

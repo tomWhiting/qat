@@ -108,6 +108,9 @@ default to `pbpaste` and `pbcopy` and accept `KKS_CLIPBOARD_CMD` and
 
 ## KKS Dictate for Mac
 
+Editing the app? The [desktop code map](desktop/README.md) points to the
+settings, panels, key bindings and dictation pipeline.
+
 Open `target/KKS Dictate.app` from this directory. The mic icon in the
 menu bar is the app. Opening it starts no recording. Under **Field access
 needed**, request access for this copy and allow KKS Dictate in macOS
@@ -118,10 +121,9 @@ this copy into the list. Reopen the menu to check **Field access granted**.
 starting a take. The first dictation requests microphone permission. After
 granting it, return to your field and start again.
 
-**Settings…** opens a single scrolling page. The sidebar jumps to a section.
+**Settings…** has a searchable sidebar.
 
-- **Dictation** picks the input device, background history length and
-  the Mac or Rocket Fish. The selection persists across launches. The model
+- **Mic & service** picks the input device and This Mac or Rocket Fish. The selection persists across launches. The model
   list comes from the selected listener. **Apply** changes transcription
   for everyone using that listener. Wait for the live name to change before
   starting. Refresh reads the current state without requesting a switch.
@@ -133,6 +135,29 @@ granting it, return to your field and start again.
   there is one. For example, assign ⌃⌥D to Dictate and ⌃⌥D then C to
   Start without cleanup or additions. Clear or reset a shortcut on its row.
   Keep as draft is active only during a take.
+- **Dictation → New preset** creates a named configuration. Choose Field
+  for unprocessed text, streamed or inserted when you stop. Choose Floating
+  draft to build a sequence. **Add step** offers the library and your own
+  instructions at each stage. Choose the output and timing on each row.
+  Reorder within a stage, turn steps off independently, or add guidance
+  specific to this preset. The editing model is optional. Field skips the
+  sequence and switching back to Floating draft restores it.
+- **Copy steps from** starts an independent sequence from the current
+  defaults or a saved arrangement. Existing linked shortcuts keep following
+  their source until you choose **Edit a copy**. Changes to a shared prompt
+  still apply on the next take.
+- **Reader → New preset** pairs a selection or clipboard with a reading
+  prompt. Record a shortcut on any preset or under **Shortcuts**. You can
+  also run it from **mic menu → Presets** without assigning keys. The
+  **Default Dictate key** picker sets which preset ordinary Dictate uses.
+- **Quick finish** is on by default for a repeated Dictate or profile trigger.
+  For example, record ⌥; twice. Use both strokes to start. While recording,
+  press once to finish or twice within 480 ms to finish and insert once the
+  draft is ready. Place the cursor first. Changing destination or editing
+  disarms the pending insertion. A direct field take already inserts as it
+  goes. Other profile shortcuts can be repeated in full to finish. A single
+  shortcut on that key or a dedicated Finish binding takes precedence.
+  The shortcut hint shows the next keys. Esc cancels a pending sequence.
 - **Reader** sets the speech engine, voice or blend, speed and wording for the next
   read. As written reads the original. Choosing a transformation sends the
   selection or document to Claude. Reader keeps the original in place.
@@ -530,8 +555,22 @@ session use. **Model catalogue** searches the listener’s published files
 by name, family and reader ID. It shows file sizes and any matching readers.
 Only configured transcription IDs in the listener’s model list are selectable.
 Custom IDs without a catalogue entry still appear in the model picker.
-Choose **Select**, then **Apply** to change the shared listener. Discovery
-is a snapshot and reserves no session.
+Choose **Select**, then **Apply** to change the shared listener while idle.
+Discovery is a snapshot and reserves no session.
+
+If the listener advertises downloads, choose **Download** on an absent
+model or **Verify** for files already present. Watch verification through
+**Installed**. A complete byte count can still fail. Only one job can run
+per host. Hiding the catalogue stops local polling. Reopen to check the
+server. Installing a model leaves the active recogniser alone. Some files
+have no configured reader.
+
+**Listener performance** shows shared timing samples, including first draft,
+draft gaps, commit, queue time and reader work. These clocks can overlap.
+First draft starts at the first append and ends at the server send.
+KKS sends 40 ms audio packets and still requires 100 ms for a commit.
+A skipped or failed supplementary reading appears in **Voice timeline →
+Signals** with its reader and time range. Dictation continues.
 
 Open **Settings → Voicecore** while idle. The first visit discovers signals
 automatically. **Discover signals** refreshes the list. A failed refresh
@@ -578,7 +617,19 @@ the launching process environment. `KKS_VOICE_TOKEN` is for local realtime
 transcription, `KKS_VOICE_TUNNEL_TOKEN` for a direct transcription forward
 and `KKS_MOUTH_TOKEN` for Mouth. The optional `KKS_MOUTH_PORT` supplies the
 initial port. Trusted management routes remain separate from the realtime
-credentials. No tokens belong in style fields or voice reference files.
+credentials. Downloads and listener timings use the transcription key.
+For independently keyed downloads on a keyless listener, set
+`KKS_VOICE_DOWNLOAD_TOKEN` or `KKS_VOICE_TUNNEL_DOWNLOAD_TOKEN` on the
+corresponding route. No tokens belong in style fields or voice reference files.
+
+Operators can publish a curated list of replacement speech models for a
+specific forwarded port. Set `KKS_MOUTH_PROFILES_47445` (substitute the
+actual port) to a JSON array of declarations from that host. Each object
+contains `styles` and a full `voice` Kokoro configuration, including the
+default admission style, verified files and admission bounds. After
+**Discover voices**, **Replace shared speech model** requires confirmation
+because it replaces every resident model for everyone on that port. For a
+one-off voice change choose a style instead.
 
 ### Voice timeline
 

@@ -1,6 +1,6 @@
 import { callouts } from './guide.mjs'
 import { fit, noteDrag, pitchStep, separate } from './gesture.mjs'
-import { approach, scrollIntent, travel, wheelLanding } from './travel.mjs'
+import { approach, landings, scrollIntent, travel } from './travel.mjs'
 import { margin } from './margin.mjs'
 import { glyph } from '../../ops-bench/ui/glyph.ts'
 import { instrument, pitchName, steps } from './voice.mjs'
@@ -15,6 +15,7 @@ const percent = (t) => Math.round(t * 100) + '%'
 const { instance: { exports: core } } = await WebAssembly.instantiate(
   Uint8Array.from(atob('/* wasm */'), (s) => s.charCodeAt(0)),
 )
+const wheelLanding = landings(core)
 const N = core.lorien_count()
 let W, H, dpr, stacked, surface = $('#ink')
 /* painter */

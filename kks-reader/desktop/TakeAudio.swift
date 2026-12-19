@@ -288,7 +288,7 @@ private final class AudioStore: @unchecked Sendable {
         child.standardInput = clip.file
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
-        var env = ProcessInfo.processInfo.environment
+        var env = HelperEnvironment.values
         env.removeValue(forKey:"KKS_MOUTH_TOKEN")
         env.removeValue(forKey:remote ? "KKS_VOICE_TOKEN" : "KKS_VOICE_TUNNEL_TOKEN")
         env["KKS_DICTATION"] = remote ? "remote" : "local"

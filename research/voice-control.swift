@@ -6,6 +6,12 @@ import Foundation
         let name = "au.ablative.kks.control-test." + UUID().uuidString
         let defaults = UserDefaults(suiteName:name)!
         defer { defaults.removePersistentDomain(forName:name) }
+        precondition(HelperEnvironment.values["KKS_VOICE_DOWNLOAD_TOKEN"] == nil &&
+                     !HelperEnvironment.values.keys.contains { $0.hasPrefix("KKS_MOUTH_PROFILES_") })
+        let declarations = try MouthProfile.configured(CommandLine.arguments[1])
+        precondition(declarations.count == 1 && declarations[0].id == "fixture-model")
+        try await declarations[0].activate()
+        print("Operator speech declaration, fixed length and live confirmation")
         let prefs = Preferences(HotKeys(defaults:defaults),defaults:defaults)
         precondition(!prefs.remote && VoiceModels.port(remote:false) == UInt16(CommandLine.arguments[1]))
         func settled() async throws {
@@ -17,6 +23,25 @@ import Foundation
         guard let source = prefs.models?.signals?.first else { throw WorkspaceError(prefs.status) }
         precondition(source.name == "emotion" && source.enabled)
         precondition(prefs.health == "unavailable · 0 of 1 sessions in use")
+        let catalogue = try await VoiceModels.catalogue(remote:false)
+        precondition(prefs.models?.readers(for:catalogue[0]).first?.id == "custom")
+        let metrics = try await VoiceModels.metrics(remote:false)
+        precondition(metrics.first_draft_ms?.count == 0 && metrics.readers?["custom-1"]?.work_ms?.p95 == 30)
+        let transfers = ListenerDownloads()
+        var refreshes = 0
+        func check(_ id:String?) async throws {
+            transfers.start(remote:false,install:id) { refreshes += 1 }
+            for _ in 0..<200 where !transfers.canStart { try await Task.sleep(for:.milliseconds(20)) }
+            precondition(transfers.canStart)
+        }
+        try await check(nil)
+        precondition(transfers.items["tiny.en"]?.state == "present")
+        try await check("tiny.en")
+        precondition(refreshes == 1 && transfers.items["tiny.en"]?.state == "installed")
+        try await check("tiny.en")
+        precondition(refreshes == 1 && transfers.items["tiny.en"]?.error == "fixture mismatch")
+        precondition(prefs.models?.live == "same")
+        print("Opaque discovery, independent keys, verification at 5 GB, lost POST reconciliation and aggregate timings")
         prefs.active = true
         prefs.refresh(signal:source)
         precondition(!prefs.busy)
@@ -47,6 +72,8 @@ import Foundation
         try signal("speakers",[["coverage":"final","start":0,"end":90,"labels":[]]])
         history.dismissEmotion()
         precondition(history.clip(0..<100)!.marks.allSatisfy{$0.channel == "sounds"})
+        try history.accept(Reading(kind:"signal",text:#"{"reader":"opaque","start":12,"end":35,"status":"late_failed"}"#,original:"unavailable",level:0))
+        precondition(history.clip(0..<100)!.marks.contains{$0.channel == "unavailable" && $0.label == "opaque · late_failed" && $0.start == 12 && $0.end == 35})
         print("Overlapping sounds, provisional speaker withdrawal, emotion abstention and dismissal")
         let packet = try Worker.channelPacket("text",system:false)
         let mac = try Worker.channelPacket("text",system:true)

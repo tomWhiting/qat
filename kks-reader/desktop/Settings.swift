@@ -31,11 +31,13 @@ final class Preferences: ObservableObject {
     let gate = GateMonitor()
     @Published var active = false
     @Published var busy = false
+    @Published var settingsVisible = false
     @Published var fixedService = false
     @Published var health = ""
     @Published var models: VoiceModels?
     @Published var catalogue: [VoiceModels.Artifact]?
     @Published var catalogueMessage = ""
+    private var readiness: Task<VoiceModels.Health?,Never>?
     private var inventory: Task<Void,Never>?
     @Published var delivery: VoiceDelivery?
     @Published var channelsMessage = ""
@@ -77,7 +79,7 @@ final class Preferences: ObservableObject {
     @Published var small: Bool {
         didSet { defaults.set(small, forKey: "smallChip") }
     }
-    enum Command { case record(Binding), clear(Binding), reset(Binding), vocabulary, access, reveal, widgets, reload }
+    enum Command { case record(Binding), recordProfile(UUID), clear(Binding), reset(Binding), vocabulary, access, reveal, widgets, reload }
     var run: (Command) -> Void = { _ in }
     var remember: (Bool) -> Void = { _ in }
     private var request: Task<Void, Never>?
@@ -96,13 +98,14 @@ final class Preferences: ObservableObject {
 
     func cancel() {
         generation = UUID()
+        readiness?.cancel()
         inventory?.cancel()
         request?.cancel()
         request = nil
         busy = false
     }
 
-    func refresh(apply: Bool = false, signal: VoiceModels.Signal? = nil) {
+    func refresh(apply: Bool = false, signal: VoiceModels.Signal? = nil, preserveChoice:Bool = false) {
         if signal != nil && (active || busy) { return }
         guard !apply || (!active && !busy && models?.words.contains(selected) == true) else { return }
         cancel()
@@ -110,6 +113,7 @@ final class Preferences: ObservableObject {
         let route = remote
         let change = apply ? selected : nil
         if !apply && signal == nil {
+            readiness = Task { try? await VoiceModels.health(remote:route) }
             catalogueMessage = "Reading catalogue…"
             inventory = Task { [weak self] in
                 do {
@@ -122,37 +126,42 @@ final class Preferences: ObservableObject {
                     self.catalogueMessage = self.catalogue == nil ? "Catalogue unavailable for this listener." : "Catalogue refresh failed. Showing the last list."
                 }
             }
-        } else { catalogueMessage = "" }
+        } else { readiness = nil; catalogueMessage = "" }
+        let probe = readiness
         busy = true
         status = apply ? "Requesting \(selected)…" : "Reading listener…"
         request = Task { [weak self] in
             do {
                 var reply = try await VoiceModels.request(remote: route, select: change, signal:signal)
+                let deadline = ContinuousClock.now.advanced(by:.seconds(45))
                 for attempt in 0...60 {
                     guard let self, self.generation == token, self.remote == route else { return }
                     self.fixedService = false
                     self.models = reply
                     if reply.loading == nil {
-                        self.selected = reply.live
+                        if !preserveChoice || !reply.words.contains(self.selected) { self.selected = reply.live }
                         self.status = "Live · " + reply.live + (reply.runtime.map { " · " + $0 } ?? "")
                         if let pool = reply.reader { self.status += " · " + pool }
-                        if reply.outcome == "refused", let reason = reply.refused { self.status += " · " + reason }
+                        let refused = (reply.refused_model == (change ?? signal?.name) && reply.outcome == "refused") ? reply.refused : nil
                         if change != nil { self.delivery = nil }
                         if let signal {
                             let changed = reply.signals?.contains { $0.name == signal.name && $0.enabled != signal.enabled } == true
-                            self.status += changed ? " · Reader updated" : " · " + (reply.refused ?? "Reader change unconfirmed")
+                            self.status += changed ? " · Reader updated" : " · " + (refused ?? "Reader change unconfirmed")
                             self.delivery = nil
                         }
                         if let change, reply.live != change {
-                            self.status += " · " + (reply.refused ?? "Switch did not take effect")
+                            self.status += " · " + (refused ?? "Switch did not take effect")
                         }
-                        let current = try? await VoiceModels.health(remote:route)
+                        let current:VoiceModels.Health?
+                        if let probe, attempt == 0 { current = await probe.value }
+                        else { current = try? await VoiceModels.health(remote:route) }
                         guard self.generation == token else { return }
                         self.health = current?.summary ?? "Session availability unknown"
                         self.busy = false
                         return
                     }
-                    guard attempt < 60 else {
+                    self.selected = reply.live
+                    guard attempt < 60, ContinuousClock.now < deadline else {
                         self.status = "Still loading · last live model " + reply.live + ". Refresh to check."
                         self.busy = false
                         return
@@ -170,7 +179,9 @@ final class Preferences: ObservableObject {
                     self.models = snapshot
                     self.selected = snapshot.live
                 }
-                let current = try? await VoiceModels.health(remote:route)
+                let current:VoiceModels.Health?
+                if let probe { current = await probe.value }
+                else { current = try? await VoiceModels.health(remote:route) }
                 guard self.generation == token else { return }
                 self.health = current?.summary ?? "Session availability unknown"
                 self.busy = false
@@ -212,12 +223,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
     private func present() {
         prefs.gate.visible = true
+        prefs.settingsVisible = true
         prefs.message = ""
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
     func windowDidBecomeKey(_ notification: Notification) { prefs.trusted = AXIsProcessTrusted() }
-    func windowWillClose(_ notification: Notification) { prefs.gate.visible = false; prefs.gate.stop(); prefs.cancel() }
+    func windowDidMiniaturize(_ notification: Notification) { prefs.settingsVisible = false }
+    func windowDidDeminiaturize(_ notification: Notification) { prefs.settingsVisible = true }
+    func windowWillClose(_ notification: Notification) { prefs.settingsVisible = false; prefs.gate.visible = false; prefs.gate.stop(); prefs.cancel() }
 }
 
 enum SectionID: String, CaseIterable {
@@ -235,17 +249,17 @@ enum SectionID: String, CaseIterable {
     }
     var keywords:String {
         switch self {
-        case .input: "Microphone, device, Rocket Fish, Mac, transcription model, listener"
+        case .input: "Microphone, device, Rocket Fish, Mac, transcription model, listener, catalogue, downloads, performance, latency, metrics"
         case .detection: "Voice activity detection, VAD, Silero, WebRTC, test microphone, noise, quiet, threshold, pauses, paragraphs, overlap"
         case .signals: "Channels, signals, emotion, prosody, pitch, cleaned, recognition, timing, diarization"
         case .speakers: "Voice references, name, remember, forget, speaker recognition"
-        case .dictation: "Field, insertion, stream, copy, replacements, vocabulary, accessibility"
+        case .dictation: "Presets, profiles, stages, transformations, Field, insertion, stream, copy, replacements, vocabulary, accessibility"
         case .draft: "Countdown, rewrite, append, arrangements, defaults"
         case .rewrites: "Claude, Haiku, model, thinking, prompt, instructions, rules, cleanup, field preview"
-        case .reader: "Speech engine, voice, speed, playback, history, read aloud"
+        case .reader: "Presets, profiles, speech engine, voice, speed, playback, history, read aloud"
         case .appearance: "Font, blur, glass, colour, color, word highlight, contrast, position"
         case .chip: "Cursor, compact, meter, pointer"
-        case .shortcuts: "Keys, bindings, chords, hotkey"
+        case .shortcuts: "Keys, bindings, chords, hotkey, profiles, direct to field, finish and insert"
         case .context: "Clipboard, widget, copies, exclusions, Liminal"
         case .history: "Retention, saved audio, expiry, background recording, minutes"
         }
@@ -373,7 +387,7 @@ private struct SettingsPage: View {
 
     @ViewBuilder private func page(_ id:SectionID) -> some View {
         switch id {
-        case .input: input.disabled(prefs.active)
+        case .input: input
         case .detection: SpeechDetectionSettings(prefs:prefs)
         case .signals: VoiceDeliverySettings(prefs:prefs).id(prefs.remote)
         case .speakers: speakers.disabled(prefs.active)
@@ -412,27 +426,30 @@ private struct SettingsPage: View {
                     mediaType: .audio, position: .unspecified)
                 inputs = Set(devices.devices.map(\.localizedName)).sorted()
             }
+            .disabled(prefs.active)
             Picker("Transcription service", selection: $prefs.remote) {
                 Text("This Mac").tag(false)
                 Text("Rocket Fish").tag(true)
-            }.pickerStyle(.segmented).onChange(of: prefs.remote) { _, _ in prefs.refresh() }
+            }.pickerStyle(.segmented).disabled(prefs.active || prefs.busy).onChange(of: prefs.remote) { _, _ in prefs.refresh() }
             HStack {
                 Picker("Model", selection: $prefs.selected) {
                     if prefs.selected.isEmpty { Text("Select model").tag("") }
                     ForEach(prefs.models?.words ?? [], id: \.self) { id in
-                        Text(prefs.models?.details?.first(where:{ $0.id == id })?.title ?? id).tag(id)
+                        let info = prefs.models?.details?.first(where:{ $0.id == id })
+                        Text((info?.title ?? id) + (info?.runtime.map { " · " + $0 } ?? "")).tag(id)
                     }
                 }.disabled(prefs.busy || prefs.models == nil)
                 if !prefs.fixedService {
                     Button("Apply") { prefs.refresh(apply: true) }
-                        .disabled(prefs.busy || prefs.selected.isEmpty || prefs.models?.live == prefs.selected)
+                        .disabled(prefs.active || prefs.busy || prefs.selected.isEmpty || prefs.models?.live == prefs.selected)
                 }
                 Button { prefs.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh models").disabled(prefs.busy)
             }
             Text(prefs.status).font(.callout).textSelection(.enabled)
             if !prefs.health.isEmpty { Text("Last check · " + prefs.health).font(.caption) }
-            ModelCatalogue(prefs:prefs)
+            ModelCatalogue(prefs:prefs, visible:section == .input && prefs.settingsVisible).id(prefs.remote)
+            ListenerTimings(remote:prefs.remote, visible:section == .input && prefs.settingsVisible).id(prefs.remote)
             Text("The service is remembered on this Mac. Apply changes the model for everyone on this listener.")
                 .foregroundStyle(.secondary).font(.caption)
         }
@@ -507,6 +524,8 @@ private struct SettingsPage: View {
 
     private var dictation: some View {
         Group {
+            PresetSettings(prefs:prefs,keys:prefs.keys,reading:false)
+            Divider()
             Picker("Dictate into", selection: $prefs.floating) {
                 Text("Field").tag(false)
                 Text("Floating draft").tag(true)
@@ -553,6 +572,7 @@ private struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Find an action", text: $filter).textFieldStyle(.roundedBorder)
             Text("Press up to four keys in sequence. Pause 1.4 seconds to save. When shortcuts share a prefix, wait to run the shorter action or press Esc to cancel.").font(.caption).foregroundStyle(.secondary)
+            ProfileShortcuts(prefs:prefs,keys:prefs.keys,filter:filter)
             ForEach(["Dictation","Workspace","Reader","Capture"], id: \.self) { title in
                 let items = Binding.allCases.filter { $0.group == title && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)) }
                 if !items.isEmpty {
@@ -592,6 +612,7 @@ private struct SettingsPage: View {
             if speechMode != "direct" {
                 Text("Read sends the selected words or document to Claude. The original stays in Reader.").font(.caption).foregroundStyle(.secondary)
             }
+            PresetSettings(prefs:prefs,keys:prefs.keys,reading:true)
             SpeechDestination(localVoice:$voice)
             HStack {
                 Text("Speed")

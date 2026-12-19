@@ -1,6 +1,16 @@
 import Foundation
 import Darwin
 
+enum HelperEnvironment {
+    // Download credentials and operator declarations belong only to the desktop.
+    static var values: [String:String] {
+        ProcessInfo.processInfo.environment.filter { key,_ in
+            key != "KKS_VOICE_DOWNLOAD_TOKEN" && key != "KKS_VOICE_TUNNEL_DOWNLOAD_TOKEN" &&
+                !key.hasPrefix("KKS_MOUTH_PROFILES_")
+        }
+    }
+}
+
 struct Reading: Decodable, Sendable {
     let kind: String
     let text: String
@@ -22,7 +32,7 @@ final class Worker {
         let output = Pipe()
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/kks-recent")
         process.arguments = ["--desktop-worker"]
-        var env = ProcessInfo.processInfo.environment
+        var env = HelperEnvironment.values
         env.removeValue(forKey:"KKS_MOUTH_TOKEN")
         env.removeValue(forKey:remote ? "KKS_VOICE_TOKEN" : "KKS_VOICE_TUNNEL_TOKEN")
         if let selection = UserDefaults.standard.string(forKey:remote ? "remoteChannels" : "localChannels") {

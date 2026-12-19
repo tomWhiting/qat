@@ -32,6 +32,27 @@ impl<'pose> Slot<'pose> {
     pub const fn ink(self) -> Placement<'pose> {
         self.0
     }
+
+    // Only a joint presentation may attach a slot from another journey.
+    fn carry(self, local: Slot<'_>) -> Result<Self, Error> {
+        let offset = local.point().difference(local.0.origin);
+        let p = self.point();
+        let scale = self.separation();
+        let point =
+            Point::new(offset.x.mul_add(scale, p.x), offset.y.mul_add(scale, p.y)).check()?;
+        let separation = scale * local.separation();
+        if scale > 0.
+            && ((local.separation() > 0. && separation == 0.)
+                || (offset != Point::default() && point == p))
+        {
+            return Err(Error::Precision);
+        }
+        Ok(Self(Placement {
+            point,
+            separation,
+            ..self.0
+        }))
+    }
 }
 
 /// A point and how far its mark has separated from its source.
@@ -294,5 +315,257 @@ impl<const N: usize> Motion<N> {
             return Err(Error::Precision);
         }
         Ok(pose)
+    }
+}
+
+// Sampling is read-only. Nothing can advance while a sibling may still refuse.
+struct Sample<'pose, const N: usize> {
+    index: usize,
+    local: f64,
+    slots: [Slot<'pose>; N],
+}
+
+// An open pair must come back together, even if another instance has
+// identical subjects and geometry. Addresses change when Rust values move.
+#[derive(Debug, Clone, Copy)]
+enum Pair {
+    Free,
+    Outer(usize, usize),
+    Inner(usize),
+}
+
+/// A bounded series of connected movements with one reversible playhead.
+/// The caller supplies progress. No time, drawing or subject policy lives here.
+#[derive(Debug)]
+pub struct Journey<const N: usize, const LEGS: usize> {
+    legs: [Option<Motion<N>>; LEGS],
+    count: u16,
+    current: usize,
+    pair: Pair,
+}
+
+impl<const N: usize, const LEGS: usize> Journey<N, LEGS> {
+    /// Initially only the source is separate. The remaining slots ride it.
+    ///
+    /// # Errors
+    /// Reject empty storage or an invalid source.
+    pub fn new(source: Point) -> Result<Self, Error> {
+        let mut legs = [const { None }; LEGS];
+        *legs.first_mut().ok_or(Error::Capacity)? = Some(Motion::from_point(source)?);
+        Ok(Self {
+            legs,
+            count: 1,
+            current: 0,
+            pair: Pair::Free,
+        })
+    }
+
+    /// Replace the itinerary from the last accepted pose. Equal portions
+    /// of the unit interval go to each leg. A repeated plan is a redirect,
+    /// so call this only when the destinations change.
+    ///
+    /// # Errors
+    /// Reject an empty plan, more than LEGS or 65,535 destinations, or
+    /// any disconnected step. A refusal leaves the old journey usable.
+    pub fn plan(&mut self, stops: &[[Target; N]]) -> Result<(), Error> {
+        if !matches!(self.pair, Pair::Free) {
+            return Err(Error::Unrelated);
+        }
+        let count = u16::try_from(stops.len()).map_err(|_| Error::Capacity)?;
+        if count == 0 || stops.len() > LEGS {
+            return Err(Error::Capacity);
+        }
+        let mut legs = [const { None }; LEGS];
+        let mut previous = self.legs[self.current].as_ref().ok_or(Error::Capacity)?;
+        for (leg, &stop) in legs.iter_mut().zip(stops) {
+            let mut next = previous.to(stop)?;
+            // Only the first departure uses the retained sample. Subsequent
+            // departures inherit the preceding endpoint, including its joins.
+            next.shown = None;
+            previous = leg.insert(next);
+        }
+        // Even a second redirect before the first frame departs from here.
+        legs[0].as_mut().ok_or(Error::Capacity)?.shown = Some(0.);
+        self.legs = legs;
+        self.count = count;
+        self.current = 0;
+        Ok(())
+    }
+
+    /// Sample in either direction without traversing intervening frames.
+    ///
+    /// # Errors
+    /// Invalid progress or a rejected drawing leaves the playhead unchanged.
+    pub fn present<R>(
+        &mut self,
+        progress: f64,
+        build: impl for<'pose> FnOnce([Slot<'pose>; N]) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.present_tracking(progress, None, build)
+            .map(|(result, _)| result)
+    }
+
+    /// Follow this journey to a slot, then open a local journey there.
+    /// The shared stop is at half progress. Both arrays use the outer
+    /// coordinates and share one root mark at `through` and inner slot zero.
+    /// Report folds of the two tracked slots as in [`Self::present_tracking`].
+    /// Keep both journeys together while progress exceeds half. Return through
+    /// this same entrance before presenting or replanning either one alone.
+    ///
+    /// # Errors
+    /// Refuse a mismatched pair, missing or folded entrance, an inner route that no longer
+    /// starts at its seed, invalid progress, unrepresentable placement or
+    /// rejected drawing without advancing either journey.
+    pub fn unfold<const M: usize, const STEPS: usize, R>(
+        &mut self,
+        progress: f64,
+        through: usize,
+        inner: &mut Journey<M, STEPS>,
+        tracked: [Option<usize>; 2],
+        build: impl for<'pose> FnOnce([Slot<'pose>; N], [Slot<'pose>; M]) -> Result<R, Error>,
+    ) -> Result<(R, [bool; 2]), Error> {
+        let t = unit(progress)? * 2.;
+        // A redirect may have replaced the local point with an open view.
+        let start = inner.legs[0].as_ref().ok_or(Error::Capacity)?;
+        if start.from[0] != Target::At(start.origin)
+            || start.extent[0] < 1.
+            || start.from[1..]
+                .iter()
+                .any(|part| *part != Target::Joined(0))
+        {
+            return Err(Error::Unrelated);
+        }
+        let mut outer = self.sample(t.min(1.))?;
+        // A join i/n in the child has address (n+i)/(2n) in this journey.
+        // Subtracting 1 from the doubled address can miss i/n by one ulp.
+        // Recognise only the exact composite address, never its neighbours.
+        let n = f64::from(inner.count);
+        let local = (t - 1.).max(0.);
+        let i = (local * n).round();
+        let mut child = inner.sample(if t.to_bits() == ((n + i) / n).to_bits() {
+            i / n
+        } else {
+            local
+        })?;
+        let anchor = *outer.slots.get(through).ok_or(Error::Unrelated)?;
+        if t > 1. && anchor.separation() == 0. {
+            return Err(Error::Unrelated);
+        }
+        for slot in &mut child.slots {
+            *slot = anchor.carry(*slot)?;
+        }
+        outer.slots[through] = child.slots[0];
+        if t > 1. {
+            // Folded passengers still belong to the shared mark as it moves.
+            let end = self.legs[outer.index].as_ref().ok_or(Error::Capacity)?;
+            for (slot, target) in outer.slots.iter_mut().zip(&end.to) {
+                if *target == Target::Joined(through) {
+                    slot.0.point = child.slots[0].point();
+                }
+            }
+        }
+        let folds = [
+            self.folded(&outer, tracked[0])?
+                || (tracked[0] == Some(through) && inner.folded(&child, Some(0))?),
+            inner.folded(&child, tracked[1])?
+                || (tracked[1] == Some(0) && self.folded(&outer, Some(through))?),
+        ];
+        let pair = match (self.pair, inner.pair) {
+            (Pair::Free, Pair::Free) if t <= 1. => None,
+            (Pair::Free, Pair::Free) => {
+                use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+                static NEXT: AtomicUsize = AtomicUsize::new(0);
+                Some(
+                    NEXT.try_update(Relaxed, Relaxed, |v| v.checked_add(1))
+                        .map_err(|_| Error::Capacity)?,
+                )
+            }
+            (Pair::Outer(key, at), Pair::Inner(other)) if key == other && at == through => {
+                (t > 1.).then_some(key)
+            }
+            _ => return Err(Error::Unrelated),
+        };
+        let packet = build(outer.slots, child.slots)?;
+        self.pair = pair.map_or(Pair::Free, |key| Pair::Outer(key, through));
+        inner.pair = pair.map_or(Pair::Free, Pair::Inner);
+        self.accept(&outer);
+        inner.accept(&child);
+        Ok((packet, folds))
+    }
+
+    /// As [`Self::present`], also reporting whether the tracked slot folded
+    /// at a crossed stop or at the new pose. Only inspect intervening stops
+    /// when a slot is tracked. No intermediate drawings are needed.
+    ///
+    /// # Errors
+    /// An invalid slot, invalid progress or a rejected drawing leaves the
+    /// playhead unchanged.
+    pub fn present_tracking<R>(
+        &mut self,
+        progress: f64,
+        tracked: Option<usize>,
+        build: impl for<'pose> FnOnce([Slot<'pose>; N]) -> Result<R, Error>,
+    ) -> Result<(R, bool), Error> {
+        if !matches!(self.pair, Pair::Free) {
+            return Err(Error::Unrelated);
+        }
+        let sample = self.sample(progress)?;
+        let folded = self.folded(&sample, tracked)?;
+        let result = build(sample.slots)?;
+        self.accept(&sample);
+        Ok((result, folded))
+    }
+
+    fn accept(&mut self, sample: &Sample<'_, N>) {
+        let Some(leg) = &mut self.legs[sample.index] else {
+            unreachable!("the sampled leg is retained until acceptance")
+        };
+        leg.shown = Some(sample.local);
+        self.current = sample.index;
+    }
+
+    fn folded(&self, sample: &Sample<'_, N>, tracked: Option<usize>) -> Result<bool, Error> {
+        let Some(i) = tracked else { return Ok(false) };
+        let slot = sample.slots.get(i).ok_or(Error::Capacity)?;
+        let crossed = sample.index.min(self.current)..sample.index.max(self.current);
+        Ok(slot.separation() == 0.
+            || self.legs[crossed]
+                .iter()
+                .flatten()
+                .any(|leg| matches!(leg.to[i], Target::Joined(_))))
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "The nearest join of a unit fraction over a u16 number of legs fits u16."
+    )]
+    fn sample<'pose>(&self, progress: f64) -> Result<Sample<'pose, N>, Error> {
+        let count = f64::from(self.count);
+        let position = unit(progress)? * count;
+        let nearest = position.round();
+        let index = nearest as u16;
+        // Multiplying i/count back by count can miss i, or round a
+        // neighbour onto i. Only the address i/count is the actual join.
+        let joint = nearest / count;
+        let delta = if progress.to_bits() == joint.to_bits() {
+            0.
+        } else if position.to_bits() == nearest.to_bits() {
+            (progress - joint) * count
+        } else {
+            position - nearest
+        };
+        let (index, local) = if delta < 0. || index == self.count {
+            (index - 1, 1. + delta)
+        } else {
+            (index, delta)
+        };
+        let index = usize::from(index);
+        let leg = self.legs[index].as_ref().ok_or(Error::Capacity)?;
+        Ok(Sample {
+            index,
+            local,
+            slots: leg.sample(local)?.map(Slot),
+        })
     }
 }

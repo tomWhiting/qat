@@ -46,7 +46,7 @@ function study(group, imports, make, css = '') {
       .replace('/* host */', () => modules(code)),
   )
 }
-study('scores', "import {studies} from './scores.mjs'", '(name,api)=>studies[name](api)')
+study('scores', "import {studies} from './scores.mjs'", '(name,api,core)=>studies[name](api,core)')
 study(
   'agents',
   "import {workstation} from './workstation.mjs'\nimport {lab} from './agents.mjs'",

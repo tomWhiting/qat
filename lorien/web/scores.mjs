@@ -1011,7 +1011,7 @@ function mixer(a) {
   }
 }
 
-function station(a) {
+function station(a, core) {
   const {
     line,
     path,
@@ -1025,7 +1025,6 @@ function station(a) {
     invalidate,
     mix,
     ink,
-    rows,
   } = a
   const people = [
     ['Desi', 'Ready', 'Drawing routes', 'Joined design', 'Plotted the exchange', 'Opened review'],
@@ -1050,8 +1049,18 @@ function station(a) {
   // Only the labels sharing that address change. Keep the map in view.
   const ride = a.travel([0])
   let destination = null, railIndex = 0, prior = null
+  let presentation = 0, depth = a.depth, held = null
+  function cancel() {
+    held = null
+    core.lorien_station_cancel()
+  }
+  function retire() {
+    cancel()
+    presentation++
+  }
   function follow(id) {
     if (id === who || destination !== null) return
+    retire()
     destination = id
     railIndex = order().indexOf(id)
     prior = who
@@ -1078,6 +1087,16 @@ function station(a) {
     }
     return index
   }
+  function inside(x, y) {
+    return x >= 0 && x < a.width && y >= 0 && y < a.height
+  }
+  const rail = (x, y) => a.depth ? pick(x, y) : -1
+  const slot = (i) => i < 0 ? 0 : 7 + i
+  const subject = (i) => i > 0 ? order()[i] : who
+  function visit(id) {
+    if (id === who) forward()
+    else follow(id)
+  }
   function run(text) {
     const cmd = text.trim().toLowerCase(), p = people[who]
     const dest = people.findIndex((s) => 'open ' + s[0].toLowerCase() === cmd)
@@ -1100,20 +1119,40 @@ function station(a) {
   return {
     forward,
     running: () => destination !== null,
+    get presentation() {
+      return destination === null ? presentation : null
+    },
     get travelling() {
       return destination !== null
     },
     hover(x, y) {
-      const next = a.depth ? pick(x, y) : -1
+      const next = rail(x, y)
       if (next !== over) {
         over = next
         invalidate()
       }
     },
+    press(x, y) {
+      cancel()
+      if (destination !== null || !inside(x, y)) return
+      const i = rail(x, y), to = subject(i)
+      if (!core.lorien_station_press(slot(i))) return
+      const gesture = {
+        cancel() {
+          if (held === gesture) cancel()
+        },
+        end(u, v) {
+          if (held !== gesture) return
+          held = null
+          const hit = inside(u, v) ? slot(rail(u, v)) : -1
+          if (core.lorien_station_release(hit) && depth === a.depth) visit(to)
+        },
+      }
+      held = gesture
+      return gesture
+    },
     hit(x, y) {
-      const i = a.depth ? pick(x, y) : -1
-      if (i > 0) follow(order()[i])
-      else forward()
+      visit(subject(rail(x, y)))
       return true
     },
     draw(now) {
@@ -1127,31 +1166,47 @@ function station(a) {
         if (a.depth === 2) a.retarget(people[who][0])
         if (!ride.moving) destination = null
       }
-      const { width: w, height: h, depth: d } = a, [t, u] = steps, cy = h / 2, cx = w / 2
+      const { width: w, height: h, depth: d } = a, cy = h / 2, cx = w / 2
+      // One playhead from the closed station through the map into the console.
+      const ptr = core.lorien_station((steps[0] + steps[1]) / 2)
+      if (!ptr) throw Error('Invalid station progress')
+      if (depth !== d) {
+        retire()
+        depth = d
+      }
+      const token = destination === null ? presentation : null
+      const action = (fn) => (event) => {
+        if (token === presentation && d === a.depth && destination === null) fn(event)
+      }
+      const packet = new Float64Array(core.memory.buffer, ptr, 30)
+      const site = (i) => [packet[3 * i] * w, packet[3 * i + 1] * h, packet[3 * i + 2]]
+      const t = packet[5], u = packet[14]
       const [name, state, task, ...events] = people[who]
-      const track = rows(3, h * .05, h * .9)
       const r = Math.min(87, w * .184, h * .21)
       a.heading(
         'Liminal   /   Offline sample',
         name + '  ·  ' + state,
         task,
         d === 0 ? 'Enter station →' : d === 1 ? 'Use console →' : 'Return to map ↩',
-        d === 2 ? back : forward,
+        action(d === 2 ? back : forward),
         via === null ? null : '↩ ' + people[via][0],
-        () => follow(via),
+        action(() => follow(via)),
+        d === 2,
       )
-      const root = [mix(cx, w * .14, t), mix(cy, mix(cy, h * .19, u), t)]
+      const root = site(0).slice(0, 2)
       const nodes = order()
       for (let i = 0; i < 3; i++) {
-        const y = mix(track[i], h * (.10 + i * .124), u)
-        const tx = w * .83, elbow = Math.min(w * .46, root[0] + Math.abs(y - root[1]))
+        // The arc is local ink around the folded address. As it opens,
+        // the same endpoints serve the stroke, its label and the hit test.
+        const [tx, y, spread] = site(slot(i))
+        const sx = mix(cx, root[0], spread), sy = mix(cy, root[1], spread)
+        const elbow = Math.min(mix(cx, w * .46, spread), sx + Math.abs(y - sy))
         const endpoint = (s) => {
           const angle = tau * (s * .30 + i / 3) - Math.PI / 2
-          const arc = [cx + Math.cos(angle) * r, cy + Math.sin(angle) * r]
+          const radius = r * (1 - spread)
           const fraction = Math.min(1, s * 2)
-          const x = s < .5 ? mix(root[0], elbow, fraction) : mix(elbow, tx, 2 * s - 1)
-          const k = mix(root[1], y, fraction)
-          return [mix(arc[0], x, t), mix(arc[1], k, t)]
+          const x = s < .5 ? mix(sx, elbow, fraction) : mix(elbow, tx, 2 * s - 1)
+          return [x + Math.cos(angle) * radius, mix(sy, y, fraction) + Math.sin(angle) * radius]
         }
         rails[i] = [endpoint(0), endpoint(.5), endpoint(1)]
         const width = mix(6, over === i ? 4 : 2.5, t)
@@ -1181,18 +1236,17 @@ function station(a) {
         const [x, b] = endpoint(1)
         dot(x, b, mix(6, 13, t), ink[i])
         if (t > 0) {
-          const other = nodes[i]
+          // A button belongs to the route, even when another route later
+          // occupies the same rail under a held pointer.
+          const from = who, other = nodes[i]
           const label = i ? people[other][0] : 'Activity'
           const control = button(
-            'route-' + i,
+            'route-' + from + '-' + other,
             label,
             x,
             b - 21 * t * (i ? open : 1),
             86,
-            () => {
-              if (i) follow(other)
-              else forward()
-            },
+            action(() => visit(other)),
             'mid',
             t * (i ? open : 1),
           )
@@ -1221,10 +1275,9 @@ function station(a) {
       // readings travel with the original strokes to their own slots.
       const dx = r * .54
       const tip = (i) => cx + dx * (.27 + .33 * ((i + who) % 3))
-      const level = mix(h * .20, h * .45, u)
-      const row = mix(cy, level, t)
+      const row = site(1)[1]
       line(
-        mix(cx - dx, w * mix(.49, .28, u), t),
+        site(1)[0] - dx * (1 - t),
         row,
         mix(tip(1), w * .73, t),
         row,
@@ -1234,21 +1287,23 @@ function station(a) {
       dot(...root, 34, ink[0])
       dot(...root, 24, 0x101d2e)
       for (let i = 0; i < 3; i++) {
-        const y = mix(cy + (i - 1) * 9, cy + (i - 1) * 14, t)
-        const x1 = mix(cx - dx, w * mix(.49 + i * .12, .28 + i * .225, u), t),
-          y1 = mix(y, level, t)
+        // The local offset of each small stroke reaches zero at separation.
+        const [x, y, spread] = site(1 + i)
+        const x1 = x - dx * (1 - spread)
+        const y1 = y + (i - 1) * mix(9, 14, spread) * (1 - spread)
         const x2 = i === 1 ? x1 : mix(tip(i), x1, t)
         line(x1, y1, x2, y1, 4 + 4 * t, ink[i])
         dot(x1, y1, 4 * t, 0x101d2e)
         if (u > 0) {
+          const [tx, ty, extent] = site(4 + i)
           caption(
             'event-' + i,
             events[i],
-            x1,
-            mix(y1, h * .505, u * open),
+            tx,
+            mix(y1, ty, open),
             w * .218,
             'mid dim',
-            u * open,
+            extent * open,
           )
         }
       }
@@ -1259,7 +1314,7 @@ function station(a) {
           root[0],
           root[1] - 38 * t * (1 - u),
           76,
-          forward,
+          action(forward),
           '',
           t * (1 - u),
         )
@@ -1297,17 +1352,17 @@ function station(a) {
           field.value = commands[who]
           field.dataset.who = name
         }
-        field.oninput = () => {
+        field.oninput = action(() => {
           commands[who] = field.value
-        }
-        field.onkeydown = (e) => {
-          if (e.key === 'Enter' && !e.isComposing) {
+        })
+        field.onkeydown = action((e) => {
+          if (e.key === 'Enter' && !e.isComposing && !e.repeat) {
             const text = field.value
             commands[who] = ''
             field.value = ''
             run(text)
           }
-        }
+        })
         if (focus && u === 1 && destination === null) {
           field.focus({ preventScroll: true })
           focus = false

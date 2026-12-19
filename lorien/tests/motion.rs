@@ -329,3 +329,36 @@ fn every_three_slot_leg_can_turn_back_or_continue_at_the_shown_pose() -> Result<
     assert_eq!(admitted, 940);
     Ok(())
 }
+
+#[test]
+fn a_join_is_exact_without_snapping_its_neighbours() -> Result<(), Error> {
+    let here = Point::default();
+    let open = [At(here), At(Point::new(1., 0.))];
+    let mut stops = [open; 22];
+    let mut journey = lorien::Journey::<2, 22>::new(here)?;
+    for index in 1..22u8 {
+        let slot = usize::from(index) - 1;
+        stops[slot] = [At(here), Joined(0)];
+        journey.plan(&stops)?;
+        let joint = f64::from(index) / 22.;
+        let mut size = |t| journey.present(t, |[_, item]| Ok(item.separation()));
+        if index > 1 {
+            assert!(size(joint.next_down())? > 0.);
+        }
+        assert_eq!(size(joint)?, 0., "join {index}");
+        assert!(size(joint.next_up())? > 0.);
+        assert_eq!(
+            journey.present_tracking(0., Some(2), |_| -> Result<(), Error> {
+                panic!("invalid tracking slot reached drawing")
+            }),
+            Err(Error::Capacity)
+        );
+        if index > 1 {
+            let ((), folded) = journey.present_tracking(joint.next_down(), Some(1), |_| Ok(()))?;
+            assert!(folded, "missed join {index} between adjacent samples");
+        }
+        journey.present(0., |_| Ok(()))?;
+        stops[slot] = open;
+    }
+    Ok(())
+}

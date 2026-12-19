@@ -337,7 +337,9 @@ final class Trial: NSObject, NSApplicationDelegate {
                 try await Task.sleep(for: .milliseconds(25))
             }
             guard spokenView.string.contains(expected), editor.string == display else { throw WorkspaceError("Mode \(index) failed") }
-            precondition(editor.selectedRange() == yellow && UserDefaults.standard.string(forKey: "speechMode") == "direct")
+            precondition(editor.selectedRange() == yellow)
+            // An explicit Reader menu choice becomes the default. Shortcut overrides below must leave it intact.
+            precondition(ReadingMode.preferred == ReadingMode.allCases[index])
             if index != 0 {
                 precondition((editor as! CopyingTextView).citations.contains(integersIn: yellow.location..<NSMaxRange(yellow)))
                 precondition(!(editor as! CopyingTextView).citations.contains(garden.location))
@@ -384,8 +386,18 @@ final class Trial: NSObject, NSApplicationDelegate {
         }
         for mode in ["summary", "key-points", "full"] {
             let before = try starts()
-            UserDefaults.standard.set(mode, forKey: "speechMode")
-            trigger("Read clipboard")
+            switch mode {
+            case "summary":
+                workspace.readClipboard(mode:.summary)
+                precondition(ReadingMode.preferred == .direct)
+            case "key-points":
+                workspace.selectionSource = { (route, "Selection fixture") }
+                workspace.selection(read:true,mode:.points)
+                precondition(ReadingMode.preferred == .direct)
+            default:
+                UserDefaults.standard.set(mode, forKey: "speechMode")
+                trigger("Read clipboard")
+            }
             let source = editor as! CopyingTextView
             let ranges = ["ferry", "harbour", "bus"].map { (source.string as NSString).range(of: $0) }
             func lit() -> [Bool] {

@@ -3,7 +3,10 @@
 use super::{Drawing, N, Pose, Score};
 use core::ptr;
 use lorien::{Motion, Point};
-use lorien_components::passage;
+use lorien_components::{
+    navigation::{Landing, Stop},
+    passage,
+};
 use std::cell::RefCell;
 
 struct Player {
@@ -319,5 +322,145 @@ pub extern "C" fn lorien_route(
             out[0] = f64::from(count);
             out.as_ptr()
         })
+    })
+}
+
+// One instance per Station study. Addresses are fractions of the allotted
+// view, so resizing need not discard the journey. The first three children
+// carry the activity strokes. Their captions separate on entering Console.
+// The last three parts are rail endpoints. The host binds them to a visit.
+const PARTS: usize = 10;
+type Station = lorien_components::Composition<u8, PARTS, 2>;
+
+fn station() -> Result<Station, lorien::Error> {
+    use lorien::Target::{At, Joined};
+    let at = |x, y| At(Point::new(x, y));
+    let ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let mut s = Station::new(Point::new(0.5, 0.5), ids)?;
+    s.plan(
+        ids,
+        &[
+            [
+                at(0.14, 0.5),
+                at(0.49, 0.2),
+                at(0.61, 0.2),
+                at(0.73, 0.2),
+                Joined(1),
+                Joined(2),
+                Joined(3),
+                at(0.83, 0.2),
+                at(0.83, 0.5),
+                at(0.83, 0.8),
+            ],
+            [
+                at(0.14, 0.19),
+                at(0.28, 0.45),
+                at(0.505, 0.45),
+                at(0.73, 0.45),
+                at(0.28, 0.505),
+                at(0.505, 0.505),
+                at(0.73, 0.505),
+                at(0.83, 0.10),
+                at(0.83, 0.224),
+                at(0.83, 0.348),
+            ],
+        ],
+    )?;
+    Ok(s)
+}
+
+thread_local! {
+    static STATION: RefCell<Option<(Station, [[f64; 3]; PARTS])>> =
+        RefCell::new(station().ok().map(|s| (s, [[0.; 3]; PARTS])));
+}
+
+// SAFETY: Unique symbol. Ten borrowed (x, y, separation) triples remain
+// readable until the next accepted Station frame on the same Wasm instance.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_station(progress: f64) -> *const f64 {
+    STATION.with_borrow_mut(|state| {
+        let Some((s, packet)) = state else {
+            return ptr::null();
+        };
+        let Ok(frame) = s.present(progress, |parts| {
+            Ok(parts.map(|(_, part)| {
+                let p = part.point();
+                [p.x, p.y, part.separation()]
+            }))
+        }) else {
+            return ptr::null();
+        };
+        *packet = frame;
+        packet.as_ptr().cast()
+    })
+}
+
+// SAFETY: Unique symbol. The host supplies a hit id, never a pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_station_press(hit: u32) -> bool {
+    STATION.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|(s, _)| s.press(|id, _, _| u32::from(id) == hit).is_some())
+    })
+}
+
+// SAFETY: Unique symbol. A miss consumes the press too.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_station_release(hit: u32) -> bool {
+    STATION.with_borrow_mut(|state| {
+        state.as_mut().and_then(|(s, _)| s.release()).map(u32::from) == Some(hit)
+    })
+}
+
+// SAFETY: Unique symbol. Only the current instance's gesture changes.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_station_cancel() {
+    STATION.with_borrow_mut(|state| {
+        if let Some((s, _)) = state {
+            s.cancel();
+        }
+    });
+}
+
+// One active wheel stream per viewport. A delayed event from a replaced
+// landing must never advance the next one.
+thread_local! {
+    static WHEEL: RefCell<(u32, Option<Landing>)> = const { RefCell::new((0, None)) };
+}
+
+// SAFETY: Scalar arguments and an instance-local handle. Zero refuses the start.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_land(
+    peak: f64,
+    now: f64,
+    cancelled: u32,
+    dead_zone: f64,
+    hold: f64,
+) -> u32 {
+    let Ok(next) = Stop::new(dead_zone, hold).and_then(|stop| stop.land(peak, now, cancelled != 0))
+    else {
+        return 0;
+    };
+    WHEEL.with_borrow_mut(|(id, slot)| {
+        let Some(key) = id.checked_add(1) else {
+            return 0;
+        };
+        *id = key;
+        *slot = Some(next);
+        key
+    })
+}
+
+// SAFETY: Scalar input only. A stale handle cannot access another stream.
+#[unsafe(no_mangle)]
+pub extern "C" fn lorien_roll(key: u32, delta: f64, now: f64, moving: u32) -> f64 {
+    WHEEL.with_borrow_mut(|(id, slot)| {
+        if key != *id {
+            return 0.;
+        }
+        slot.as_mut()
+            .and_then(|s| s.roll(delta, now, moving != 0).ok())
+            .unwrap_or(0.)
     })
 }

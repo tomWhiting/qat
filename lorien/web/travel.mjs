@@ -60,53 +60,11 @@ export function scrollIntent() {
   }
 }
 
-// Keep a flick on its own level. During the landing, observe the input
-// but never save travel to replay. A decaying tail can be thousands of
-// pixels long. Only a fresh push or sustained effort can leave the stop.
-export function wheelLanding(direction, last, peak, cancelled = false) {
-  let mean = peak, low = peak, count = 0, reverse = 0, resistance = 80
-  let start = last, reference = peak
-  return (delta, time, moving) => {
-    const gap = Math.max(0, time - last)
-    last = time
-    const size = Math.abs(delta)
-    if (Math.sign(delta) !== direction) {
-      // A tiny recoil should not send a settling camera straight back.
-      reverse += size
-      return reverse >= 5 || gap >= 200 ? delta : 0
-    }
-    reverse = 0
-    if (gap >= 200) {
-      peak = mean = low = size
-      count = 0
-      start = time
-      reference = size
-      resistance = 0
-      return moving ? 0 : delta
-    }
-    // Use the previous low for this comparison. A fresh impulse can
-    // itself set a new peak. Escape also ends an unfinished approach.
-    if (
-      !moving && ((cancelled && size >= Math.max(40, 1.5 * peak)) ||
-        (low < peak * .6 && size > Math.max(12, 3 * low)))
-    ) return delta
-    // Smooth event jitter over roughly 40 ms. Keep the high-water mark
-    // across the landing so even a long, flat end of a coast stays quiet.
-    mean += (size - mean) * (1 - Math.exp(-gap / 40))
-    if (mean >= peak) peak = low = mean
-    // The swipe may still be accelerating as it crosses the boundary.
-    // Measure sustained motion from the last substantial rise.
-    if (peak > reference * 1.08) {
-      start = time
-      reference = peak
-    }
-    low = Math.min(low, mean)
-    count++
-    if (moving) return 0
-    const absorbed = Math.min(size, resistance)
-    resistance -= absorbed
-    if (time - start < 260 || count < 4 || mean < peak * .92) return 0
-    return direction * (size - absorbed)
+// One viewport per Wasm instance. The host normalises wheel units to pixels.
+export function landings(core, deadZone = 80, hold = 0) {
+  return (direction, last, peak, cancelled = false) => {
+    const key = core.lorien_land(direction * peak, last, +cancelled, deadZone, hold)
+    return (delta, time, moving) => core.lorien_roll(key, delta, time, +moving)
   }
 }
 
