@@ -138,6 +138,7 @@ def client(binary, provider, root):
                         stage = "shell"
                     else:
                         assert event["status"] == "completed" and event["output"] == "42\n", event
+                        assert event["notes"] == [["exit", "0"]], event
                         stage = "result"
                 else:
                     assert event["kind"] == "agent" and kind in ("delta", "item"), event

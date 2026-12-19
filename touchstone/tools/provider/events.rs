@@ -132,7 +132,7 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
             return format!(
                 r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"file":{},"start":0,"end":{}}}"#,
                 quote(id),
-                raw(exit),
+                code(exit),
                 raw(err),
                 raw(file),
                 raw(bytes)
@@ -142,7 +142,7 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
             return format!(
                 r#"{{"event":"tool","id":{},"kind":"tool","status":"{status}","notes":[["exit",{}]],"parts":[["stderr",{}]],"output":{}}}"#,
                 quote(id),
-                raw(exit),
+                code(exit),
                 raw(err),
                 raw(text)
             );
@@ -153,6 +153,14 @@ fn finished(id: &str, failed: bool, output: &str) -> String {
         quote(id),
         preview(output)
     )
+}
+
+// A client reads the exit note as a bare code, where "0" is success. The
+// recorded form stays as the platform words it.
+fn code(exit: Value<'_>) -> String {
+    let exit = raw(exit);
+    exit.strip_prefix("\"exit status: ")
+        .map_or_else(|| exit.into(), |code| format!("\"{code}"))
 }
 
 // A client accepts an absolute path of at most 1024 bytes with no controls.
@@ -219,10 +227,7 @@ mod tests {
             !large.contains(r#""output""#) && !large.contains("head only"),
             "{large}"
         );
-        assert!(
-            large.contains(r#""status":"completed""#)
-                && large.contains(r#"["exit","exit status: 0"]"#)
-        );
+        assert!(large.contains(r#""status":"completed""#) && large.contains(r#"["exit","0"]"#));
 
         let small = finished("call7", false, &receipt(3, "42\\n"));
         assert!(
@@ -265,6 +270,23 @@ mod tests {
                 "{event}"
             );
         }
+
+        // A failing code and a signal both reach the client as written.
+        let two = finished(
+            "call7",
+            false,
+            &receipt(3, "x").replace("exit status: 0", "exit status: 2"),
+        );
+        assert!(two.contains(r#"["exit","2"]"#), "{two}");
+        let killed = finished(
+            "call7",
+            false,
+            &receipt(3, "x").replace("exit status: 0", "signal: 9 (SIGKILL)"),
+        );
+        assert!(
+            killed.contains(r#"["exit","signal: 9 (SIGKILL)"]"#),
+            "{killed}"
+        );
 
         // A failed command says so even when its output is in a file.
         let failed = finished(

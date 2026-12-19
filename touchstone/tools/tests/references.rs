@@ -101,6 +101,20 @@ impl Client<'_> {
     }
 }
 
+// The dated working file of the first answer, outside the Git directory.
+fn shown_file(dir: &Path) -> Option<PathBuf> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if entry.file_name() == ".git" {
+            None
+        } else if path.is_dir() {
+            shown_file(&path)
+        } else {
+            (fs::read(&path).ok()? == b"answer to first").then_some(path)
+        }
+    })
+}
+
 fn kept(reply: Result<String, String>) -> String {
     let text = reply.expect("kept");
     let id = text.strip_prefix("Kept ").expect("kept ID");
@@ -216,18 +230,6 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
     // The file on screen was edited to other words of the same length. A
     // range counts bytes of what was shown, which is no longer the recording,
     // so it is refused. The whole message is still the recording.
-    fn shown_file(dir: &Path) -> Option<PathBuf> {
-        fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-            let path = entry.path();
-            if entry.file_name() == ".git" {
-                None
-            } else if path.is_dir() {
-                shown_file(&path)
-            } else {
-                (fs::read(&path).ok()? == b"answer to first").then_some(path)
-            }
-        })
-    }
     let edited = shown_file(&dir).expect("the dated file of the answer");
     fs::write(&edited, "answer TO first")?;
     let ranged =
