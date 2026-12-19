@@ -164,6 +164,9 @@ pub(super) fn catalog(shared: &Shared, slot: usize) -> Result<String, String> {
     reason = "one page at a time, no socket I/O or provider wait under the host lock"
 )]
 pub(super) fn history(shared: &Shared, index: usize, out: &mut UnixStream) -> Result<(), String> {
+    // Rows leave through one small buffer. Text kept in a file is read
+    // here, outside the host's lock, and goes straight out.
+    let mut out = std::io::BufWriter::with_capacity(8 * 1024, out);
     let mut cursor = String::new();
     loop {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -181,10 +184,9 @@ pub(super) fn history(shared: &Shared, index: usize, out: &mut UnixStream) -> Re
         let page = rx
             .recv_timeout(Duration::from_secs(8))
             .map_err(|_| "history timed out")??;
-        out.write_all(page.rows.as_bytes())
-            .map_err(|e| e.to_string())?;
+        page.write(&mut out).map_err(|e| e.to_string())?;
         if page.next.is_empty() {
-            return Ok(());
+            return out.flush().map_err(|e| e.to_string());
         }
         if page.next == cursor {
             return Err("repeated history cursor".into());

@@ -152,6 +152,8 @@ impl Selection {
             // The host counts a passage from the start of the item, and a
             // page kept in a file starts some way into it.
             let at = msg.file.as_ref().map_or(0, |held| held.offset as usize);
+            // The host numbers items. Each page of one names its item.
+            let id = window::id(id);
             ids.push(format!("{id}:{}..{}", span.start + at, span.end + at));
         }
         if ids.is_empty() {
@@ -192,6 +194,10 @@ impl Selection {
     }
     pub(super) fn dragging(&self) -> bool {
         self.origin.is_some()
+    }
+    /// Nothing is selected and nothing is being dragged.
+    pub(super) fn idle(&self) -> bool {
+        self.origin.is_none() && self.tip.is_none()
     }
     fn moved(&mut self, row: usize, col: usize, release: bool) -> bool {
         let Some(origin) = self.origin else {

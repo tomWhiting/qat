@@ -57,6 +57,11 @@ pub fn open(status: &str) -> bool {
     matches!(status, "running" | "proposed")
 }
 
+/// An entry that is a call still waiting for its result.
+pub(crate) fn waiting(entry: &crate::model::Entry) -> bool {
+    kind(entry.kind) && Record::parse(&entry.body).is_some_and(|r| open(r.status()))
+}
+
 /// The provider has said how the call ended. `no-result` is this side's own
 /// conclusion and gives way to a real answer.
 fn answered(status: &str) -> bool {
@@ -404,12 +409,6 @@ pub fn compose(update: &Update<'_>) -> String {
 }
 
 impl Room {
-    fn find(&self, turn: &str, key: &str) -> Option<usize> {
-        self.entries
-            .iter()
-            .rposition(|m| m.key == key && m.turn == turn)
-    }
-
     /// Start, revise or finish the call a provider knows as `key`. See
     /// [`merge`] for what an event may change. A result for a call never
     /// seen is kept and marked `unpaired`.
@@ -453,6 +452,7 @@ impl Room {
     }
 
     fn close(&mut self, turn: Option<&str>) {
+        self.finished(turn);
         let mark = Update {
             facts: &[("status", "no-result")],
             ..Update::default()

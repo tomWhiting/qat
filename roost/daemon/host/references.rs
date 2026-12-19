@@ -16,6 +16,65 @@ pub(super) fn request(shared: &Shared, n: usize, arg: &str) -> Result<String, St
         .split_once('\t')
         .map_or((None, arg), |(g, a)| (Some(g), a));
     let (action, argument) = arg.split_once(' ').unwrap_or((arg, ""));
+    let keep = action == "keep" && !argument.contains('/');
+    let read = if keep {
+        read(shared, slot, guard, argument)?
+    } else {
+        Read::default()
+    };
+    send(shared, slot, guard, (action, argument, keep), &read)
+}
+
+/// The entries of a selection that have left the room's window, and the
+/// file they were read from as it was then.
+#[derive(Default)]
+struct Read {
+    rows: Vec<crate::earlier::Row>,
+    from: Option<(Arc<str>, u64)>,
+}
+
+/// A selection may name entries that have left the room's window. They
+/// are read from their file here, before the host is locked for the
+/// request, so no other room waits while a file is read. The selection is
+/// checked first: one that is for another conversation, stale or out of
+/// order reads nothing.
+#[expect(clippy::disallowed_methods, reason = "one short error")]
+fn read(shared: &Shared, slot: usize, guard: Option<&str>, argument: &str) -> Result<Read, String> {
+    let (file, ids, replaced) = {
+        let h = shared.lock().unwrap();
+        let room = h.rooms.get(slot).ok_or("No such slot")?;
+        if guard.is_some_and(|g| g != room.thread) {
+            return Err(STALE.into());
+        }
+        let first = room.entries.front().map_or(u64::MAX, |m| m.id);
+        let mut ids: Vec<u64> = parts(room, argument)?
+            .iter()
+            .map(|part| part.id)
+            .filter(|id| *id < first)
+            .collect();
+        ids.dedup();
+        (room.earlier(), ids, room.replaced())
+    };
+    let Some(file) = file.filter(|_| !ids.is_empty()) else {
+        return Ok(Read::default());
+    };
+    // Only a text message can be kept, and only its text is sent.
+    let rows = file
+        .numbered_among(&ids, |row| matches!(row.kind, "agent" | "you"))
+        .map_err(|error| error.to_string())?;
+    Ok(Read {
+        rows,
+        from: Some((file.path, replaced)),
+    })
+}
+
+fn send(
+    shared: &Shared,
+    slot: usize,
+    guard: Option<&str>,
+    (action, argument, keep): (&str, &str, bool),
+    read: &Read,
+) -> Result<String, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let provider = {
         let mut h = shared.lock().unwrap();
@@ -27,6 +86,15 @@ pub(super) fn request(shared: &Shared, n: usize, arg: &str) -> Result<String, St
             ..
         } = &mut *h;
         let room = rooms.get(slot).ok_or("No such slot")?;
+        // The host was not locked while the file was read. What was read
+        // stands only if this is still that room's file and none of its
+        // records has been replaced since.
+        if let Some((path, replaced)) = &read.from
+            && (room.earlier().map(|file| file.path).as_ref() != Some(path)
+                || *replaced != room.replaced())
+        {
+            return Err(STALE.into());
+        }
         if !provider
             .capabilities()
             .split_whitespace()
@@ -48,8 +116,8 @@ pub(super) fn request(shared: &Shared, n: usize, arg: &str) -> Result<String, St
         }
         // Only a view's own item numbers need translating. A path or a
         // backend reference passes through as typed.
-        let (selection, latest, argument) = if action == "keep" && !argument.contains('/') {
-            let selection = selections(room, argument)?;
+        let (selection, latest, argument) = if keep {
+            let selection = selections(room, &read.rows, argument)?;
             let latest = selection.is_empty().then(|| latest_prompt(room)).flatten();
             (selection, latest, "")
         } else {
@@ -92,9 +160,19 @@ fn range(text: &str) -> Result<Range<usize>, String> {
     (a < b).then_some(a..b).ok_or_else(invalid)
 }
 
-/// `[REV@]ID[:START..END],…` names displayed items in order. An empty
-/// selection is no selection: the default belongs to [`latest_prompt`].
-fn selections<'a>(room: &'a Room, arg: &str) -> Result<Vec<Selected<'a>>, String> {
+/// One item of a selection as it was written.
+struct Part {
+    id: u64,
+    bytes: Option<Range<usize>>,
+    /// The same item as the part before, whose passage this one carries on.
+    again: bool,
+}
+
+/// `[REV@]ID[:START..END],…` names displayed items in order. Read what
+/// was written and refuse what cannot stand: another revision, a number
+/// that is not one, a range that is empty, items out of order. No entry
+/// is looked at, so a selection that is refused here has cost nothing.
+fn parts(room: &Room, arg: &str) -> Result<Vec<Part>, String> {
     let stale = || String::from(STALE);
     let arg = if let Some((rev, ids)) = arg.split_once('@') {
         if rev.parse::<u64>().ok() != Some(room.rev) {
@@ -104,30 +182,91 @@ fn selections<'a>(room: &'a Room, arg: &str) -> Result<Vec<Selected<'a>>, String
     } else {
         arg
     };
-    let mut out = vec![];
+    let mut out: Vec<Part> = vec![];
     if arg.is_empty() {
         return Ok(out);
     }
-    let mut last = 0;
     for part in arg.split(',') {
         let (id, bytes) = part.split_once(':').unwrap_or((part, ""));
         let id = id.parse::<u64>().map_err(|_| stale())?;
-        let msg = room.entries.iter().find(|e| e.id == id).ok_or_else(stale)?;
-        let span = if bytes.is_empty() {
+        let bytes = if bytes.is_empty() {
             None
         } else {
             Some(range(bytes)?)
         };
+        // An item is named once, or once for each page of it that is
+        // selected, each passage starting where the last one ended.
+        let mut again = false;
+        if let Some(last) = out.last() {
+            again = last.id == id;
+            let meets = match (&last.bytes, &bytes) {
+                (Some(held), Some(next)) => held.end == next.start,
+                _ => false,
+            };
+            if again && !meets {
+                return Err("Select one passage of a long message".into());
+            }
+            if id < last.id {
+                return Err("Select complete text messages in order".into());
+            }
+        }
+        out.push(Part { id, bytes, again });
+    }
+    Ok(out)
+}
+
+/// What a selection is checked against, wherever the entry is held.
+struct Shown<'a> {
+    kind: &'a str,
+    turn: &'a str,
+    key: &'a str,
+    body: &'a str,
+    source: Option<&'a crate::source::Source>,
+    refused: bool,
+}
+
+/// The items a selection names, as the backend knows them. An empty
+/// selection is no selection: the default belongs to [`latest_prompt`].
+/// An item is named in the window or among the `earlier` entries, which
+/// were read for this selection and are newest first.
+fn selections<'a>(
+    room: &'a Room,
+    earlier: &'a [crate::earlier::Row],
+    arg: &str,
+) -> Result<Vec<Selected<'a>>, String> {
+    let mut out: Vec<Selected<'a>> = vec![];
+    for part in parts(room, arg)? {
+        let id = part.id;
+        let held = room.entries.iter().find(|e| e.id == id).map(|m| Shown {
+            kind: m.kind,
+            turn: &m.turn,
+            key: &m.key,
+            body: &m.body,
+            source: m.source.as_ref(),
+            refused: m.clipped || m.gone,
+        });
+        let left = || {
+            let at = earlier.binary_search_by(|row| id.cmp(&row.id)).ok()?;
+            let row = &earlier[at];
+            Some(Shown {
+                kind: &row.kind,
+                turn: &row.turn,
+                key: &row.key,
+                body: &row.text,
+                source: row.source.as_ref(),
+                refused: row.clipped,
+            })
+        };
+        let msg = held.or_else(left).ok_or(STALE)?;
         // The backend holds the bytes of an item kept in a file, so none
         // are read or sent. A range counts from the start of the item and
         // must lie within its length.
-        let fits = |s: &std::ops::Range<usize>| match &msg.source {
+        let fits = |s: &Range<usize>| match msg.source {
             Some(source) => s.end as u64 <= source.len(),
             None => msg.body.get(s.clone()).is_some(),
         };
-        if msg.id <= last
-            || msg.clipped
-            || msg.gone
+        if (part.again && msg.source.is_none())
+            || msg.refused
             || msg.key.is_empty()
             || msg
                 .body
@@ -135,29 +274,25 @@ fn selections<'a>(room: &'a Room, arg: &str) -> Result<Vec<Selected<'a>>, String
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
             || !matches!(msg.kind, "agent" | "you")
             || (!room.turn.is_empty() && msg.turn == room.turn)
-            || span.as_ref().is_some_and(|s| !fits(s))
+            || part.bytes.as_ref().is_some_and(|s| !fits(s))
         {
             return Err("Select complete text messages in order".into());
         }
-        last = msg.id;
         // Neighbouring pages of one item name one passage.
-        if msg.source.is_some()
-            && let Some(previous) = out.last_mut()
-            && previous.text.is_none()
-            && (previous.run, previous.id) == (msg.turn.as_str(), msg.key.as_str())
+        if part.again
+            && let Some(Selected {
+                bytes: Some(held), ..
+            }) = out.last_mut()
+            && let Some(next) = &part.bytes
         {
-            match (&mut previous.bytes, &span) {
-                (Some(held), Some(next)) if held.end == next.start => held.end = next.end,
-                (None, None) => {}
-                _ => return Err("Select one passage of a long message".into()),
-            }
+            held.end = next.end;
             continue;
         }
         out.push(Selected {
-            run: &msg.turn,
-            id: &msg.key,
-            bytes: span,
-            text: msg.source.is_none().then_some(msg.body.as_str()),
+            run: msg.turn,
+            id: msg.key,
+            bytes: part.bytes,
+            text: msg.source.is_none().then_some(msg.body),
         });
     }
     Ok(out)
@@ -181,6 +316,7 @@ mod tests {
             revision: 0,
             stopping: None,
             offline: None,
+            shelf: Err(String::new()),
         }))
     }
 
@@ -414,38 +550,308 @@ mod tests {
             })
             .collect()
         };
-        // Pages 2, 3 and 4 of the room are the three pages of the answer.
+        // Item 2 of the room is the answer, whatever its length. A view
+        // names it once for each page of it that is selected.
         let whole = ("answer".to_string(), false, None);
-        assert_eq!(rows(&selection("2")), std::slice::from_ref(&whole));
-        assert_eq!(rows(&selection("2,3,4")), [whole]);
+        assert_eq!(rows(&selection("2")), [whole]);
         let passage = |a: &str, b: &str| ("answer".to_string(), false, Some((a.into(), b.into())));
         assert_eq!(
-            rows(&selection("3:65536..70000")),
+            rows(&selection("2:65536..70000")),
             [passage("65536", "70000")]
         );
         assert_eq!(
-            rows(&selection("4:149990..150000")),
+            rows(&selection("2:149990..150000")),
             [passage("149990", "150000")]
         );
         assert_eq!(
-            rows(&selection("2:60000..65536,3:65536..70000")),
+            rows(&selection("2:60000..65536,2:65536..70000")),
             [passage("60000", "70000")]
+        );
+        assert_eq!(
+            rows(&selection("2:0..65536,2:65536..131072,2:131072..150000")),
+            [passage("0", "150000")]
         );
         // A prompt held as text still carries it.
         let mixed = rows(&selection("1,2:0..5"));
         assert_eq!(mixed[0], ("prompt-1".to_string(), true, None));
         assert_eq!(mixed[1], passage("0", "5"));
-        // The range is checked against the length of the item, 150000.
+        // The range is checked against the length of the item, 150000,
+        // and the pages named must meet.
         for refused in [
             "2:0..150001",
-            "4:149999..150001",
-            "2:0..5,3:70000..70001",
-            "2,3:0..5",
+            "2:149999..150001",
+            "2:0..5,2:70000..70001",
+            "2,2:0..5",
+            "2,2",
+            "1,1",
+            "2:5..9,2:0..5",
         ] {
             let arg = format!("t1\tkeep {rev}@{refused}");
             assert!(request(&shared, 1, &arg).is_err(), "{refused}");
         }
         assert!(rx.try_recv().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Keep of a hundred early rows among forty thousand reads their
+    /// file once, and not while the host is locked. A selection that is
+    /// stale or out of order is refused before anything is read.
+    #[test]
+    fn a_selection_of_earlier_rows_reads_their_file_once_and_a_stale_one_not_at_all() {
+        let (shared, rx) = keeper();
+        let dir = std::env::temp_dir().join(format!("roost-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::earlier::Log::at(dir.join("1").to_str().unwrap());
+        shared.lock().unwrap().rooms[0].earlier = log;
+        let first = prompt(&shared, &rx, "the first prompt");
+        for n in 0..40_000 {
+            let text = format!("answer number {n} with some words to give it a length");
+            event(
+                &shared,
+                &first,
+                &format!(r#""event":"item","id":"m{n}","kind":"agent","text":"{text}""#),
+            );
+        }
+        event(&shared, &first, r#""event":"done""#);
+        let (rev, len) = {
+            let h = shared.lock().unwrap();
+            (h.rooms[0].rev, h.rooms[0].earlier().unwrap().len)
+        };
+        assert!(len > 3_000_000, "{len}");
+        // Rows 100, 200 and on: items m98, m198 and on.
+        let ids: Vec<String> = (1..=100).map(|n| (n * 100).to_string()).collect();
+        let ids = ids.join(",");
+        // Another room's work needs the host's lock. This thread takes it
+        // over and over and notes the longest it had to wait.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (state, stop) = (shared.clone(), done.clone());
+        let other = thread::spawn(move || {
+            let mut longest = Duration::ZERO;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let asked = std::time::Instant::now();
+                drop(state.lock().unwrap());
+                longest = longest.max(asked.elapsed());
+                thread::sleep(Duration::from_micros(50));
+            }
+            longest
+        });
+        let (state, arg) = (shared.clone(), format!("t1\tkeep {rev}@{ids}"));
+        let caller = thread::spawn(move || {
+            let (before, started) = (crate::earlier::read(), std::time::Instant::now());
+            let answer = request(&state, 1, &arg);
+            (answer, crate::earlier::read() - before, started.elapsed())
+        });
+        let sent = rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let waited = other.join().unwrap();
+        let run = Value::parse(sent.as_bytes()).unwrap().text("run");
+        let line = format!(r#"{{"event":"control","run":"{run}","result":"Kept"}}"#);
+        shared.lock().unwrap().event(&line).unwrap();
+        let (answer, read, took) = caller.join().unwrap();
+        assert_eq!(answer.unwrap(), "Kept");
+        let v = Value::parse(sent.as_bytes()).unwrap();
+        let rows: Vec<_> = v.get("selection").unwrap().children().collect();
+        assert_eq!(rows.len(), 100);
+        assert_eq!(rows[0].value.text("id"), "m98");
+        assert!(
+            rows[99]
+                .value
+                .text("text")
+                .starts_with("answer number 9998 ")
+        );
+        eprintln!(
+            "keep of 100 earlier rows: read {read} of {len} bytes in {took:?}, \
+             another room waited at most {waited:?}"
+        );
+        assert!(
+            read <= len + 64 * 1024,
+            "read {read} bytes of a file of {len}"
+        );
+        // Stale, out of order or malformed: refused with nothing read.
+        let state = shared.clone();
+        let refusals = thread::spawn(move || {
+            let shared = state;
+            let before = crate::earlier::read();
+            for (arg, stale) in [
+                (format!("{}@{ids}", rev - 1), true),
+                (format!("{rev}@200,100"), false),
+                (format!("{rev}@100,100"), false),
+                (format!("{rev}@100,x"), true),
+                (format!("{rev}@100:5..2,200"), false),
+            ] {
+                let error = request(&shared, 1, &format!("t1\tkeep {arg}")).unwrap_err();
+                assert_eq!(
+                    error.starts_with("Conversation or selection changed"),
+                    stale,
+                    "{arg}: {error}"
+                );
+            }
+            assert_eq!(
+                crate::earlier::read(),
+                before,
+                "a refused selection read the file"
+            );
+        });
+        refusals.join().unwrap();
+        assert!(rx.try_recv().is_err());
+        shared.lock().unwrap().rooms.clear();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The host is not locked while a selection's earlier entries are
+    /// read. If another conversation has taken the slot by the time it is
+    /// locked again, what was read is not that conversation's, whatever
+    /// the numbers say, and the selection is refused.
+    #[test]
+    fn what_was_read_for_one_room_is_refused_for_another_in_its_slot() {
+        let (shared, rx) = keeper();
+        let dir = std::env::temp_dir().join(format!("roost-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fill = |name: &str, said: &str| {
+            let log = crate::earlier::Log::at(dir.join(name).to_str().unwrap());
+            shared.lock().unwrap().rooms[0].earlier = log;
+            let run = prompt(&shared, &rx, "a prompt");
+            for n in 0..600 {
+                let item = format!(r#""event":"item","id":"m{n}","kind":"agent","text":"{said}""#);
+                event(&shared, &run, &item);
+            }
+            event(&shared, &run, r#""event":"done""#);
+        };
+        fill("1", "the first room");
+        let rev = shared.lock().unwrap().rooms[0].rev;
+        let arg = format!("{rev}@2,3");
+        let found = read(&shared, 0, Some("t1"), &arg).unwrap();
+        assert_eq!(found.rows.len(), 2);
+        assert!(found.rows.iter().all(|row| row.text == "the first room"));
+        // Unchanged, the selection is sent.
+        let state = shared.clone();
+        let (again, text) = (read(&shared, 0, Some("t1"), &arg).unwrap(), arg.clone());
+        let caller =
+            thread::spawn(move || send(&state, 0, Some("t1"), ("keep", &text, true), &again));
+        let sent = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(sent.contains("the first room"));
+        let run = Value::parse(sent.as_bytes()).unwrap().text("run");
+        let reply = format!(r#"{{"event":"control","run":"{run}","result":"Kept"}}"#);
+        shared.lock().unwrap().event(&reply).unwrap();
+        assert_eq!(caller.join().unwrap().unwrap(), "Kept");
+        // A request guarded for another conversation reads nothing.
+        let before = crate::earlier::read();
+        assert_eq!(read(&shared, 0, Some("other"), &arg).err().unwrap(), STALE);
+        assert_eq!(crate::earlier::read(), before);
+        // Another room takes the slot: the same thread, revision, numbers
+        // and count of replaced records, and a file of its own.
+        let old = std::mem::take(&mut shared.lock().unwrap().rooms[0]);
+        fill("2", "another room");
+        {
+            let h = shared.lock().unwrap();
+            assert_eq!(
+                (h.rooms[0].rev, h.rooms[0].replaced()),
+                (rev, old.replaced())
+            );
+            assert_eq!(h.rooms[0].thread, "t1");
+        }
+        let refused = send(&shared, 0, Some("t1"), ("keep", &arg, true), &found);
+        assert_eq!(refused.err().unwrap(), STALE);
+        assert!(
+            rx.try_recv().is_err(),
+            "the first room's text was sent for another"
+        );
+        drop(old);
+        shared.lock().unwrap().rooms.clear();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A message that left the window long ago is kept as it was shown,
+    /// by the number the view knows it by. Once a later entry has taken
+    /// its place that number names nothing, and the view is told to
+    /// select again.
+    #[test]
+    fn an_entry_that_left_the_window_is_still_kept_by_its_number() {
+        let (shared, rx) = keeper();
+        let dir = std::env::temp_dir().join(format!("roost-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::earlier::Log::at(dir.join("1").to_str().unwrap());
+        shared.lock().unwrap().rooms[0].earlier = log;
+        let first = prompt(&shared, &rx, "the first prompt");
+        let file = dir.join("long.md");
+        let long = std::fs::File::create(&file).unwrap();
+        long.set_len(90_000).unwrap();
+        let item = |run: &str, id: &str, text: &str| {
+            event(
+                &shared,
+                run,
+                &format!(r#""event":"item","id":"{id}","kind":"agent","text":"{text}""#),
+            );
+        };
+        item(&first, "early", "an early answer");
+        event(
+            &shared,
+            &first,
+            &format!(
+                r#""event":"item","id":"long","kind":"agent","file":"{}","start":0,"end":90000"#,
+                file.display()
+            ),
+        );
+        item(&first, "draft", "a draft that is revised late");
+        for n in 0..600 {
+            item(&first, &format!("m{n}"), "filler");
+        }
+        {
+            let h = shared.lock().unwrap();
+            let room = &h.rooms[0];
+            assert_eq!((room.entries.len(), room.entries[0].id), (512, 93));
+            assert!(room.earlier().is_some_and(|earlier| earlier.len > 0));
+        }
+        // The turn still runs, so nothing of it can be kept yet.
+        let rev = shared.lock().unwrap().rooms[0].rev;
+        assert!(request(&shared, 1, &format!("t1\tkeep {rev}@2")).is_err());
+        // A late revision of the draft, then the end of the turn.
+        item(&first, "draft", "the draft as revised");
+        event(&shared, &first, r#""event":"done""#);
+        let rev = shared.lock().unwrap().rooms[0].rev;
+        let keep = |arg: &str| {
+            let arg = format!("t1\tkeep {rev}@{arg}");
+            let (sent, answer) = ask(&shared, &rx, &arg, r#""result":"Kept""#);
+            assert_eq!(answer, "Kept");
+            let v = Value::parse(sent.as_bytes()).unwrap();
+            let rows = v.get("selection").unwrap().children().map(|c| c.value);
+            rows.map(|row| {
+                let span = row.get("end").map(|end| end.raw_id());
+                (row.text("id"), row.text("text"), span)
+            })
+            .collect::<Vec<_>>()
+        };
+        let text = |id: &str, text: &str| (id.to_string(), text.to_string(), None);
+        assert_eq!(keep("2"), [text("early", "an early answer")]);
+        assert_eq!(
+            keep("1,2,3:0..65536,3:65536..90000,100"),
+            [
+                text("prompt-1", "the first prompt"),
+                text("early", "an early answer"),
+                ("long".into(), String::new(), Some("90000".into())),
+                text("m95", "filler"),
+            ]
+        );
+        // The draft was item 4. Its final form is the newest entry.
+        let newest = shared.lock().unwrap().rooms[0].entries.back().unwrap().id;
+        assert_eq!(
+            keep(&newest.to_string()),
+            [text("draft", "the draft as revised")]
+        );
+        for refused in ["4", "2,4", "2,1", "3:0..90001", "2:0..99"] {
+            let arg = format!("t1\tkeep {rev}@{refused}");
+            let error = request(&shared, 1, &arg).unwrap_err();
+            assert_eq!(
+                error.starts_with("Conversation or selection changed"),
+                refused.contains('4'),
+                "{refused}: {error}"
+            );
+        }
+        assert!(rx.try_recv().is_err());
+        shared.lock().unwrap().rooms.clear();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

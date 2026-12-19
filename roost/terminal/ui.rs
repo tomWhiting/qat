@@ -6,6 +6,7 @@ mod blocks;
 mod carry;
 mod chrome;
 mod commands;
+mod earlier;
 mod identity;
 mod mermaid;
 mod message;
@@ -179,6 +180,8 @@ struct View {
     /// The host can say where an item's file is instead of sending text.
     /// Assumed until its first reply says otherwise.
     files: bool,
+    /// Which stretch of a long conversation `messages` holds.
+    reach: earlier::Reach,
 
     scroll: i64,
     refresh: bool,
@@ -249,7 +252,8 @@ impl View {
     fn fetch(&mut self, allow_read: bool) -> io::Result<()> {
         // A legacy host reads the first 0/2 as zero. Use its original format thereafter.
         let started = self.trace.start();
-        let mut since = self.rev.to_string();
+        let had = self.rev != 0;
+        let mut since = self.reach.since(self.rev).to_string();
         if self.timed {
             since.push_str(if self.files { "/3" } else { "/2" });
         }
@@ -269,6 +273,18 @@ impl View {
         }
         self.rev = hdr[0].parse().map_err(io::Error::other)?;
         let first: u64 = hdr[1].parse().map_err(io::Error::other)?;
+        let first = window::key(first);
+        // Entries that have left the host's window are in a file: how much
+        // of it is written, how many of its records no longer stand, and
+        // where it is.
+        let number = |n: usize| hdr.get(n).and_then(|field| field.parse::<u64>().ok());
+        let earlier = number(8).zip(hdr.get(10)).and_then(|(len, path)| {
+            roost_core::source::valid(path, 0, 0).then(|| roost_core::earlier::Earlier {
+                path: (*path).into(),
+                len,
+            })
+        });
+        let changed = number(9).unwrap_or(0);
         self.clipped = hdr[2] == "true";
         self.question = hdr[3].to_string();
         self.offline = hdr[4].to_string();
@@ -311,71 +327,62 @@ impl View {
             let alias = &self.drafts[&self.slot].legacy_name;
             self.meta[self.slot - 1].agent.clone_from(alias);
         }
-        if let Some(moved) = activity::evict(&mut self.messages, first) {
-            self.follow(moved);
-        }
-        self.selection.retain_from(first);
+        self.settle(first, earlier, changed, had);
+        let joined = self.reach.joined();
         if let Some(reply) = &mut self.reply
             && reply.token.is_empty()
         {
             reply.token.clone_from(&self.question);
         }
         let draft = self.drafts.get_mut(&self.slot).unwrap();
-        for row in parts.filter(|x| !x.is_empty()) {
+        // A reader well above the window holds none of it. Its rows are
+        // asked for again when the reader comes back down.
+        for row in parts.filter(|x| joined && !x.is_empty()) {
             let mut fields = row.splitn(if self.timed { 6 } else { 5 }, '\t');
             let observed = if self.timed {
                 fields.next().and_then(|s| s.parse().ok()).unwrap_or(0)
             } else {
                 0
             };
-            let id = fields
+            let id: u64 = fields
                 .next()
                 .unwrap_or("")
                 .parse()
                 .map_err(io::Error::other)?;
+            let id = window::key(id);
             let kind = fields.next().unwrap_or("").to_owned();
             let turn = fields.next().unwrap_or("").to_owned();
             let key = fields.next().unwrap_or("").to_owned();
             let body = fields.next().unwrap_or("").to_owned();
             // A withdrawn item leaves the conversation. It is not a row.
             if body == roost_core::source::GONE {
-                self.messages.remove(&id);
-                self.selection.invalidate(id);
+                let pages: Vec<u64> = self
+                    .messages
+                    .range(id..id + window::PAGES)
+                    .map(|(k, _)| *k)
+                    .collect();
+                for page in pages {
+                    self.messages.remove(&page);
+                    self.selection.invalidate(page);
+                }
                 continue;
             }
-            let mut file = roost_core::source::Source::decode(&body);
-            // The pages of one item share one copy of its path.
-            if let Some(source) = &mut file
-                && let Some((_, last)) = self.messages.last_key_value()
-                && let Some(held) = &last.file
-                && held.source.path == source.path
-            {
-                source.path = held.source.path.clone();
-            }
+            let file = roost_core::source::Source::decode(&body);
             let body = if file.is_some() { String::new() } else { body };
             self.trace.source(self.slot, id, &kind, &body);
             // Calls gather under the group they belong to. An update to one
             // call leaves its neighbours and what is open as they were.
-            let shown = if activity::is_tool(&kind) {
-                activity::place(
-                    &mut self.messages,
-                    self.fold,
-                    (&draft.fold_exceptions, &draft.open_calls),
-                    activity::Row {
-                        id,
-                        observed,
-                        kind,
-                        turn,
-                        key,
-                        body,
-                    },
-                )
-            } else {
-                let mut said = Message::said(observed, kind, key, turn, body);
-                said.file = file.map(message::Held::new);
-                self.messages.insert(id, said);
-                id
+            let row = activity::Row {
+                id,
+                observed,
+                kind,
+                turn,
+                key,
+                body,
             };
+            let parked = (&draft.fold_exceptions[..], &draft.open_calls[..]);
+            let shown = earlier::put(&mut self.messages, self.fold, parked, row, file);
+            self.selection.invalidate(id);
             self.selection.invalidate(shown);
         }
         draft.fold_exceptions.clear();
@@ -386,10 +393,11 @@ impl View {
                 && self.drafts[&self.slot].auto
                 && self.hits.is_empty()
                 && self.jobs.is_empty()
+                && joined
                 && self
                     .messages
                     .last_key_value()
-                    .is_some_and(|(&id, m)| m.kind == "agent" && id > self.seen)
+                    .is_some_and(|(&id, m)| m.kind == "agent" && window::id(id) > self.seen)
             {
                 let selected = self.selected.take();
                 // Auto-read can only send the new reply, never a drag selection
@@ -437,6 +445,7 @@ impl View {
             )
         });
         self.messages.clear();
+        self.reach = Default::default();
         self.slot = n;
         self.rev = 0;
         self.seen = 0;
@@ -740,6 +749,7 @@ fn new_view(
         question: String::new(),
         clipped: false,
         files: true,
+        reach: Default::default(),
 
         scroll: 0,
         refresh: true,

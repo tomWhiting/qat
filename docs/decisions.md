@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D100 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D101 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1896,8 +1896,10 @@ fail on the earlier binary.
 Reopen to window the index when a conversation's entries, not its bytes,
 set the memory: the host and the view each hold one small entry per item
 and per page, numbered when the item arrives, and the text of every text
-item. Reopen to carry Markdown and highlighting state across a page end
-and to show a call's whole output in place and not only in its own pane.
+item. [D101](#2026-12-20--d101--entries-that-leave-the-window-go-to-a-file)
+does that. Code fence and lexer state now cross a page end. Reopen for a
+table or diagram divided by a page end and to show a call's whole output
+in place and not only in its own pane.
 
 ## 2026-12-20 · D100 · Stream previews and name recorded tool results
 
@@ -1916,3 +1918,73 @@ frames and recording replies from disk. The last option kept both processes
 below 3 MiB at 60 MiB but added a separate publication path for a size
 the offline fixture was chosen to stress. Keep the existing recording
 path. Reopen if replies routinely exceed a few MiB.
+
+## 2026-12-20 · D101 · Entries that leave the window go to a file
+
+After [D99](#2026-12-20--d99--roost-reads-text-a-backend-keeps-in-files)
+a conversation fed by an adapter kept every entry in the host and again in
+each terminal view. With 40,000 short messages and one of 60 MiB the host
+peaked at 20 MiB and the view at 33 MiB, the conversation took 2.5 s to
+load and a streamed reply slowed to 17,500 deltas a second. An item naming
+a file was numbered into one entry per 64 KiB page on arrival, so a sparse
+file of 1 TiB would have queued 16.8 million entries. The rule is that
+nothing is held that can be read. Short text a backend sent inline has
+nowhere to be read from unless Roost puts it somewhere.
+
+| Option | Result |
+|---|---|
+| Keep every entry in memory | Memory and the cost of each change follow the conversation's length. |
+| Ask the adapter for older history again | The backend has the record, but each adapter would need a new request and some cannot answer one. No capability was to be added. |
+| Hold the newest entries and an index of where the others are | The index still grows with every entry. |
+| Hold a window of the newest 512 entries and 256 KiB, and write each entry that leaves it to a private file that readers follow by position | **Chosen.** The host and a view hold a window whatever the length. |
+
+The [file](../roost/core/earlier.rs) is one per conversation and only
+appended to. A record carries its length at both ends, so it is read in
+either direction from any record's end. The host tells each reader how
+much is written and a reader never looks past that, so no record is read
+half written. Nothing is synced: the file lives as long as its host and
+the backend has the record. An item kept in a backend's file is one entry
+whatever its length, and whoever reads it numbers its pages.
+[The architecture](../roost/ARCHITECTURE.md#entries-that-leave-the-window)
+says who reads what.
+
+Four further choices follow from it.
+
+- **A late change.** An entry can change while its turn runs. Its record
+  is then marked replaced and the entry comes back as the newest, so there
+  is one version. Finding the record needs a place for each entry that can
+  still change. A map in memory would grow by about 30 bytes an entry for
+  the length of one unfinished turn. A table of places in a second file,
+  by a hash of turn and key, holds nothing, and is emptied when no turn
+  with records runs. An entry of an ended turn does not change.
+- **Readers without the file.** `show`, `events` and the graphical view
+  are sent the window under one line that counts the earlier entries and
+  names the terminal view and the export as the way to them.
+- **Privacy.** The files hold conversation text. They are created with
+  mode 0600 in a directory of mode 0700 beside the host's socket, named
+  from the socket's whole file name and marked by the host. A host removes
+  its files on stopping and a killed host's on the next start, and only
+  after proving without following a link that the directory is one it made
+  and its user owns. It removes only names it writes and unlinks a file
+  only when it is the one it holds open. Anything else is left as it is,
+  and the host then keeps entries in memory and says so.
+- **Keep.** A selection is checked under the host's lock, read from the
+  file in one pass outside it and refused as stale if the conversation,
+  its file or its count of replaced records changed meanwhile.
+
+With the same 40,000 messages the host now peaks near 2.7 MiB and the
+view near 3.3 MiB, against 1.8 and 2.0 MiB for ten messages. Loading
+takes 0.23 s and a streamed reply runs at 300,000 deltas a second. The
+[measurements](../roost/research/README.md#conversations-kept-in-files--2026-12-20)
+give every figure, and where the rest goes. [Terminal cases](../roost/tests/reads.py)
+cover scrolling across 4,000 entries, search and Keep on old ones, a late
+change, a killed host and an unrelated directory under the old name. Three
+of them fail on the earlier binary.
+
+Reopen if a backend can serve older history on request, which would make
+the file unnecessary. Reopen if entries of an ended turn must change, or
+if a conversation must outlive its host. Reopen to bring the view within
+1 MiB of its ten-message figure: it holds the host's window at about
+0.95 KiB a message, and a smaller record or a smaller window of its own
+would close the gap. Reopen the ownership proof on a system without
+`/usr/bin/id`.

@@ -336,8 +336,9 @@ page before it, took 0.08 s. `show` printed all 4,000 short messages.
 With every message in a file it prints the newest 2,000 as text and states
 the file of each older page.
 
-**Limits.** Memory no longer follows the bytes behind a file. It follows
-entries. Between the 100 and 4,000 rows the host holds about 0.24 KiB and
+**Limits at that revision.** [The next part](#entries-that-leave-the-window)
+removes the growth with entries and the numbering on arrival. Memory no
+longer follows the bytes behind a file. It follows entries. Between the 100 and 4,000 rows the host holds about 0.24 KiB and
 the view about 0.8 KiB for each item or 64 KiB page. A short text message
 costs the host about 0.5 KiB and the view about 0.8 KiB. The rest above
 the ten-message figure is one whole-conversation frame on attach, 68 KiB
@@ -388,6 +389,79 @@ So a jump to the end is plain for about 1.4 s for each GiB of prose and
 4.1 s for each GiB of code, where every line is lexed. The runs predate
 dropping a walk whose page has left the screen, which does not change a
 walk that is watched to its end.
+
+### Entries that leave the window
+
+Can the host and the view hold about what ten messages use, whatever the
+length, with nothing lost and nothing slower? Reject a message that no
+reader can reach, an export that differs by a byte, a late change shown
+twice, and a streamed reply or a load that slows as the conversation grows.
+
+The driver gained checks and steps. It compares the export with what was
+sent, byte for byte. It searches for a line of an early short message,
+keeps an old message, pages down 200 times from the oldest row and streams
+a reply of 20,000 deltas after everything else. `--sparse` makes the long
+item a file with a hole between two lines of text, so its size costs no
+disk.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 10 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 40000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 10 1
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed --sparse 10 4194304
+```
+
+macOS 26.6.2 arm64, rustc 1.100.1, release builds. Before is `93a7ad3`,
+one run. After is the working tree on `93a7ad3`, the range of two runs.
+KiB, peak, with retained within 48 KiB of it in every row.
+
+| Conversation | Build | Host | Terminal owner | Renderer | Loaded s | Jump to oldest ms | Search s | Streamed deltas a second |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| 10 messages | before | 1,920 | 1,216 | 1,904 | 0.04 | 3 | 0.15 | 317,000 |
+| 10 messages | after | 1,728–1,744 | 1,216 | 1,872–1,952 | 0.03–0.04 | 0–1 | 0.15 | 328,000–476,000 |
+| 4,000 + 60 MiB, mixed | before | 5,520 | 1,216 | 6,016 | 0.06 | 1 | 0.15–0.60 | 89,000 |
+| 4,000 + 60 MiB, mixed | after | 2,384–2,400 | 1,232 | 3,040–3,120 | 0.05 | 1 | 0.15–0.51 | 274,000–370,000 |
+| 40,000 + 60 MiB, mixed | before | 20,464 | 1,216 | 33,760 | 2.54 | 1 | 0.17–0.52 | 17,500 |
+| 40,000 + 60 MiB, mixed | after | 2,656 | 1,200–1,232 | 3,216–3,280 | 0.23 | 0–1 | 0.15–0.40 | 282,000–400,000 |
+
+After, every run exported all the short messages and the long one exactly,
+found the first, middle and last line of the long message and a line of
+an early short one, kept an old message and reached the newest row again.
+Opening the conversation took 0.03 s on both builds at every length. The
+export of 60 MiB took 0.25 to 0.28 s after and 0.27 to 0.31 s before.
+
+A file's size costs nothing. One item of 1 MiB gave 2,320 host and 2,576
+renderer. One sparse item of 4 TiB gave 2,144 and 1,760, loaded in 0.03 s.
+Numbering it on arrival means 67 million entries by arithmetic. That was
+not run.
+
+Keep of 100 early rows at 40,000 read 363 MB in 667 ms with the host
+locked. It now reads the 4.1 MB file once in 7 ms outside the lock.
+
+**Where the rest goes.** The host is 0.6 to 0.9 MiB above its ten-message
+figure and the view 1.1 to 1.4 MiB above its own, so the view is not yet
+within 1 MiB. Neither grows with length: a host loaded with 200,000
+messages peaked at 1.9 MiB before any reader attached. Live heap is not
+the difference. `vmmap` gave the host 249 KiB allocated at both 4,000 and
+40,000 against 37 KiB at ten, and the view 352 KiB against 194 KiB. The
+rest is pages the allocator keeps after a larger moment: one frame of the
+window on attach, 68 KiB page buffers for search and the long item, and
+the export's page. Running with one allocator magazine reduced it, which
+is an observation and not a setting Roost uses. The view holds
+the host's window at about 0.95 KiB a message. A smaller message record,
+or a window of its own below the host's 512, would bring it within 1 MiB.
+
+**Limits.** Two runs after and one before. Timings are descriptive. No
+search answered in under 0.147 s on either build at any length. A page of a long item is still laid out whole, so a view inside one holds
+a few 64 KiB pages. The file of earlier entries is not synced and does
+not outlive its host. `show`, `events` and the graphical view get the
+window under a line that counts the earlier entries. [Terminal
+cases](../tests/reads.py) cover 4,000 entries crossed by scrolling, search
+and Keep on old ones, an entry changed after it left the window, a second
+reader on an older piece, a killed host's files and an unrelated directory
+under the old and new names. `mixed`, `late` and `shelf` fail on `93a7ad3`.
 
 ## Saved sessions and editing · 2026-12-18
 

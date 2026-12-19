@@ -74,6 +74,40 @@ impl View {
         let (cols, rich) = (self.pointer.w.saturating_sub(2), self.rich);
         passage(self.messages.get_mut(&id)?, cols, rich, &self.query)
     }
+    /// The held message, and the call within it, that the chosen hit names
+    /// and that shows the search text.
+    fn hit_shown(&mut self) -> Option<(u64, Option<u64>)> {
+        let hit = &self.hits[self.hit];
+        let holds = |key: &str, body: &str| {
+            key == hit.item && !body.ends_with("[item clipped]") && body.contains(&self.query)
+        };
+        let mut long = None;
+        let found = self.messages.iter().find_map(|(&id, m)| {
+            if hit.item.is_empty() || m.turn != hit.turn {
+                None
+            } else if let Some(call) = m.calls.iter().find(|c| holds(&c.key, &c.body)) {
+                Some((id, Some(call.id)))
+            } else if let Some(held) = &m.file {
+                if m.key == hit.item {
+                    long = Some((id, held.source.clone()));
+                }
+                None
+            } else {
+                holds(&m.key, &m.body).then_some((id, None))
+            }
+        });
+        found.or_else(|| {
+            // Each page of a long item is read in turn and let go. The
+            // first one holding the text is the one to show.
+            let (id, source) = long?;
+            let mut buffer = [0; (roost_core::source::PAGE + roost_core::source::LOOK) as usize];
+            let page = (0..source.count().min(window::PAGES)).find(|n| {
+                let read = source.nth(*n).read_into(&mut buffer);
+                read.is_ok_and(|text| text.contains(&self.query))
+            })?;
+            Some((window::page(&mut self.messages, id, page), None))
+        })
+    }
     /// The call a hit names, when a file keeps that call's output.
     fn output_of(&self, hit: usize) -> Option<u64> {
         let hit = self.hits.get(hit)?;
@@ -112,7 +146,7 @@ impl View {
             // is. A view never guesses from the items it happens to hold.
             let ids = match self.selection.references(&self.messages) {
                 Ok(Some(ids)) => Some(ids),
-                Ok(None) => self.selected.map(|id| id.to_string()),
+                Ok(None) => self.selected.map(|id| window::id(id).to_string()),
                 Err(error) => {
                     self.notice = error.into();
                     return false;
@@ -525,26 +559,19 @@ impl View {
                 }
                 Input::Byte(10 | 13) if self.hits[self.hit].private => self.hits.clear(),
                 Input::Byte(10 | 13) => {
-                    let hit = &self.hits[self.hit];
-                    let holds = |key: &str, body: &str| {
-                        key == hit.item
-                            && !body.ends_with("[item clipped]")
-                            && body.contains(&self.query)
-                    };
-                    let found = self.messages.iter().find_map(|(&id, m)| {
-                        if hit.item.is_empty() || m.turn != hit.turn {
-                            None
-                        } else if let Some(call) = m.calls.iter().find(|c| holds(&c.key, &c.body)) {
-                            Some((id, Some(call.id)))
-                        } else if m.file.is_some() {
-                            // Each page of a long item is read in turn and
-                            // let go. The first one holding the text wins.
-                            (m.key == hit.item && m.text().contains(&self.query))
-                                .then_some((id, None))
-                        } else {
-                            holds(&m.key, &m.body).then_some((id, None))
+                    // What the hit names may have left the host's window.
+                    // It is read from where it went and looked for again.
+                    let mut found = self.hit_shown();
+                    if found.is_none() {
+                        let (turn, item) = {
+                            let hit = &self.hits[self.hit];
+                            (hit.turn.clone(), hit.item.clone())
+                        };
+                        if !item.is_empty() && self.find_earlier(&turn, &item) {
+                            found = self.hit_shown();
                         }
-                    });
+                    }
+                    let hit = &self.hits[self.hit];
                     if let Some((id, call)) = found {
                         if let Some(message) = self.messages.get_mut(&id) {
                             // Show the matching call, not just its group.

@@ -6,6 +6,42 @@ use std::fmt::Write as _;
 )]
 pub fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
+    quote_into(&mut out, s);
+    out
+}
+
+/// Write `s` as one JSON string, as [`quote`] spells it. Stretches that
+/// need no escape go out as they are, so nothing is copied.
+pub fn quote_to(out: &mut impl std::io::Write, s: &str) -> std::io::Result<()> {
+    let bytes = s.as_bytes();
+    let mut plain = 0;
+    out.write_all(b"\"")?;
+    for (i, b) in bytes.iter().enumerate() {
+        if *b >= b' ' && !matches!(b, b'"' | b'\\') {
+            continue;
+        }
+        out.write_all(&bytes[plain..i])?;
+        plain = i + 1;
+        match b {
+            b'"' => out.write_all(b"\\\"")?,
+            b'\\' => out.write_all(b"\\\\")?,
+            b'\n' => out.write_all(b"\\n")?,
+            b'\r' => out.write_all(b"\\r")?,
+            b'\t' => out.write_all(b"\\t")?,
+            _ => write!(out, "\\u{b:04x}")?,
+        }
+    }
+    out.write_all(&bytes[plain..])?;
+    out.write_all(b"\"")
+}
+
+/// Append `s` as one JSON string. Long text goes straight to where it is
+/// wanted, with no copy of it made on the way.
+#[expect(
+    clippy::disallowed_types,
+    reason = "append to the caller's bounded text"
+)]
+pub fn quote_into(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -23,7 +59,6 @@ pub fn quote(s: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 #[expect(
@@ -267,6 +302,31 @@ fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Text written straight to a stream or onto other text is spelt as
+    /// the one that is returned, and reads back as it was.
+    #[test]
+    fn the_three_ways_to_quote_agree() {
+        for text in [
+            "",
+            "plain",
+            "a \"quote\" and a \\ backslash",
+            "line\nfeed\rreturn\ttab",
+            "bell \u{7} nul \0 escape \u{1b} delete \u{7f}",
+            "é € 😀 \u{fffd}",
+            "\"",
+            "\n",
+        ] {
+            let quoted = quote(text);
+            let mut onto = String::from("before");
+            quote_into(&mut onto, text);
+            assert_eq!(onto, format!("before{quoted}"));
+            let mut written = Vec::new();
+            quote_to(&mut written, text).unwrap();
+            assert_eq!(String::from_utf8(written).unwrap(), quoted);
+            assert_eq!(decode(Value::parse(quoted.as_bytes()).unwrap()), text);
+        }
+    }
 
     #[test]
     fn prefixes_keep_whole_escapes_and_report_only_real_cuts() {

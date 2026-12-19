@@ -579,7 +579,8 @@ def large():
         (directory / "grow").write_text("go")
         grown = view.until("finding 20 arrived late")
         assert "› ▾ Probe  probe 20" in grown and "running" not in grown, grown
-        # Send more items than the 512 the host once kept. Nothing leaves an adapter's conversation.
+        # Send more items than the 512 the host holds. The first calls leave that window for the
+        # host's file of earlier entries. Nothing leaves the conversation or this reader's view.
         items = [line for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         (directory / "flood").write_text(str(512 - len(items) + 8))
         # Its details stay open as the items arrive.
@@ -587,7 +588,11 @@ def large():
         assert "Item     p20" in view.until("Message details")
         history = check(1, "Many done")
         held = [int(n) for n in re.findall(r"\tcall p(\d+)\t", history)]
-        assert held == list(range(1, 46)) and "evicted" not in history, held
+        assert held[0] > 1 and held == list(range(held[0], 46)) and "evicted" not in history, held
+        assert re.search(r"\n\[\d+ earlier entries are not shown here · the terminal view and the export "
+                         r"reach them\]\n", history), history[:300]
+        exported = cli("export", "1")
+        assert all(exported.count(f"\\tcall p{n}\\t") == 1 for n in range(1, 46)), len(exported)
         still = view.until("Item     p20")
         assert "finding 20 arrived late" in still and "Item evicted" not in still, still
         view.press(ESC)
@@ -602,7 +607,7 @@ def large():
                 break
             view.press(b"\x1b[5~")
         shown = view.text()
-        first = held[0]
+        first = 1
         left = 46 - first
         assert re.search(rf"▾ ↳ Scout  \d\d:\d\d  {left} tools · {left} Probe", shown), shown
         assert f"▸ Probe  probe {first}" in shown and f"probe {first - 1}\n" not in shown + "\n", shown
@@ -677,7 +682,8 @@ def single():
         # Inspect the first call and leave its details open.
         view.press(DETAILS)
         assert "Item     e1" in view.until("Message details")
-        # More items arrive than the 512 the host once kept. Nothing leaves an adapter's conversation.
+        # More items arrive than the 512 the host holds. The first call leaves that window for
+        # the host's file of earlier entries, and nothing leaves the conversation.
         items = [json.loads(line) for line in cli("events", "1", "--once").splitlines() if '"text"' in line]
         keep = next(n for n, item in enumerate(items) if item["id"] == "e2")
         count = 512 - len(items) + keep
@@ -686,7 +692,11 @@ def single():
         while f'"id":"g{count - 1}"' not in cli("events", "1", "--once").replace(" ", ""):
             assert time.monotonic() < deadline, "the later items did not arrive"
         history = cli("show", "1")
-        assert "\tcall e1\t" in history and "\tcall e2\t" in history and "evicted" not in history
+        assert "\tcall e1\t" not in history and "\tcall e2\t" in history and "evicted" not in history
+        assert f"[{keep} earlier entries are not shown here · the terminal view and the export reach them]" \
+            in history, history[:300]
+        exported = cli("export", "1")
+        assert exported.count("\\tcall e1\\t") == 1 and exported.count("\\tcall e2\\t") == 1, len(exported)
         # The inspected call is still there and still the one shown.
         still = view.until("Item     e1")
         assert "Item evicted" not in still, still

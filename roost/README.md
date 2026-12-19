@@ -546,10 +546,14 @@ optional features and explicit test-only exceptions.
 - Local Unix sockets. Hosts accept 64 connections, including
   transient commands. Each visible pane occupies a connection. The second
   pane stays connected when hidden. The 128-slot ceiling applies only to other providers.
-- A conversation with Codex, or one that follows another program's record,
-  retains up to 512 items and 256 KiB of display text. Any other
-  conversation keeps every item its adapter sent. Assistant and tool items
-  sent as text clip at 32 KiB. Text that is still streaming past that
+- A conversation holds its newest 512 items and 256 KiB of display text
+  in memory. With Codex, or when following another program's record,
+  older items leave the display. Any other conversation writes them to a
+  private file beside the host's socket and loses none: the terminal
+  view, search, Keep and `export` reach every item, while `show`,
+  `events` and the graphical view give the newest items under a line
+  that counts the earlier ones. The file is removed when the host stops.
+  Assistant and tool items sent as text clip at 32 KiB. Text that is still streaming past that
   limit shows its newest 32 KiB under a line that says so, until the
   complete item replaces it. [Text kept in a
   file](plugins/README.md#text-kept-in-a-file) is read from the file and

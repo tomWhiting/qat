@@ -588,9 +588,9 @@ impl Provider for Bridge {
             return Ok(Change::All);
         }
         let r = &mut rooms[slot];
-        // An adapter is not asked for older history again, so what it sent
-        // stays. Text items never push out earlier ones or pages in files.
-        // A slot that follows another program's record keeps the window:
+        // An adapter is not asked for older history again, so what leaves
+        // this room's window is written to a file and not dropped. A slot
+        // that follows another program's record keeps the window alone:
         // that record is the history and may grow for as long as it runs.
         r.whole = r.whole || r.observer.is_none();
         let new = !thread.is_empty() && r.thread.is_empty();
@@ -833,35 +833,16 @@ mod tests {
             r#"{{"event":"delta","run":"{run}","id":"more","kind":"agent","file":"/a.md","start":0,"end":1}}"#
         );
         assert!(bridge.event(&mut rooms, &delta).is_err());
+        // The prompt and the answer. The file takes the preview's place as
+        // one entry, whatever its length.
         let room = &rooms[0];
-        let pages: Vec<_> = room
-            .entries
-            .iter()
-            .filter_map(|m| m.source.as_ref())
-            .collect();
-        assert_eq!(pages.len(), 4);
-        assert!(
-            pages
-                .iter()
-                .all(|p| *p.path == *path && p.item == (3..200_003))
-        );
-        assert_eq!((pages[0].page.start, pages[3].page.end), (3, 200_003));
-        let shown: Vec<_> = room.entries.iter().filter(|m| !m.gone).collect();
-        assert_eq!(
-            shown.len(),
-            5,
-            "the prompt and four pages; the preview is withdrawn"
-        );
-        assert!(
-            shown
-                .iter()
-                .all(|m| !m.clipped && (m.kind == "you" || m.body.is_empty()))
-        );
-        assert!(
-            shown[1..]
-                .iter()
-                .all(|m| m.key == "answer" && m.turn == run)
-        );
+        assert_eq!(room.entries.len(), 2);
+        let answer = &room.entries[1];
+        let source = answer.source.as_ref().unwrap();
+        assert!(*source.path == *path && source.item == (3..200_003));
+        assert_eq!((source.page.clone(), source.count()), (3..200_003, 4));
+        assert!(!answer.gone && !answer.clipped && answer.body.is_empty());
+        assert!(answer.key == "answer" && answer.turn == run && room.whole);
     }
 
     /// The record holds the head of the output and names the file. The
@@ -929,7 +910,14 @@ mod tests {
             bridge.page(&rooms[0], &cursor, tx).unwrap();
             let page = rx.recv().unwrap().unwrap();
             assert!(page.rows.len() < 300 * 1024);
-            rows.extend(page.rows.lines().map(String::from));
+            let mut written = Vec::new();
+            page.write(&mut written).unwrap();
+            rows.extend(
+                String::from_utf8(written)
+                    .unwrap()
+                    .lines()
+                    .map(String::from),
+            );
             if page.next.is_empty() {
                 break;
             }
