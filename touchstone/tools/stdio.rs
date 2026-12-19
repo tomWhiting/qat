@@ -47,7 +47,7 @@ impl Live {
             output,
         })
     }
-    fn send(&mut self, run: &str, data: &str) -> Result<String> {
+    fn send(&mut self, run: &str, data: &str, retire: &mut Option<usize>) -> Result<String> {
         self.child
             .stdin
             .as_mut()
@@ -60,15 +60,17 @@ impl Live {
                 return Err(bad("provider stopped, inspect history before retrying"));
             }
             let frame = object(line.trim_end())?;
-            let Some(delta) = frame.get("delta") else {
+            if let Some(number) = frame.get("retire") {
+                *retire = super::raw(number).parse().ok();
+                continue;
+            }
+            if frame.get("event").is_none() {
                 break frame;
-            };
-            // A disconnected reader must not prevent recording the final answer.
-            let _ = writeln!(
-                io::stdout().lock(),
-                r#"{{"event":"delta","run":{run},"id":"answer","kind":"agent","text":{}}}"#,
-                super::raw(delta)
-            );
+            }
+            // Only our --infer child builds these objects. Attach the caller's
+            // run under one stdout lock. Keep recording if the reader leaves.
+            let fields = &super::raw(frame)[1..];
+            let _ = writeln!(io::stdout().lock(), r#"{{"run":{run},{fields}"#);
         };
         if let Some(error) = reply.text("error")? {
             if reply.get("rejected").map(super::raw) == Some("true") {
@@ -177,10 +179,20 @@ fn prepare(
     Ok((Some(chat), data))
 }
 
-fn emit_answer(run: &str, reply: &str) {
-    println!(
-        r#"{{"event":"item","run":{run},"id":"answer","kind":"agent","text":{}}}"#,
-        quote(reply)
+fn emit_answer(run: &str, reply: &str, retire: Option<usize>) {
+    // Keep the preview visible through publication. Replace it and deliver
+    // the saved answer together, even with other runs sharing stdout.
+    let text = quote(reply);
+    let mut out = io::stdout().lock();
+    if let Some(n) = retire {
+        let _ = writeln!(
+            out,
+            r#"{{"event":"item","run":{run},"id":"commentary-{n}","kind":"agent","text":""}}"#
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"{{"event":"item","run":{run},"id":"answer","kind":"agent","text":{text}}}"#
     );
 }
 
@@ -208,7 +220,7 @@ fn replay(h: &crate::History, run: &str, prompt: &str, answer: &str, text: &str)
     if crate::field(&event, "Exit: ") != Some("exit status: 0") {
         return Err(bad("prior turn failed, inspect history before retrying"));
     }
-    emit_answer(run, &reply);
+    emit_answer(run, &reply, None);
     Ok(true)
 }
 
@@ -293,6 +305,7 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
     )?;
     let path = history.post(&touchstone_history::stamp(0)?, &text)?;
     std::fs::hard_link(history.root().join(&path), &marker)?;
+    let mut retire = None;
     let (committed, output) = thread::scope(|scope| {
         let h = &history;
         let publish = scope.spawn(move || {
@@ -302,7 +315,7 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
             Ok::<_, io::Error>(pin)
         });
         let output = if let Some(chat) = live.as_mut() {
-            chat.send(run, &stdin)
+            chat.send(run, &stdin, &mut retire)
                 .map(|reply| (true, "exit status: 0".to_owned(), reply, Ok(String::new())))
         } else {
             run::capture(&mut cmd, stdin)
@@ -323,7 +336,7 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
             .expect("session map")
             .insert(id, chat);
     }
-    emit_answer(run, &reply);
+    emit_answer(run, &reply, retire);
     Ok(())
 }
 

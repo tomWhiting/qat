@@ -1,6 +1,6 @@
 //! One Claude Code stream per session. Touchstone supplies the history.
 //! Check system/init because the CLI can skip a failed MCP server and exit 0.
-use super::{Request, frames::Frames};
+use super::{Request, events, frames::Frames};
 use crate::{Fields, Result, Value, bad, json, object, quote, raw};
 use std::{
     env,
@@ -63,7 +63,9 @@ fn reply(
     allowed: &[String],
     mut ready: bool,
     model: &mut Option<String>,
+    persistent: bool,
 ) -> Result<String> {
+    let mut display = Display::default();
     while let Some(line) = output.next()? {
         let row = object(&line)?;
         match row.need("type")?.as_str() {
@@ -86,8 +88,13 @@ fn reply(
                 if !ready {
                     return Err(bad("unexpected Claude result"));
                 }
-                return row.need("result");
+                let answer = row.need("result")?;
+                if display.pending {
+                    writeln!(io::stdout().lock(), r#"{{"retire":{}}}"#, display.number)?;
+                }
+                return Ok(answer);
             }
+            kind if persistent && ready => display.receive(kind, row)?,
             _ => (),
         }
     }
@@ -125,6 +132,9 @@ pub(super) fn command() -> Command {
 
 pub(super) fn run(request: &Request<'_>) -> Result<String> {
     let mut cmd = command();
+    if request.persistent {
+        cmd.arg("--include-partial-messages");
+    }
     cmd.args(["--system-prompt", request.system]);
     if let Some(model) = request.model {
         cmd.args(["--model", model]);
@@ -172,7 +182,7 @@ pub(super) fn run(request: &Request<'_>) -> Result<String> {
         let mut model = None;
         loop {
             writeln!(stdin, "{line}")?;
-            let answer = reply(&frames, &allowed, ready, &mut model)?;
+            let answer = reply(&frames, &allowed, ready, &mut model, request.persistent)?;
             ready = true;
             let Some(prompt) = super::next(request, &answer, model.as_deref())? else {
                 return Ok(answer);
@@ -184,4 +194,88 @@ pub(super) fn run(request: &Request<'_>) -> Result<String> {
     let _ = child.kill();
     child.wait()?;
     result
+}
+
+// Claude sends public text before it says whether a tool follows. A tool
+// makes that text commentary. Only a successful result supersedes the
+// remaining preview. Keep the block number, never a second transcript.
+#[derive(Default)]
+struct Display {
+    number: usize,
+    streaming: bool,
+    pending: bool,
+}
+
+impl Display {
+    fn receive(&mut self, kind: &str, row: Value<'_>) -> Result<()> {
+        if row
+            .get("parent_tool_use_id")
+            .is_some_and(|v| raw(v) != "null")
+        {
+            return Ok(());
+        }
+        if kind == "stream_event" {
+            let Some(event) = row.get("event") else {
+                return Ok(());
+            };
+            let Some(ty) = event.get("type") else {
+                return Ok(());
+            };
+            if ty.equals_str("content_block_start") {
+                self.streaming = false;
+                if let Some(block) = event.get("content_block") {
+                    self.block("start", block)?;
+                }
+            } else if ty.equals_str("content_block_delta")
+                && let Some(delta) = event.get("delta")
+            {
+                self.block("delta", delta)?;
+            }
+        } else if matches!(kind, "assistant" | "user")
+            && let Some(content) = row.get("message").and_then(|m| m.get("content"))
+        {
+            for child in content.children() {
+                self.block(kind, child.value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, source: &str, block: Value<'_>) -> Result<()> {
+        let Some(ty) = block.get("type") else {
+            return Ok(());
+        };
+        let assistant = matches!(source, "assistant" | "start");
+        if (assistant && ty.equals_str("text") || source == "delta" && ty.equals_str("text_delta"))
+            && let Some(text) = block.get("text").filter(|v| !v.equals_str(""))
+        {
+            if !self.streaming {
+                self.number += 1;
+            }
+            // A completed assistant block corrects its own partial text.
+            self.streaming = source != "assistant";
+            self.pending = true;
+            events::text(
+                if self.streaming { "delta" } else { "item" },
+                self.number,
+                text,
+            )?;
+        } else if assistant && ty.equals_str("tool_use") {
+            self.streaming = false;
+            self.pending = false;
+            if let (Ok(id), Ok(name), Some(input)) =
+                (block.need("id"), block.need("name"), block.get("input"))
+                && let Some(name) = name.strip_prefix("mcp__touchstone__")
+            {
+                events::start(&id, name, input)?;
+            }
+        } else if source == "user"
+            && ty.equals_str("tool_result")
+            && let (Ok(id), Some(content)) = (block.need("tool_use_id"), block.get("content"))
+        {
+            let failed = block.get("is_error").map(raw) == Some("true");
+            events::result(&id, failed, content)?;
+        }
+        Ok(())
+    }
 }

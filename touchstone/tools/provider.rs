@@ -3,6 +3,7 @@
 pub mod catalog;
 mod claude;
 mod codex;
+mod events;
 mod frames;
 mod mcp;
 
@@ -192,7 +193,7 @@ pub fn infer(size: &str, context_len: Option<&str>) -> Result<String> {
 }
 
 // A one-shot worker returns its answer directly. An interactive session
-// yields one frame and waits for the next literal user message.
+// ends its display events with one answer and waits for the next message.
 fn next(request: &Request<'_>, answer: &str, model: Option<&str>) -> Result<Option<String>> {
     if !request.persistent {
         return Ok(None);
