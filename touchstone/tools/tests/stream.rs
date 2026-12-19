@@ -2,9 +2,15 @@
 #![cfg(unix)]
 use std::process::Command;
 
-fn check(provider: &str) {
+fn check(provider: &str, mode: &str) {
     let status = Command::new("python3")
-        .args(["-IB", "tests/stream.py", env!("CARGO_BIN_EXE_ts"), provider])
+        .args([
+            "-IB",
+            "tests/stream.py",
+            env!("CARGO_BIN_EXE_ts"),
+            provider,
+            mode,
+        ])
         .status()
         .expect("start offline client");
     assert!(status.success(), "{provider} streaming: {status}");
@@ -12,10 +18,17 @@ fn check(provider: &str) {
 
 #[test]
 fn watch_codex_work() {
-    check("codex");
+    check("codex", "stream");
 }
 
 #[test]
 fn watch_claude_work() {
-    check("claude");
+    check("claude", "stream");
+}
+
+#[test]
+fn follow_recorded_messages_and_agent_answers() {
+    for provider in ["codex", "claude"] {
+        check(provider, "files");
+    }
 }

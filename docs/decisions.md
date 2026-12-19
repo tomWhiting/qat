@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D99 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D100 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1898,3 +1898,21 @@ set the memory: the host and the view each hold one small entry per item
 and per page, numbered when the item arrives, and the text of every text
 item. Reopen to carry Markdown and highlighting state across a page end
 and to show a call's whole output in place and not only in its own pane.
+
+## 2026-12-20 · D100 · Stream previews and name recorded tool results
+
+A Follow of one recorded message or an Agent answer can outgrow the
+inline preview. Reuse the existing file range when the dated file still
+matches the receipt byte for byte. A changed or missing file and a
+collection of results retain the structured preview. No second store
+or provider receipt change is needed. The [offline cases](../touchstone/tools/tests/stream.py)
+cover both providers, an edited file, a compound result and JSON escapes.
+
+A provider can repeat the entire message in one correction. Use Lodestone's
+decoder to split long previews on complete string units under the original
+item ID. The [measurements](../touchstone/history/research/reply.md) compare
+this with buffering the whole preview line and with spooling provider
+frames and recording replies from disk. The last option kept both processes
+below 3 MiB at 60 MiB but added a separate publication path for a size
+the offline fixture was chosen to stress. Keep the existing recording
+path. Reopen if replies routinely exceed a few MiB.

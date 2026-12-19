@@ -105,28 +105,27 @@ impl History {
         Ok(self.root.join(path))
     }
 
+    /// Check a dated file for display. Fail closed on links, concurrent
+    /// replacement or modification, and any error accessing the checkout.
+    #[must_use]
+    pub fn matches(&self, path: &str, check: impl FnOnce(File, u64) -> bool) -> bool {
+        self.location(path, false)
+            .and_then(|path| stable_file(&path, |file, len| Ok(check(file, len))))
+            .unwrap_or(false)
+    }
+
     /// A mutable working file is suitable for display only while it
     /// matches the original. On any doubt use the pinned bytes instead.
     #[must_use]
     pub fn unchanged(&self, path: &str, body: &str) -> bool {
-        self.location(path, false)
-            .and_then(|path| {
-                stable_file(&path, |mut file, len| {
-                    if body.len() as u64 != len {
-                        return Ok(false);
-                    }
-                    let mut page = [0; 8192];
-                    for chunk in body.as_bytes().chunks(page.len()) {
-                        let bytes = &mut page[..chunk.len()];
-                        file.read_exact(bytes)?;
-                        if bytes != chunk {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
+        self.matches(path, |mut file, len| {
+            let mut page = [0; 8192];
+            body.len() as u64 == len
+                && body.as_bytes().chunks(page.len()).all(|chunk| {
+                    let bytes = &mut page[..chunk.len()];
+                    file.read_exact(bytes).is_ok() && bytes == chunk
                 })
-            })
-            .unwrap_or(false)
+        })
     }
 
     /// Expose a complete Markdown prompt before delivery, without running Git.

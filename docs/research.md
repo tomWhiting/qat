@@ -39,6 +39,9 @@ D87 retired the separate recording.
 [Recording cost](../touchstone/history/research/record.md) measures a Roost
 turn and the first history page as the private Git repository grows.
 
+[Native reply size](../touchstone/history/research/reply.md) compares
+preview delivery and peak memory for two offline providers.
+
 [Output as files](../touchstone/history/research/output.md) measures peak
 memory and time for a Shell command printing up to 1 GiB and for reading
 a byte range of the recording.
