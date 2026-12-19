@@ -92,6 +92,14 @@ fn claude_handoff_checks_registration_and_the_actual_mcp_tools() -> io::Result<(
     assert!(disabled.contains("reply from Claude"), "{disabled}");
     for case in ["missing tools", "failure"] {
         let bad = p.send(case, true, "")?;
+        if case == "failure" {
+            assert!(bad.contains(r#""status":"failed""#) && bad.contains("… [clipped]"));
+            assert!(bad.len() < 34 * 1024);
+            assert!(
+                bad.contains("unfinished") && !bad.contains(r#""id":"answer""#),
+                "{bad}"
+            );
+        }
         assert!(
             bad.contains(r#""event":"error""#) && !bad.contains(r#""event":"done""#),
             "{bad}"

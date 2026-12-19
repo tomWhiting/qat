@@ -1,6 +1,6 @@
 //! Keep the same Codex thread for a conversation. Touchstone supplies
 //! the context and dispatches its four dynamic tools in the project.
-use super::{Request, frames::Frames};
+use super::{Request, events, frames::Frames};
 use crate::{Fields, Result, Value, bad, object, quote, raw};
 use std::{
     collections::HashSet,
@@ -123,15 +123,25 @@ fn serve(request: &Request<'_>, mut server: Command, catalog: &str) -> Result<St
 
 #[derive(Default)]
 struct Turn {
+    persistent: bool,
     thread: String,
     id: String,
     calls: HashSet<String>,
     // Deltas carry an item ID but only the message itself carries its phase.
-    message: Option<(String, bool)>,
+    message: Option<(String, Phase)>,
+    commentary: usize,
     answer: String,
 }
 
 impl Turn {
+    fn next(&mut self) {
+        self.calls.clear();
+        self.id.clear();
+        self.message = None;
+        self.commentary = 0;
+        self.answer.clear();
+    }
+
     fn matches(&self, p: Value<'_>) -> bool {
         !self.id.is_empty()
             && p.get("threadId")
@@ -150,11 +160,18 @@ impl Turn {
         let args = p
             .get("arguments")
             .ok_or_else(|| bad("missing tool arguments"))?;
-        super::invoke(
-            &p.need("tool")?,
-            raw(args),
-            &format!("Codex-Call: {}\n", quote(&call)),
-        )
+        let name = p.need("tool")?;
+        if self.persistent {
+            events::start(&call, &name, args)?;
+        }
+        let result = super::invoke(&name, raw(args), &format!("Codex-Call: {}\n", quote(&call)));
+        if self.persistent {
+            match &result {
+                Ok(text) => events::finish(&call, false, text)?,
+                Err(error) => events::finish(&call, true, &error.to_string())?,
+            }
+        }
+        result
     }
 
     fn respond(
@@ -186,15 +203,19 @@ impl Turn {
         writeln!(out, r#"{{"id":{id},"result":{result}}}"#)
     }
 
-    fn notification(&mut self, method: &str, p: Value<'_>, persistent: bool) -> Result<bool> {
+    fn notification(&mut self, method: &str, p: Value<'_>) -> Result<bool> {
         match method {
-            "item/started" if persistent && self.matches(p) => {
+            "item/started" if self.persistent && self.matches(p) => {
                 if let Some(item) = p.get("item")
                     && item
                         .get("type")
                         .is_some_and(|v| v.equals_str("agentMessage"))
                 {
-                    self.message = Some((item.need("id").unwrap_or_default(), reply_phase(item)));
+                    let phase = phase(item);
+                    if matches!(phase, Phase::Commentary) {
+                        self.commentary += 1;
+                    }
+                    self.message = Some((item.need("id").unwrap_or_default(), phase));
                 }
             }
             "item/completed" if self.matches(p) => {
@@ -202,20 +223,34 @@ impl Turn {
                 if item
                     .get("type")
                     .is_some_and(|v| v.equals_str("agentMessage"))
-                    && reply_phase(item)
                 {
-                    self.answer = item.need("text")?;
+                    match phase(item) {
+                        Phase::Answer => self.answer = item.need("text")?,
+                        Phase::Commentary if self.persistent => {
+                            if !matches!(&self.message, Some((id, Phase::Commentary))
+                                if item.get("id").is_some_and(|v| v.equals_str(id)))
+                            {
+                                self.commentary += 1;
+                            }
+                            if let Some(text) = item.get("text") {
+                                events::text("item", self.commentary, text)?;
+                            }
+                        }
+                        _ => (),
+                    }
                 }
             }
-            "item/agentMessage/delta" if persistent && self.matches(p) => {
-                if let Some((id, reply)) = &self.message
-                    && (!reply || !p.get("itemId").is_some_and(|v| v.equals_str(id)))
-                {
-                    return Ok(false);
-                }
-                // Forward the quoted string without collecting a second answer.
-                if let Some(delta) = p.get("delta").filter(|v| v.decode(|_, _| {}).is_ok()) {
-                    writeln!(std::io::stdout().lock(), r#"{{"delta":{}}}"#, raw(delta))?;
+            "item/agentMessage/delta" if self.persistent && self.matches(p) => {
+                let number = match &self.message {
+                    Some((id, _)) if !p.get("itemId").is_some_and(|v| v.equals_str(id)) => {
+                        return Ok(false);
+                    }
+                    Some((_, Phase::Other)) => return Ok(false),
+                    Some((_, Phase::Commentary)) => self.commentary,
+                    Some((_, Phase::Answer)) | None => events::ANSWER,
+                };
+                if let Some(delta) = p.get("delta") {
+                    events::text("delta", number, delta)?;
                 }
             }
             "turn/completed" if !self.id.is_empty() && p.need("threadId")? == self.thread => {
@@ -245,9 +280,19 @@ impl Turn {
     }
 }
 
-fn reply_phase(item: Value<'_>) -> bool {
-    item.get("phase")
-        .is_none_or(|v| raw(v) == "null" || v.equals_str("final_answer"))
+enum Phase {
+    Answer,
+    Commentary,
+    Other,
+}
+
+fn phase(item: Value<'_>) -> Phase {
+    match item.get("phase") {
+        None => Phase::Answer,
+        Some(v) if raw(v) == "null" || v.equals_str("final_answer") => Phase::Answer,
+        Some(v) if v.equals_str("commentary") => Phase::Commentary,
+        _ => Phase::Other,
+    }
 }
 
 fn rpc_error(message: Value<'_>) -> std::io::Error {
@@ -278,7 +323,10 @@ fn thread_config(result: Value<'_>) -> Result<String> {
 }
 
 fn exchange(request: &Request<'_>, mut out: ChildStdin, rx: &Frames) -> Result<String> {
-    let mut turn = Turn::default();
+    let mut turn = Turn {
+        persistent: request.persistent,
+        ..Turn::default()
+    };
     let mut model_id = None;
     let cwd = env::current_dir()?;
     let cwd = quote(cwd.to_str().ok_or_else(|| bad("invalid project path"))?);
@@ -294,15 +342,12 @@ fn exchange(request: &Request<'_>, mut out: ChildStdin, rx: &Frames) -> Result<S
             let p = message.get("params").unwrap_or(message);
             if let Some(id) = id {
                 turn.respond(&mut out, id, &method, p)?;
-            } else if turn.notification(&method, p, request.persistent)? {
+            } else if turn.notification(&method, p)? {
                 let Some(next) = super::next(request, &turn.answer, model_id.as_deref())? else {
                     return Ok(turn.answer);
                 };
                 let (thread, prompt) = (quote(&turn.thread), quote(&next));
-                turn.calls.clear();
-                turn.id.clear();
-                turn.message = None;
-                turn.answer.clear();
+                turn.next();
                 expected = 3;
                 writeln!(
                     out,

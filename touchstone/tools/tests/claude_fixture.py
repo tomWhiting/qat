@@ -73,6 +73,12 @@ elif text != "missing tools":
     assert env["TOUCHSTONE_HISTORY"] in output[3]["content"][0]["text"]
     servers = [{"name": "touchstone", "status": "connected"}]
 print(json.dumps(dict(type="system", subtype="init", tools=tools, mcp_servers=servers)))
+if text == "failure":
+    # The RPC succeeded but the command failed. Its receipt exceeds one display item.
+    receipt = json.dumps(dict(status="failed", items=[dict(stderr="x"*40000)]))
+    result = dict(type="tool_result", tool_use_id="large", content=receipt, is_error=False)
+    print(json.dumps(dict(type="user", message=dict(content=[result]))))
+    print(json.dumps(dict(type="assistant", message=dict(content=[dict(type="text", text="unfinished")]))))
 if text == "again":
     # Several bounded frames together exceed the ordinary shell capture cap.
     for _ in range(5):

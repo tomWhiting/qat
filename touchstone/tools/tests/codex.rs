@@ -80,13 +80,17 @@ fn reply_reaches_client_while_codex_is_paused() -> io::Result<()> {
     let thread = session_id(&session);
     assert_eq!(
         next()?,
-        r#"{"event":"delta","run":"stream","id":"answer","kind":"agent","text":"hel"}"#,
+        r#"{"run":"stream","event":"delta","id":"commentary-1","kind":"agent","text":"thinking"}"#
+    );
+    assert_eq!(
+        next()?,
+        r#"{"run":"stream","event":"delta","id":"answer","kind":"agent","text":"hel"}"#,
         "expected the first reply fragment before releasing Codex"
     );
     gate.unlock()?;
     assert_eq!(
         next()?,
-        r#"{"event":"delta","run":"stream","id":"answer","kind":"agent","text":"lo"}"#
+        r#"{"run":"stream","event":"delta","id":"answer","kind":"agent","text":"lo"}"#
     );
     assert!(next()?.contains(r#""event":"settings""#));
     let answer = r#"{"event":"item","run":"stream","id":"answer","kind":"agent","text":"hello!"}"#;
@@ -128,6 +132,8 @@ fn app_server_turns_use_touchstone_tools_and_fail_closed() -> io::Result<()> {
     // An explicit launch override wins over the saved setting.
     fs::write(&settings, r#"{"codex_command":"./missing"}"#)?;
     assert!(response.contains(r#""text":"checked""#), "{response}");
+    assert_eq!(response.matches(r#""event":"tool""#).count(), 2);
+    assert!(!response.contains("unsafe"));
     assert!(response.contains(r#""event":"done""#));
     assert_eq!(fs::read_to_string(case.0.join("count"))?, "1");
     let thread = session_id(&response);
@@ -212,6 +218,8 @@ if prompt=='stream':
     here=dict(threadId='th',turnId='t')
     def delta(text, **fields):
         emit(method='item/agentMessage/delta',params={**here,'itemId':'a','delta':text,**fields})
+    emit(method='item/started',params=dict(**here,item=dict(type='agentMessage',id='h',phase='unknown')))
+    delta('hidden',itemId='h')
     emit(method='item/started',params=dict(**here,item=dict(type='agentMessage',id='c',phase='commentary',text='')))
     delta('thinking',itemId='c')
     answer=dict(type='agentMessage',id='a',phase='final_answer',text='')

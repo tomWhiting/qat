@@ -225,10 +225,14 @@ starts from that same selection and carries forward the intervening tasks.
 Follow the assignment's `Input` references for the selection. Older material
 remains in Git and reachable through Follow. The provider sees reconstructed
 text, with no guarantee of exact native replay or cache reuse.
-Roost shows [Codex reply text as it arrives](tests/codex.rs). The completed
-answer replaces the preview. Only that answer enters history and replay.
-Other providers send the final reply only. Interruption, approval prompts
-and saved-session enumeration are outside this bridge today.
+Roost shows [commentary, tool calls, results and reply text as they arrive](tests/stream.rs)
+from Codex and Claude. Each tool result joins its call by ID. Display previews
+are bounded to Roost’s 32 KiB item budget. The model gets the original receipt.
+Claude identifies the final text only at the end, so its last preview is
+cleared when the saved answer arrives. Only the [completed answer](tests/codex.rs)
+enters conversation history and replay. Custom launchers send the final reply
+only. Interruption, approval prompts and saved-session enumeration are outside
+this bridge today.
 
 Touchstone runs `cdx` by default. Set `codex_command` in `~/.touchstone/settings.json`
 to a command name or an absolute executable path. For example, `{"codex_command":"codex"}`
