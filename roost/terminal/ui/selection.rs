@@ -36,7 +36,7 @@ pub(super) fn point(
     Point { id, start, end }
 }
 
-fn bytes(m: &Message) -> &[u8] {
+pub(super) fn bytes(m: &Message) -> &[u8] {
     if m.styled.is_empty() {
         m.body.as_bytes()
     } else {
@@ -86,6 +86,93 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    // Styled text may hide Markdown syntax. Only map back to the source
+    // when the visible selection identifies an exact, unambiguous passage.
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        reason = "One reference per selected message"
+    )]
+    pub(super) fn references(
+        &self,
+        messages: &BTreeMap<u64, Message>,
+    ) -> Result<Option<String>, &'static str> {
+        const LOST: &str = "Select an unambiguous passage in plain text";
+        if self.expired {
+            return Err("Selection expired · select again");
+        }
+        let Some((a, b)) = self.bounds() else {
+            return Ok(None);
+        };
+        let (Some(first), Some(last)) = (a.id, b.id) else {
+            return Err("Select conversation text first");
+        };
+        if !messages.contains_key(&first) || !messages.contains_key(&last) {
+            return Err(LOST);
+        }
+        let mut ids = Vec::new();
+        for (&id, msg) in messages.range(first..=last) {
+            if msg.folded {
+                continue;
+            }
+            let data = bytes(msg);
+            let Some(mut span) = self.range(Some(id), data.len()) else {
+                continue;
+            };
+            if !matches!(msg.kind.as_str(), "agent" | "you") {
+                return Err("Select text messages");
+            }
+            if !msg.styled.is_empty() {
+                let strip = |raw: &[u8]| -> Result<String, &'static str> {
+                    let mut parts = std::str::from_utf8(raw).map_err(|_| LOST)?.split('\x1b');
+                    let mut text = String::from(parts.next().unwrap_or(""));
+                    for part in parts {
+                        text.push_str(part.split_once('m').ok_or(LOST)?.1);
+                    }
+                    Ok(text)
+                };
+                let text = strip(&data[span.clone()])?;
+                if text.is_empty() {
+                    return Err(LOST);
+                }
+                let start = if strip(data)? == msg.body {
+                    strip(&data[..span.start])?.len()
+                } else {
+                    let at = msg.body.find(&text).ok_or(LOST)?;
+                    if msg.body.rfind(&text) != Some(at) {
+                        return Err(LOST);
+                    }
+                    at
+                };
+                span = start..start + text.len();
+                if msg.body.get(span.clone()) != Some(&text) {
+                    return Err(LOST);
+                }
+            }
+            // The host counts a passage from the start of the item, and a
+            // page kept in a file starts some way into it.
+            let at = msg.file.as_ref().map_or(0, |held| held.offset as usize);
+            // The host numbers items. Each page of one names its item.
+            let id = window::id(id);
+            ids.push(format!("{id}:{}..{}", span.start + at, span.end + at));
+        }
+        if ids.is_empty() {
+            return Err(LOST);
+        }
+        Ok(Some(ids.join(",")))
+    }
+    pub(super) fn click(&self, row: usize, col: usize) -> Option<(u64, Point)> {
+        if self.origin == Some((row, col))
+            && self.tip.is_none()
+            && !self.expired
+            && self.anchor.start < self.anchor.end
+        {
+            Some((self.anchor.id?, self.anchor))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn begin(&mut self, row: usize, col: usize, anchor: Point) {
         *self = Self {
             origin: Some((row, col)),
@@ -107,6 +194,10 @@ impl Selection {
     }
     pub(super) fn dragging(&self) -> bool {
         self.origin.is_some()
+    }
+    /// Nothing is selected and nothing is being dragged.
+    pub(super) fn idle(&self) -> bool {
+        self.origin.is_none() && self.tip.is_none()
     }
     fn moved(&mut self, row: usize, col: usize, release: bool) -> bool {
         let Some(origin) = self.origin else {
@@ -252,10 +343,10 @@ impl View {
             let f = &self.pointer;
             let draft = &self.drafts[&self.slot];
             let line = Line::plain(&draft.text, f.w - 3, Label::Off).with_breaks();
-            let y = f.skip + row.clamp(f.first, f.h - 1) - f.first;
+            let y = f.skip + row.clamp(f.first, f.h - 1 - f.gap) - f.first;
             let x = if row < f.first {
                 0
-            } else if row >= f.h {
+            } else if row >= f.h - f.gap {
                 f.w
             } else {
                 col.saturating_sub(4)
@@ -277,17 +368,7 @@ mod tests {
     use super::*;
 
     fn message(body: &str) -> Message {
-        let mut m = Message {
-            observed: 0,
-            kind: "agent".into(),
-            turn: String::new(),
-            key: String::new(),
-            body: body.into(),
-            cols: 0,
-            height: 0,
-            styled: Vec::new(),
-            folded: false,
-        };
+        let mut m = Message::said(0, "agent".into(), String::new(), String::new(), body.into());
         m.prepare(6, false);
         m
     }

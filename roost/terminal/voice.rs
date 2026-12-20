@@ -6,83 +6,161 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-pub enum Voice {
+enum Mic {
     #[default]
     Local,
-    Speech,
     Private,
     Shared,
 }
 
-pub const USAGE: &str = "/voice local | voicecore | private | shared";
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Voice {
+    remote_read: bool,
+    mic: Mic,
+}
+
+pub struct Choice {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+    pub active: bool,
+}
+
+pub const USAGE: &str =
+    "/voice to choose · /voice read local|voicecore · /voice mic local|private|shared";
+pub const SHARED_WARNING: &str = "VoiceCore may log shared audio · /voice mic shared confirm";
 
 impl Voice {
-    pub const MODES: &[(&str, Self)] = &[
-        ("local", Self::Local),
-        ("voicecore", Self::Speech),
-        ("private", Self::Private),
-        ("shared", Self::Shared),
-    ];
-
-    pub fn parse(mode: &str) -> Option<Self> {
-        Self::MODES
-            .iter()
-            .find_map(|&(name, value)| (mode == name).then_some(value))
+    // Keep the old combined profiles as shortcuts. A single route change
+    // must never opt the other direction into a network service.
+    pub fn parse(mut self, mode: &str) -> Option<Self> {
+        match mode {
+            "local" => self = Self::default(),
+            "voicecore" | "private" | "shared" | "shared confirm" => {
+                self.remote_read = true;
+                self.mic = match mode {
+                    "voicecore" => Mic::Local,
+                    "private" => Mic::Private,
+                    _ => Mic::Shared,
+                };
+            }
+            "read local" => self.remote_read = false,
+            "read voicecore" => self.remote_read = true,
+            "mic local" => self.mic = Mic::Local,
+            "mic private" => self.mic = Mic::Private,
+            "mic shared" | "mic shared confirm" => self.mic = Mic::Shared,
+            _ => return None,
+        }
+        Some(self)
     }
+
+    pub fn starts_remote_read(self, next: Self) -> bool {
+        !self.remote_read && next.remote_read && env::var_os("ROOST_TTS").is_none()
+    }
+
+    pub fn starts_shared(self, next: Self) -> bool {
+        self.mic != Mic::Shared && next.mic == Mic::Shared && env::var_os("ROOST_STT").is_none()
+    }
+
+    pub fn choices(self) -> impl Iterator<Item = Choice> {
+        let [output, _, input] = self.labels();
+        let read = env::var_os("ROOST_TTS").map(|_| output);
+        let mic = env::var_os("ROOST_STT").map(|_| input);
+        [
+            ("read local", "local read", "Speak on this Mac", read),
+            (
+                "read voicecore",
+                "VoiceCore read",
+                "Send text to VoiceCore",
+                read,
+            ),
+            ("mic local", "local dictation", "On-device recognition", mic),
+            (
+                "mic private",
+                "VoiceCore dictation · private",
+                "Requires private acknowledgement",
+                mic,
+            ),
+            (
+                "mic shared",
+                "VoiceCore dictation · shared",
+                "May log microphone audio",
+                mic,
+            ),
+        ]
+        .into_iter()
+        .filter_map(move |(id, title, about, fixed)| {
+            let active = self.parse(id) == Some(self);
+            // A fixed route gets a single informational row. Never label
+            // an external or disabled helper as a private microphone.
+            if let Some(title) = fixed {
+                return active.then_some(Choice {
+                    id: "",
+                    title,
+                    about: "Change override and reattach",
+                    active,
+                });
+            }
+            Some(Choice {
+                id,
+                title,
+                about,
+                active,
+            })
+        })
+    }
+
     pub fn badge(self) -> &'static str {
         // The environment is fixed for the lifetime of a terminal. Avoid
         // a lookup per frame and never mark an override as a private mic.
         static CUSTOM: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-        if self == Self::Local {
-            return "";
-        }
         let &(read, dictate) = CUSTOM.get_or_init(|| {
             (
                 env::var_os("ROOST_TTS").is_some(),
                 env::var_os("ROOST_STT").is_some(),
             )
         });
-        match self {
-            Self::Local => "",
-            Self::Speech if read => "TTS override",
-            Self::Speech => "VC read",
+        match self.mic {
             _ if dictate => "STT override",
-            Self::Private => "private mic",
-            Self::Shared => "SHARED mic",
+            Mic::Private => "private mic",
+            Mic::Shared => "SHARED mic",
+            Mic::Local if read => "TTS override",
+            Mic::Local if self.remote_read => "VC read",
+            Mic::Local => "",
         }
     }
     pub fn labels(self) -> [&'static str; 3] {
         let read = env::var_os("ROOST_TTS");
         let dictate = env::var_os("ROOST_STT");
-        if self == Self::Local && read.is_none() && dictate.is_none() {
+        if self == Self::default() && read.is_none() && dictate.is_none() {
             return ["Local helpers", " · ", "local read and dictation"];
         }
         let speech = match read {
             Some(path) if path.is_empty() => "speech off",
             Some(_) => "custom ROOST_TTS",
-            None if self == Self::Local => "local read",
+            None if !self.remote_read => "local read",
             None => "VoiceCore read",
         };
         let input = match dictate {
             Some(path) if path.is_empty() => "dictation off",
             Some(_) => "custom ROOST_STT",
-            None => match self {
-                Self::Local | Self::Speech => "local dictation",
-                Self::Private => "private dictation",
-                Self::Shared => "SHARED dictation",
+            None => match self.mic {
+                Mic::Local => "local dictation",
+                Mic::Private => "private dictation",
+                Mic::Shared => "SHARED dictation",
             },
         };
         [speech, " · ", input]
     }
     pub fn from_flag(s: &str) -> Option<Self> {
-        match s {
-            "--voicecore" => Some(Self::Speech),
-            "--voicecore-private" => Some(Self::Private),
-            "--voicecore-shared" => Some(Self::Shared),
-            _ => None,
-        }
+        Self::default().parse(match s {
+            "--voicecore" => "voicecore",
+            "--voicecore-private" => "private",
+            "--voicecore-shared" => "shared",
+            _ => return None,
+        })
     }
-    fn helper(self) -> io::Result<Command> {
+    fn helper(mic: Mic) -> io::Result<Command> {
         let path = env::current_exe()?
             .canonicalize()?
             .with_file_name("roost-voicecore");
@@ -92,7 +170,7 @@ impl Voice {
         let mut c = Command::new(path);
         c.env(
             "ROOST_VOICECORE",
-            if self == Self::Shared {
+            if mic == Mic::Shared {
                 "shared"
             } else {
                 "private"
@@ -102,7 +180,7 @@ impl Voice {
     }
 
     // Explicit per-direction settings always win, including a disabled helper.
-    pub fn command(self, input: bool) -> io::Result<(Command, bool)> {
+    pub(crate) fn command(self, input: bool) -> io::Result<(Command, Route)> {
         let key = if input { "ROOST_STT" } else { "ROOST_TTS" };
         if let Some(path) = env::var_os(key) {
             if path.is_empty() {
@@ -112,23 +190,73 @@ impl Voice {
                     "Speech disabled by ROOST_TTS"
                 }));
             }
-            return Ok((Command::new(path), false));
+            return Ok((Command::new(path), Route::Custom(key)));
         }
-        if self != Self::Local && (!input || self != Self::Speech) {
-            let mut cmd = self.helper()?;
-            cmd.arg(if input { "dictate" } else { "read" });
-            return Ok((cmd, true));
+        if !input {
+            if !self.remote_read {
+                return Ok((Command::new("/usr/bin/say"), Route::Say));
+            }
+            let mut cmd = Self::helper(self.mic)?;
+            cmd.arg("read");
+            return Ok((cmd, Route::Read));
         }
-        if input {
+        if self.mic == Mic::Local {
             let path = env::current_exe()?
                 .canonicalize()?
                 .with_file_name("roost-dictate");
             if !path.is_file() {
                 return Err(io::Error::other("Set ROOST_STT or build plugins/dictate"));
             }
-            return Ok((Command::new(path), false));
+            return Ok((Command::new(path), Route::Local));
         }
-        Ok((Command::new("/usr/bin/say"), false))
+        let mut cmd = Self::helper(self.mic)?;
+        cmd.arg("dictate");
+        Ok((
+            cmd,
+            if self.mic == Mic::Shared {
+                Route::Shared
+            } else {
+                Route::Private
+            },
+        ))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Route {
+    Custom(&'static str),
+    Say,
+    Read,
+    Local,
+    Private,
+    Shared,
+}
+
+impl Route {
+    pub(crate) fn starting(self) -> Option<&'static str> {
+        match self {
+            Self::Read => Some("Preparing speech · ^W r stop"),
+            Self::Local => Some("Starting local mic · Esc cancel"),
+            Self::Private => Some("Connecting private microphone · Esc cancel"),
+            Self::Shared => Some("SHARED · connecting · Esc cancel"),
+            _ => None,
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "one short diagnostic for a failed speech helper"
+    )]
+    pub(crate) fn failed(self, cause: impl std::fmt::Display) -> io::Error {
+        let (route, help) = match self {
+            Self::Local => ("Local mic", "check mic and speech permissions"),
+            Self::Private => ("Private VoiceCore", "run roost voice check"),
+            Self::Shared => ("Shared VoiceCore", "run roost voice check --shared"),
+            Self::Custom(key) => (key, "check helper and permissions"),
+            Self::Say => ("Local read", "check /usr/bin/say"),
+            Self::Read => ("VoiceCore read", "run roost voice voices"),
+        };
+        io::Error::other(format!("{route} ({cause}) · {help}"))
     }
 }
 
@@ -138,9 +266,11 @@ pub fn inspect(mut args: impl Iterator<Item = impl AsRef<str>>) -> io::Result<()
     if matches!(op, "" | "-h" | "--help" | "help") && args.next().is_none() {
         println!(
             "Ctrl-W then r reads or stops. Ctrl-W then d dictates or finishes. Esc cancels.
+  /voice read local|voicecore       choose playback only
+  /voice mic local|private|shared   choose input only
   /voice local       local helpers (default)
   /voice voicecore   VoiceCore speech, on-device dictation
-  /voice shared      VoiceCore speech and shared dictation (audio may be journalled)
+  /voice shared confirm   VoiceCore speech and shared dictation (audio may be logged)
   /voice private     require the private recognition route
 ROOST_TTS and ROOST_STT override their respective helpers.
   roost voice voices
@@ -150,8 +280,8 @@ ROOST_TTS and ROOST_STT override their respective helpers.
         return Ok(());
     }
     let mode = match args.next().as_ref().map(AsRef::as_ref) {
-        None => Voice::Private,
-        Some("--shared") if op != "voices" => Voice::Shared,
+        None => Mic::Private,
+        Some("--shared") if op != "voices" => Mic::Shared,
         _ => {
             return Err(io::Error::other(
                 "Expected voice check|verify [--shared] or voice voices",
@@ -163,5 +293,29 @@ ROOST_TTS and ROOST_STT override their respective helpers.
             "Expected voice check|verify [--shared] or voice voices",
         ));
     }
-    Err(mode.helper()?.arg(op).exec())
+    Err(Voice::helper(mode)?.arg(op).exec())
+}
+
+#[test]
+fn voice_profiles_match_independent_selections() {
+    for (flag, mic) in [
+        ("--voicecore", "mic local"),
+        ("--voicecore-private", "mic private"),
+        ("--voicecore-shared", "mic shared confirm"),
+    ] {
+        let expected = Voice::from_flag(flag).unwrap();
+        let local_read = Voice::default().parse(mic).unwrap();
+        assert!(local_read.parse("read voicecore") == Some(expected));
+        assert!(expected.parse("read local") == Some(local_read));
+        assert!(Voice::default().parse("voicecore").unwrap().parse(mic) == Some(expected));
+    }
+    for invalid in [
+        "mic voicecore",
+        "mic",
+        "shared yes",
+        "read private",
+        "read shared",
+    ] {
+        assert!(Voice::default().parse(invalid).is_none());
+    }
 }

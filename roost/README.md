@@ -1,10 +1,11 @@
 # Roost
 
 See [Architecture and maintenance](ARCHITECTURE.md) for module ownership,
-dependency rules and the path to one daemon. Run `just check-roost` from
+dependency rules and daemon lifecycle. Run `just check-roost` from
 the repository root to exercise the local release with isolated providers.
 
-Independent Codex and Claude hosts can share a project. Start a conversation, leave it running
+One local daemon can serve both Codex and Claude across projects.
+Start a conversation, leave it running
 and attach from one or more terminals. Each view keeps its own draft and scroll
 position. The provider, speech tools and history reader are independently
 [replaceable](plugins/README.md).
@@ -14,12 +15,36 @@ view](gui/README.md). Use `roost gui` for a Mac window or `roost gui --web`
 for the browser. Both attach to the same project host. The terminal and
 headless host run independently of these assets.
 
-In the terminal, click **Commands** or press **Ctrl-W** then **c** to
+In the terminal, press **:** at an empty prompt, **Ctrl+:** or **Ctrl-W c** to
 [search actions and skills](COMMANDS.md) while keeping your draft in place.
 Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 [custom keys and chords](KEYS.md) or [move and hide bar fields](APPEARANCE.md).
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.
+
+[Touchstone](COMMANDS.md#touchstone) keeps an exact reference to a message
+or passage. Start `roost --provider touchstone`. Touchstone writes messages
+as dated Markdown in a private Git checkout and answers **Keep as Touchstone**
+and **Touchstone history**. Roost only asks. Run
+`roost --provider touchstone touchstone 1 path` for the directory.
+Conversations driven directly on Codex or Claude keep no such history and
+say so when asked.
+
+## Before the first message
+
+Use [context controls](CONTEXT.md) to choose a smaller starting prompt,
+set your own instructions or select Claude tools. Defaults stay unchanged.
+
+To prepare a Claude worker while composing a new message, start the host
+with `ROOST_CLAUDE_WARM=1 roost --provider claude`. Keep that environment
+on reconnect. Set 0 (the default) to wait for the first prompt or 1–8 to
+bound unused prepared workers. This does not cap active conversations.
+A warm worker may run project hooks. Browsing saved conversations leaves
+them cold. Model and command discovery can use a separate short-lived
+process with hooks disabled.
+
+Use [Subagents and background tasks](COMMANDS.md#background-work) to
+inspect a provider's report without sending a message.
 
 ## Try it locally
 
@@ -44,6 +69,16 @@ uses no model account. Speech and clipboard shortcuts still use local helpers.
 
 ## Real conversations
 
+For [native Touchstone sessions](../touchstone/tools/README.md#from-roost),
+run `roost --provider touchstone`. Use `/model` to choose a model from the
+installed Codex and Claude Code catalogs. Touchstone uses `cdx` by default.
+Choose a different executable with `codex_command` in `~/.touchstone/settings.json`
+or set `TOUCHSTONE_CODEX` for an individual launch.
+Touchstone owns the session files and tools. Its Shell executes directly
+with your account permissions. Start it only in trusted projects.
+For a source build, also run `cargo build --release --offline --locked -p touchstone-tools`
+in `../touchstone`. Roost discovers the sibling release binary automatically.
+
 Change to the project where the provider should work. Run `"$roost"` to type
 interactively. To start headless and join later, use the same directory.
 
@@ -53,7 +88,7 @@ slot=$("$roost" ask 'Read the README and summarise this project. Make no edits.'
 "$roost" attach "$slot"
 ```
 
-By default the host launches `codex-channels app-server` on stdio. Set
+By default the host launches `cdx app-server` on stdio. Set
 `ROOST_CODEX` to a compatible executable or `ROOST_PROVIDER` to a
 [provider adapter](plugins/README.md#provider) before starting the host.
 A running host keeps its provider. The provider's login, model, sandbox and
@@ -94,14 +129,16 @@ belong to their pane and host generation. A pane can hold unsent drafts
 from up to 32 inactive hosts. Closing a host leaves its visible drafts
 in that terminal. Copy them before leaving the disconnected view.
 
-Use **Browse Claude sessions** or **Browse Codex sessions** for saved
-history across projects. Picking a record can resume it in the current
-project. To choose a different working directory, start a slot there
-first. Each host has its own slot numbers, saved workspace and permissions.
+Press **Ctrl-W l** or type `/resume` for live and saved conversations.
+Roost reads up to 30 saved results per connected provider in the current
+project and a snapshot of registered live conversations. **Ctrl-L** connects
+the other provider if needed. Browsing alone never starts a worker per result.
+Check the destination before opening a saved session. Claude uses the chosen
+host directory. Codex can report a different project on resume.
 
-- **Ctrl-P** lists live slots. **Ctrl-F** there opens saved sessions.
-  **Ctrl-W l**, `/resume` and **Sessions** in the GUI also open the browser.
-- **Tab** in Saved switches between this directory and all projects.
+- **Ctrl-P** lists live slots. **Ctrl-F** there opens the combined browser.
+- **Tab** switches between this directory and all projects. In all projects,
+  **Ctrl-T** filters by the selected directory. Repeat to clear the filter.
   Type to filter by title, preview, path, source or ID. **Ctrl-F** or
   **Search titles** asks the provider to search beyond this page.
   Claude searches sampled titles and previews. **Ctrl-N** goes to older
@@ -114,7 +151,7 @@ first. Each host has its own slot numbers, saved workspace and permissions.
 Codex lists non-archived CLI, VS Code, app-server and exec sessions in
 this Codex home. Finish the turn in another client before moving here.
 Roost cannot take over a separate process's running turn. Live badges
-cover only this host. Keep one writer per conversation.
+reflect the last snapshot. Keep one writer per conversation.
 
 [Claude Code](plugins/README.md#claude-code) discovery reads local metadata.
 Selecting an ID prepares the slot. The first send resumes it in the host's
@@ -129,14 +166,24 @@ background work. A forced stop can end that work.
 `roost --provider claude list --json`, `roost --provider codex attach 1` or
 `roost --provider claude stop` to address a particular host in this directory.
 The first host still owns the default socket. Explicit selection reuses
-an existing provider or starts an independent host for launch commands.
+an existing provider or starts a runtime for launch commands.
+Use `roost new` to create an empty slot without submitting a prompt.
+
+The first built-in runtime starts a daemon in the private device directory.
+The daemon exits after its last runtime closes. A stop addresses the selected
+runtime. Existing standalone hosts remain available. Custom providers, demos,
+observers, disabled device discovery and very long socket paths can still use
+standalone processes. Set `ROOST_IDENTITY` consistently for an execution
+identity. Mismatched launch profiles are refused on managed connections.
+See [session ownership](ARCHITECTURE.md#session-ownership) for the limits.
 
 Discovery reads up to 256 private registration files under
 `$HOME/.roost/devices` and requests current rosters only on demand.
 The files identify provider and socket. They contain no messages.
 Set `ROOST_DEVICE_DIR` to a private absolute directory for an isolated
 group, or to an empty string to disable discovery. Hosts launched before
-this release, observers, demos and third-party plugins do not register.
+registration was available, observers, demos and third-party plugins can
+be absent from this list.
 A slow host, an unreachable Unix socket or the two-second or 2 MiB
 listing bounds can leave entries out. A writable GUI launch URL can
 access other registered sessions. Keep it private.
@@ -166,16 +213,36 @@ and `ROOST_AGENT` for defaults on attach. These labels only affect display.
 With an older running host, `/name` also sets a view-local recipient. Shared
 recipient labels and message times need the new host.
 
-Tool calls start as one line. Click to unfold a result. While following
-output, a long result opens at its beginning. **End** resumes following.
-**F5** sets all tools in the pane to the same state and resets individual
-choices. Set `ROOST_TOOLS=open` to start expanded.
+The tool calls of one turn start as one line with the agent, the time and
+what ran, such as `▸ agent  23:58  4 tools · 3 Bash, 1 Read`. Failed,
+declined, unanswered and running calls stay visible in that line. A
+subagent's calls get their own line under its name. Click the line, or
+select it and press **F5**, to list the calls. Open a call to see its
+command, fields, patch, output and state together. A long result shows
+its first forty and last twenty lines with a count of what lies between.
+A structured result reads as named values. **Ctrl-W k** and **Ctrl-W j**
+move between tool rows and **Esc** leaves them. The arrow keys with Option
+stay with the draft. Bind `tool-previous` and `tool-next` to other keys
+with `/keys` if preferred ([Keys](KEYS.md)). **Ctrl-L** shows the selected call's
+identifiers, every stored section, the whole result, the original
+arguments, the result as the provider returned it and whatever else the
+provider reported about the call. **Ctrl-Y** copies the
+record. `roost get N CALL_ID TURN_ID` reads a Codex call back from the
+provider's own history when the record was cut. While following output, a long result opens at its beginning.
+**End** resumes following. With no tool row selected, **F5** sets all tools
+in the pane to the same state and resets individual choices. Set
+`ROOST_TOOLS=open` to start expanded.
 
 ### Reading formatted messages and tool results
 
 **F9** switches between formatted output and source. Editing, searching
 and copying keep the original text. Completed code fences show a language
 label, syntax colours for known languages and a left edge on wrapped lines.
+A long message that a backend keeps in a file is read in 64 KiB pages. A
+fence that crosses a page end is one block, coloured as one, and a fence
+such a message never closes stays open to its end. Jumping far into a
+very long one shows plain text first and formats it once the text before
+it has been read, about 1.4 s for each GiB of prose.
 Markdown pipe tables align their cells, wrap long values and shed padding
 in narrow panes. Grids need two or more columns and at least three display
 cells per column plus one. The limits are 16 columns and 512 rows per block.
@@ -203,8 +270,9 @@ times use the first observation by the host. Restored messages share the
 provider's turn start if available. Times use the terminal’s UTC offset at
 attach, including for earlier dates. Missing times remain blank.
 
-Use [a status helper](plugins/README.md#status-line) to replace the bottom
-shortcut hints. **F1** still opens help.
+The [bottom row](APPEARANCE.md) shows the provider, folder and usage.
+An empty prompt offers **?** for Help and **:** for Commands. A
+[status helper](plugins/README.md#status-line) can take priority there.
 
 ## Speak and listen
 
@@ -212,9 +280,12 @@ Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
 is ready. Both bundled helpers can update the draft as you speak. Edit
 the words as they arrive. Once you edit recognised text, Roost keeps your
 version and appends new speech. Check the join if recognition changes the
-word count. Repeat **Ctrl-W d** to finish. **Esc** cancels and removes
-untouched provisional speech. Your edits stay in the original draft even
-if you switch slots. Review before sending. Dictation cannot approve a request.
+word count. **Enter** finishes dictation and sends the final text. **Ctrl-Q**
+finishes and queues it. These follow your Send and Queue bindings.
+Repeat **Ctrl-W d** to finish and review the draft instead. **Esc** cancels
+and removes untouched provisional speech. Editing after Send, switching
+slots before the result arrives or a transcription failure keeps the draft
+unsent. Dictation cannot approve a request.
 At 4½ minutes the client asks for final words, with a hard stop at five minutes.
 
 **Ctrl-W r** reads a drag selection (including an unsent draft), a selected
@@ -223,14 +294,21 @@ toggles automatic reading for new replies in this view and slot. It skips
 busy audio and active history results. F2, F3 and F4 also work for reading,
 dictation and automatic reading respectively.
 
-Type `/voice` to see this pane's setting. Use a launch flag before `attach`
-to choose it on entry. A new split inherits the setting.
+Type `/voice` to choose reading and dictation in this pane. Checkmarks show
+the current routes. Use `/voice status` to see them without opening the picker.
+Search for `:voicecore dictation` from an empty draft. Press **Enter** on
+**shared** only if the service may receive and log audio.
+The **private** route requires an explicit acknowledgement from the server.
+Use a launch flag before `attach` to choose a route on entry. A new split inherits the setting. Change one direction
+with `/voice read local`, `/voice read voicecore`, `/voice mic local`,
+`/voice mic private` or `/voice mic shared confirm`. Selecting a route applies it
+immediately. Capture starts only when you begin dictation.
 
 | Inside Roost | Launch flag | Read aloud | Dictation |
 | --- | --- | --- | --- |
 | `/voice local` | Default | macOS say | On-device |
 | `/voice voicecore` | `--voicecore` | VoiceCore | On-device |
-| `/voice shared` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
+| `/voice shared confirm` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
 | `/voice private` | `--voicecore-private` | VoiceCore | Requires explicit private acknowledgement |
 
 VoiceCore sends text to the speech service when reading, including automatic
@@ -241,16 +319,19 @@ private handshake stops before microphone access and never retries as shared.
 
 On-device recognition requires `roost-dictate` beside the executable and
 an available local language. Set `ROOST_LOCALE=en_AU` to request a locale.
-macOS can ask for microphone or speech recognition permission on first use.
+macOS can ask for microphone permission. On macOS 26, the helper uses an
+installed local speech model. Older systems can also ask for speech recognition permission.
 Explicit `ROOST_TTS`, `ROOST_STT` and `ROOST_COPY` settings take precedence.
 See [VoiceCore setup](plugins/README.md#voicecore-on-macos) and the
 [helper contracts](plugins/README.md#voice-and-clipboard).
 
 ## Find an earlier idea
 
-**Ctrl-F** opens a separate search field and leaves your draft alone. Enter
-runs a case-sensitive literal search over message text. Up/down or **p/n**
-moves between results. **Enter** locates a recent message or requests the
+**Ctrl-F** previews case-sensitive literal matches as you type. **Tab** cycles
+through all messages, user, assistant, tools and open tabs on this host.
+**Ctrl-P** goes straight to tab search. **Esc** cancels without moving the
+reading position or changing the draft. **Enter** accepts the preview.
+Up/down or **p/n** moves between results. **Enter** locates a recent message or requests the
 older message by ID. Page Up/Down scrolls the result. **Esc** returns.
 The terminal keeps up to 48 hits. The command line streams all matching records
 with one excerpt per record, including the turn and item IDs.
@@ -297,7 +378,8 @@ The files stay under `.roost/` until removed.
 | Gesture | Action |
 | --- | --- |
 | Click the app or slot number | Open the conversation picker. Scroll and click a row to switch. Click **Tab attention** to filter or right-click to go back. |
-| Click the underlined name or model | Prepare a rename or browse models. A draft already in progress is stashed. |
+| Click an underlined name, model or effort | Open the corresponding picker over the current draft. |
+| Click a URL or file path | Copy it or open it in the system default app. Dragging still selects text. |
 | Drag across text, then Ctrl-Y | Copy selected message bodies or prompt text. Headers and shortcuts stay out. Esc clears the selection. |
 | Click a sender or right-click a message | Inspect details. Right-click again or click the bottom row to close. |
 | Click message text | Select it for copy, read or fork. Click a tool heading to expand or collapse it. |
@@ -305,6 +387,11 @@ The files stay under `.roost/` until removed.
 | Wheel | Scroll the pane under the pointer. Keyboard focus stays put until you click. |
 | Click the line above the draft | While reading history, return to live output. At the live end, open this slot's waiting request if present. |
 | Click a bottom shortcut | Run the displayed action. A custom status line is display-only. |
+
+Links can be HTTP(S), local `file://` URLs, absolute paths or paths relative
+to the conversation project. Quote paths containing spaces or use Markdown
+links or inline code. `ROOST_OPEN` names an optional executable that takes one
+literal argument. Set it to an empty value to disable opening.
 
 Click and release on **Detach** to leave the host running. With unsent
 drafts, the warning requires a keyboard **Ctrl-D** to discard them. Press
@@ -320,6 +407,7 @@ capture. Some terminals reserve right-click for their own menu.
 | F6, F7 | Cycle columns, rows, single view. Change focus. Small windows fall back to one view |
 | Page Up/Down, End | Scroll, return to live output |
 | F5, F8, F9 | Fold tools, switch mouse capture for native selection, toggle rich text |
+| Ctrl-W k/j | Previous or next tool row. F5 opens or closes the selected one |
 | Shift-arrows, Ctrl-W e | Extend selection, select the whole draft. Type or paste to replace it |
 | Ctrl-Y | Copy selection, selected message, search result or latest reply |
 | Enter, Ctrl-Q or Ctrl-Enter | Send or steer now, or queue a new turn |
@@ -345,16 +433,15 @@ answer to the current request is accepted across all views. Bracketed paste
 fills a draft. Type approval commands directly. Use `//` to escape a leading
 slash when typing a message.
 
-A slot keeps up to 32 stashes per pane within 128 KiB. A full stash leaves
-the current draft intact. If you recall a prompt while writing, sending that
+Each pane keeps its own draft stack. If you recall a prompt while writing, sending that
 prompt restores the interrupted draft first. A rejected command preserves
 your text. The insertion cursor uses the terminal’s own shape.
 
-The host holds up to eight queued prompts totalling 128 KiB per slot.
+Touchstone accepts queued prompts without a count or byte cutoff.
+Other providers retain the eight-prompt, 128 KiB queue per slot.
 A failed or interrupted turn pauses pending work. Use `/dequeue` to resume
 or `/unqueue` to clear waiting prompts. Queues and model overrides survive
-detaching and end with the host. Catalog discovery reads up to 256 skills
-and the first 128 models, within 128 KiB per list.
+detaching and end with the host. Touchstone follows Codex model catalogue pages and reads the Claude model list.
 
 Click the model in the header, use **Ctrl-W** then **c** → **Choose model**
 or type `/model`. Claude Code supplies the choices. Before a first turn,
@@ -456,14 +543,25 @@ for QAT, Roost and KKS Reader. All six QAT libraries have zero normal or
 build dependencies. The checks include inactive targets, renamed packages,
 optional features and explicit test-only exceptions.
 
-- Local Unix sockets. Up to 128 slots and 64 connections per host, including
+- Local Unix sockets. Hosts accept 64 connections, including
   transient commands. Each visible pane occupies a connection. The second
-  pane stays connected when hidden.
-- Each slot retains up to 512 items and 256 KiB of display text. Assistant
-  and tool items clip at 32 KiB. Prompts and single-message lookup cap at
-  128 KiB. A view keeps up to 32 submitted prompts per slot within 128 KiB.
-- Local frames cap at 2 MiB. An incomplete or oversized provider line
-  (16 MiB including a whole RPC page) disconnects that provider. Restart the
+  pane stays connected when hidden. The 128-slot ceiling applies only to other providers.
+- A conversation holds its newest 512 items and 256 KiB of display text
+  in memory. With Codex, or when following another program's record,
+  older items leave the display. Any other conversation writes them to a
+  private file beside the host's socket and loses none: the terminal
+  view, search, Keep and `export` reach every item, while `show`,
+  `events` and the graphical view give the newest items under a line
+  that counts the earlier ones. The file is removed when the host stops.
+  Assistant and tool items sent as text clip at 32 KiB. Text that is still streaming past that
+  limit shows its newest 32 KiB under a line that says so, until the
+  complete item replaces it. [Text kept in a
+  file](plugins/README.md#text-kept-in-a-file) is read from the file and
+  never clipped. The prompt preview and single-message lookup show up to
+  128 KiB. Touchstone records full messages in Git. A view recalls the most
+  recent prompt plus older ones that fit within 32 entries and 128 KiB.
+- Local frames use a four-byte length. An incomplete provider line
+  disconnects that provider. Restart the
   host if disconnected. JSONL export also limits each record to 16 MiB.
   Streaming search over stdin or a history adapter avoids both record limits.
   Queries cap at 4096 bytes.

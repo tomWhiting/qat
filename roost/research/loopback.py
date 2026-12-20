@@ -19,7 +19,7 @@ from roost_rss import visible_rss
 assert __debug__
 app=Path(__file__).resolve().parents[1]
 exe=Path(os.environ.get("ROOST_TEST_BINARY",app/"target/release/roost")).resolve()
-codex=shutil.which(os.environ.get("ROOST_CODEX","codex-channels"))
+codex=shutil.which(os.environ.get("ROOST_CODEX","cdx"))
 assert codex
 total=int(sys.argv[1]) if len(sys.argv)>1 else 2
 assert 1<=total<=60

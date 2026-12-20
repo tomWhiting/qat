@@ -13,7 +13,7 @@ publish = false
 kks-reader = { path = ".." }
 qat-terminal = { path = "../../crates/qat-terminal" }
 qat-view = { path = "../../crates/qat-view" }
-voicecore = { path = "../../../../voice/voicecore", default-features = false, features = ["devices", "native-dictation", "realtime-client", "onnx"] }
+voicecore = { path = "../../../../projects/voice/voicecore", default-features = false, features = ["devices", "native-dictation", "realtime-client", "onnx"] }
 
 [profile.dev.package.voicecore]
 rustflags = ["-Zpolonius"]
@@ -32,5 +32,5 @@ required-features = ["mouth-client"]
 
 # Use the same ONNX readers as Voicecore's live detector.
 [patch.crates-io]
-ort = { path = "../../../../voice/voicecore/forks/ort" }
-parakeet-rs = { path = "../../../../voice/voicecore/forks/parakeet-rs" }
+ort = { path = "../../../../projects/voice/voicecore/forks/ort" }
+parakeet-rs = { path = "../../../../projects/voice/voicecore/forks/parakeet-rs" }

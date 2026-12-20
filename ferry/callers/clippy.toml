@@ -1,0 +1,2 @@
+# Callers own request and response values on the heap, as the generated crates
+# do, so this crate does not inherit lint settings from an enclosing directory.

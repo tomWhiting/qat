@@ -6,6 +6,7 @@ pub(super) struct Frame {
     pub w: usize,
     pub h: usize,
     pub first: usize,
+    pub gap: usize,
     pub skip: usize,
     pub bar: &'static str,
     pub chrome: chrome::Hits,
@@ -79,6 +80,9 @@ impl View {
         let right = m.button == Button::Right;
         if m.kind != MouseKind::Press {
             if left && frame.first > 0 {
+                if m.kind == MouseKind::Release && self.click_link(row, col) {
+                    return None;
+                }
                 self.drag(row, col, m.kind == MouseKind::Release);
             }
             return None;
@@ -89,12 +93,12 @@ impl View {
             Button::Left | Button::Right => 0,
             _ => return None,
         };
-        if self.help {
-            return (left || right).then(|| key(Key::Escape));
-        }
         if let Some((_, offset)) = &mut self.details {
             *offset = offset.saturating_add_signed(wheel);
             return (right || (left && row == frame.h)).then(|| key(Key::Escape));
+        }
+        if self.find.is_some() {
+            return Some(Input::Mouse(m));
         }
         if !self.hits.is_empty() {
             if let Some(hit) = self.hits.get_mut(self.hit) {
@@ -112,13 +116,13 @@ impl View {
             return Some(Input::Mouse(m));
         }
         if frame.first == 0 {
-            return None;
+            return self.review_mouse(row, col, wheel, left);
         }
         if wheel != 0 {
             self.scroll += wheel as i64;
             return None;
         }
-        let editing = self.find.is_some() || self.reply.is_some();
+        let editing = self.reply.is_some();
         if row == frame.h {
             if left && frame.bar.is_empty() {
                 return self.chrome_click(row, col);
@@ -128,11 +132,12 @@ impl View {
         if left || right {
             self.selection = Default::default();
         }
+        if frame.gap > 0 && (row >= frame.h - frame.gap || row + frame.gap == frame.first) {
+            return None;
+        }
         if row >= frame.first {
             if left {
-                let d = if let Some(d) = self.find.as_mut() {
-                    d
-                } else if let Some(reply) = self.reply.as_mut() {
+                let d = if let Some(reply) = self.reply.as_mut() {
                     &mut reply.editor
                 } else {
                     self.drafts.get_mut(&self.slot)?
@@ -150,10 +155,14 @@ impl View {
         if row == 1 && left {
             return self.chrome_click(row, col);
         }
-        if left && let Some(key) = self.menu.click(&self.drafts[&self.slot], row, frame.first) {
+        if left
+            && let Some(key) =
+                self.menu
+                    .click(&self.drafts[&self.slot], row, frame.first - frame.gap)
+        {
             return Some(key);
         }
-        if row + 1 == frame.first && left {
+        if row + 1 + frame.gap == frame.first && left {
             let d = self.drafts.get_mut(&self.slot)?;
             if d.anchor.take().is_some() {
                 self.scroll = 0;
@@ -174,6 +183,24 @@ impl View {
             .iter()
             .find(|(a, b, _, _)| (*a..=*b).contains(&row))?;
         let heading = skip == 0 && first == row;
+        // A click on a call's own row inside an open group chooses that call.
+        let call = self
+            .messages
+            .get(&id)
+            .filter(|m| !heading && !m.folded)
+            .and_then(|m| {
+                let body = first + usize::from(skip == 0);
+                let y = skip.saturating_sub(1) + row.checked_sub(body)?;
+                (y < m.height).then(|| m.call_at(y))?
+            });
+        if self.messages.get(&id)?.tool() && (heading || call.is_some()) {
+            self.focus(id, call);
+            if right {
+                return Some(Input::Byte(12));
+            }
+            self.toggle(id, call);
+            return None;
+        }
         if left
             && !heading
             && col >= 3
@@ -183,14 +210,8 @@ impl View {
         }
         let msg = self.messages.get_mut(&id)?;
         self.selected = Some(id);
-        if right || (heading && !msg.tool()) {
+        if right || heading {
             return Some(Input::Byte(12));
-        }
-        if heading && msg.tool() {
-            if msg.folded && self.drafts[&self.slot].anchor.is_none() {
-                self.drafts.get_mut(&self.slot)?.anchor = Some((id, 0));
-            }
-            msg.toggle();
         }
         self.notice = format!("{}  ·  ^L info  ^Y copy  F2 read  ^B fork", msg.key);
         None
@@ -208,6 +229,7 @@ mod tests {
             w: 15,
             h: 8,
             first: 5,
+            gap: 0,
             skip: 1,
             bar: "",
             chrome: Default::default(),

@@ -8,7 +8,7 @@ cargo build --release --locked --offline
 plugins/voicecore/build
 swiftc -parse-as-library -O -warnings-as-errors -whole-module-optimization \
     -module-cache-path "$PWD/target/swift-cache" \
-    plugins/voicecore/Service.swift plugins/voicecore/Mouth.swift tests/playback.swift \
+    plugins/Audio.swift plugins/voicecore/Service.swift plugins/voicecore/Mouth.swift tests/playback.swift \
     -o target/release/roost-playback-test
 target/release/roost-playback-test
 python3 -IB tests/voicecore.py

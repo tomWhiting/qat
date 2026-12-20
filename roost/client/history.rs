@@ -12,7 +12,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod live;
 mod search;
+pub use live::{Found, LiveSearch, Speaker};
 use roost_core::data::row;
 #[derive(Clone, Copy)]
 enum Source<'a> {
@@ -84,6 +86,35 @@ fn consume(
 
 #[expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a bounded slot number and one configured history executable"
+)]
+fn helper(exe: std::ffi::OsString, slot: usize, thread: &str, op: &str, query: &str) -> Command {
+    let (id, turn) = if op == "get" {
+        query.split_once('\0').unwrap_or((query, ""))
+    } else {
+        ("", "")
+    };
+    let mut command = Command::new(exe);
+    command
+        .env("ROOST_THREAD", thread)
+        .env("ROOST_SLOT", slot.to_string())
+        .env("ROOST_OPERATION", if op == "hits" { "search" } else { op })
+        .env("ROOST_ITEM", id)
+        .env("ROOST_TURN", turn)
+        .env(
+            "ROOST_QUERY",
+            if matches!(op, "search" | "hits") {
+                query
+            } else {
+                ""
+            },
+        )
+        .stdin(Stdio::null());
+    command
+}
+
+#[expect(
     clippy::disallowed_macros,
     reason = "one slot argument per history stream"
 )]
@@ -92,26 +123,7 @@ pub fn run(mut conn: Option<UnixStream>, slot: usize, op: &str, query: &str) -> 
     if let Some(s) = conn.as_mut() {
         if let Some(exe) = std::env::var_os("ROOST_HISTORY") {
             let thread = wire::request(s, "thread", slot, "")?;
-            let (id, turn) = if op == "get" {
-                query.split_once('\0').unwrap_or((query, ""))
-            } else {
-                ("", "")
-            };
-            let mut child = Command::new(exe)
-                .env("ROOST_THREAD", &thread)
-                .env("ROOST_SLOT", slot.to_string())
-                .env("ROOST_OPERATION", if op == "hits" { "search" } else { op })
-                .env("ROOST_ITEM", id)
-                .env("ROOST_TURN", turn)
-                .env(
-                    "ROOST_QUERY",
-                    if matches!(op, "search" | "hits") {
-                        query
-                    } else {
-                        ""
-                    },
-                )
-                .stdin(Stdio::null())
+            let mut child = helper(exe, slot, &thread, op, query)
                 .stdout(Stdio::piped())
                 .spawn()?;
             let result = consume(

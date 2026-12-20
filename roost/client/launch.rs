@@ -1,5 +1,7 @@
 //! Resolve and pin one destination for CLI, terminal and GUI callers.
+mod managed;
 use crate::{endpoint, wire};
+pub(crate) use managed::verify as verify_identity;
 use std::env;
 use std::fs::DirBuilder;
 use std::io;
@@ -57,6 +59,12 @@ pub const BUILTINS: &[Builtin] = &[
         resume_on_send: false,
         lane: "codex.sock",
     },
+    Builtin {
+        key: "touchstone",
+        name: "Touchstone",
+        resume_on_send: true,
+        lane: "touchstone.sock",
+    },
 ];
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.key == name)
@@ -66,12 +74,75 @@ pub fn can_route(caps: &str) -> bool {
     words.next().and_then(builtin).is_some() && !words.any(|s| s == "observe")
 }
 
+// Resolve beside the running binary or its sibling Cargo workspace.
+// Never search the caller's project or accidentally launch a PATH utility called ts.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one executable path per cold launch"
+)]
+fn touchstone() -> io::Result<PathBuf> {
+    let invalid = || {
+        io::Error::other(
+            "Build touchstone-tools alongside Roost or set ROOST_TOUCHSTONE to the absolute ts binary",
+        )
+    };
+    let path = if let Some(explicit) = env::var_os("ROOST_TOUCHSTONE") {
+        PathBuf::from(explicit)
+    } else {
+        let exe = env::current_exe()?.canonicalize()?;
+        let sibling = exe.with_file_name("roost-touchstone");
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+        let profile = exe.parent().and_then(Path::file_name).ok_or_else(invalid)?;
+        let project = exe
+            .ancestors()
+            .nth(3)
+            .filter(|p| p.ends_with("roost"))
+            .ok_or_else(invalid)?;
+        if !exe.ends_with(Path::new("target").join(profile).join("roost")) {
+            return Err(invalid());
+        }
+        project
+            .with_file_name("touchstone")
+            .join("target")
+            .join(profile)
+            .join("ts")
+    };
+    if !path.is_absolute() || !path.is_file() {
+        return Err(invalid());
+    }
+    Ok(path)
+}
+
+/// A project host must check the same client identity as a device runtime.
+pub fn local_touchstone() -> io::Result<(Command, u64)> {
+    let ts = touchstone()?;
+    let mut cmd = Command::new(&ts);
+    cmd.arg("--stdio")
+        .envs(env::vars_os())
+        .env("ROOST_PROVIDER", &ts)
+        .env("ROOST_TOUCHSTONE", &ts);
+    Ok((cmd, managed::identity("touchstone")))
+}
+
 fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Result<UnixStream> {
     if let Ok(s) = UnixStream::connect(path) {
         return Ok(s);
     }
+    if !demo
+        && let Some(key) = managed::builtin(provider)
+        && let Some(conn) = managed::start(path, key)?
+    {
+        return Ok(conn);
+    }
     let mut cmd = Command::new(env::current_exe()?);
+    let mut argument = count;
     match provider {
+        Some("touchstone") => {
+            touchstone()?;
+            argument = "touchstone";
+        }
         Some("claude") => {
             let adapter = env::current_exe()?
                 .canonicalize()?
@@ -94,7 +165,7 @@ fn start(path: &Path, demo: bool, count: &str, provider: Option<&str>) -> io::Re
     let mut child = cmd
         .arg("--lane")
         .arg(path.file_name().unwrap())
-        .args(["serve", count])
+        .args(["serve", argument])
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -139,6 +210,7 @@ pub fn connect(
             op,
             "" | "demo"
                 | "start"
+                | "new"
                 | "ask"
                 | "open"
                 | "observe"
@@ -150,13 +222,7 @@ pub fn connect(
                 | "restore"
         );
     let guard = if autostart {
-        let file = std::fs::File::options()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(path.with_extension("start"))?;
-        file.lock()?;
-        Some(file)
+        Some(managed::startup_lock(&path.with_extension("start"))?)
     } else {
         None
     };
@@ -190,6 +256,7 @@ pub fn connect(
             path = other;
         }
     }
+    let pinned = pin.is_some();
     let mut conn = if let Some(pin) = pin {
         path = pin.path();
         pin.connect()?
@@ -202,13 +269,16 @@ pub fn connect(
     drop(guard);
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
-    if let Some(expected) = requested {
+    if !pinned && !demo {
         let caps = wire::request(&mut conn, "capabilities", 0, "")?;
-        let actual = caps.split_whitespace().next().unwrap_or("unknown");
-        if actual != expected || caps.split_whitespace().skip(1).any(|s| s == "observe") {
-            return Err(io::Error::other(format!(
-                "Expected {expected}, found {actual}. No action sent. Refresh Device sessions."
-            )));
+        verify_identity(&mut conn, &caps)?;
+        if let Some(expected) = requested {
+            let actual = caps.split_whitespace().next().unwrap_or("unknown");
+            if actual != expected || caps.split_whitespace().skip(1).any(|s| s == "observe") {
+                return Err(io::Error::other(format!(
+                    "Expected {expected}, found {actual}. No action sent. Refresh Device sessions."
+                )));
+            }
         }
     }
     Ok((path, conn))

@@ -95,13 +95,157 @@ The CLI's own login, settings, permissions and billing apply. This path
 does not start a Lyx identity, supply its inbox or attach to an existing
 Lyx session. Keep a single writer per conversation. Text blocks, tool
 calls, text results and usage are shown. Nested streams stay out of the
-main answer. Steering, provider commands and forks remain unavailable.
+main answer. Steering and forks remain unavailable.
 
-The adapter asks the session worker for `list_models`. If there is no
-worker yet, it uses a short-lived process with `--no-session-persistence`
-and sends no prompt. On a change, the next send waits up to ten seconds
-for the matching `set_model` acknowledgement. Refusal or timeout fails
-that turn and leaves the worker available for another selection.
+#### Startup and reuse
+
+Every Claude process answers `initialize` and `get_settings` before it
+receives a prompt. A send that arrives first waits for both, then for each
+requested setting, and is written once. Startup has 60 seconds by default.
+Set `ROOST_CLAUDE_INIT_SECS` from 1 to 600 to change that. A refused, ended
+or late start reports `Claude startup failed · message not sent` with the
+reason. Interrupting a waiting send ends that process only. Other
+conversations continue. A reply from a replaced process is discarded.
+
+Warming is off by default. Set `ROOST_CLAUDE_WARM` from 1 to 8 to allow that
+many unused processes at once. The greeting then includes `prepare`. Only
+that request starts a conversation's process ahead of a prompt. It returns
+the listing once the process is usable, and the first prompt goes to that
+same process. An unused process ends after the idle interval, or five
+minutes when none is set, and whenever a newer `prepare` needs its place.
+A process in which Claude reports running work is never given up for
+another, is not released when idle and does not count against the
+allowance. A prompt or `prepare` for a different conversation in its slot
+is refused. Warming starts Claude in the project, so its session hooks can
+run. A listing and browsing saved sessions never start a conversation's
+process.
+
+```jsonl
+{"op":"prepare","slot":2,"run":"c7","thread":""}
+{"event":"control","run":"c7","result":{"stage":"handshake","commands":[],"models":[],"settings":{"model":"sonnet","permission":"default"}}}
+```
+
+A conversation's model, effort and permission mode are kept with its slot.
+A replacement process restores them as soon as it starts, before a prompt,
+a `configure` or a listing is answered. A later choice therefore replaces
+the kept one. If Claude will not take a kept setting back, each send fails
+with `Claude model NAME was not restored · … · message not sent` until
+that setting is chosen again.
+
+#### Discovery
+
+`models`, `skills` and `catalog` return one listing. It is held for the
+project, configuration directory and login the adapter was started with.
+The first request starts a private process with `--no-session-persistence`.
+It never receives a prompt and ends once it has answered. Later requests
+are served from memory. Pass `"refresh":true` to ask a new private process.
+
+A request naming a slot with a running process for that `thread` is
+answered from what that process has reported: its handshake, its turns and
+its later changes. Those reports never reach another conversation. Any
+other request gets the latest handshake, with `stage` `handshake`. Processes
+that gave the same handshake share one copy.
+
+| Field | Contents |
+|---|---|
+| `stage` | `handshake` until a turn has reported its own lists, then `turn`. |
+| `commands` | `name`, `description`, `argumentHint`, `aliases` and `source` such as `project`, `user`, `plugin` or `builtin`. After a turn, `kind` is `skill` or `command`. |
+| `agents` | Definitions with `name`, `description` and `model`. Running work is under `tasks`. |
+| `models` | Claude's choices unchanged, including `supportedEffortLevels`. |
+| `servers`, `plugins` | MCP server `name` and `status`, plugin `name` and `source`. Known after a turn. Paths are omitted. |
+| `modes`, `permissions`, `unavailable` | See [permission modes](#permission-modes). |
+| `settings` | The confirmed `model`, `resolved` model ID, `effort` and `permission`. |
+
+Claude names terminal-only commands with the first turn. From then on they
+carry `"interactiveOnly":true` and a reason, and a send naming one is
+refused. Before that turn Claude answers such a command itself.
+
+The adapter also looks in `.claude` and `.agents` in the project and in
+`$CLAUDE_CONFIG_DIR` or `~/.claude` for skills, commands and agents. An
+entry Claude did not report is listed with `"enabled":false`, its `source`,
+`location` and a reason. It cannot be run by name. The scan reads names
+only, up to 128 entries per directory and 2 KiB per file.
+
+When a conversation's set of runnable commands changes, its next active
+run emits `skills_changed`. A send with `"command":"name"` runs `/name`
+with the text as its arguments. A name that conversation's process has not
+reported is refused before Claude sees the prompt.
+
+#### Model and effort
+
+A send may carry `model`, `effort` and `permission`. Each is applied in
+that order and confirmed before the prompt is written. The model uses
+`set_model`. Effort uses `apply_flag_settings` for this process only and
+is read back with `get_settings`, since Claude drops an unsupported level
+without an error. `default` returns to the model's own level. Saved user
+settings are never written. A refusal names the setting, ends that run with
+`message not sent` and leaves the process usable.
+
+```jsonl
+{"op":"send","slot":1,"run":"r9","thread":"session-5","text":"Go on","model":"sonnet","effort":"low"}
+{"run":"r9","event":"settings","model":"sonnet","resolved":"claude-sonnet-5-5","effort":"low","permission":"default"}
+{"op":"configure","slot":1,"run":"c8","thread":"session-5","setting":"effort","value":"default"}
+{"event":"control","run":"c8","result":{"effort":"medium"}}
+```
+
+`settings` is emitted on the active run whenever a confirmed value changes.
+`model` is the matching entry in `models` and `resolved` is the ID Claude
+runs. In the event `effort` is `null` when the model has no levels, so a
+stale level can be cleared. A listing omits it. `configure` accepts
+`model`, `effort` and `permission` and replies with the value in effect.
+For a saved conversation without a process it starts one, as the next
+prompt would have.
+
+#### Permission modes
+
+`modes` lists every mode this Claude Code version declares, with its
+description and any launch option it `requires`. The table is generated
+from Claude's published schema. `permissions` holds the modes this process
+can enter. `unavailable` gives the others with a reason, including any
+Claude itself refused. `settings.permission` is the confirmed mode.
+
+A change is confirmed by Claude's own report. If the acknowledgement names
+no mode, the adapter waits up to ten seconds for that report. If Claude
+stays in another mode, a live change replies with that mode and a staged
+change fails the send. A change never answers a pending tool request.
+
+By default Roost launches Claude with `--allow-dangerously-skip-permissions`.
+This permits switching to `bypassPermissions` later. Claude still chooses its
+initial mode. Set `ROOST_CLAUDE_BYPASS=0` before starting the Claude host
+to omit the flag and remove the choice. The launch setting applies to
+all workers on that host. Existing hosts retain their launch settings.
+
+#### Child work and unprompted turns
+
+Each prompt carries its own message ID. A reply belongs to a run when
+Claude names that ID in `user_message_uuids` or `user_message_uuid`. A
+result with a provider `origin` never belongs to a prompt. With neither,
+the adapter falls back to whether Claude reported the prompt as started.
+Work Claude begins by itself is reported under a separate run. It cannot
+end the prompt's run or withdraw its approval.
+
+A tool permission request is shown under the run that made the call.
+Claude names the call in that run's message. Failing that, the request
+goes to the one open run that is speaking. A prompt still waiting to be
+taken up never receives a request from Claude's own turn. Such a request
+arrives as `approval` on the `turn` run and is answered with that run. A
+request no open run can be shown to own is refused without asking.
+
+```jsonl
+{"run":"a4-1","event":"turn","thread":"session-5","origin":"provider"}
+{"event":"task","thread":"session-5","id":"t1","parent":"toolu_1","agent":"Explore","title":"Find callers","kind":"local_agent","status":"running","text":"","depth":1,"background":true}
+{"event":"child","thread":"session-5","task":"t1","parent":"toolu_1","kind":"agent","id":"m3.0","text":"Two callers."}
+{"op":"tasks","slot":1,"run":"c9","thread":"session-5"}
+{"event":"control","run":"c9","result":{"tasks":[{"id":"t1","status":"completed","text":"Two callers."}],"dropped":0}}
+```
+
+`task` follows a child from start to finish. `child` carries its output
+with the parent tool call, and never enters the parent's items. A child's
+own [tool calls](#tool-calls) arrive as `child` events with `by` set to
+its agent name. `tasks`
+returns up to 64 children for the conversation with their latest text.
+`dropped` counts those that did not fit. Set `ROOST_CLAUDE_SUBAGENT_TEXT=1`
+to ask Claude to forward the text of foreground children as well.
 
 Claude Code routes tool permission requests through stdio. Review the full
 request before choosing `/allow N` or `/deny N`. Approval applies to that
@@ -130,12 +274,17 @@ does not undo an action or retry it.
 
 From the Roost package, exercise a simulated peer with
 `python3 -IB tests/claude_stream.py --check target/release/roost-claude`.
-Append `--timeout` to check the four-call limit and ten-second deadline.
+Append `--timeout` to check the four-call limit and ten-second deadlines.
+Name `controls`, `startup`, `discovery`, `settings` or `routing` after the
+binary to run only those sections.
 With a local Claude executable, run
 `python3 -IB tests/claude_loopback.py target/release/roost-claude /path/to/claude`.
 It uses a fresh home and project under `target`, dummy credentials and a
 local model stub. It checks a refused write, an explicitly allowed write
 and two context queries, then removes that test directory.
+`python3 -IB research/claude_startup.py target/release/roost-claude` runs
+the installed CLI the same way through startup, discovery, settings, a
+pending approval and child work, and prints startup times and idle memory.
 
 ### KKS Dictate
 
@@ -209,8 +358,10 @@ Missing IDs are empty. Speech and copy prefer the selected text. Otherwise they 
 the displayed message body, including any clipping. Opening an older result by ID can retrieve more text. Dictation
 strips trailing CR/LF, replaces unsafe controls and inserts up to the remaining
 128 KiB draft capacity. If the text would overflow, insertion fails. A nonzero
-exit fails the job. A short first diagnostic on stderr helps explain a voice
-failure. Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
+exit fails the job. Put a short recovery instruction on the first line of
+stderr. Keep transcripts and secrets out of it. If a voice helper fails
+silently, Roost shows the route, exit code or signal and a recovery step.
+Esc cancels helpers. Use `exec` in wrappers so stopping the process stops
 the work. Reading has a 30 minute deadline. Dictation receives a
 finish request at 270 seconds and has another 30 seconds to exit. The status
 helper has two seconds.
@@ -224,7 +375,14 @@ exec /usr/bin/say -r 215
 
 [On-device dictation](dictate/main.swift) is optional. Run `plugins/dictate/build`
 from the package directory. `target/release/roost-dictate --check` checks launch
-only. F3 starts microphone access. An empty helper setting disables that action.
+only. F3 starts microphone access. Wait for **Listening** before speaking.
+On macOS 26 with Swift 6.2 or newer, the helper uses Apple's
+[on-device SpeechAnalyzer](https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition).
+Run `plugins/dictate/check` with the Australian English voice and speech
+model installed to verify partial and final text without recording or playback.
+Check Microphone in macOS Privacy & Security, Sound input and the language
+in `ROOST_LOCALE`. Older builds also require Speech Recognition permission
+and a terminal that declares its usage. An empty helper setting disables that action.
 
 ## VoiceCore on macOS
 
@@ -233,14 +391,19 @@ uses Foundation and AVFoundation. Only the terminal launches it. Attaching
 another client or running a headless host starts no audio work.
 
 Set WebSocket origins in the attaching shell. The defaults are shown here.
+Use `/voice read voicecore` for playback only and `/voice mic private` for
+recognition only. Playback ignores the recognition address. Recognition
+ignores playback settings. Shared recognition can expose speech to observers
+and server logs. Choose it explicitly with `/voice mic shared confirm` or
+select both services with `--voicecore-shared` after reviewing the destination.
 
 ```sh
 export ROOST_MOUTH=ws://127.0.0.1:8088
 export ROOST_EARS=ws://127.0.0.1:8090
 roost voice voices
-roost voice check --shared
-roost voice verify --shared
-roost --voicecore-shared attach 1
+roost voice check
+roost voice verify
+roost --voicecore-private attach 1
 ```
 
 Use a trusted origin without a path, credentials or query. Prefer `wss`
@@ -329,7 +492,11 @@ request number (zero when absent). `events 3` follows one slot as JSONL.
 ```
 
 Replace a prior item with the same slot and local number within a host.
-The state field `first` gives the oldest retained local number. Clear old
+The state field `first` gives the oldest retained local number. `evicted`
+is true only when older items were dropped. A conversation that keeps its
+earlier items in the host's file sends, under `first`, one `system` item
+that reads `[N earlier entries are not shown here · the terminal view and
+the export reach them]`, and sends it again when N grows. Clear old
 view state on reconnect. Updates coalesce and contain display text. For
 durable references keep provider, thread, turn and item ID when present.
 Local notes may have empty IDs. Use export for a normalized history snapshot.
@@ -375,6 +542,29 @@ string can replace the result. Browsing must leave active work alone.
 {"event":"control","run":"c42-1","result":{"provider":"example","all":false,"query":"plan","next":"","rows":[{"id":"abc-1","source":"example","cwd":"/work","name":"plan","preview":"Notes","updated":1780000000}]}}
 ```
 
+With `references`, the backend keeps exact references to earlier messages
+and answers the [Touchstone actions](../COMMANDS.md#touchstone). Roost
+keeps no history for it. It forwards the action and its argument for one
+saved conversation and shows the reply. Answer with one private control
+reply whose result is a string for the person, or an error string. Roost
+waits 30 seconds, then reports the outcome as unknown. A selection names
+each chosen message by the run and item ID it was shown under, with the
+displayed text and an optional UTF-8 byte range. Refuse it if the text
+differs from your record. With nothing selected, `keep` carries `latest`,
+the run of the newest prompt entered in that conversation, even after it
+has left the display. Keep that run's successfully completed answer or
+refuse. Refuse a selected answer of a failed run the same way. Never fall back to an earlier run, commentary
+or partial text. A request must not start a turn. Without this capability
+Roost refuses each action in the backend's name and sends nothing.
+
+```jsonl
+{"op":"reference","slot":1,"run":"c42-2","thread":"abc-1","action":"keep","argument":"","latest":"r42-7"}
+{"op":"reference","slot":1,"run":"c42-3","thread":"abc-1","action":"keep","argument":"","selection":[{"run":"r42-3","id":"answer","text":"Notes on the plan","start":0,"end":5}]}
+{"event":"control","run":"c42-3","result":"Kept 0123456789abcdef0123456789abcdef01234567"}
+{"op":"reference","slot":1,"run":"c42-4","thread":"abc-1","action":"open","argument":"0123456789abcdef0123456789abcdef01234567"}
+{"event":"control","run":"c42-4","error":"No such reference"}
+```
+
 With `background`, emit activity changes even between turns. A true hold
 prevents ordinary host shutdown and still permits new turns. Send false
 when the session has no remaining background activity.
@@ -407,7 +597,7 @@ For a live list, advertise `"models"` in `capabilities` and omit the
 static array. Reply with the same run ID. A model can use `id` or `value`.
 
 ```json
-{"op":"models","run":"c1","thread":""}
+{"op":"models","slot":1,"run":"c1","thread":""}
 {"event":"control","run":"c1","result":{"models":[{"value":"large","displayName":"Large","description":"Long context"}]}}
 ```
 
@@ -440,7 +630,126 @@ at most 128 bytes. Keep the thread stable and unique across open slots.
 `agent`, `command`, `files`, `plan`, `tool` and `system`. Reserve `prompt-*`
 for local user items. Complete with `done`, `done` plus
 `"status":"interrupted"`, or `error` plus a `text` explanation. One bridge
-serves the whole host. Malformed JSON or lines over 16 MiB can disconnect it.
+serves the whole host. Malformed JSON can disconnect it. A line over
+16 MiB, its line feed included, always does. Roost buffers one line at a
+time, so it holds the first 16 MiB of such a line, stops reading there,
+and shows `Provider line exceeds 16 MiB` in each conversation. The size
+is judged before the encoding. Send longer text as a file.
+
+### Text kept in a file
+
+A backend that already holds an item's text in a file can say where the
+bytes are and send none of them. `file`, `start` and `end` take the place
+of `text` on an `item` event, and of `output` on a `tool` event.
+
+```jsonl
+{"run":"r402-1","event":"item","id":"answer","kind":"agent","file":"/abs/2026/12/20/101500.md","start":0,"end":62914560}
+{"run":"r402-1","event":"tool","id":"toolu_7","status":"completed","file":"/abs/output/toolu_7","start":0,"end":4812233}
+```
+
+- `file` is an absolute path of at most 1024 UTF-8 bytes without control
+  characters. `start` and `end` are integers and name the half-open byte
+  range `[start, end)`, with `start <= end <= ` the file's length. Send all
+  three or none. An event with a file must not also carry `text` or
+  `output`. Roost asks once, when the event arrives, whether the path is a
+  regular file that holds the range. It opens and reads nothing to do so.
+  A bad triple, a missing file, anything that is not a regular file and a
+  range past the end are refused like an item without an ID, which ends
+  the bridge. Name a file only once it holds the range.
+- The range holds exactly what `text` or `output` would have held once
+  decoded: UTF-8, not JSON-escaped, with no header or trailer inside it and
+  both ends on character starts. An empty range is empty text.
+- The bytes in the range stay as they are while the conversation is open.
+  The file may grow past `end`. Roost compares the file's size and time
+  each time it reads or draws the item, so a later edit shows on the next
+  draw. A file that no longer holds the range, or a path that has become
+  something other than a regular file, shows as one line saying so. Roost
+  never waits on such a path. Nothing is shown shortened.
+- Only `item` and `tool` carry a file, never `delta`. Stream a preview as
+  text deltas, then send the recorded form once under the same run and ID.
+  That replaces the preview. While it streams, Roost holds the newest
+  32 KiB of the preview and says so on its first line. A replaced item is placed at the end of the
+  conversation, so replace one only while it is the newest, or send it
+  with its file the first time, as a replay does.
+- A reference request for a selected item kept in a file carries its `run`,
+  `id` and any `start` and `end`, counted from the start of the item, and
+  no `text`. The backend's own recording is the text.
+
+Roost records the position as one entry and reads nothing when the event
+arrives, so an item of any length costs what a short one does. The
+[terminal view](../terminal/ui/message.rs) reads 64 KiB pages by position
+as they are drawn and gives them back when they leave the screen, so an
+item of any length is shown whole. A call's record holds the first 4 KiB
+of its output and names the file. The call's details open the whole output
+over the same pages, and the export that search reads carries every byte.
+Other readers of the local socket are sent text: the newest pages within
+the history limit, and a one-line statement for older ones.
+
+Roost keeps every item an adapter sends for as long as the conversation
+is open. It holds the newest 512 in memory and writes each one that
+leaves them to a [private file of its own](../ARCHITECTURE.md#entries-that-leave-the-window),
+text included, so send long text by position. The terminal view, search,
+Keep and the export read that file. `show`, `events` and the graphical
+view are sent the newest items under one line that counts the rest. An
+item or a call may still change after it has left the newest 512, for as
+long as its run has not ended: the changed form takes its place as the
+newest item and the earlier form is not shown again. A call still
+without a result when its run ends is marked `no-result`. An `agent` item
+replaced by empty text is withdrawn. It leaves the conversation and is
+not shown as an empty row.
+
+### Tool calls
+
+Report a call and its result as `tool` events that share the provider's
+own call ID. The host keeps one record per ID within the run, in the order
+calls were first named.
+
+```jsonl
+{"run":"r402-1","event":"tool","id":"toolu_7","kind":"tool","name":"Bash","label":"Summarise size of uncommitted changes","status":"running","parts":[["command","git diff --stat | tail -5"],["raw","{\"command\":\"git diff --stat | tail -5\"}"]]}
+{"run":"r402-1","event":"tool","id":"toolu_7","status":"completed","notes":[["exit","0"]],"parts":[],"output":" docs/design.md | 14 ++-"}
+```
+
+An event with a `name` describes or revises the call. One without is its
+result. `kind` is `tool`, `command`, `files` or `web`. `status` is `running`,
+`proposed` for a change awaiting its outcome, `completed`, `failed` or
+`declined`. `parts` are typed sections in display order: `command`, `path`,
+`diff` as unified patch lines and `fields` as `name: value` lines. A type
+starting with `raw` is kept for inspection and shown only on request: `raw`
+for the arguments as sent, `raw-result` for the result as returned when
+the output shows it another way, and `raw-detail` for whatever else the
+provider said about the call. Send each that applies. One does not stand
+in for another. An unknown type is shown as text. `output` replaces what was streamed. `notes` add short facts such as
+`exit` and `ms`. They cannot restate `status`, `call`, `by` or `parent`.
+The note `["result","fields"]` says the output is named values that the
+adapter derived from a structured result, so a view shows it as given.
+
+Leave a second copy of a result out of the output only when it is shown
+to say nothing more than the first. Give that check a fixed cost and keep
+both copies when it runs out. State only what the provider
+establishes. Give a section its type because
+the tool's own definition says what the member is, never because of the
+member's name. List the arguments of any other tool as `fields`. Show a
+structured result as `fields` only where the provider says the tool
+answers with data, and leave what a command or a file printed as text.
+
+Events can arrive late, twice or out of order, and the host keeps what is
+established. While a call waits, an event with a `name` and sections
+describes it afresh, and a result replaces only the section types it
+names. Once a call is `completed`, `failed` or `declined`, a later event
+adds facts, sections or output the record lacks and changes nothing it
+holds. An empty value never replaces a stated one. Events carry no
+sequence, so two descriptions of a call that is still waiting are taken in
+arrival order.
+
+A repeated call never reopens a finished one. A result for an ID that was
+never described is kept and marked as unpaired until its call is
+described. An event without an ID is
+refused. When the run ends, calls still waiting read `no result`. Send a
+child's calls as `child` events with the same members and `by` for its
+display name. They are scoped to that task. Sections share 12 KiB and a
+record 32 KiB. A cut is marked where it happens. These are what the host
+keeps. A view may show less of a long result and must say so. Text sent as an `item` of
+a tool kind stays plain text. It is shown alone and never joins a group.
 
 ### Native controls and approvals
 
@@ -469,3 +778,36 @@ requests and refuse unsupported interactions. A withdrawal uses
 {"event":"approval","run":"r402-1","id":"p7","text":"Read README.md once?"}
 {"op":"answer","slot":3,"run":"r402-1","id":"p7","allow":false}
 ```
+
+### Optional dynamic capabilities
+
+The [external adapter fixture](../tests/adapter.py) is a runnable protocol
+example. With `skills` in the greeting and no static `commands` array, answer
+`op: skills` for the supplied slot and thread. Only advertise commands that
+can run in this environment. Results use the control response envelope.
+
+```jsonl
+{"op":"skills","slot":1,"thread":"","run":"c2"}
+{"event":"control","run":"c2","result":{"commands":[{"name":"review","description":"Check the patch"}]}}
+```
+
+An active run can emit `skills_changed` to invalidate that slot's commands.
+The host rechecks the selected name before passing it as `command` on send.
+Local shortcut names take precedence. The explicit `/skill NAME` form always
+addresses a provider command.
+
+With `effort` and `permissions`, the dynamic model result can contain
+`supportedEffortLevels` and `defaultEffortLevel` on each model and a top-level
+`permissions` array of IDs or objects with `id` and `description`. Confirm a
+live change with its effective value, or return an error.
+
+```jsonl
+{"op":"configure","slot":1,"thread":"session-1","run":"c3","setting":"permission","value":"plan"}
+{"event":"control","run":"c3","result":{"permission":"plan"}}
+```
+
+During an active turn, `session` or `settings` events may include the confirmed
+`model`, `effort` and `permission`. Only advertise `stage-effort` or
+`stage-permission` if you can apply that field on `send` before delegating
+the prompt. Refuse a failed change without forwarding the prompt. Mode
+changes leave outstanding approvals pending.

@@ -1,0 +1,14 @@
+[package]
+name = "ferry-callers"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Hand-written callers of the generated crates, run against requests recorded from the TypeScript SDKs."
+
+# Only the generated crates, which themselves depend on nothing.
+[dev-dependencies]
+ferry-anthropic = { path = "../out/anthropic" }
+ferry-resend = { path = "../out/resend" }
+
+# Standalone: not a member of any enclosing workspace.
+[workspace]

@@ -1,0 +1,17 @@
+[package]
+name = "touchstone-roost"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "two_workers"
+path = "two_workers.rs"
+
+[dev-dependencies]
+touchstone.workspace = true
+touchstone-history = { path = "../history" }
+touchstone-execution = { path = "../execution" }

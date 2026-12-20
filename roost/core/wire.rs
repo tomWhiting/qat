@@ -3,30 +3,27 @@
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 
-// Worst-case replacement of control bytes, 512 item IDs and the full roster.
+// Device discovery page budget, independent of message framing.
 pub const LIMIT: usize = 2 << 20;
 
 #[expect(
     clippy::disallowed_types,
-    clippy::disallowed_macros,
-    reason = "reject frames larger than 2 MiB before allocation"
+    reason = "allocate only as the peer supplies bytes"
 )]
 pub fn read(s: &mut UnixStream) -> io::Result<String> {
     let mut len = [0; 4];
     s.read_exact(&mut len)?;
     let n = u32::from_be_bytes(len) as usize;
-    if n > LIMIT {
-        return Err(io::Error::other("oversize frame"));
+    let mut data = String::new();
+    s.take(n as u64).read_to_string(&mut data)?;
+    if data.len() != n {
+        return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    let mut data = vec![0; n];
-    s.read_exact(&mut data)?;
-    String::from_utf8(data).map_err(io::Error::other)
+    Ok(data)
 }
 pub fn write(mut s: &UnixStream, data: &str) -> io::Result<()> {
-    if data.len() > LIMIT {
-        return Err(io::Error::other("oversize frame"));
-    }
-    s.write_all(&(data.len() as u32).to_be_bytes())?;
+    let n = u32::try_from(data.len()).map_err(|_| io::Error::other("frame length exceeds u32"))?;
+    s.write_all(&n.to_be_bytes())?;
     s.write_all(data.as_bytes())
 }
 #[expect(

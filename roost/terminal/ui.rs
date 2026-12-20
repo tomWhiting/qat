@@ -1,18 +1,25 @@
 //! A disposable view. Drafts, scroll anchors and paint policy belong here.
 mod actions;
-mod bindings;
+mod activity;
+pub(crate) mod bindings;
 mod blocks;
+mod carry;
 mod chrome;
 mod commands;
+mod earlier;
 mod identity;
 mod mermaid;
 mod message;
+mod output;
 mod palette;
+pub(crate) use palette::open_command;
 mod panes;
 mod picker;
 mod pointer;
 mod reply;
+mod search;
 mod selection;
+mod settings;
 mod table;
 mod trace;
 mod window;
@@ -40,9 +47,10 @@ use std::{
 
 struct Terminal;
 impl Profile for Terminal {
-    const ENTER: &'static [u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u";
+    const ENTER: &'static [u8] =
+        b"\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[>1u";
     const LEAVE: &'static [u8] =
-        b"\x1b[<u\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l";
+        b"\x1b[<u\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?25h\x1b[?1049l";
     const END: &'static [u8] = &[28];
     const SUSPEND: Option<u8> = Some(26);
     const MIN: Size = Size { rows: 6, cols: 20 };
@@ -54,36 +62,13 @@ const BLUE: &str = "\x1b[0;1;38;5;111m";
 const DIM: &str = "\x1b[0;38;5;245m";
 const RESET: &str = "\x1b[0m";
 const HELP: &[&str] = &[
-    "Roost    /    keys",
-    "Enter  send or steer      Shift/Option-Enter or Ctrl-O  newline",
-    "Ctrl-S stash/recover draft    Ctrl-Q queue    Ctrl-W c Commands",
-    "Ctrl-K record timings     Ctrl-W h help     Drag then Ctrl-Y copy",
-    "Ctrl-N    new draft              Ctrl-P    conversations",
-    "Tab       next                   Shift-Tab   previous",
-    "PgUp/Dn   scroll                 End       follow again",
-    "Ctrl-A/E  draft start/end        Ctrl-U    clear draft",
-    "Ctrl-C    interrupt turn         Ctrl-D    detach",
-    "Ctrl-R/T  older/newer prompt     Esc       close panel",
-    "/go N     jump to slot N         Ctrl-]    switch back",
-    "Ctrl-G    reply to waiting request   Esc cancel reply",
-    "/resume THREAD_ID     open a saved conversation",
-    "/allow N    /deny N   answer request N once",
-    "/answer N TEXT        separate answers with |",
-    "//text                send a literal leading slash",
-    "Click slot to pick, name to rename, model for choices",
-    "Right-click message for details. F8 for native selection.",
-    "Ctrl-W r read/stop · d dictate/finish · a auto-read",
-    "F2 / F3 / F4 also work · /voice selects helpers",
-    "Ctrl-Y copy      Ctrl-F search history",
-    "/find TEXT      /fork [TURN_ID]",
-    "/save           /restore        Esc cancel helper",
-    "F5 tool folds    F6 split layout    F7 focus pane",
-    "F8 native mouse  F9 plain/rich      Ctrl-B fork selection",
-    "Ctrl-W l saved threads  Ctrl-P live  then Ctrl-G device",
-    "Shift-arrows select · Ctrl-W e select entire draft",
-    "Ctrl-X edit earlier prompt on a new branch",
-    "/me NAME   /name AGENT   Ctrl-L message details",
-    "F1    close help",
+    "?? or ::   Start a message with a literal ? or :",
+    "//text     Send a literal slash at the start",
+    "Drag to select text, then {copy} to copy",
+    "Click the model to change it, or the name to rename",
+    "Right-click a message for details",
+    "Tab changes category in Commands",
+    "Esc closes this window",
 ];
 
 mod editor;
@@ -97,6 +82,7 @@ struct Meta {
     state: String,
     thread: String,
     model: String,
+    settings: settings::Settings,
     title: String,
     usage: String,
     agent: String,
@@ -129,12 +115,46 @@ struct Message {
     height: usize,
     styled: Vec<u8>,
     folded: bool,
+    /// Tool calls shown under this heading. Empty for anything else.
+    calls: Vec<activity::Call>,
+    summary: String,
+    /// How much of the summary a narrow heading must still show.
+    urgent: usize,
+    alert: bool,
+    /// The call the keyboard or pointer last chose within this group.
+    focus: Option<u64>,
+    /// Where the text is when the backend keeps it in a file. `body` then
+    /// holds one page while that page is on screen, and nothing otherwise.
+    file: Option<Box<message::Held>>,
+}
+#[expect(clippy::disallowed_types, reason = "one host item as received")]
+impl Message {
+    fn said(observed: u64, kind: String, key: String, turn: String, body: String) -> Self {
+        Self {
+            observed,
+            kind,
+            key,
+            turn,
+            body,
+            cols: 0,
+            height: 0,
+            styled: Vec::new(),
+            folded: false,
+            calls: Vec::new(),
+            summary: String::new(),
+            urgent: 0,
+            alert: false,
+            focus: None,
+            file: None,
+        }
+    }
 }
 #[expect(
     clippy::disallowed_types,
     reason = "one active transcript plus at most 128 drafts and labels"
 )]
 struct View {
+    keymap: bindings::Keymap,
     voice: crate::voice::Voice,
     mic: Option<(usize, &'static str)>,
     conn: UnixStream,
@@ -149,13 +169,19 @@ struct View {
     messages: BTreeMap<u64, Message>,
     drafts: BTreeMap<usize, Draft>,
     picker: Option<Picker>,
-    find: Option<Draft>,
-    help: bool,
+    find: Option<search::Live>,
+    /// The whole output of one call, open over the conversation.
+    output: Option<output::Output>,
     notice: String,
     offline: String,
     closed: bool,
     question: String,
     clipped: bool,
+    /// The host can say where an item's file is instead of sending text.
+    /// Assumed until its first reply says otherwise.
+    files: bool,
+    /// Which stretch of a long conversation `messages` holds.
+    reach: earlier::Reach,
 
     scroll: i64,
     refresh: bool,
@@ -168,17 +194,22 @@ struct View {
     selected: Option<u64>,
     query: String,
     targets: Vec<(usize, usize, u64, usize)>,
+    /// A row just opened, kept on screen by the next paint.
+    keep: Option<(u64, Option<u64>)>,
     selection: selection::Selection,
+    catalog: Option<(Instant, String)>,
     menu: commands::Menu,
     palette: Option<palette::Palette>,
     provider: String,
     cursor: Option<(usize, usize)>,
     trace: trace::Recorder,
+    hover: Option<(usize, usize)>,
     pointer: pointer::Frame,
     rich: bool,
     fold: bool,
     activity: bool,
     timed: bool,
+    project: String,
     who: String,
     default_agent: String,
     offset: i64,
@@ -221,19 +252,39 @@ impl View {
     fn fetch(&mut self, allow_read: bool) -> io::Result<()> {
         // A legacy host reads the first 0/2 as zero. Use its original format thereafter.
         let started = self.trace.start();
-        let mut since = self.rev.to_string();
+        let had = self.rev != 0;
+        let mut since = self.reach.since(self.rev).to_string();
         if self.timed {
-            since.push_str("/2");
+            since.push_str(if self.files { "/3" } else { "/2" });
         }
         let reply = wire::request(&mut self.conn, "view", self.slot, &since)?;
         let mut parts = reply.split('\0');
         let hdr: Vec<_> = parts.next().unwrap_or("").split('\t').collect();
+        // An older host does not say that it offers files, and may have
+        // read `/3` as a legacy request. Ask again the way it understands.
+        if self.files && hdr.get(7) != Some(&"files") {
+            self.files = false;
+            return self.fetch(allow_read);
+        }
         self.timed = hdr.get(5) == Some(&"2");
+        self.project = hdr.get(6).copied().unwrap_or_default().into();
         if hdr.len() != 5 && !self.timed {
             return Err(io::Error::other("invalid view"));
         }
         self.rev = hdr[0].parse().map_err(io::Error::other)?;
         let first: u64 = hdr[1].parse().map_err(io::Error::other)?;
+        let first = window::key(first);
+        // Entries that have left the host's window are in a file: how much
+        // of it is written, how many of its records no longer stand, and
+        // where it is.
+        let number = |n: usize| hdr.get(n).and_then(|field| field.parse::<u64>().ok());
+        let earlier = number(8).zip(hdr.get(10)).and_then(|(len, path)| {
+            roost_core::source::valid(path, 0, 0).then(|| roost_core::earlier::Earlier {
+                path: (*path).into(),
+                len,
+            })
+        });
+        let changed = number(9).unwrap_or(0);
         self.clipped = hdr[2] == "true";
         self.question = hdr[3].to_string();
         self.offline = hdr[4].to_string();
@@ -254,6 +305,7 @@ impl View {
                 agent: field(),
                 revision: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
                 queued: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
+                settings: settings::Settings::read(fields),
                 read: 0,
             };
             if let Some(old) = self.meta.get_mut(count) {
@@ -275,71 +327,77 @@ impl View {
             let alias = &self.drafts[&self.slot].legacy_name;
             self.meta[self.slot - 1].agent.clone_from(alias);
         }
-        while self
-            .messages
-            .first_key_value()
-            .is_some_and(|(&id, _)| id < first)
-        {
-            self.messages.pop_first();
-        }
-        self.selection.retain_from(first);
+        self.settle(first, earlier, changed, had);
+        let joined = self.reach.joined();
         if let Some(reply) = &mut self.reply
             && reply.token.is_empty()
         {
             reply.token.clone_from(&self.question);
         }
-        let parked = &mut self.drafts.get_mut(&self.slot).unwrap().fold_exceptions;
-        for row in parts.filter(|x| !x.is_empty()) {
+        let draft = self.drafts.get_mut(&self.slot).unwrap();
+        // A reader well above the window holds none of it. Its rows are
+        // asked for again when the reader comes back down.
+        for row in parts.filter(|x| joined && !x.is_empty()) {
             let mut fields = row.splitn(if self.timed { 6 } else { 5 }, '\t');
             let observed = if self.timed {
                 fields.next().and_then(|s| s.parse().ok()).unwrap_or(0)
             } else {
                 0
             };
-            let id = fields
+            let id: u64 = fields
                 .next()
                 .unwrap_or("")
                 .parse()
                 .map_err(io::Error::other)?;
+            let id = window::key(id);
             let kind = fields.next().unwrap_or("").to_owned();
             let turn = fields.next().unwrap_or("").to_owned();
             let key = fields.next().unwrap_or("").to_owned();
             let body = fields.next().unwrap_or("").to_owned();
-            let folded = self.messages.get(&id).map_or_else(
-                || {
-                    matches!(kind.as_str(), "tool" | "command" | "files" | "web")
-                        && (self.fold ^ parked.binary_search(&id).is_ok())
-                },
-                |m| m.folded,
-            );
-            self.selection.invalidate(id);
+            // A withdrawn item leaves the conversation. It is not a row.
+            if body == roost_core::source::GONE {
+                let pages: Vec<u64> = self
+                    .messages
+                    .range(id..id + window::PAGES)
+                    .map(|(k, _)| *k)
+                    .collect();
+                for page in pages {
+                    self.messages.remove(&page);
+                    self.selection.invalidate(page);
+                }
+                continue;
+            }
+            let file = roost_core::source::Source::decode(&body);
+            let body = if file.is_some() { String::new() } else { body };
             self.trace.source(self.slot, id, &kind, &body);
-            self.messages.insert(
+            // Calls gather under the group they belong to. An update to one
+            // call leaves its neighbours and what is open as they were.
+            let row = activity::Row {
                 id,
-                Message {
-                    observed,
-                    kind,
-                    key,
-                    turn,
-                    body,
-                    cols: 0,
-                    height: 0,
-                    styled: Vec::new(),
-                    folded,
-                },
-            );
+                observed,
+                kind,
+                turn,
+                key,
+                body,
+            };
+            let parked = (&draft.fold_exceptions[..], &draft.open_calls[..]);
+            let shown = earlier::put(&mut self.messages, self.fold, parked, row, file);
+            self.selection.invalidate(id);
+            self.selection.invalidate(shown);
         }
-        parked.clear();
+        draft.fold_exceptions.clear();
+        draft.open_calls.clear();
         if self.meta[self.slot - 1].reply_complete() {
             if allow_read
                 && !self.refresh_on_switch
                 && self.drafts[&self.slot].auto
                 && self.hits.is_empty()
                 && self.jobs.is_empty()
+                && joined
                 && self
                     .messages
                     .last_key_value()
-                    .is_some_and(|(&id, m)| m.kind == "agent" && id > self.seen)
+                    .is_some_and(|(&id, m)| m.kind == "agent" && window::id(id) > self.seen)
             {
                 let selected = self.selected.take();
                 // Auto-read can only send the new reply, never a drag selection
@@ -362,26 +420,22 @@ impl View {
     fn select(&mut self, n: usize) {
         if let Some(old) = self.drafts.get_mut(&self.slot) {
             if self.slot != n {
+                old.set_after_speech(editor::AfterSpeech::Review);
                 self.previous = Some(self.slot);
             }
             old.selection = self.selected;
-            old.fold_exceptions.clear();
-            old.fold_exceptions.extend(
-                self.messages
-                    .iter()
-                    .filter(|(_, m)| m.tool() && m.folded != self.fold)
-                    .map(|(&id, _)| id),
-            );
         }
+        self.park();
         self.scroll = 0;
+        self.catalog = None;
         self.menu = Default::default();
         self.selection = Default::default();
         self.targets.clear();
         self.pointer = Default::default();
         self.picker = None;
-        self.help = false;
         self.selected = self.drafts.entry(n).or_default().selection;
         self.details = None;
+        self.output = None;
         self.find = None;
         self.hits.clear();
         self.jobs.retain(|j| {
@@ -391,6 +445,7 @@ impl View {
             )
         });
         self.messages.clear();
+        self.reach = Default::default();
         self.slot = n;
         self.rev = 0;
         self.seen = 0;
@@ -434,8 +489,20 @@ impl View {
         }
     }
     fn input(&mut self, input: Input) {
-        if !self.help
-            && self.details.is_none()
+        // A late proposal must never turn the next draft keystroke into acceptance.
+        for job in &mut self.jobs {
+            if job.task == Task::Touchstone {
+                job.deferred = true;
+            }
+        }
+        if self.output_key(input) {
+            return;
+        }
+        if self.find.is_some() {
+            self.search_key(input);
+            return;
+        }
+        if self.details.is_none()
             && self.reply.is_none()
             && self.find.is_none()
             && self.picker.is_none()
@@ -461,14 +528,8 @@ impl View {
         let count = self.meta.len();
         self.notice.clear();
         if matches!(input, Input::Key(Key::F(1), _)) {
-            self.help = !self.help;
             self.picker = None;
-            return;
-        }
-        if self.help {
-            if matches!(input, Input::Key(Key::Escape, _) | Input::Byte(10 | 13)) {
-                self.help = false
-            }
+            self.palette = Some(palette::Palette::help(self));
             return;
         }
         if self.reply.is_some() && self.reply_key(input) {
@@ -499,21 +560,26 @@ impl View {
         if self.picker_key(input) {
             return;
         }
+        if matches!(input, Input::Byte(b'?' | b':'))
+            && self.drafts[&self.slot].text.is_empty()
+            && self.hits.is_empty()
+            && self.reply.is_none()
+            && !self.drafts[&self.slot].listening()
+        {
+            self.palette = Some(if input == Input::Byte(b':') {
+                palette::Palette::open(self)
+            } else {
+                palette::Palette::help(self)
+            });
+            return;
+        }
         if self.tool_key(input) || self.command_key(input) {
             return;
         }
         match input {
-            Input::Key(Key::F(5), _) => {
-                self.fold = !self.fold;
-                for d in self.drafts.values_mut() {
-                    d.fold_exceptions.clear();
-                }
-                for m in self.messages.values_mut() {
-                    if m.tool() && m.folded != self.fold {
-                        m.toggle();
-                    }
-                }
-            }
+            Input::Key(Key::F(5), _) => self.fold_key(),
+            bindings::TOOL_PREVIOUS => self.step(true),
+            bindings::TOOL_NEXT => self.step(false),
             Input::Key(Key::F(9), _) => {
                 self.rich = !self.rich;
                 for m in self.messages.values_mut() {
@@ -532,7 +598,7 @@ impl View {
                     && !m.body.ends_with("[item clipped]")
                 {
                     let turn = m.turn.clone();
-                    let prompt = m.body.clone();
+                    let prompt = m.text().into_owned();
                     self.edit_before(&turn, prompt);
                 } else {
                     self.notice = "Select a complete user message with a turn ID".into();
@@ -550,10 +616,8 @@ impl View {
                     self.command("fork", &turn);
                 }
             }
-            Input::Key(Key::Escape, _) => {
-                self.selected = None;
-            }
-            Input::Byte(6) => self.find = Some(Draft::default()),
+            Input::Key(Key::Escape, _) => self.unfocus(),
+            Input::Byte(6) => self.begin_search(),
             Input::Key(Key::F(10), _) => {
                 self.start_job(Task::Recent, "");
             }
@@ -592,7 +656,9 @@ impl View {
             Input::Byte(3) => {
                 self.command("interrupt", "");
             }
-            Input::Key(Key::PageUp, _) => self.scroll -= self.page(),
+            // The oldest row, without measuring anything on the way there.
+            Input::Key(Key::PageUp, mods) if mods.contains(Mods::SHIFT) => self.scroll = i64::MIN,
+            Input::Key(Key::PageUp, _) => self.scroll = self.scroll.saturating_sub(self.page()),
             Input::Key(Key::PageDown, _) => self.scroll += self.page(),
             Input::Key(k @ (Key::Up | Key::Down), _)
                 if self.drafts[&self.slot].text.contains(&b'\n') =>
@@ -654,10 +720,12 @@ fn new_view(
     demo: bool,
     who: String,
     voice: crate::voice::Voice,
+    keymap: bindings::Keymap,
 ) -> io::Result<View> {
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     conn.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut view = View {
+        keymap,
         voice,
         mic: None,
         provider: wire::request(&mut conn, "capabilities", 0, "").unwrap_or_default(),
@@ -674,12 +742,14 @@ fn new_view(
         drafts: BTreeMap::new(),
         picker: None,
         find: None,
-        help: false,
+        output: None,
         notice: String::new(),
         offline: String::new(),
         closed: false,
         question: String::new(),
         clipped: false,
+        files: true,
+        reach: Default::default(),
 
         scroll: 0,
         refresh: true,
@@ -692,16 +762,20 @@ fn new_view(
         selected: None,
         query: String::new(),
         targets: Vec::new(),
+        keep: None,
         selection: Default::default(),
+        catalog: None,
         menu: Default::default(),
         palette: None,
         cursor: None,
         trace: Default::default(),
+        hover: None,
         pointer: Default::default(),
         rich: true,
         fold: std::env::var("ROOST_TOOLS").as_deref() != Ok("open"),
         activity: std::env::var("ROOST_ACTIVITY").as_deref() != Ok("off"),
         timed: true,
+        project: String::new(),
         who,
         default_agent: identity::configured("ROOST_AGENT", "agent"),
         offset: identity::offset(),
@@ -710,7 +784,13 @@ fn new_view(
         styled_draft: Vec::new(),
     };
     view.select(slot);
+    // Check the slot and the host before a terminal is taken, without the
+    // items. The process that draws asks for those itself, so the one that
+    // waits for it holds no copy of the conversation.
+    view.rev = u64::MAX;
     view.fetch(false)?;
+    (view.rev, view.seen) = (0, 0);
+    (view.refresh, view.refresh_on_switch) = (true, true);
     Ok(view)
 }
 pub fn attach(
@@ -727,7 +807,7 @@ pub fn attach(
     let slot = if let Some(i) = slot {
         i
     } else {
-        wire::request(&mut conn, "ensure", 0, "")?
+        wire::request(&mut conn, "ensure", 0, if browse { "browse" } else { "" })?
             .parse()
             .map_err(io::Error::other)?
     };
@@ -738,6 +818,7 @@ pub fn attach(
         demo,
         identity::configured("ROOST_USER", "you"),
         voice,
+        keys.keymap(),
     )?;
     // SAFETY: only the terminal worker creates helper threads, after fork.
     // The calling CLI is single-threaded with no outstanding stdout lock.

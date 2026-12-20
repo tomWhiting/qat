@@ -11,7 +11,7 @@ From the qat root, with the [local prerequisites](test-exchange.md),
 choose two new filenames and run
 
 ```sh
-just station ../../ablative-mono target/public-reads.json
+just station ../../projects/ablative-mono target/public-reads.json
 just replay target/public-reads.json target/public-reads.html
 ```
 

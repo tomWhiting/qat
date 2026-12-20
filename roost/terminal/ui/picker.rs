@@ -2,43 +2,27 @@ use super::*;
 
 use crate::json::Json;
 use lodestone_json::Value;
+mod snapshot;
+use snapshot::{Cursor, Saved};
 
 #[expect(clippy::disallowed_types, reason = "one selected saved thread ID")]
 pub(super) enum Destination {
     Live(usize),
     Saved(String),
+    Host(Endpoint, Option<usize>, String),
 }
 
 #[expect(
     clippy::disallowed_types,
-    reason = "one page of at most 30 provider results"
-)]
-struct Saved {
-    rows: Vec<Session>,
-    all: bool,
-    query: String,
-    next: String,
-}
-#[expect(clippy::disallowed_types, reason = "bounded metadata only, no turns")]
-struct Session {
-    thread: String,
-    title: String,
-    preview: String,
-    cwd: String,
-    source: String,
-    at: u64,
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "one filter, 30 saved rows and up to 64 previous 4 KiB tokens"
+    reason = "one filter, two saved pages and up to 64 pairs of previous 4 KiB tokens"
 )]
 pub(super) struct Picker {
     filter: Draft,
     device: bool,
     provider: String,
-    cursor: String,
-    previous: Vec<String>,
+    cursor: Cursor,
+    project: Option<String>,
+    previous: Vec<Cursor>,
     index: usize,
     top: usize,
     visible: Vec<usize>,
@@ -46,6 +30,8 @@ pub(super) struct Picker {
     back: std::ops::Range<usize>,
     saved: Option<Saved>,
     loading: bool,
+    opening: Option<(Endpoint, bool)>,
+    ready: Option<palette::Jump>,
     shortcuts: Vec<(usize, std::ops::Range<usize>, u8)>,
     attention: Option<Vec<usize>>,
 }
@@ -53,7 +39,7 @@ pub(super) struct Picker {
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
-    reason = "matching indices for at most 128 slots or 30 saved thread labels"
+    reason = "matching indices within a bounded snapshot and 60 saved labels"
 )]
 impl Picker {
     pub fn live(slot: usize, provider: &str) -> Self {
@@ -62,7 +48,8 @@ impl Picker {
             device: roost_client::launch::can_route(provider),
             provider: provider.split_whitespace().next().unwrap_or("").into(),
             previous: Vec::new(),
-            cursor: String::new(),
+            cursor: Default::default(),
+            project: None,
             index: slot - 1,
             top: 0,
             visible: Vec::new(),
@@ -70,6 +57,8 @@ impl Picker {
             back: 0..0,
             saved: None,
             loading: false,
+            opening: None,
+            ready: None,
             shortcuts: Vec::new(),
             attention: None,
         }
@@ -80,106 +69,87 @@ impl Picker {
             ..Self::live(1, provider)
         }
     }
-    pub fn saved(self, text: &str) -> Option<Self> {
+    pub fn saved(mut self, text: &str) -> Option<Self> {
         if !self.loading {
             return None;
         }
-        let data = Value::parse(text.trim().as_bytes()).ok()?;
-        if data
-            .get("provider")
-            .is_some_and(|v| !v.equals_str(&self.provider))
-        {
-            return None;
+        if let Some((host, beside)) = self.opening.take() {
+            let n = text.trim().parse().ok().filter(|n| *n > 0)?;
+            self.ready = Some(palette::Jump {
+                host,
+                beside,
+                goal: palette::Goal::Live(n),
+            });
+            return Some(self);
         }
+        let data = Value::parse(text.trim().as_bytes()).ok()?;
         let mut p = self;
         p.loading = false;
-        let rows = data
-            .get("rows")?
-            .children()
-            .take(30)
-            .map(|entry| {
-                let row = entry.value;
-                let preview = row.text("preview");
-                let title = row.text("name");
-                Session {
-                    thread: row.text("id"),
-                    title: if title.is_empty() {
-                        preview.clone()
-                    } else {
-                        title
-                    },
-                    preview,
-                    cwd: row.text("cwd"),
-                    source: row.text("source"),
-                    at: row
-                        .get("updated")
-                        .and_then(|x| x.raw_id().parse().ok())
-                        .unwrap_or(0),
-                }
-            })
-            .collect();
-        p.saved = Some(Saved {
-            rows,
-            all: data.get("all")?.raw() == b"true",
-            next: data.text("next"),
-            query: data.text("query"),
-        });
+        p.saved = Some(Saved::read(data, &p.provider)?);
         Some(p)
     }
     fn saved_rows(
         &mut self,
-        live: &[Meta],
         rows: &mut impl RowSink,
         w: usize,
         h: usize,
         hits: &[usize],
     ) -> io::Result<()> {
         let saved = self.saved.as_ref().unwrap();
-        let scope = if saved.all {
+        let scope = if let Some(dir) = &self.project {
+            std::path::Path::new(dir)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(dir)
+        } else if saved.all {
             "all projects"
         } else {
             "this project"
         };
         let filter = String::from_utf8_lossy(&self.filter.text);
-        let title = format!(
-            "  Saved threads · {} · {scope} · {}    › {filter}",
-            self.provider,
-            hits.len()
-        );
-        field(rows, 0, w, TEAL, &title)?;
-        let hint = if saved.next.is_empty() {
-            ""
+        let title = if w < 72 {
+            format!(" Saved threads · {} › {filter}", hits.len())
         } else {
-            "^N older   "
+            format!(
+                "  Saved threads + Live · {scope} · {}    › {filter}",
+                hits.len()
+            )
         };
-        let search = if saved.query.is_empty() {
+        field(rows, 0, w, TEAL, &title)?;
+        let mut footer = String::new();
+        let add = if saved.offer.is_empty() {
             String::new()
         } else {
-            format!("  ·  title = {}", saved.query)
+            format!("^L +{}", saved.offer)
         };
-        let newer = if self.previous.is_empty() {
-            ""
-        } else {
-            "^B newer   "
-        };
-        let footer = format!(
-            "  ^P live  Tab scope  ^F search  ^O beside  {hint}{newer}^R latest  Enter open  Esc back{search}"
-        );
         for (label, key) in [
-            ("^P live", 16),
-            ("^O beside", 15),
             ("Tab scope", 9),
-            ("^F search", 6),
-            ("^N older", 14),
-            ("^B newer", 2),
+            ("^F titles", 6),
+            ("^O beside", 15),
+            (add.as_str(), 12),
+            (if saved.all { "^T project" } else { "" }, 20),
+            (if saved.older() { "^N older" } else { "" }, 14),
+            (
+                if self.previous.is_empty() {
+                    ""
+                } else {
+                    "^B newer"
+                },
+                2,
+            ),
             ("^R latest", 18),
+            ("^P live", 16),
             ("Enter open", 13),
             ("Esc back", 27),
         ] {
-            if let Some(at) = footer.split("  ·").next().and_then(|s| s.find(label))
-                && at + label.len() <= w
-            {
-                self.shortcuts.push((h, at + 1..at + 1 + label.len(), key));
+            if label.is_empty() {
+                continue;
+            }
+            footer.push_str("  ");
+            let start = footer.len() + 1;
+            footer.push_str(label);
+            if footer.len() <= w {
+                self.shortcuts.push((h, start..footer.len() + 1, key));
             }
         }
         self.tab = 0..0;
@@ -191,16 +161,17 @@ impl Picker {
                 1,
                 w,
                 DIM,
-                if !saved.next.is_empty() {
+                if saved.older() {
                     "  No matches on this page · Ctrl-N for older sessions"
                 } else {
                     "  No matches on this page · Ctrl-F searches saved titles"
                 },
             )?;
+            field(rows, h - 2, w, GOLD, &saved.warning)?;
             return field(rows, h - 1, w, DIM, &footer);
         }
         self.index = self.index.min(hits.len() - 1);
-        let cap = h - 4;
+        let cap = h - 5;
         self.top = self
             .top
             .min(hits.len().saturating_sub(cap))
@@ -213,12 +184,11 @@ impl Picker {
         for (i, &n) in hits.iter().enumerate().skip(self.top).take(cap) {
             self.visible.push(n);
             let m = &saved.rows[n];
-            let state = live
-                .iter()
-                .position(|v| v.thread == m.thread)
-                .map_or_else(|| "saved".into(), |slot| format!("live #{}", slot + 1));
+            let state = m
+                .slot
+                .map_or_else(|| "saved".into(), |n| format!("live #{n}"));
             let age = match now.saturating_sub(m.at) {
-                _ if m.at == 0 => String::new(),
+                _ if m.at == 0 => "—".into(),
                 0..60 => "now".into(),
                 t @ 60..3600 => format!("{}m", t / 60),
                 t @ 3600..86400 => format!("{}h", t / 3600),
@@ -228,39 +198,37 @@ impl Picker {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("");
-            let project = if saved.all {
-                format!("{dir} · ")
-            } else {
-                String::new()
-            };
             field(
                 rows,
                 i - self.top + 1,
                 w,
                 if i == self.index { "\x1b[7m" } else { RESET },
                 &format!(
-                    "  {state:<9} {age:>5}   {project}{}    {}",
-                    m.title, m.thread
+                    "  {:<6} {state:<9} {age:>5}  {}   {dir}  {}  {}",
+                    m.provider, m.title, m.state, m.thread
                 ),
             )?;
         }
         let m = &saved.rows[hits[self.index]];
         field(
             rows,
-            h - 3,
+            h - 4,
             w,
             TEAL,
-            &format!("  {}  {}   {}", m.thread, m.source, m.cwd),
+            &format!("  {}  {}   {}", m.thread, m.state, m.cwd),
         )?;
-        let resume = if roost_client::launch::builtin(&self.provider)
-            .is_some_and(|p| p.resume_on_send)
-            && !live.iter().any(|v| v.thread == m.thread)
-        {
-            "Resume on first send · "
-        } else {
-            ""
-        };
-        field(rows, h - 2, w, RESET, &format!("  {resume}{}", m.preview))?;
+        field(
+            rows,
+            h - 3,
+            w,
+            RESET,
+            &format!("  {}", saved.detail(m, w.saturating_sub(2))),
+        )?;
+        let mut hint = saved.warning.clone();
+        if !saved.query.is_empty() {
+            hint.push_str(&format!("  title = {}", saved.query));
+        }
+        field(rows, h - 2, w, DIM, &format!("  {hint}  {}", m.preview))?;
         field(rows, h - 1, w, DIM, &footer)
     }
     fn matches(&self, live: &[Meta]) -> Vec<usize> {
@@ -271,10 +239,10 @@ impl Picker {
                 .iter()
                 .enumerate()
                 .filter(|(_, m)| {
-                    let fields = [&m.title, &m.thread, &m.cwd, &m.preview, &m.source];
-                    needle
-                        .split_whitespace()
-                        .all(|word| fields.iter().any(|v| v.to_lowercase().contains(word)))
+                    self.project.as_ref().is_none_or(|dir| dir == &m.cwd)
+                        && needle
+                            .split_whitespace()
+                            .all(|word| m.search.contains(word))
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -306,11 +274,7 @@ impl Picker {
     pub(super) fn destination(&self, live: &[Meta]) -> Option<Destination> {
         let n = *self.matches(live).get(self.index)?;
         if let Some(saved) = &self.saved {
-            let id = &saved.rows[n].thread;
-            if let Some(i) = live.iter().position(|m| m.thread == *id) {
-                return Some(Destination::Live(i + 1));
-            }
-            Some(Destination::Saved(id.clone()))
+            Some(saved.destination(n, live))
         } else {
             Some(Destination::Live(n + 1))
         }
@@ -339,7 +303,7 @@ impl Picker {
         }
         let hits = self.matches(live);
         if self.saved.is_some() {
-            return self.saved_rows(live, rows, w, h, &hits);
+            return self.saved_rows(rows, w, h, &hits);
         }
         let title = if self.attention.is_some() {
             "Attention"
@@ -428,35 +392,63 @@ impl Picker {
     reason = "one bounded search query and continuation token"
 )]
 impl View {
-    pub(super) fn open_destination(&mut self, dest: Destination) -> bool {
-        match dest {
-            Destination::Live(n) => {
-                self.select(n);
-                true
+    pub(super) fn finish_open(&mut self, focused: bool) {
+        if let Some(jump) = self.picker.as_mut().and_then(|p| p.ready.take()) {
+            self.picker = None;
+            if focused {
+                self.jump = Some(jump);
+            } else {
+                self.notice = "Opened in host · focus changed · choose again in Sessions".into();
             }
-            Destination::Saved(id) => self.command("resume", &id),
+        }
+    }
+    pub(super) fn open_destination(&mut self, dest: Destination, beside: bool) {
+        let (host, id) = match dest {
+            Destination::Live(n) if !beside => {
+                self.select(n);
+                return;
+            }
+            Destination::Live(n) => {
+                self.jump = Some(palette::Jump {
+                    host: self.endpoint.clone(),
+                    goal: palette::Goal::Live(n),
+                    beside,
+                });
+                return;
+            }
+            Destination::Host(host, Some(n), _) => {
+                self.jump = Some(palette::Jump {
+                    host,
+                    goal: palette::Goal::Live(n),
+                    beside,
+                });
+                return;
+            }
+            Destination::Host(host, None, id) => (host, id),
+            Destination::Saved(id) => (self.endpoint.clone(), id),
+        };
+        // The pinned host atomically reuses an already open thread. Keep
+        // waiting and cancellation outside the terminal input loop.
+        match Job::launch(
+            Task::Recent,
+            self.slot,
+            "",
+            ("", ""),
+            &format!("open\t{id}"),
+            &host,
+            self.voice,
+        ) {
+            Ok(job) => {
+                let mut picker = Picker::loading(&self.provider);
+                picker.opening = Some((host, beside));
+                self.picker = Some(picker);
+                self.jobs.push(job);
+            }
+            Err(e) => self.notice = format!("{e}"),
         }
     }
 
     pub(super) fn picker_key(&mut self, input: Input) -> bool {
-        if let Some(d) = self.find.as_mut() {
-            match input {
-                Input::Key(Key::Escape, _) | Input::Byte(6) => self.find = None,
-                Input::Byte(10 | 13) => {
-                    if d.text.is_empty() {
-                        self.find = None;
-                    } else if d.text.len() > 4096 {
-                        self.notice = "Query exceeds 4096 bytes".into();
-                    } else if let Ok(q) = String::from_utf8(d.text.clone())
-                        && self.start_job(Task::Search, &q)
-                    {
-                        self.find = None;
-                    }
-                }
-                _ => d.edit(input),
-            }
-            return true;
-        }
         let Some(p) = self.picker.as_mut() else {
             return false;
         };
@@ -495,10 +487,24 @@ impl View {
             return true;
         }
         if let Some(saved) = &p.saved {
+            if input == Input::Byte(20) && saved.all {
+                p.project = if p.project.is_some() {
+                    None
+                } else {
+                    p.matches(&self.meta)
+                        .get(p.index)
+                        .map(|&i| saved.rows[i].cwd.clone())
+                        .filter(|s| !s.is_empty())
+                };
+                p.index = 0;
+                p.top = 0;
+                return true;
+            }
             let mut all = saved.all;
-            let mut cursor = "";
+            let mut cursor = Cursor::default();
             let typed = String::from_utf8_lossy(&p.filter.text);
             let mut query = saved.query.as_str();
+            let mut connect = saved.peer.as_str();
             let fetch = match input {
                 Input::Byte(9) => {
                     all = !all;
@@ -509,24 +515,38 @@ impl View {
                     true
                 }
                 Input::Byte(2) if !p.previous.is_empty() => {
-                    cursor = p.previous.last().unwrap();
+                    cursor = p.previous.last().unwrap().clone();
                     true
                 }
-                Input::Byte(14) if !saved.next.is_empty() => {
-                    cursor = &saved.next;
+                Input::Byte(14) if saved.older() => {
+                    cursor = saved.next.clone();
                     true
                 }
                 Input::Byte(18) => {
                     query = "";
                     true
                 }
+                Input::Byte(12) if !saved.offer.is_empty() => {
+                    connect = "connect";
+                    true
+                }
                 _ => false,
             };
             if fetch {
-                let request = format!("{}\t{cursor}\t{query}", if all { "all" } else { "here" });
-                let cursor = String::from(cursor);
-                let keep =
-                    matches!(input, Input::Byte(2 | 9 | 14)).then(|| std::mem::take(&mut p.filter));
+                if query.len() > 4096 || query.chars().any(char::is_control) {
+                    return true;
+                }
+                let request = format!(
+                    "{}\t{query}\t{}\t{}\t{connect}",
+                    if all { "all" } else { "here" },
+                    cursor[0],
+                    cursor[1]
+                );
+                let keep = matches!(input, Input::Byte(2 | 9 | 12 | 14))
+                    .then(|| std::mem::take(&mut p.filter));
+                let project = (input != Input::Byte(9))
+                    .then(|| p.project.take())
+                    .flatten();
                 let mut previous = std::mem::take(&mut p.previous);
                 match input {
                     Input::Byte(14) => {
@@ -546,6 +566,7 @@ impl View {
                 {
                     next.previous = previous;
                     next.cursor = cursor;
+                    next.project = project;
                     if let Some(filter) = keep {
                         next.filter = filter;
                     }
@@ -617,7 +638,7 @@ impl View {
             Input::Byte(10 | 13) => {
                 if let Some(dest) = p.destination(&self.meta) {
                     self.picker = None;
-                    self.open_destination(dest);
+                    self.open_destination(dest, false);
                 }
             }
             Input::Key(Key::Escape, _) | Input::Byte(16) => self.picker = None,

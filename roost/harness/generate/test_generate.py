@@ -37,6 +37,27 @@ class Projection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid method"):
             gen.render("1", [{"name": '");panic!("'}])
 
+    def test_described_choices(self):
+        node = {"enum": ["plan", "ask-first", "open"],
+                "description": "Modes. 'ask-first' - Prompts, e.g. for edits. 'plan' - No execution. "
+                               "'open' - No checks (requires allowOpen)."}
+        rows = gen.choices(node)
+        self.assertEqual(rows, [("ask-first", "Prompts, e.g. for edits", ""), ("open", "No checks", "allowOpen"),
+                                ("plan", "No execution", "")])
+        self.assertIn('("open", "No checks", "allowOpen"),', gen.render("1", [], modes=rows))
+        node["enum"].append("undescribed")
+        with self.assertRaisesRegex(ValueError, "described choices"):
+            gen.choices(node)
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            gen.choices({"enum": ["a"], "description": "'a' - Say \"yes\"."})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            gen.choices({"enum": ["a"], "description": "'a' - One. 'a' - Two."})
+        # A definition the pattern cannot consume must stop generation.
+        for tail in ("'default' -", "'default' - Never ask", "'other' - "):
+            with self.assertRaisesRegex(ValueError, "unconsumed"):
+                gen.choices({"enum": ["default", "plan"],
+                             "description": "'default' - Ask. 'plan' - Read. " + tail})
+
     def test_excluded_ts_union(self):
         ts = {"ReadParams.ts": {"ts": "export type ReadParams = { a: string, } | { b: string, };"},
               "ReadResponse.ts": {}}

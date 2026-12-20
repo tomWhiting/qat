@@ -1,0 +1,76 @@
+# Ferry: run from this directory. Everything here works offline once
+# `fetch` has filled .cache from the pins.
+
+report := "cargo run --quiet --offline --release --manifest-path report/Cargo.toml --"
+
+default: test
+
+# Download the pinned archives named in apis/<api>/pins.json and tools.json.
+fetch api:
+    node gen/cli.ts fetch {{api}}
+
+# Generate out/<api>, check it against the SDK, and write its findings.
+api name:
+    node gen/cli.ts check {{name}}
+    {{report}} out/{{name}}
+
+# Both APIs.
+all: (api "resend") (api "anthropic")
+
+# Two clean runs of one API must agree byte for byte, findings included.
+same name:
+    #!/bin/sh
+    set -eu
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    for n in 1 2; do
+        node gen/cli.ts check {{name}} --out "$work/$n" >/dev/null
+        {{report}} "$work/$n"
+    done
+    diff -r -x target -x Cargo.lock "$work/1" "$work/2"
+    diff -r -x target -x Cargo.lock "$work/1" out/{{name}}
+    echo "{{name}}: two clean runs and out/{{name}} are identical"
+
+# Remove one member or variant; verification must fail. Exit 0 means it was caught.
+removal api flag target:
+    #!/bin/sh
+    set -u
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    if node gen/cli.ts verify {{api}} --out "$work/crate" {{flag}} '{{target}}' >"$work/log"; then
+        echo "not caught: {{target}}"; tail -3 "$work/log"; exit 1
+    fi
+    grep FAIL -A1 "$work/log" | head -6; tail -1 "$work/log"
+
+removals:
+    just removal anthropic --drop-field 'src/resources/messages/messages.ts#Message.stop_sequence'
+    just removal anthropic --drop-variant 'src/resources/messages/messages.ts#StopReason=end_turn'
+    just removal resend --drop-field 'src/emails/interfaces/get-email-options.interface.ts#GetEmailResponseSuccess.scheduled_at'
+    just removal resend --drop-field 'src/emails/interfaces/create-email-options.interface.ts#CreateEmailOptions.replyTo'
+
+# An unsupported construct blocks only what depends on it.
+isolation:
+    sh tests/isolation.sh
+
+# Hand-written Rust callers of both generated crates.
+callers:
+    cd callers && cargo test --offline --quiet
+
+# Format in place.
+fmt:
+    cd runtime && cargo fmt --all
+    cd report && cargo fmt --all
+    cd callers && cargo fmt --all
+
+# Lints and tests of the hand-written Rust and of the reconciliation stage.
+test:
+    cd runtime && cargo fmt --all --check && cargo clippy --offline --all-targets -- -D warnings && cargo test --offline --quiet
+    cd report && cargo fmt --all --check && cargo clippy --offline --all-targets -- -D warnings
+    cd callers && cargo fmt --all --check && cargo clippy --offline --all-targets -- -D warnings && cargo test --offline --quiet
+    node --test tests/reconcile/
+
+# Lint the generated crates as they stand.
+lint-out:
+    cd out/resend && cargo fmt --check && cargo clippy --offline --all-targets -- -D warnings
+    cd out/anthropic && cargo fmt --check && cargo clippy --offline --all-targets -- -D warnings
+
+# Everything: regenerate, verify, report, and every check above.
+everything: all test lint-out (same "resend") (same "anthropic") removals isolation

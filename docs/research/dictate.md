@@ -1356,7 +1356,7 @@ prompts and grants were not exercised. No system trust change was required.
 
 macOS arm64, working tree over 7a08c96. With the Voicecore build folder
 gone, the old release detector test heard the generated phrase through
-WebRTC then failed to open Silero. After [D74](../decisions.md#2026-12-20--d74--install-kks-independently-of-cargo),
+WebRTC then failed to open Silero. After [D103](../decisions.md#2026-12-20--d103--install-kks-independently-of-cargo),
 `sh research/dictation-speech.sh` checked four combinations of migrated
 and custom paths against isolated defaults. It sent the resulting settings
 to the release detector test. WebRTC, Silero, either and both each found
@@ -1405,7 +1405,7 @@ to keep the beginning unchanged. Six requests in 23 seconds replaced the
 draft. The cleaned text survived as a version and the raw text and audio
 were intact.
 
-After [D75](../decisions.md#2026-12-20--d75--give-each-dictation-transformation-its-own-conversation),
+After [D104](../decisions.md#2026-12-20--d104--give-each-dictation-transformation-its-own-conversation),
 one request to the installed Claude command with `--no-session-persistence`
 and a new `--session-id` returned two supported bullets, the same session
 identifier and no saved file. Across 3,435 saved request and reply pairs
@@ -1503,7 +1503,7 @@ sent 226 ASCII characters in twelve batches on virtual key zero. A
 disposable editor ignoring the attached Unicode received exactly twelve
 letters A. The failure affected live Field, Pause, Stop and short one-line
 inserts from a draft or History. Writable Accessibility ranges take a
-different path. See [D77](../decisions.md#2026-12-20--d77--use-the-receiving-apps-paste-action-for-terminal-dictation).
+different path. See [D106](../decisions.md#2026-12-20--d106--use-the-receiving-apps-paste-action-for-terminal-dictation).
 
 - `sh research/dictation-ax-build.sh` builds the drivers under
   `kks-reader/target/measure`. `AXTrial --cursor` failed on the old
@@ -1547,7 +1547,7 @@ On Darwin 25.6.0 arm64, working tree over `8e74276`, the
 Carbon hot-key events to its own dispatcher. Two downs before release
 must run one action. Omit the release, wait 470 ms with the key up and
 send another down. Build 42's handler dropped that press. With
-[D78](../decisions.md#2026-12-20--d78--recover-a-shortcut-after-a-missing-release),
+[D107](../decisions.md#2026-12-20--d107--recover-a-shortcut-after-a-missing-release),
 the log recorded recovery after 214 ms and the next two presses both
 dispatched. Reader start and stop preserved unrelated two-stroke chords.
 Reactivation cancelled the pending chord. The rest of the controls

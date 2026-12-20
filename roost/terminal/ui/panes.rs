@@ -48,7 +48,7 @@ struct Panes {
 impl Panes {
     fn clear_chord(&mut self, keys: &bindings::Keys) {
         let notice = &mut self.views[self.focus].notice;
-        if keys.chord() == Some(notice.as_str()) {
+        if keys.chord().as_deref() == Some(notice.as_str()) {
             notice.clear();
         }
     }
@@ -56,7 +56,6 @@ impl Panes {
         let v = &self.views[self.focus];
         !self.discard
             && v.palette.is_none()
-            && !v.help
             && v.reply.is_none()
             && v.details.is_none()
             && v.find.is_none()
@@ -132,7 +131,12 @@ impl Panes {
         let layout = self.layout(size);
         let mic = self.audio(Task::Dictate).map(|(v, i)| {
             let j = &self.views[v].jobs[i];
-            (j.slot, j.label())
+            let label = match self.views[v].drafts[&j.slot].after_speech() {
+                editor::AfterSpeech::Review => j.label(),
+                editor::AfterSpeech::Send => "Transcribing to send · Esc cancel",
+                editor::AfterSpeech::Queue => "Transcribing to queue · Esc cancel",
+            };
+            (j.slot, label)
         });
         let mut allow_read = mic.is_none() && self.audio(Task::Read).is_none();
         for (i, v) in self.views.iter_mut().enumerate() {
@@ -149,7 +153,10 @@ impl Panes {
         let h = size.rows;
         let mut rows = screen.begin_region(&mut *out, h, 0..0)?.into_rows()?;
         let panel = self.views[self.focus].palette.take();
-        if let Some(ref p) = panel {
+        if let Some(ref p) = panel
+            && size.cols >= 20
+            && size.rows >= 6
+        {
             let mut overlay = p.overlay(&mut rows, size);
             self.draw(Offset(&mut overlay, 0), layout, size)?;
             overlay.finish()?;
@@ -158,8 +165,12 @@ impl Panes {
         }
         rows.finish()?;
         if let Some(p) = panel {
-            let (row, col) = p.cursor(size);
-            write!(out, "\x1b[{row};{col}H\x1b[?25h")?;
+            if size.cols >= 20 && size.rows >= 6 {
+                let (row, col) = p.cursor(size);
+                write!(out, "\x1b[{row};{col}H\x1b[?25h")?;
+            } else {
+                out.write_all(b"\x1b[?25l")?;
+            }
             self.views[self.focus].palette = Some(p);
         } else if let Some((mut row, mut col)) = self.views[self.focus].cursor {
             if self.focus == 1 {
@@ -234,7 +245,15 @@ impl Panes {
             let v = &self.views[0];
             let slot = v.slot % v.meta.len() + 1;
             let second = v.endpoint.connect().and_then(|s| {
-                new_view(v.endpoint.clone(), s, slot, v.demo, v.who.clone(), v.voice)
+                new_view(
+                    v.endpoint.clone(),
+                    s,
+                    slot,
+                    v.demo,
+                    v.who.clone(),
+                    v.voice,
+                    v.keymap.clone(),
+                )
             });
             match second {
                 Ok(view) => self.views.push(view),
@@ -257,7 +276,6 @@ impl Panes {
             || !current.jobs.is_empty()
             || current.details.is_some()
             || !current.hits.is_empty()
-            || current.help
         {
             return Err(io::Error::other(
                 "Finish the active dialog or helper in that pane first",
@@ -285,7 +303,7 @@ impl Panes {
                 .map_err(io::Error::other)?,
             Goal::Live(n) => n,
             Goal::Saved if !different => current.slot,
-            Goal::Saved => wire::request(&mut conn, "ensure", 0, "")?
+            Goal::Saved => wire::request(&mut conn, "ensure", 0, "browse")?
                 .parse()
                 .map_err(io::Error::other)?,
         };
@@ -297,6 +315,7 @@ impl Panes {
                 false,
                 current.who.clone(),
                 current.voice,
+                current.keymap.clone(),
             )?;
             fresh.trace = std::mem::take(&mut current.trace);
             fresh.rich = current.rich;
@@ -343,8 +362,13 @@ impl Panes {
             }
         }
         self.switch(target, jump.host, jump.goal)?;
-        if jump.beside && self.layout == Layout::One {
-            self.layout = Layout::Columns;
+        if jump.beside {
+            if self.layout == Layout::One {
+                self.layout = Layout::Columns;
+            }
+            for view in &mut self.views {
+                view.pointer = Default::default();
+            }
         }
         self.focus = target;
         Ok(())
@@ -363,7 +387,6 @@ impl Panes {
                 || v.reply.is_some()
                 || v.find.is_some()
                 || v.details.is_some()
-                || v.help
                 || !v.hits.is_empty()
                 || v.jobs.iter().any(|j| {
                     matches!(
@@ -381,33 +404,7 @@ impl Panes {
             self.views[source].notice = message.into();
             return Ok(());
         }
-        if !self.ensure_peer() {
-            return Ok(());
-        }
-        let host = self.views[source].endpoint.clone();
-        if self.views[other].endpoint != host {
-            let n = match &dest {
-                picker::Destination::Live(n) => *n,
-                _ => self.views[source].slot,
-            };
-            if let Err(e) = self.switch(other, host, palette::Goal::Live(n)) {
-                self.views[source].notice = e.to_string();
-                return Ok(());
-            }
-        }
-        let v = &mut self.views[other];
-        if !v.open_destination(dest) {
-            self.views[source].notice = std::mem::take(&mut v.notice);
-            return Ok(());
-        }
-        v.refresh_view(false)?;
-        if self.layout == Layout::One {
-            self.layout = Layout::Columns;
-        }
-        self.focus = other;
-        for view in &mut self.views {
-            view.pointer = Default::default();
-        }
+        self.views[source].open_destination(dest, true);
         Ok(())
     }
     fn input(&mut self, mut input: Input, size: Size, out: &mut impl Write) -> io::Result<bool> {
@@ -444,6 +441,7 @@ impl Panes {
         if let Input::Mouse(m) = input
             && (!self.mouse
                 || (m.kind != MouseKind::Press
+                    && !(m.kind == MouseKind::Motion && m.button == Button::None)
                     && (m.button != Button::Left || !self.views[self.focus].selection.dragging()))
                 || !m.mods.is_empty()
                 || m.col == 0
@@ -467,7 +465,6 @@ impl Panes {
                     }))
             {
                 let v = &mut self.views[self.focus];
-                v.help = false;
                 v.picker = None;
                 v.find = None;
                 v.hits.clear();
@@ -503,9 +500,9 @@ impl Panes {
             Input::Key(Key::F(8), _) => {
                 self.mouse = !self.mouse;
                 out.write_all(if self.mouse {
-                    b"\x1b[?1002h"
+                    b"\x1b[?1002h\x1b[?1003h"
                 } else {
-                    b"\x1b[?1002l"
+                    b"\x1b[?1003l\x1b[?1002l"
                 })?;
                 out.flush()?;
                 self.views[self.focus].notice = if self.mouse {
@@ -519,7 +516,7 @@ impl Panes {
             Input::Mouse(m) => {
                 let point = (m.col, m.row);
                 // A drag belongs to the pane where it began, even across a divider.
-                if m.kind != MouseKind::Press {
+                if m.kind != MouseKind::Press && m.button == Button::Left {
                     match self.layout(size) {
                         Layout::Columns => {
                             let mid = (size.cols / 2) as u16;
@@ -559,6 +556,12 @@ impl Panes {
                     }
                     Layout::One => {}
                 }
+                if m.kind == MouseKind::Motion && m.button == Button::None {
+                    for (n, v) in self.views.iter_mut().enumerate() {
+                        v.hover = (n == target).then_some((usize::from(m.row), usize::from(m.col)));
+                    }
+                    return Ok(false);
+                }
                 if matches!(m.button, Button::Left | Button::Right) {
                     self.focus = target;
                 }
@@ -589,11 +592,12 @@ impl Panes {
         if matches!(input, Input::Key(Key::F(11), _)) {
             if self.composing() {
                 let v = &mut self.views[self.focus];
-                v.palette = Some(palette::Palette::new(&v.provider));
+                v.palette = Some(palette::Palette::open(v));
             }
             return Ok(false);
         }
         if matches!(input, Input::Key(Key::F(2 | 3) | Key::Escape, _))
+            && self.views[target].find.is_none()
             && self.voice_key(input, target)
         {
             return Ok(false);
@@ -651,9 +655,13 @@ pub(super) fn run(
     loop {
         let now = Instant::now();
         let take = app.audio(Task::Dictate);
-        for v in &mut app.views {
+        for (i, v) in app.views.iter_mut().enumerate() {
             dirty |= v.check_jobs(now);
+            v.finish_open(i == app.focus);
+            dirty |= v.poll_search(now);
         }
+        // One bounded step towards a page that is shown plain meanwhile.
+        dirty |= carry::step();
         for i in 0..app.views.len() {
             if let Some(jump) = app.views[i].jump.take() {
                 if let Err(e) = app.jump(i, jump, control.size()) {
@@ -684,6 +692,8 @@ pub(super) fn run(
             dirty = true;
         }
         if dirty && now >= next {
+            // Only pages this frame looks at keep a walk going.
+            carry::forget();
             app.paint(&mut screen, control.size(), &mut out)?;
             dirty = false;
             next = Instant::now() + Duration::from_millis(8);
@@ -694,7 +704,15 @@ pub(super) fn run(
             .flat_map(|v| v.jobs.iter().chain(v.status.running.iter()))
             .map(|job| job.poll_at(now))
             .min();
-        let deadline = [dirty.then_some(next), escape, job]
+        let search = app
+            .views
+            .iter()
+            .filter_map(|v| v.find.as_ref()?.deadline())
+            .min();
+        // A walk has no clock to wait for, so the loop comes straight back
+        // to it after looking for input. With none pending this adds nothing.
+        let walk = carry::walking().then_some(now);
+        let deadline = [dirty.then_some(next), escape, job, search, walk]
             .into_iter()
             .flatten()
             .min();
@@ -751,7 +769,7 @@ pub(super) fn run(
                     }
                 }
                 if let Some(chord) = keys.chord() {
-                    app.views[app.focus].notice = chord.into();
+                    app.views[app.focus].notice = (*chord).into();
                     immediate = true;
                 }
                 if immediate && !control.input_pending()? {

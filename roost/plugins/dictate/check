@@ -1,0 +1,25 @@
+#!/bin/sh
+# Offline macOS 26 check. No playback, microphone, service, or model download.
+set -eu
+cd "$(dirname "$0")/../.."
+plugins/dictate/build
+python3 -IB - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+
+sample = Path(f"target/verify-local-{os.getpid()}.aiff")
+try:
+    subprocess.run(["/usr/bin/say", "-v", "Karen", "-o", sample,
+                    "The blue boat arrives at seven. This is a test of local dictation."],
+                   check=True, timeout=15)
+    output = subprocess.check_output(["target/release/roost-dictate", "--verify", sample],
+        env=dict(os.environ, ROOST_LOCALE="en_AU", ROOST_STT_STREAM="1"), timeout=30)
+    *partials, final = output.decode().strip().split("\0")
+    words = final.lower().replace("seven", "7").replace(".", "").split()
+    assert words == "the blue boat arrives at 7 this is a test of local dictation".split(), final
+    assert any(0 < len(text) < len(final) for text in partials), partials
+    print(f"On-device dictation · {len(partials)} updates · {final}")
+finally:
+    sample.unlink(missing_ok=True)
+PY

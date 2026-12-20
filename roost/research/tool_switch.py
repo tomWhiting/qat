@@ -32,7 +32,10 @@ try:
         assert "[older items evicted]" in body
     t=smoke.Terminal("attach","1")
     initial=t.expect(b"After flood [1]")
-    assert b"z"*40 not in initial and b"batch 15" in initial
+    # Closed calls draw none of their output. Releases before grouped
+    # activity labelled each one. Later releases show one row for the turn.
+    assert b"z"*40 not in initial
+    assert b"batch 15" in initial or "8 tools · 8 Shell".encode() in initial
     print("Attached KiB",visible_rss(host.pid,t.p.pid),flush=True)
     for lap in range(2):
         times=[]

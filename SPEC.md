@@ -117,16 +117,61 @@ Where no candidate dominates, keep the trade-off visible in the
 - **H1 · Native provider calls.** In Roost, inspect a provider's declared
   methods offline and send a native request to an open session. Keep its
   reply separate from the conversation. Find actions by name in the
-  terminal without replacing a draft. Review native changes before
+  terminal without replacing a draft. Search help by action and see
+  its current composer binding after reload. Open Commands with a colon on
+  an empty prompt. Keep a literal leading colon and pasted text available.
+  Give Help more room than Commands when the terminal allows. Keep the
+  terminal background throughout a palette. Choose dictation independently
+  of reading and require an explicit choice for shared microphone capture.
+  Read the tool calls of a turn as one line under the agent that made
+  them. Open a call to its inputs, result and state together. Pair results
+  by the provider's call ID and reach the original record on request.
+  Enter accepts the highlighted menu item. During dictation, Send waits
+  for the final words and never submits a failed or cancelled recording.
+  Separate
+  the draft from status and history on taller panes. Review native changes before
   dispatch from the palette. Choose a model before a first or later
   message. Withhold the prompt if Claude fails to confirm the change.
+  Allow opt-in preparation of new conversations. Browsing saved sessions
+  must not warm their workers. Keep provider follow-ups and child activity
+  distinct from the user turn. Allow explicit reductions in starting context
+  without weakening sandbox or approval settings.
   Find live and saved sessions in either
   harness across directories. Start either provider inside the client.
   Address the intended project and host even when slots have the same
-  number. Browsing and switching preserve other
+  number. Share a daemon for compatible built-in launches while keeping
+  provider lifetimes independent. Review one approval in context and reject
+  stale replies. Show the active permission policy separately from the
+  sandbox, and distinguish reported settings from pending choices.
+  Browsing and switching preserve other
   drafts and running work. Keep read-only observers read-only
   and require an explicit decision for an interactive approval. The reader
   and its terminal libraries stay independent of provider code.
+
+- **H2 · Revisitable messages.** Touchstone owns the session history.
+  Roost is a client. It links no Touchstone code and asks the backend for
+  each action on a reference. A conversation Roost drives directly on Codex
+  or Claude keeps no Touchstone history and refuses those actions in the
+  backend's name. Start in the project and give each background agent
+  a separate conversation checkout. Inherit tool access across profiles.
+  Append personal preferences once. Preserve the system prompt across
+  forks and restarts. Put profile instructions in the child's first message.
+  From a Touchstone conversation in Roost,
+  read prompts and replies as ordinary Markdown from the shell before
+  anyone selects them. Send without waiting for a Git commit. Explore each
+  assignment in its linked worktree. Let a working agent use the shell
+  there. Choose the branch origin independently of the text supplied.
+  Keep earlier references usable after ordinary Git commits.
+  Recover committed history without
+  provider retention. Report gaps explicitly.
+  Keep a passage locally without assigning work. With nothing selected,
+  keep the final answer of the newest turn and nothing else. After a failed
+  turn keep nothing. Edit a reply without
+  changing what was sent. Assign from a pin through Touchstone's Agent tool, keep separate
+  interpretations and bring back one finding with its source. Recover the original and assigned versions after restart.
+  Assigning, accepting and declining from the client's own menus were part
+  of the removed direct Codex integration. No backend offers them now.
+  Keep ordinary Codex and Claude available without Touchstone.
 
 ## What experiments may change
 

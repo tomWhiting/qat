@@ -5,8 +5,9 @@ import Foundation
 struct Voice {
     static func main() async {
         do {
-            let service = try Service()
-            switch CommandLine.arguments.dropFirst().first {
+            let operation = CommandLine.arguments.dropFirst().first
+            let service = try Service(operation: operation)
+            switch operation {
             case "read": try await service.readAloud()
             case "dictate":
                 let reply = try await service.recognise(.microphone)

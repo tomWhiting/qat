@@ -1,0 +1,3 @@
+# Generated code owns decoded values, request bodies and header lists on the
+# heap by design, so it does not inherit lint settings from an enclosing
+# directory.

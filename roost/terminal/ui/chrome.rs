@@ -3,14 +3,23 @@ use super::*;
 use std::sync::OnceLock;
 
 const TOP: &[&str] = &[
-    "app", "slot", "voice", "name", "state", "activity", "model", "title",
+    "app", "slot", "voice", "name", "state", "activity", "model", "effort", "title",
 ];
 const WIDE: &[&str] = &[
     "pick", "find", "read", "dictate", "split", "detach", "commands", "help",
 ];
 const COMPACT: &[&str] = &["pick", "detach", "commands", "focus", "help"];
 const COUNTS: &[&str] = &["active", "waiting", "queued", "failed", "new"];
-const EXTRA: &[&str] = &["user", "usage", "status", "keys"];
+const EXTRA: &[&str] = &[
+    "directory",
+    "provider",
+    "shortcuts",
+    "user",
+    "usage",
+    "status",
+    "keys",
+    "permissions",
+];
 
 #[expect(
     clippy::disallowed_types,
@@ -68,9 +77,9 @@ impl Layout {
         } else if let Some(fields) = self.bottom.as_deref() {
             fields
         } else if has_status && !head.contains(&"status") {
-            &["status"]
+            &["status", "provider", "directory"]
         } else {
-            &["keys"]
+            &["provider", "directory", "shortcuts", "usage"]
         }
     }
 }
@@ -92,7 +101,10 @@ enum Action {
     clippy::disallowed_types,
     reason = "two bars, each with at most 16 fields and two bounded groups"
 )]
-pub(super) struct Hits(Vec<(usize, std::ops::Range<usize>, Action)>);
+pub(super) struct Hits(
+    Vec<(usize, std::ops::Range<usize>, Action)>,
+    pub(super) Option<(usize, usize)>,
+);
 impl Hits {
     fn at(&self, row: usize, col: usize) -> Option<Action> {
         self.0
@@ -116,12 +128,60 @@ impl View {
     }
 }
 
+// Resolve labels once per successful reload. Clicks always dispatch
+// the action itself, even when every shortcut to it is unbound.
+const SHORTCUTS: [(&str, &str, &str); 9] = [
+    ("pick", "picker", "^P"),
+    ("find", "search", "^F"),
+    ("read", "read", "F2"),
+    ("dictate", "dictate", "F3"),
+    ("split", "split", "F6"),
+    ("focus", "focus", "F7"),
+    ("detach", "detach", "^D"),
+    ("commands", "palette", "^W c"),
+    ("help", "help", "F1"),
+];
+
+#[derive(Default)]
+#[expect(clippy::disallowed_types, reason = "nine cached toolbar labels")]
+pub(super) struct Toolbar([String; SHORTCUTS.len()]);
+
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_types,
+    reason = "build once per keymap"
+)]
+impl Toolbar {
+    pub(super) fn build(hints: &[(Input, String)], defaults: bool) -> Self {
+        Self(std::array::from_fn(|i| {
+            let (field, action, compact) = SHORTCUTS[i];
+            let label = if field == "commands" {
+                "Commands"
+            } else {
+                field
+            };
+            match hints
+                .iter()
+                .find(|(key, _)| Some(*key) == bindings::action(action))
+            {
+                None => label.into(),
+                Some(_) if defaults => format!("{compact} {label}"),
+                Some((_, k)) => format!("{} {label}", k.replace("Ctrl-", "^")),
+            }
+        }))
+    }
+}
+
 pub(super) struct Bars<'a> {
+    pub toolbar: &'a Toolbar,
     pub meta: &'a [Meta],
     pub slot: usize,
     pub agent: &'a str,
     pub who: &'a str,
     pub status: &'a str,
+    pub directory: &'a str,
+    pub provider: &'a str,
+    pub empty: bool,
     pub demo: bool,
     pub auto: bool,
     pub voice: crate::voice::Voice,
@@ -171,7 +231,11 @@ impl<W: Write> Bar<'_, W> {
         let painted = width.min(room);
         self.out.write_all(self.style.as_bytes())?;
         if let Some(action) = action.filter(|_| self.interactive && width <= room) {
-            self.out.write_all(b"\x1b[4m")?;
+            let hover = self.hits.1.is_some_and(|(row, col)| {
+                row == self.row && (self.used + 1..self.used + 1 + painted).contains(&col)
+            });
+            self.out
+                .write_all(if hover { b"\x1b[4;7m" } else { b"\x1b[4m" })?;
             self.hits
                 .0
                 .push((self.row, self.used + 1..self.used + 1 + painted, action));
@@ -218,7 +282,6 @@ impl Bars<'_> {
     fn paint_fields(&self, fields: &[&str], bar: &mut Bar<'_, impl Write>) -> io::Result<()> {
         let m = &self.meta[self.slot - 1];
         let pick = Some(Action::Key(Input::Byte(16)));
-        let f = |n| Some(Action::Key(Input::Key(Key::F(n), Mods::NONE)));
         for &field in fields {
             if bar.used == bar.width {
                 break;
@@ -234,17 +297,35 @@ impl Bars<'_> {
                 "name" => bar.put(self.agent, Some(Action::Command("name")))?,
                 "user" => bar.put(self.who, Some(Action::Command("me")))?,
                 "state" => bar.put(if self.online { &m.state } else { "offline" }, None)?,
-                "model" => bar.put(
-                    if m.model.is_empty() {
-                        "model"
-                    } else {
-                        &m.model
-                    },
-                    Some(Action::Command("model")),
+                "effort" if m.settings.effort.is_empty() && m.settings.next_effort.is_empty() => {}
+                "model" | "effort" | "permissions" => bar.put(
+                    &m.setting_label(field),
+                    Some(Action::Command(match field {
+                        "permissions" => "permissions",
+                        "model" => "model",
+                        _ => "effort",
+                    })),
                 )?,
                 "title" if m.title != self.agent => bar.put(&m.title, None)?,
                 "usage" => bar.put(&m.usage, None)?,
                 "status" => bar.put(self.status, None)?,
+                "directory" => bar.put(self.directory, None)?,
+                "provider" => bar.put(self.provider, None)?,
+                "shortcuts" if self.empty && self.focus => {
+                    if bar.width.saturating_sub(bar.used) < 9 {
+                        continue;
+                    }
+                    bar.put(
+                        "? help",
+                        Some(Action::Key(Input::Key(Key::F(1), Mods::NONE))),
+                    )?;
+                    if bar.width.saturating_sub(bar.used) >= 13 {
+                        bar.put(
+                            ": commands",
+                            Some(Action::Key(Input::Key(Key::F(11), Mods::NONE))),
+                        )?;
+                    }
+                }
                 "activity" => self.paint_fields(COUNTS, bar)?,
                 "active" | "waiting" | "queued" | "new" | "failed" => {
                     let n = match field {
@@ -261,7 +342,7 @@ impl Bars<'_> {
                         }
                         _ => 0,
                     };
-                    if n != 0 || matches!(field, "active" | "waiting") {
+                    if n != 0 {
                         bar.put(&format!("{n} {field}"), pick)?;
                     }
                 }
@@ -275,16 +356,17 @@ impl Bars<'_> {
                     },
                     bar,
                 )?,
-                "pick" => bar.put("^P pick", pick)?,
-                "find" => bar.put("^F find", Some(Action::Key(Input::Byte(6))))?,
-                "read" => bar.put("F2 read", f(2))?,
-                "dictate" => bar.put("F3 dictate", f(3))?,
-                "split" => bar.put("F6 split", f(6))?,
-                "focus" => bar.put("F7 focus", if self.focus { f(7) } else { None })?,
-                "detach" => bar.put("^D detach", Some(Action::Key(Input::Byte(4))))?,
-                "commands" => bar.put("^W c Commands", f(11))?,
-                "help" => bar.put("F1 help", f(1))?,
-                _ => {}
+                _ => {
+                    if let Some((i, (_, name, _))) = SHORTCUTS
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (key, _, _))| *key == field)
+                    {
+                        let action =
+                            bindings::action(name).filter(|_| field != "focus" || self.focus);
+                        bar.put(&self.toolbar.0[i], action.map(Action::Key))?;
+                    }
+                }
             }
         }
         Ok(())
@@ -309,11 +391,20 @@ mod tests {
             layout.fields(true, true),
             ["slot", "name", "model", "status"]
         );
-        assert_eq!(layout.fields(false, true), ["keys"]);
+        assert_eq!(
+            layout.fields(false, true),
+            ["provider", "directory", "shortcuts", "usage"]
+        );
         layout.top = parse("model model");
         assert_eq!(layout.fields(true, true), TOP);
-        assert_eq!(layout.fields(false, true), ["status"]);
-        assert_eq!(layout.fields(false, false), ["keys"]);
+        assert_eq!(
+            layout.fields(false, true),
+            ["status", "provider", "directory"]
+        );
+        assert_eq!(
+            layout.fields(false, false),
+            ["provider", "directory", "shortcuts", "usage"]
+        );
         layout.bottom = parse("off");
         assert!(layout.fields(false, true).is_empty());
         assert!(parse(&" ".repeat(257)).is_none());
@@ -332,6 +423,7 @@ mod tests {
             agent: String::new(),
             revision: 1,
             queued: 0,
+            settings: Default::default(),
             read: 0,
         };
         assert!(!slot.attention());
@@ -339,6 +431,13 @@ mod tests {
         assert!(slot.attention());
         slot.read = slot.revision;
         assert!(!slot.attention());
+    }
+
+    #[test]
+    fn removing_all_picker_keys_drops_the_hint_but_keeps_the_action() {
+        let map = bindings::Keys::parse("Ctrl-P = ignore").unwrap().keymap();
+        assert_eq!(map.toolbar().0[0], "pick");
+        assert_eq!(bindings::action(SHORTCUTS[0].1), Some(Input::Byte(16)));
     }
 
     #[test]
@@ -352,14 +451,20 @@ mod tests {
             agent: "青".into(),
             revision: 0,
             queued: 2,
+            settings: Default::default(),
             read: 0,
         }];
+        let map = bindings::Keys::parse("").unwrap().keymap();
         let bars = Bars {
+            toolbar: &map.toolbar(),
             meta: &meta,
             slot: 1,
             agent: &meta[0].agent,
             who: "you",
             status: "^D detach",
+            directory: "project",
+            provider: "test",
+            empty: true,
             demo: false,
             auto: false,
             voice: Default::default(),

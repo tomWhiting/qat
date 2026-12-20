@@ -16,7 +16,7 @@ check. Paths are relative to this package or absolute.
 ```sh
 harness/check ../../capability-map \
   ../../claude-catalog-352/inputs/node_modules/@anthropic-ai/claude-agent-sdk \
-  "$(command -v codex-channels)" "$(command -v claude)"
+  "$(command -v cdx)" "$(command -v claude)"
 ```
 
 The full check also reconstructs both descriptor tables and compares the
@@ -145,6 +145,324 @@ uses only cumulative `draft` and `final` text. Rolling capture, cursor
 injection, the floating overlay and recent items stay in KKS. Recheck this
 private interface when the desktop worker changes.
 
+## Claude startup, discovery and settings · 2026-12-18
+
+Can a Claude conversation be initialised, listed and configured before its
+first prompt, with every setting confirmed and every reply attributed to
+the prompt that asked for it?
+
+```sh
+cargo build --locked --offline --release -p roost-plugins
+python3 -IB tests/claude_stream.py --check target/release/roost-claude --timeout
+python3 -IB research/claude_startup.py target/release/roost-claude
+```
+
+The first command needs no CLI. The [driver](claude_startup.py) runs the
+installed Claude Code behind the adapter in a new home and project under
+`target`, with a local model stub and no account. It checks the handshake
+precedes the prompt on one process, commands and agents by origin, an
+unlinked `.agents` skill reported as unloaded, model and effort in the
+following model request, a refused effort that sends no request, reset
+without a saved settings file, a project command by name, a mode change
+during a pending write, a background child and the follow-up turn Claude
+starts alone.
+
+macOS 26.6.2 arm64 on an Apple M5 Pro, Claude Code 2.1.352, release adapter
+built from `495ea00` with this change, three runs:
+
+| Measure | Result |
+|---|---|
+| First listing, private process started and ended | 202–209 ms |
+| Later listing, no process | 5 ms |
+| Cold first reply: start, handshake, settings and local reply | 127–141 ms |
+| `prepare` until usable, warming on | 113–120 ms |
+| First reply on the warmed process | 19–43 ms |
+| Idle warmed process | 119–120 MiB RSS |
+
+With this repository's own Claude settings, one listing took 179 ms and
+returned 98 commands, 7 agents and 5 models in 41 KiB. No prompt was sent.
+The release adapter is 686,560 bytes. Its size at `495ea00` was not taken.
+
+Observations the adapter now depends on:
+
+- `initialize` answers without a prompt and can be repeated. It lists
+  commands, agent definitions and models. Skills, terminal-only commands,
+  MCP servers and plugins are named only by a turn's `system/init`.
+- Claude ran the project's session-start hook for a process that received
+  only `initialize`. The listing process therefore starts with
+  `--settings '{"disableAllHooks":true}'`. The listing was unchanged and
+  the hook stayed unrun. A warmed process runs it once, as a session would.
+- `apply_flag_settings` accepts any `effortLevel` and silently drops an
+  unsupported one. `get_settings` shows the level in effect.
+- `set_permission_mode` may name the new mode, name none or leave the mode
+  unchanged. A `system/status` report follows a change. A pending
+  `can_use_tool` request stays pending.
+- A prompt's `uuid` is echoed in `user_message_uuids` on the status,
+  assistant and result frames of its turn. A second prompt written during a
+  turn joins it. A turn Claude starts by itself carries an `origin` and no
+  echo. Before this change, such a result ended the active run and its
+  real reply was lost.
+- A warmed process wrote no transcript before its first prompt.
+
+Limits. The model is a stub, so timings exclude inference and account
+lookups. First send and idle memory with real project settings need a paid
+prompt and are unmeasured. One background child was followed. Nested
+agents, forked skills and forwarded foreground text are untested. A slow
+hook was imitated by a delayed handshake. `prepare` and the `turn`, `task`
+and `child` events were verified at the adapter only. Kept choices restored
+to a replacement process, held work and approvals owned by a run are
+covered by the fixture and not yet by the installed CLI.
+
+## Tool activity · 2026-12-19
+
+Does grouping calls into one record per call ID keep a closed transcript
+cheap, and which fields do the providers actually supply?
+
+**Fields.** Claude's tool inputs and `tool_use_result.structuredPatch` were
+read from the retained [SDK reference](../feedback/claude-agent-typescript-reference.md).
+Codex item shapes came from the installed CLI with no session started:
+`codex app-server generate-json-schema --out target/codex-schema` on
+codex-cli 0.177.2. It gives `commandExecution` with `command`, `cwd`,
+`status`, `exitCode`, `durationMs` and `aggregatedOutput`, `fileChange`
+with `changes[].path`, `kind` and `diff`, `mcpToolCall` with `server`,
+`tool`, `arguments`, `result.content`, `result.structuredContent` and
+`error`, and the `item/fileChange/patchUpdated` notice. The generated
+schema is not retained. Neither provider was run against a model.
+
+**Switching.** `python3 -IB research/tool_switch.py` on a working tree
+based on `9ddcf1a`, Apple M5 Pro, macOS 26.6.2, Rust 1.100.1 release,
+load averages 4.3–4.8. Sixty slots each hold eight commands with 30,000
+bytes of output. Four runs of two laps gave per-lap median switch times
+of 0.454–0.577 ms and maxima of 0.545–0.888 ms after the first lap of the
+first run (3.315 ms). Host RSS was 19,216–19,936 KiB and the renderer
+3,008–3,616 KiB. No frame drew closed output. The driver now accepts the
+single grouped row as well as the per-call labels of earlier releases.
+
+**Limits.** No release of `9ddcf1a` was built for an alternating
+comparison, because builds were confined to this checkout's one output
+directory. The closest earlier figure is 0.420–0.459 ms for the then
+current release on [2026-12-17](#input-during-long-conversations--2026-12-17)
+under different load, so a cost of up to about 0.1 ms per switch is not
+excluded. The preserved `target/roost-pre-record` (`dd2bfd3bfa38`) measured
+9.424–9.474 ms in the same session. Formatting cost with many calls open
+was not measured. Behaviour is covered by the [terminal case](../tests/tools.py).
+
+## Tool result retention · 2026-12-19
+
+What do the providers supply about a call that the record dropped, and can
+an original be read back from the provider's own history?
+
+**Codex.** Members were read from the schema generated as
+[above](#tool-activity--2026-12-19). `commandExecution` also carries
+`commandActions`, `processId` and `source`. An `mcpToolCall` result has
+`content`, `structuredContent` and `_meta`. A `dynamicToolCall` has
+`contentItems`. The projection now keeps every member it does not show
+elsewhere as an outline, uses `commandActions` for the label when every
+action is classified, and shows `structuredContent` once. An `mcpToolCall`
+item also has `readOnlyHint`, `pluginId`, `environmentId`, `appContext`,
+`mcpAppResourceUri` and `mcpAppUi`, which the outline keeps beside the
+result as returned.
+`python3 -IB tests/tools.py check` reads a 20,000-line result back whole
+with `roost get 1 sh-big turn-THREAD` from a double that answers
+`thread/turns/list`, while the room's copy ends at 32 KiB. The installed
+CLI was not run.
+
+**Claude.** Key shapes of `toolUseResult` were listed from local session
+files without reading values. Bash gives `stdout`, `stderr`, `interrupted`
+and `isImage`. Read gives `file` with `content`, `filePath`, `numLines`,
+`startLine` and `totalLines`. Write and Edit give `filePath`,
+`originalFile`, `structuredPatch` and `userModified`. The adapter now
+keeps these as an outline beside the text. The session file under the
+CLI's `projects` directory holds each original by session and call ID.
+The bridge pages the room's entries for Claude, so `roost get` returns the
+record as held.
+
+**Limits.** A value over 256 bytes in an outline is stated by its first
+256 bytes and its size. `raw`, `raw-result` and `raw-detail` are each cut
+at 4 KiB by the adapters and share the room's 12 KiB of sections with
+`fields`, so the last of them can be cut again there, with a marker.
+Claude's `tool_use_result` for an MCP tool was not observed. The fixture
+uses a plain object. A JSON result over 33 KiB is cut before it is parsed and stays
+text. Non-text blocks are counted, not kept. Events carry no sequence, so a
+stale description of a call still waiting cannot be told from a revision.
+Switching time was not remeasured: a closed group still formats nothing
+and an open call now formats at most 6 KiB of its output.
+
+## Conversations kept in files · 2026-12-20
+
+Does Roost's memory follow the bytes of a conversation, and is anything
+cut or dropped? A [stand-in backend](conversation.py) sends `COUNT` short
+agent messages with one long one in the middle. Every message is text, or
+with `--files` an item naming a file and a byte range. With `--mixed` the
+short ones are text and the long one names a file, which is what a
+recording backend sends. The driver opens the conversation in a private
+terminal, jumps to the oldest row and back, searches for the first, middle
+and last line of the long message, opens each hit in the conversation and
+pages down inside it. It also runs `show`. Peak is each process's lifetime
+maximum physical footprint from `proc_pid_rusage`, in KiB. Retained is
+the footprint at the end.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 10 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 100 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 4000 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 100 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --files 10 0.001
+```
+
+macOS 26.6.2 arm64, rustc 1.100.1, release builds. Before is `adbf3ef`.
+After is the working tree on `adbf3ef`.
+
+| Conversation | Build | Host peak / retained | Terminal owner peak | Renderer peak / retained | Shown |
+|---|---|---|---|---|---|
+| 10 messages | before, text | 1,360 / 1,328 | 1,248 | 1,296 / 1,280 | All. |
+| 10 messages | after, text | 1,408 / 1,376 | 1,232 | 1,328 / 1,328 | All. |
+| 10 messages | after, files | 1,472 / 1,440 | 1,232 | 1,328 / 1,328 | All. |
+| 4,000 + 60 MiB | before, text | 128,112 / 64,528 | 1,728 | 1,424 / 1,392 | 512 short messages. The long one is gone and no search finds it. |
+| 4,000 + 60 MiB | after, mixed | 5,424 / 5,392 | 1,248 | 5,840 / 5,840 | All 4,001. Oldest and newest row. First, middle and last line of the long message found and shown. |
+| 4,000 + 60 MiB | after, files | 4,304 / 4,272 | 1,248 | 6,208 / 6,192 | All 4,001, as above. |
+| 100 + 60 MiB | before, text | 127,872 / 1,904 | 1,488 | 1,344 / 1,328 | 100 short messages. The long one is cut to 32 KiB with one clip marker. |
+| 100 + 60 MiB | after, files | 3,376 / 3,328 | 1,232 | 3,088 / 3,088 | All 101, as above. |
+| 4,000 short | after, text | 3,456 / 3,424 | 1,232 | 4,496 / 4,496 | All 4,000. Before, 512. |
+
+After, in the mixed 4,000 case, the conversation was ready 0.12 s after
+the prompt. The jump to the oldest row took 3 ms. Each search answered
+in 0.15 to 0.45 s, and opening the hit at the last line, which reads every
+page before it, took 0.08 s. `show` printed all 4,000 short messages.
+With every message in a file it prints the newest 2,000 as text and states
+the file of each older page.
+
+**Limits at that revision.** [The next part](#entries-that-leave-the-window)
+removes the growth with entries and the numbering on arrival. Memory no
+longer follows the bytes behind a file. It follows entries. Between the 100 and 4,000 rows the host holds about 0.24 KiB and
+the view about 0.8 KiB for each item or 64 KiB page. A short text message
+costs the host about 0.5 KiB and the view about 0.8 KiB. The rest above
+the ten-message figure is one whole-conversation frame on attach, 68 KiB
+page buffers during search and `show`, and what the allocator keeps
+afterwards. A conversation fed by an adapter now keeps every entry, so
+its memory grows with its length: 4,000 short messages cost the host about
+2 MiB and the view about 3 MiB. Pages are numbered when an item arrives,
+under the host lock. A sparse file of 1 TiB would queue 16.8 million
+entries, about 4 GiB in the host. Reaching the ten-message figure, and
+numbering pages only as they are reached, needs a windowed index in the
+host and the view. The text rows show a second finding: the host reads
+an adapter's event line whole, so its peak for text is about twice the
+largest line, and the documented 16 MiB line limit is enforced for Codex
+only. With the 1 KiB stand-in, the step that shows the last line in a
+text conversation reports `not shown` on both builds. One run each.
+Timings are descriptive. [Terminal cases](../tests/reads.py) cover a
+call's output kept in a file, text items after a file item, an edit
+between two draws, a pipe in place of the file and a range no file holds.
+
+Later the same day the host stops reading a provider line at 16 MiB,
+holds at most that much of it and ends the bridge with one error, so the
+text peak above no longer grows with the line. A page of a long item is
+also handed the code fence that the pages before it leave open. The
+`line`, `fence`, `far` and `left` cases cover both. Neither change was
+measured with the driver above.
+
+A page reached cold is shown plain until the pages before it have been
+walked. [`walk.py`](walk.py) times that at the end of one item, on macOS
+26.6.2 arm64, an Apple M5 Pro, release, the working tree over `258af34`.
+One run each. Resident size is from `ps` when the page was drawn, not
+the footprint used above, and nearly all of it is the one entry for each
+page that the view already held.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 1 prose
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 4 prose
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/walk.py 2 code
+```
+
+| Item | Last line shown plain | Drawn from its state | View resident | Start and back to the end |
+|---|---|---|---|---|
+| 1 GiB of prose, a fence at the end | 0.06 s | 1.46 s | 18,560 KiB | 0.03 s |
+| 4 GiB of prose, a fence at the end | 0.09 s | 5.65 s | 59,968 KiB | 0.03 s |
+| 2 GiB inside one Python fence | 0.07 s | 8.21 s | 32,512 KiB | 0.03 s |
+
+So a jump to the end is plain for about 1.4 s for each GiB of prose and
+4.1 s for each GiB of code, where every line is lexed. The runs predate
+dropping a walk whose page has left the screen, which does not change a
+walk that is watched to its end.
+
+### Entries that leave the window
+
+Can the host and the view hold about what ten messages use, whatever the
+length, with nothing lost and nothing slower? Reject a message that no
+reader can reach, an export that differs by a byte, a late change shown
+twice, and a streamed reply or a load that slows as the conversation grows.
+
+The driver gained checks and steps. It compares the export with what was
+sent, byte for byte. It searches for a line of an early short message,
+keeps an old message, pages down 200 times from the oldest row and streams
+a reply of 20,000 deltas after everything else. `--sparse` makes the long
+item a file with a hole between two lines of text, so its size costs no
+disk.
+
+```sh
+cd roost
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py 10 0.001
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 4000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 40000 60
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed 10 1
+ROOST_TEST_BINARY=target/release/roost python3 -IB research/conversation.py --mixed --sparse 10 4194304
+```
+
+macOS 26.6.2 arm64, rustc 1.100.1, release builds. Before is `93a7ad3`,
+one run. After is the working tree on `93a7ad3`, the range of two runs.
+KiB, peak, with retained within 48 KiB of it in every row.
+
+| Conversation | Build | Host | Terminal owner | Renderer | Loaded s | Jump to oldest ms | Search s | Streamed deltas a second |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| 10 messages | before | 1,920 | 1,216 | 1,904 | 0.04 | 3 | 0.15 | 317,000 |
+| 10 messages | after | 1,728–1,744 | 1,216 | 1,872–1,952 | 0.03–0.04 | 0–1 | 0.15 | 328,000–476,000 |
+| 4,000 + 60 MiB, mixed | before | 5,520 | 1,216 | 6,016 | 0.06 | 1 | 0.15–0.60 | 89,000 |
+| 4,000 + 60 MiB, mixed | after | 2,384–2,400 | 1,232 | 3,040–3,120 | 0.05 | 1 | 0.15–0.51 | 274,000–370,000 |
+| 40,000 + 60 MiB, mixed | before | 20,464 | 1,216 | 33,760 | 2.54 | 1 | 0.17–0.52 | 17,500 |
+| 40,000 + 60 MiB, mixed | after | 2,656 | 1,200–1,232 | 3,216–3,280 | 0.23 | 0–1 | 0.15–0.40 | 282,000–400,000 |
+
+After, every run exported all the short messages and the long one exactly,
+found the first, middle and last line of the long message and a line of
+an early short one, kept an old message and reached the newest row again.
+Opening the conversation took 0.03 s on both builds at every length. The
+export of 60 MiB took 0.25 to 0.28 s after and 0.27 to 0.31 s before.
+
+A file's size costs nothing. One item of 1 MiB gave 2,320 host and 2,576
+renderer. One sparse item of 4 TiB gave 2,144 and 1,760, loaded in 0.03 s.
+Numbering it on arrival means 67 million entries by arithmetic. That was
+not run.
+
+Keep of 100 early rows at 40,000 read 363 MB in 667 ms with the host
+locked. It now reads the 4.1 MB file once in 7 ms outside the lock.
+
+**Where the rest goes.** The host is 0.6 to 0.9 MiB above its ten-message
+figure and the view 1.1 to 1.4 MiB above its own, so the view is not yet
+within 1 MiB. Neither grows with length: a host loaded with 200,000
+messages peaked at 1.9 MiB before any reader attached. Live heap is not
+the difference. `vmmap` gave the host 249 KiB allocated at both 4,000 and
+40,000 against 37 KiB at ten, and the view 352 KiB against 194 KiB. The
+rest is pages the allocator keeps after a larger moment: one frame of the
+window on attach, 68 KiB page buffers for search and the long item, and
+the export's page. Running with one allocator magazine reduced it, which
+is an observation and not a setting Roost uses. The view holds
+the host's window at about 0.95 KiB a message. A smaller message record,
+or a window of its own below the host's 512, would bring it within 1 MiB.
+
+**Limits.** Two runs after and one before. Timings are descriptive. No
+search answered in under 0.147 s on either build at any length. A page of a long item is still laid out whole, so a view inside one holds
+a few 64 KiB pages. The file of earlier entries is not synced and does
+not outlive its host. `show`, `events` and the graphical view get the
+window under a line that counts the earlier entries. [Terminal
+cases](../tests/reads.py) cover 4,000 entries crossed by scrolling, search
+and Keep on old ones, an entry changed after it left the window, a second
+reader on an older piece, a killed host's files and an unrelated directory
+under the old and new names. `mixed`, `late` and `shelf` fail on `93a7ad3`.
+
 ## Saved sessions and editing · 2026-12-18
 
 On macOS 26.6.2 arm64, release based on `e83ee25`, `python3 -IB
@@ -159,7 +477,7 @@ or personal conversation was used.
 ## Repeat
 
 From the Roost directory with Rust, Python 3.11+, local sockets and PTYs.
-The last command also needs `codex-channels` or a compatible `ROOST_CODEX`.
+The last command also needs `cdx` or a compatible `ROOST_CODEX`.
 Each driver keeps any files in the checkout's default target. Successful
 runs remove their private fixture directories. The loopback driver supplies a
 fresh home, a read-only Codex configuration and a scripted localhost Responses

@@ -16,7 +16,7 @@ binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).res
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
-env.update(ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
+env.update(TOUCHSTONE_HOME=str(directory/".touchstone"),ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
 
 def cli(*args,ok=True,stdin=None):
     p=subprocess.run([binary,*args],cwd=directory,env=env,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
@@ -29,6 +29,15 @@ def check(n,marker):
         result=cli("show",str(n))
         if marker in result:return result
     raise AssertionError((n,marker,result))
+
+def wait_for_daemon(registry):
+    # The last host can acknowledge stop before the supervisor has closed
+    # its socket. Deleting daemon.start in that window races its final lock.
+    deadline = time.monotonic() + 4
+    while (registry/"daemon.sock").exists():
+        assert time.monotonic() < deadline, "daemon retained after last stop"
+        time.sleep(.01)
+
 
 class Terminal:
     def __init__(self,*args):
@@ -212,11 +221,13 @@ def protocol():
         check(n,"## Heading")
         t=Terminal("attach",n)
         frame=t.expect(b"Heading")
-        assert b"## Heading" not in frame and b"removed" not in frame and b"folded" in frame
+        closed="▸ agent".encode()
+        assert b"## Heading" not in frame and b"removed" not in frame and closed in frame
+        assert b"Edit  note" in frame and b"folded" not in frame
         t.send(b"\x1b[15~")
         t.expect(b"removed")
         t.send(b"\x1b[15~")
-        t.expect(b"folded")
+        t.expect(closed)
         t.send(b"\x1b[20~")
         t.expect(b"## Heading")
         t.detach()
@@ -225,6 +236,7 @@ def protocol():
         cli("stop","--force")
 
 def mouse():
+    env["ROOST_BOTTOM"]="keys"
     cli("start")
     try:
         for i,name in enumerate(["Planner","Reviewer","Engineer"],1):
@@ -247,15 +259,15 @@ def mouse():
         t.expect(b"Message Reviewer")
         t.send("a青bc".encode())
         t.expect("a青bc".encode())
-        t.mouse(7,21)
+        t.mouse(7,20)
         t.send(b"X")
         t.expect("a青Xbc".encode(),plain=True)
         t.send(b"\x05\x0fsecond")
         t.expect(b"second")
-        t.mouse(5,20)
+        t.mouse(5,19)
         t.send(b"Y")
         t.expect(b"aY",plain=True)
-        t.mouse(80,20)
+        t.mouse(80,19)
         t.send(b"!")
         t.expect("Xbc!".encode())
         t.send(b"\x15")
@@ -267,21 +279,21 @@ def mouse():
         t.expect(b"Message Engineer")
         t.mouse(48,22)
         t.expect(b"Message Planner")
-        t.mouse(54,21,release=False)
-        t.send(b"\x1b[<0;6;21mright")
+        t.mouse(54,20,release=False)
+        t.send(b"\x1b[<0;6;20mright")
         t.expect(b"right")
         t.mouse(4,8,64)
         t.send(b"-pane")
         t.expect(b"right-pane")
-        t.mouse(55,21)
+        t.mouse(55,20)
         t.send(b"!")
         t.expect(b"ri!ght-pane",plain=True)
-        t.mouse(5,21)
+        t.mouse(5,20)
         t.send(b"left")
         t.expect(b"left")
         t.send(b"\x1b[17~")
         t.expect(b"ri!ght-pane",plain=True)
-        t.mouse(5,21)
+        t.mouse(5,20)
         t.send(b"Q")
         t.expect(b"rQi!ght-pane",plain=True)
         t.send(b"\x15")
@@ -301,14 +313,15 @@ def mouse():
         t.send(b"-still")
         t.expect(b"active-still")
         t.send(b"\x15")
-        t.expect(b"\x1b[21;4H\x1b[?25h")
+        t.expect(b"\x1b[20;4H\x1b[?25h")
         # Releasing off the button cancels the detach.
         t.mouse(60,22,release=False)
         t.send(b"\x1b[<0;3;10mstill-attached")
         t.expect(b"still-attached")
         t.send(b"\x15")
-        t.expect(b"\x1b[21;4H\x1b[?25h")
+        t.expect(b"\x1b[20;4H\x1b[?25h")
         t.detach(click=(60,22))
+        env.pop("ROOST_BOTTOM")
         assert "right-pane" not in cli("show","1")
         print("Mouse picker, details, Unicode draft editing, split routing and native selection OK",flush=True)
     finally:
@@ -578,7 +591,7 @@ def identity():
         t=Terminal("attach","1")
         frame=t.expect(b"Custom 1 Han Solo Sam")
         assert b"Message Han Solo" in frame and b"Plum" not in frame
-        assert b"catalogue / list" in frame and b"folded" in frame
+        assert b"catalogue / list" in frame and "▸ Han Solo".encode() in frame and b"folded" not in frame
         assert frame.count(b"\x1b[2J")==1 and b"hidden second line" not in frame
         import re
         assert re.search(rb"Sam  \d\d:\d\d",frame) and re.search(rb"Han Solo  \d\d:\d\d",frame),frame
@@ -595,7 +608,7 @@ def identity():
         t.send(b"\x0c")
         t.expect(b"Message Han Solo")
         t.send(b"\x1b[<0;4;5M")
-        t.expect(b"folded")
+        t.expect("▸ Han Solo".encode())
         t.send(b"/me Alex\r")
         t.expect(b"Custom 1 Han Solo Alex")
         t.send(b"precious draft")

@@ -7,7 +7,13 @@ verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
 
 # Must pass before every commit.
-check: lint test check-roost
+check: lint test check-roost check-touchstone
+    cd touchstone && cargo build --offline --locked -p touchstone-tools
+    python3 -IB roost/tests/touchstone_native.py touchstone/target/debug/ts
+    python3 -IB roost/tests/touchstone_keep.py touchstone/target/debug/ts
+    cd touchstone && cargo build --release --offline --locked -p touchstone-tools
+    python3 -IB roost/tests/touchstone_upgrade.py touchstone/target/release/ts
+    python3 -IB roost/tests/touchstone_providers.py
 
 # Listen to the clipboard through Haiku, or use "just listen read FILE" locally.
 [positional-arguments]
@@ -46,6 +52,14 @@ lint: boundaries
 test:
     cargo nextest run --locked --workspace
 
+# Check the isolated history and dispatch contracts without launching a provider.
+[working-directory: 'touchstone']
+check-touchstone: boundaries
+    cargo fmt --all --check
+    cargo clippy --workspace --offline --locked -- -D warnings
+    cargo clippy --workspace --all-targets --offline --locked -- -D warnings {{ test_heap }}
+    cargo test --workspace --offline --locked
+
 # Check the standalone Roost workspace and exercise release binaries with local peers.
 [working-directory: 'roost']
 check-roost: boundaries
@@ -81,11 +95,11 @@ evidence: claims
     python3 -IB ops-bench/tests/chronicle.py "$scratch/chronicle"
 
 # Round-trip pinned evidence through isolated Haematite and Liminal processes.
-station mono="../../ablative-mono" recording="":
+station mono="../../projects/ablative-mono" recording="":
     python3 -IB ops-bench/liminal/trial.py {{quote(mono)}} {{quote(recording)}}
 
 # Build and check the pinned Lodestone query caller outside both checkouts.
-haematite-query scratch mono="../../ablative-mono":
+haematite-query scratch mono="../../projects/ablative-mono":
     python3 -IB ops-bench/haematite/trial.py {{quote(mono)}} {{quote(scratch)}} --query-only
 
 # Revisit a recorded public exchange offline. Both paths belong to the caller.

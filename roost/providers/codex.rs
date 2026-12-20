@@ -24,6 +24,7 @@ use crate::{
 enum Pending {
     Skills(String, Listing),
     Models(Listing),
+    Policies(Listing),
     Recent(Recent, String),
     Page(String, data::PageSender),
     Control(Recent),
@@ -57,19 +58,6 @@ fn model_field(r: &Room) -> String {
         .as_ref()
         .map(|id| format!(r#","model":{}"#, quote(id)))
         .unwrap_or_default()
-}
-
-#[expect(
-    clippy::disallowed_types,
-    clippy::disallowed_methods,
-    reason = "one UTF-8 project path"
-)]
-fn cwd(r: &Room) -> Result<String, String> {
-    if !r.cwd.is_empty() {
-        return Ok(r.cwd.clone());
-    }
-    let path = std::env::current_dir().map_err(|e| e.to_string())?;
-    Ok(path.to_str().ok_or("non-UTF8 working directory")?.into())
 }
 
 // The legacy callback has no v2 turn id. Require the complete command or
@@ -148,9 +136,11 @@ impl Question {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "128 queued writes, 256 pending calls, one question per slot"
+    reason = "128 writes, 256 calls and one question per slot"
 )]
 pub struct Codex {
+    project: String,
+    context_fields: String,
     tx: SyncSender<String>,
     serial: u64,
     pending: harness_wire::Calls<u64, Pending, 256>,
@@ -167,25 +157,23 @@ pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<
     let init = rpc::request(0, names::INITIALIZE, INIT).map_err(io::Error::other)?;
     writeln!(input, "{init}")?;
     let mut response = String::new();
-    {
-        loop {
-            response.clear();
-            if reader
-                .by_ref()
-                .take(MAX_LINE as u64)
-                .read_line(&mut response)?
-                == 0
-                || !response.ends_with('\n')
-            {
-                return Err(io::Error::other("no initialize reply from Codex"));
+    loop {
+        response.clear();
+        if reader
+            .by_ref()
+            .take(MAX_LINE as u64)
+            .read_line(&mut response)?
+            == 0
+            || !response.ends_with('\n')
+        {
+            return Err(io::Error::other("no initialize reply from Codex"));
+        }
+        let frame = rpc::parse(&response).map_err(io::Error::other)?;
+        if frame.id.is_some_and(|id| id.raw() == b"0") {
+            if !matches!(frame.kind, FrameKind::Reply) {
+                return Err(io::Error::other("Codex rejected initialization"));
             }
-            let frame = rpc::parse(&response).map_err(io::Error::other)?;
-            if frame.id.is_some_and(|id| id.raw() == b"0") {
-                if !matches!(frame.kind, FrameKind::Reply) {
-                    return Err(io::Error::other("Codex rejected initialization"));
-                }
-                break;
-            }
+            break;
         }
     }
     let ready = rpc::notify(names::INITIALIZED, "{}").map_err(io::Error::other)?;
@@ -198,6 +186,11 @@ pub fn handshake(mut input: impl Write, mut reader: impl BufRead) -> io::Result<
 )]
 pub fn new(tx: SyncSender<String>) -> Codex {
     Codex {
+        context_fields: String::new(),
+        project: std::env::current_dir()
+            .ok()
+            .and_then(|p| p.into_os_string().into_string().ok())
+            .unwrap_or_default(),
         tx,
         serial: 0,
         pending: Default::default(),
@@ -210,6 +203,20 @@ pub fn new(tx: SyncSender<String>) -> Codex {
     reason = "bounded pending call and question storage, one event at a time"
 )]
 impl Codex {
+    pub(crate) fn in_project(mut self, project: String, context_fields: String) -> Self {
+        self.project = project;
+        self.context_fields = context_fields;
+        self
+    }
+    fn cwd(&self, room: &Room) -> Result<String, String> {
+        if !room.cwd.is_empty() {
+            return Ok(room.cwd.clone());
+        }
+        if self.project.is_empty() {
+            return Err("non-UTF8 project directory".into());
+        }
+        Ok(self.project.clone())
+    }
     fn send(&self, msg: String) -> Result<(), String> {
         self.tx
             .try_send(msg)
@@ -248,31 +255,37 @@ impl Codex {
             })
             .unwrap_or_default();
         let input = format!(r#"[{{"type":"text","text":{body},"text_elements":[]}}{skill}]"#);
-        if r.turn.is_empty() {
-            let model = model_field(r);
-            self.call(
-                Pending::Room(slot, Operation::Start),
-                names::TURN_START,
-                format!(r#"{{"threadId":{tid},"input":{input}{model}}}"#),
-            )?;
+        let packet = if r.turn.is_empty() {
+            let mut model = model_field(r);
+            if let Some(effort) = &r.next_effort {
+                let _ = write!(model, r#","effort":{}"#, quote(effort));
+            }
+            format!(r#"{{"threadId":{tid},"input":{input}{model}}}"#)
         } else {
             let turn = quote(&r.turn);
-            self.call(
-                Pending::Room(slot, Operation::Steer),
-                names::TURN_STEER,
-                format!(r#"{{"threadId":{tid},"expectedTurnId":{turn},"input":{input}}}"#),
-            )?;
-        }
+            format!(r#"{{"threadId":{tid},"expectedTurnId":{turn},"input":{input}}}"#)
+        };
+        let (op, method) = if r.turn.is_empty() {
+            (Operation::Start, names::TURN_START)
+        } else {
+            (Operation::Steer, names::TURN_STEER)
+        };
+        self.call(Pending::Room(slot, op), method, packet)?;
         r.pending = true;
         Ok(())
     }
     fn send_prompt(&mut self, r: &mut Room, slot: usize, prompt: Prompt) -> Result<(), String> {
         if r.thread.is_empty() {
-            let path = cwd(r)?;
+            let path = self.cwd(r)?;
             self.call(
                 Pending::Room(slot, Operation::Open(Some(prompt))),
                 names::THREAD_START,
-                format!(r#"{{"cwd":{}{}}}"#, quote(&path), model_field(r)),
+                format!(
+                    r#"{{"cwd":{}{}{}}}"#,
+                    quote(&path),
+                    settings::start(r),
+                    self.context_fields
+                ),
             )?;
             r.cwd = path;
             r.pending = true;
@@ -295,6 +308,10 @@ impl Codex {
         let (slot, pending) = match pending {
             Pending::Skills(cwd, tx) => {
                 let _ = tx.send(list_choices(v, Some(&cwd)));
+                return Ok(Change::None);
+            }
+            Pending::Policies(tx) => {
+                let _ = tx.send(settings::policies(v));
                 return Ok(Change::None);
             }
             Pending::Models(tx) => {
@@ -342,7 +359,7 @@ impl Codex {
                 if r.thread.is_empty() || r.thread.len() > 128 {
                     return Err("invalid fork id".into());
                 }
-                r.model = crate::wire::label(&result.text("model"));
+                settings::opened(r, result);
                 r.title = crate::wire::label(&thread.text("preview"));
                 r.note("system", "Forked · independent conversation");
                 match self.call(
@@ -372,8 +389,17 @@ impl Codex {
                 if r.thread.len() > 128 {
                     return Err("oversized Codex thread ID".into());
                 }
-                r.model = crate::wire::label(&result.text("model"));
+                settings::opened(r, result);
                 if let Some(text) = prompt {
+                    if r.next_permission
+                        .as_ref()
+                        .is_some_and(|p| p != &r.permission)
+                    {
+                        r.next_permission = None;
+                        r.error("Codex did not confirm the requested approval policy · message not sent");
+                        return Ok(Change::All);
+                    }
+                    r.next_permission = None;
                     if let Err(e) = self.submit(r, slot, text) {
                         r.error(&e)
                     }
@@ -563,17 +589,18 @@ impl Codex {
     }
 }
 
+pub(crate) mod context;
 mod projection;
+mod settings;
 use projection::{list_choices, page, record, restore_turns, sessions};
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "format one outbound operation or consume one bounded event"
 )]
 impl Provider for Codex {
     fn capabilities(&self) -> &str {
-        "send steer interrupt resume recent fork history approvals questions usage skills models control"
+        "send steer interrupt resume recent fork history approvals questions usage skills models control effort permissions stage-effort stage-permission concrete-default settings-events"
     }
     fn key(&self) -> &str {
         "codex"
@@ -597,10 +624,34 @@ impl Provider for Codex {
         self.call(Pending::Control(reply), method, params)
     }
 
-    fn discover(&mut self, room: &Room, kind: Kind, reply: Listing) -> Result<(), String> {
+    fn policies(&mut self, _: &Room, reply: Listing) -> Result<(), String> {
+        self.call(
+            Pending::Policies(reply),
+            names::CONFIG_REQUIREMENTS_READ,
+            "{}".into(),
+        )
+    }
+    fn configure(
+        &mut self,
+        room: &Room,
+        slot: usize,
+        setting: &str,
+        value: &str,
+        reply: Recent,
+    ) -> Result<(), String> {
+        let params = settings::update(setting, value)?;
+        self.control(room, slot, names::THREAD_SETTINGS_UPDATE, &params, reply)
+    }
+    fn discover(
+        &mut self,
+        room: &Room,
+        _slot: usize,
+        kind: Kind,
+        reply: Listing,
+    ) -> Result<(), String> {
         match kind {
             Kind::Skill => {
-                let path = cwd(room)?;
+                let path = self.cwd(room)?;
                 let params = format!(r#"{{"cwds":[{}],"forceReload":true}}"#, quote(&path));
                 self.call(Pending::Skills(path, reply), names::SKILLS_LIST, params)
             }
@@ -642,14 +693,11 @@ impl Provider for Codex {
         } else {
             format!(r#","searchTerm":{}"#, quote(query))
         };
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+
         let project = if all {
             String::new()
         } else {
-            format!(
-                r#","cwd":{}"#,
-                quote(cwd.to_str().ok_or("non-UTF8 working directory")?)
-            )
+            format!(r#","cwd":{}"#, quote(&self.project))
         };
         let page = if cursor.is_empty() {
             String::new()
@@ -816,9 +864,10 @@ impl Provider for Codex {
                 };
                 if let Some(settings) = p.get(field) {
                     context(r, settings);
-                    let model = settings.text("model");
-                    if !model.is_empty() {
-                        r.model = crate::wire::label(&model);
+                    if method == names::THREAD_SETTINGS_UPDATED {
+                        settings::updated(r, settings);
+                    } else if !settings.text("model").is_empty() {
+                        r.model = crate::wire::label(&settings.text("model"));
                     }
                 }
             }
@@ -873,6 +922,7 @@ impl Provider for Codex {
                         return Ok(Change::None);
                     }
                     r.turn.clear();
+                    r.settle(&t.text("id"));
                     if let Some(n) = r.question.take() {
                         self.questions.remove(&n);
                     }
@@ -910,14 +960,23 @@ impl Provider for Codex {
             | names::ITEM_COMMAND_EXECUTION_OUTPUT_DELTA => {
                 let key = p.text("itemId");
                 if !key.is_empty() && key.len() <= 256 {
-                    let kind = if method == names::ITEM_AGENT_MESSAGE_DELTA {
-                        "agent"
-                    } else if method == names::ITEM_PLAN_DELTA {
-                        "plan"
+                    let turn = p.text("turnId");
+                    let delta = p.text("delta");
+                    if method == names::ITEM_COMMAND_EXECUTION_OUTPUT_DELTA {
+                        // Output joins the command that produced it.
+                        r.activity_output(&turn, &key, "command", &delta);
+                    } else if method == names::ITEM_AGENT_MESSAGE_DELTA {
+                        r.put_at(&turn, &key, "agent", &delta, true);
                     } else {
-                        "command"
-                    };
-                    r.put_at(&p.text("turnId"), &key, kind, &p.text("delta"), true);
+                        r.put_at(&turn, &key, "plan", &delta, true);
+                    }
+                }
+                return Ok(Change::Slot(slot));
+            }
+            names::ITEM_FILE_CHANGE_PATCH_UPDATED => {
+                let key = p.text("itemId");
+                if !key.is_empty() && key.len() <= 256 {
+                    projection::Call::revised(&key, p.get("changes")).record(r, &p.text("turnId"));
                 }
                 return Ok(Change::Slot(slot));
             }

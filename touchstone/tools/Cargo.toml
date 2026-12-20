@@ -1,0 +1,17 @@
+[package]
+name = "touchstone-tools"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ts"
+path = "main.rs"
+
+[dependencies]
+touchstone.workspace = true
+touchstone-history = { path = "../history" }
+lodestone-json = { path = "../../lodestone/crates/lodestone-json" }

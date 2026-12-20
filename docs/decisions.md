@@ -8,9 +8,10 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D78 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D101 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
+| KKS Reader and Dictate | D103–D107 |
 
 ## 2026-12-12 · D1 · Name
 
@@ -1191,9 +1192,805 @@ The GUI previously guessed the project socket independently. It now asks
 the CLI for the selected address and verifies its generation and PID.
 [GUI cases](../roost/gui/tests/integration.mjs) cover a retired primary
 with a live secondary. Revisit address selection when moving from D71
-to a user daemon. Keep old hosts usable during that migration.
+to a user daemon. Keep old hosts usable during that migration. See D74.
 
-## 2026-12-20 · D74 · Install KKS independently of Cargo
+## 2026-12-18 · D74 · Share admission and isolate provider runtimes
+
+Four simultaneous launches across two projects and two providers started
+four Roost processes. Keep the project listeners from D71 and admit new
+built-in runtimes through one private daemon. This avoids a forced migration
+and keeps old hosts reachable. A single shared provider would mix working
+directories and execution identities. Pass the caller's environment to
+each child separately. See the [lifecycle](../roost/ARCHITECTURE.md#session-ownership)
+and [cold launch and failure tests](../roost/tests/device.py).
+
+Keep capability discovery separate from permission to act. A provider
+reports choices and confirms changes. The client shows pending choices
+separately. An approval answers one request, even when two views are open.
+See [settings](../roost/tests/settings.py) and [review](../roost/tests/approval.py).
+Revisit the addressing scheme when a project needs concurrent identities
+for the same provider, or a handle must survive daemon replacement.
+
+## 2026-12-18 · D75 · Confirm Claude's state before a prompt and match replies by message
+
+Roost sent a prompt to a Claude process that had reported nothing. Models
+came from a separate query, and commands, agents, effort and permission
+mode were unknown. A background completion in the same session ended the
+active run and its real reply was lost.
+
+Options were to read the first turn's report, to scan local directories, or
+to perform Claude's handshake on every process. The first is too late for
+a choice made before a message. The second guesses what Claude loaded.
+Choose the handshake, then confirm each requested setting before writing
+the prompt. Refuse the send when a setting is not in effect. Keep what
+Claude declares, what this session can enter and what is confirmed as
+separate lists. The local scan only names entries Claude did not load.
+
+Give every prompt its own message ID. A reply belongs to a run when Claude
+echoes that ID. Work Claude starts by itself gets a separate run. Child
+output is keyed by its task and stays out of the parent's items.
+
+Keep the latest handshake per adapter and answer a conversation without a
+process from it. What a running process reports afterwards describes that
+process alone, so one conversation's change never alters another's list.
+A replacement process restores its conversation's kept choices as soon as
+it starts. A later choice then replaces them. Restoring at the next prompt
+let an older kept mode override a newer one. A permission request belongs
+to the run whose message made the call. One with no such run is refused.
+
+Warming stays off by default because a warmed process is a session and
+runs its hooks. Only `prepare` warms. A process reporting running work is
+never given up for another. The listing process runs no hooks. See the
+[evidence](../roost/research/README.md#claude-startup-discovery-and-settings--2026-12-18),
+[fixture](../roost/tests/claude_stream.py) and [wire examples](../roost/plugins/README.md#startup-and-reuse).
+
+Revisit if Claude reports terminal-only commands or a default effort in the
+handshake, stops echoing message IDs, or offers a way to read the
+permission mode. See [D76](#2026-12-18--d76--prepare-new-conversations-on-request) for the client policy.
+
+## 2026-12-18 · D76 · Prepare new conversations on request
+
+A listing can answer discovery questions. A prepared session also pays
+for a worker and can run project hooks. Starting every listed worker would
+make browsing expensive and observable. Waiting for a prompt always puts
+initialization on the first send. Allow a bounded, opt-in warm worker when
+creating a blank conversation. Ignore late settings after a user choice.
+See the [terminal case](../roost/tests/background_ui.py) and
+[stale reply case](../roost/tests/activity.py).
+
+Keep [context profiles](../roost/CONTEXT.md) in the provider launch
+identity so a new choice cannot silently reuse an incompatible runtime.
+Use native process options for Claude and thread options for Codex.
+Changing shared model files would affect unrelated sessions. Local captures
+show that providers retain some instructions or tools. Revisit when either
+offers per-session control over those residuals or when the cost of
+preparation changes enough to reconsider the default.
+
+## 2026-12-18 · D77 · Keep search and conversation controls compact
+
+A filled corner cell leaves a square outside a rounded glyph. Draw the
+outline on the terminal background and fill only the interior cells.
+[D78](#2026-12-18--d78--use-the-terminal-background-and-separate-voice-routes) revises the interior fill.
+Reclaim the title and navigation rows for results. Put scope and count
+beside the query and reserve extra rows for confirmations, restrictions
+and help. Share the [overlay geometry](../roost/terminal/ui/palette/overlay.rs)
+between pointer selection, cursor positioning and drawing. The larger Help
+view replaces the second, non-scrolling shortcut screen.
+
+A permanent key strip competes with the conversation. Offer `?` and `:`
+on an empty prompt, preserve doubled punctuation and paste, and keep
+the strip available through [bar configuration](../roost/APPEARANCE.md).
+Revisit the cutoffs if [terminal checks](../roost/tests/palette.py)
+show lost input space or hidden actions at smaller dimensions.
+
+## 2026-12-18 · D78 · Use the terminal background and separate voice routes
+
+Even an inset fill leaves a rectangle inside a rounded border. Keep the
+default background throughout, with a bold marker for [selection](../roost/tests/palette.py).
+Offer microphone and reading choices in both Commands and the voice picker.
+Keep shared capture explicit when a private handshake fails.
+[D79](#2026-12-19--d79--accept-a-choice-once) records the selection gesture.
+
+On macOS 26 the terminal can lack the speech usage string required by the
+legacy helper, causing an abort before recording. Use the installed on-device
+[transcriber](../roost/plugins/dictate/Analyzer.swift) and share capture
+and resampling with VoiceCore. Keep the legacy path for older systems.
+Revisit if [offline verification](../roost/plugins/dictate/check) loses
+partial results or a supported locale cannot run locally.
+
+## 2026-12-19 · D79 · Accept a choice once
+
+A second acceptance step made it hard to tell whether a setting had
+applied. Enter or a click accepts the highlighted item in [slash menus](../roost/terminal/ui/commands.rs)
+and the [palette](../roost/terminal/ui/palette.rs). Tab fills a slash
+command for editing. Right opens optional skill instructions or effort.
+Keep argument entry for native requests and leave pending approvals separate.
+
+An explicit Send during dictation belongs to that recording. Wait for
+the final words. Edits after Send withdraw the request and the result
+stays in its original draft when the conversation changes. Revisit if
+[terminal tests](../roost/tests/interactions.py) show a partial, duplicate
+or misdirected submission.
+
+## 2026-12-19 · D80 · One record per tool call, keyed by the provider's call ID
+
+Four read-only calls produced eight transcript rows, each labelled
+`folded` and each apparently the user's. A call was keyed by its message
+and block, its result by `result.<id>`, so nothing joined them. Opening a
+call showed serialized arguments and hid the description the model had
+written for it.
+
+Options were to pair rows in the terminal by position or name, to add a
+call type to the local wire format, or to keep one record per call in the
+room under the existing kinds. Pairing in the view guesses when results
+arrive out of order or two calls share a name. A wire change would break
+attached older views and the graphical client. Choose the record. Its body
+is readable text: a title line, a tab-led line of facts and section sizes,
+the sections, then output, so streamed output is a plain append. Only the
+[record path](../roost/core/data/activity.rs) writes that second line, so
+other text cannot pose as a record.
+
+Key the record by the provider's call ID within its turn. Keep the order
+calls were first named. A repeated call cannot reopen a finished one. A
+result for an unknown ID is kept and marked. One without an ID is refused.
+A turn that ends, a finished child or a lost provider marks waiting calls
+as having no result. Adapters describe arguments by member name through
+typed sections and a bounded generic fallback, so an unknown tool or
+provider needs no terminal change. The terminal groups consecutive calls
+of one turn and caller and formats only what is open.
+
+On the [switching workload](../roost/research/README.md#tool-activity--2026-12-19)
+the grouped view measured 0.454–0.577 ms per switch with no release of the
+previous revision to compare. See the [terminal case](../roost/tests/tools.py),
+[adapter fixture](../roost/tests/claude_stream.py) and
+[event contract](../roost/plugins/README.md#tool-calls). Revisit if a
+provider reuses a call ID within a turn, a view needs sections as separate
+wire fields, or switching cost on that workload rises with history.
+[D81](#2026-12-19--d81--tool-records-keep-what-is-established-and-adapters-state-only-what-a-provider-defines)
+replaces reading arguments by member name and settles what a late event
+may change.
+
+## 2026-12-19 · D81 · Tool records keep what is established and adapters state only what a provider defines
+
+Review of [D80](#2026-12-19--d80--one-record-per-tool-call-keyed-by-the-providers-call-id)
+confirmed five defects. Settlement indexed entries by a count taken before
+it rewrote them, so a record that grew at the 256 KiB limit evicted the
+oldest entry and the loop read past the end. A late copy of a call's first
+event, with no arguments, erased the description and sections of a
+finished call. Codex dropped `structuredContent` whenever text came with
+it, and Claude's structured result was dropped apart from its patch.
+Arguments were typed by member name, so any tool with `path` and `content`
+read as a file edit. Option-Up and Option-Down were taken from the draft.
+
+**What an event may change.** Options were sequence numbers on events,
+last-writer-wins with a guard on status alone, or rules that depend on
+whether the provider has answered. Neither provider numbers its events
+and a status guard still loses text. Choose the rules. While a call waits,
+a named event with sections describes it afresh and a result replaces only
+the sections it names. After `completed`, `failed` or `declined`, an event
+adds what the record lacks and changes nothing it holds. Nothing empty
+replaces something stated. `no-result` is the host's own conclusion and
+yields to a real answer. Settlement visits entries by distance from the
+newest, which eviction at the front cannot move.
+
+**Whose meaning.** Options were to keep reading by member name, to read a
+tool's input schema at run time, or to state Claude's own tools in a table
+and list everything else by name. Member names prove nothing for an MCP
+tool. Claude's stream gives no schema with a call. Choose the
+[table](../roost/plugins/claude_tools.rs): seven built-in tools with the
+role of each member. Every other tool, and every MCP tool, gets `fields`
+and `raw` with no label, path or patch inferred. A structured result is
+shown as named values only where the provider says the tool answers with
+data: Claude `mcp__` tools, Codex `mcpToolCall` and `dynamicToolCall`. The
+record says so with `result fields`. What a command or a file printed is
+never reinterpreted, including JSON.
+
+MCP lets a server send a structured answer and text together and nothing
+makes them agree. Options were to show both in full, to drop any text that
+parses as JSON, or to compare them. Showing both doubles the common case
+and dropping loses a server's own words. Choose the comparison. A text
+block that is a JSON object or list is checked against the structured
+answer by value, whatever the member order or spacing. Members the answer
+already [covers](../roost/harness/wire/src/json.rs) are left out. The rest
+are listed by name under `[also in text]`. Other text is kept as written.
+`1` and `1.0` count as different, so a doubt is shown.
+[D82](#2026-12-19--d82--a-repeat-is-told-by-one-bounded-pass-or-not-at-all)
+replaces the comparison by value with a bounded one.
+
+**Display and retention.** The record keeps up to 32 KiB. An open call
+shows the first 40 lines or 4 KiB and the last 20 lines or 2 KiB of its
+output, with a count between. Details and copy give everything held.
+`raw-result` keeps the result as returned where the output shows it as
+fields. `raw-detail` keeps an outline of whatever else the provider said,
+with a value over 256 bytes stated by its size. Neither replaces the
+other. Each is cut at 4 KiB by its adapter, sections share the room's
+12 KiB, and every cut is marked and named in the record. Retention limits
+are unchanged.
+
+**Originals.** Options were a store of original events, raising the
+record limit, or a reference into the provider's own history. A store is
+a persistence subsystem and a larger limit multiplies the room's 256 KiB.
+Choose the reference. The details view gives thread, turn and call ID.
+`roost get N CALL_ID TURN_ID` rebuilds a Codex call from
+`thread/turns/list` without the room's item limit. Claude keeps originals
+in its session file under the same session and call ID, and Roost does not
+read that file. Images and other non-text result blocks, a JSON result
+over the adapter's 33 KiB allowance and the middle of any value over the
+outline's limits are not recoverable through Roost.
+
+**Keys.** `tool-previous` and `tool-next` keep Ctrl-W k and Ctrl-W j and
+lose their default Option arrows. They remain bindable. A group of one
+call is that call: it has no row of its own, so search, folding and
+stepping act on the group, a call opened alone is still open when a second
+joins it, and a call left alone by eviction stays closed if it was.
+
+Evidence is in the [unit cases](../roost/core/data/activity.rs), the
+[terminal case](../roost/tests/tools.py) and the
+[audit](../roost/research/README.md#tool-result-retention--2026-12-19).
+Revisit if a provider numbers its events or sends an input schema with a
+call, if a reader needs an original that only the Claude session file
+holds, or if the excerpt hides something that mattered.
+
+## 2026-12-19 · D82 · A repeat is told by one bounded pass, or not at all
+
+[D81](#2026-12-19--d81--tool-records-keep-what-is-established-and-adapters-state-only-what-a-provider-defines)
+compared text with a structured answer member by member. Each member was
+looked up by name in the other value, so the work grew with the square of
+the member count while the provider host's lock was held. The names of
+covered members were collected without limit. A name given twice in the
+text was compared once, so `{"status":"passed","status":"failed"}` beside
+`{"status":"passed"}` could be left out as a repeat.
+
+Options were a budget on the member comparison, sorted or hashed member
+names, or a comparison that needs no lookups. The first two keep the
+machinery and its duplicate-name cases. Choose the third.
+[Two values are the same](../roost/harness/wire/src/json.rs) when their
+tokens match in order apart from spacing: one pass, nothing held, work at
+most their combined length. Another member order, a subset, an escape
+spelled differently or a repeated name reads as different, and then both
+are kept. Each result has 64 KiB of answer and text to read for this.
+Past it nothing more is parsed or compared and a block that looks like
+JSON is kept as written. The answer comes first. Everything sent with it,
+prose included, follows under `[also in text]`, shares 8 KiB and ends with
+`…` where it was cut, so nothing can push the answer out of the record.
+Once that is full, later blocks are not decoded. A block is decoded only
+as far as it can be compared or shown, and the result as returned is
+copied only as far as it is kept. The flattener holds no more of a value
+than it can show and counts its own names, indentation and line breaks.
+
+A serializer that orders members differently in the two copies now shows
+both. That costs rows, not information. Evidence is in the
+[projection cases](../roost/providers/codex/routing.rs): the cost of one
+comparison is asserted to the byte, and seven repeats of a 10 KiB answer
+are read three times and no more. Revisit if a common server is seen to
+order the two copies differently, or if 8 KiB beside an answer hides
+something that mattered.
+
+## 2026-12-19 · D83 · Work from a pinned passage
+
+Record an explicit selection as ordinary dated Markdown. D84 moves recording to the conversation. D85 separates preservation and assignment. Use a Git branch
+for each assignment and keep its receipt in an event commit. A second event
+store would add reconciliation work. A merge would add the worker's history
+to the recipient. The [two-worker case](../roost/tests/touchstone.py) shows
+how to take one finding, keep a concurrent edit and recover either source
+with a single receiving parent. Revisit storage after measuring capture
+and checkout costs.
+
+A historical turn may contain other input. Sampling the latest turn also
+includes later changes. The optional [text request](../touchstone/execution/README.md)
+uses explicitly selected text and scoped instructions. The [loopback
+check](../roost/tests/touchstone_codex.py) inspects what the model endpoint
+receives. Revisit the extension when the ordinary provider can give the same
+isolation. Live account behaviour and cache reuse remain unmeasured.
+
+
+Roost's part in D83, selection sent to an isolated Codex request, was removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+
+## 2026-12-19 · D84 · Record before selection
+
+An old reply can acquire meaning after it leaves the display buffer. In
+the [terminal exercise](../roost/tests/touchstone.py), the original build
+produced no file until the first selection. Selecting twice also made two
+documents. The enabled host now pins the prompt before dispatch, records
+completed native items and resolves later selections against the original.
+The file can change independently. Git remains the event history.
+
+A bounded writer keeps Git waits off the host lock. On macOS a filesystem
+notice wakes that writer for external saves. D85 narrows when the host also checks for edits. The [loopback exercise](../roost/tests/touchstone_codex.py)
+checks two ordinary turns through restart, including identical replies in
+different turns. Revisit the queue and lookup strategy after measuring
+burst behaviour and process interruption on the integrated host.
+
+
+Superseded for Roost by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions). Touchstone records its own conversations.
+
+## 2026-12-19 · D85 · Preserve a passage before deciding what it means
+
+A reader selected a sentence and received a model-written checklist. A
+worker assigned one line could replace a whole plan. Keeping a reference
+now pins original bytes locally. Only **Assign** sends selected material
+and the chosen instructions. The [terminal case](../roost/tests/touchstone.py)
+asks for work on a proposal before acceptance and recovers its evidence
+under a changed launch profile.
+
+Accepting a proposal adds a new file. The source, the task and the
+destination are separate decisions. The receiving commit identifies
+the adoption so an interrupted receipt can be repaired. An explicit append
+takes one finding into today's version and cites the source. An editor
+handles other revisions. Reconsider machinery for applying patches if
+a real review cannot be expressed safely this way.
+
+Keep one editable checkout and no worker checkouts. Removing the isolated
+index or installation record would risk unrelated staging or displaced
+editor drafts during [interruptions](../touchstone/history/interruption.rs).
+D86 supersedes the single-store decision for observation. Cache opened repositories, publish lookup
+refs with the event and read recent summaries in a batch. Inspect pending
+saves on initial recording, notification, submission, use of current text,
+message listing and shutdown. See the [host comparison](../touchstone/history/research/record.md)
+before revisiting the cost of a durable prompt.
+
+A killed recorder and a partial resume page could leave an apparently
+complete history. A one-byte marker now distinguishes an orderly drain
+from uncertain recording. Report that uncertainty in the conversation
+and Git. A second queue of message bodies would add another recovery
+protocol and cannot recover observations the provider never supplied.
+
+The [ephemeral control](../roost/tests/touchstone_codex.py) exposed tools
+even with an empty dynamic tool list. Keep the existing isolated text
+request. Revisit when an ordinary app-server request can exclude tools
+and unrelated history. No new model-facing operation is needed to keep,
+inspect, revise or incorporate text.
+
+The daemon's keep, accept and append were removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions). Touchstone answers keep and append.
+
+## 2026-12-19 · D86 · Preserve before publishing
+
+Superseded by D87.
+
+D85 required a verified, editable copy before each send. That combined
+three questions. Which bytes did the host see? What may an editor change?
+What did anyone decide to keep? A locked Git index should affect only
+the latter two. Waiting to fetch old text from the provider loses evidence
+when the next resume page omits it.
+
+Keep a private append-only recording for observations. Sync before releasing
+the request. Publish selected originals or explicitly request a full Git
+view. Keep Git's checks for application of edits, isolation of staging and
+recovery after publication. Keep the existing scoped text operation unchanged.
+
+The [comparison](../touchstone/history/research/preservation.md) also tests
+a persistent Git importer. Its checkpoints create packs and require further
+work for verified publication. The append makes the common path independent
+of Git at the cost of a second backup item. Revisit full export if it becomes
+routine, or if one verified Git path can match capture and recovery costs.
+
+## 2026-12-19 · D87 · The shell can read the conversation
+
+D86 made a person or agent choose a message before ordinary tools could
+find it. That rules out finding the message by searching the files. Restore
+the conversation checkout and open a linked worktree for each assignment.
+Keep the branches independent.
+
+Sync the prompt file before delivery and commit the frozen bytes in order
+on a background thread. This replaces the wait for Git in D85 and removes
+the second store in D86. The [terminal test](../roost/tests/touchstone.py)
+holds the Git index lock across delivery and reads an unselected reply
+from disk. A crash can leave an untracked prompt and incomplete evidence.
+Report the interruption. See [capture limits](../touchstone/history/README.md#observations).
+
+The recorder in Roost was removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+
+## 2026-12-19 · D88 · Choose the working directory separately from the prompt
+
+For the native runtime see [D92](#2026-12-19--d92--touchstone-owns-its-sessions). D87 restored shell access. A tool-free sample still cannot use its checkout.
+Keep it for isolated tasks. For interactive work use a normal Codex slot
+with its own linked worktree and recorder. A Git reference selects bytes.
+An optional origin selects ancestry. Neither selection replays a transcript.
+
+A plain commit after an assignment broke review when the reader expected a
+receipt at the tip. Follow first-parent history to the receipt while retaining
+the current tip for writes. Keep action descriptions in the Git subject.
+The [terminal case](../roost/tests/touchstone.py) and [local shell check](../roost/tests/touchstone_codex.py)
+cover the distinction. Revisit lookup only if long branches show measurable cost.
+
+`work` and `agent` from the client were removed by [D96](#2026-12-20--d96--roost-asks-the-backend-for-touchstone-actions).
+
+## 2026-12-19 · D89 · Try both tool vocabularies on one history
+
+Use a [standalone CLI](../touchstone/tools/README.md) and ordinary pipes to
+compare the five verbs and the plainer four. Share Git receipts and invocation
+code. This keeps either vocabulary removable without migrating a conversation.
+An output row can retain a source ID even after a text replacement. The
+[pipe tests](../touchstone/tools/tests/pipes.rs) require changed bytes to
+receive their own identity and a plain filter to preserve source identity.
+See [D90](#2026-12-19--d90--follow-references-and-bind-selections) for the chosen interface.
+
+## 2026-12-19 · D90 · Follow references and bind selections
+
+Choose [Shell, Agent, Bind and Follow](../touchstone/SPEC.md#four-tools).
+A collection can have an identity like any other item, so Follow needs
+no list mode. Keeping each source with its links lets a caller find common
+destinations without a dedicated traversal service. Reopen the interface
+if a real inquiry cannot preserve its sources through this composition.
+
+## 2026-12-19 · D91 · Compose ordinary calls in parallel
+
+Keep scheduling in the [CLI](../touchstone/tools/README.md#pipes-and-parallel-work).
+One request can send several independent pipelines and use their receipts
+as the next tool's input. The [overlap case](../touchstone/tools/tests/pipes.rs)
+requires the second command to start before the first can finish.
+Serialise publication on each history branch and preserve request order
+at the join. Reconsider deferred execution if an actual workflow needs to
+continue automatically when background work finishes.
+
+## 2026-12-19 · D92 · Touchstone owns its sessions
+
+See [D93](#2026-12-19--d93--one-system-prompt-per-conversation) for prompt inheritance.
+
+The earlier recorder located histories beside the client socket. The
+four-tool CLI separately required a caller-supplied checkout. Neither
+choice gave a second client a reliable home for new sessions. Keep that
+location in Touchstone. Resolve the home from the requesting environment,
+retain existing private checkouts and verify the owner before reuse.
+
+Both built-in profiles previously removed tools. A reviewer could no
+longer check its sources with Shell. Profiles now scope instructions and
+inherit tools by default. [Tests](../touchstone/tools/tests/profiles.rs)
+run Shell through each built-in and exercise explicit restrictions.
+[The native client](../roost/tests/touchstone_native.py) keeps and reopens
+one recorded reply without starting a second recorder. Reconsider the
+launcher contract if a real provider cannot honour the selected instructions,
+tool access or session identity.
+
+## 2026-12-19 · D93 · One system prompt per conversation
+
+Resolving settings on each turn let a restart change an existing session.
+A profile could also replace the runtime explanation. The [launcher
+checks](../touchstone/tools/tests/profiles.rs) reproduced both replacements.
+Append preferences once and keep the bytes in a shared Git ref. A file in
+the current working tree could change or be absent at an older binding.
+Give the child its skill in its next message. Keep the checkout path in
+the environment. The [client check](../roost/tests/touchstone_native.py)
+compares launch inputs across a settings edit, dispatch and restart.
+Cache reuse remains provider dependent. Revisit the adapter contract if
+a provider changes these inputs or injects other instructions.
+See [D94](#2026-12-19--d94--touchstone-chooses-inference) for native providers.
+
+## 2026-12-19 · D94 · Touchstone chooses inference
+
+Keeping a provider thread alive would leave a second history to reconcile
+when switching providers. Requiring a custom launcher left a new installation
+unable to send. Start Codex app-server or Claude Code per turn and retain
+the optional launcher. Roost can resume one Touchstone session through
+either provider. Git records the material selected for a turn.
+
+The [client test](../roost/tests/touchstone_providers.py) exposed two
+unwanted transfers. An empty selection admitted recent messages and a
+second delegation carried the first worker's skill. Respect an empty
+selection and carry only the task into subsequent context. The complete
+messages remain available through Follow and Git. The [CLI checks](../roost/tests/touchstone_loopback.py)
+exercise the provider boundary. Codex can add tools of its own. Revisit
+the adapter when exact provider replay, tighter tool control or measured
+startup costs justify it.
+
+Superseded for interactive sessions by [D95](#2026-12-19--d95--keep-the-conversation-open).
+
+## 2026-12-19 · D95 · Keep the conversation open
+
+Starting over each turn lost native tool context and imposed a history
+cutoff. Keep a provider stream per active Touchstone conversation. Roost
+already sends a model choice with the next prompt. Use that choice to
+switch in place and rebuild from Git only on a cold start or switch.
+[Two-turn checks](../roost/tests/touchstone_loopback.py) recover the
+previous tool result in both installed CLIs. Revisit idle resource usage
+if measurements warrant a user-controlled release policy.
+
+## 2026-12-20 · D96 · Roost asks the backend for Touchstone actions
+
+Roost's daemon linked `touchstone`, `touchstone-history` and
+`touchstone-execution`. It opened histories itself, carried about 1,700
+lines of reference handling and recorded directly driven Codex conversations
+in Touchstone's format. Two programs then wrote one format. `ts --stdio`
+answered only `send` and `models`, so even a native conversation had its
+references resolved by the client.
+
+| Option | Result |
+|---|---|
+| Keep the daemon's copy and share the crates | Two writers. Every history change needs a Roost release. |
+| Move the daemon's code into a third process | A new recorder. The direct Codex path keeps a second history. |
+| Ask the backend over the provider protocol | **Chosen.** One writer. Roost needs no Touchstone crate. |
+
+A backend advertises `references` and answers one `reference` request
+with text. [Touchstone](../touchstone/tools/references.rs) answers `list`,
+`open`, `preview`, `keep`, `path`, `messages` and `append`, the seven that
+worked on a native conversation before. Older short IDs still list and
+open. The [daemon](../roost/daemon/host/references.rs) checks the view
+and forwards. Directly driven Codex and Claude keep no Touchstone history.
+A request there is refused in the backend's name and nothing is sent. The
+recorder, isolated `work`, worktree `agent`, `cancel`, `accept`, `decline`
+and `draft` are gone from Roost. Only the direct Codex integration ever
+offered them, since the bridge never accepted `scoped` or `worktree-agent`.
+Touchstone refuses them by name. Histories the recorder wrote stay on disk.
+Roost no longer opens them.
+
+Keep with nothing selected used to take the last agent message on screen.
+After a failed turn that was an earlier turn's answer, or commentary. Roost
+now names only the run of the newest prompt. One function in Touchstone
+requires that run's reply under `answer`, recorded with `Role: assistant`
+and a zero exit. A failure receipt and a failed launcher's partial output
+share that key, so existence proves nothing. Otherwise it keeps nothing.
+
+Review of this change found three gaps. The newest prompt was read from
+the entries a room still held, so nine 32,000-byte commentary items evicted
+it and Keep refused a good answer. The room now remembers that run. A
+selected `answer` item was checked only for a failure receipt, so a failed
+launcher's partial text could be kept by hand. One rule now serves both
+paths. A selected prompt or earlier answer is unaffected, and a dated path
+still names any recorded text. Keep with nothing selected had also lost
+the view generation it used to send. It sends `keep REV@` again, and a
+view that is behind keeps nothing. Each has a test that failed first.
+
+Evidence. With the previous manifest restored, the [dependency check](../tests/boundaries.py)
+prints three forbidden edges from `roost-daemon` and fails. The [keep
+check](../roost/tests/touchstone_keep.py) fails on the binaries built from
+`0276a38`, where Keep after a failed turn answered `Kept` with the first
+turn's answer. It passes here for commentary then an error and for partial
+answer text then an error. [Client requests](../touchstone/tools/tests/references.rs)
+fail when the success test is removed. [Direct backends](../roost/tests/touchstone.py)
+refuse sixteen requests on Codex and Claude, with and without a view
+guard, and leave no files.
+
+Limits. The reply is one string within the control frame. A lost reply
+leaves the outcome unknown for 30 seconds of waiting. A proposal whose
+acceptance was interrupted under the old daemon reads as proposed, since
+reading no longer repairs a receipt. `touchstone-execution` has no
+production caller.
+
+Reopen if a backend should offer assign, accept or decline to a client,
+if another backend records in this format, if a reference reply outgrows
+one frame, or if run and item identities change.
+
+## 2026-12-20 · D97 · Command output is a file, read by position
+
+A Shell command's output was read whole into memory, copied into a JSON
+receipt, stored inside a commit message as an `Output:` fact and loaded
+whole again by every reader. Printing 256 MiB took 2,088 MiB at the peak
+and 1 GiB took 6,912 MiB. There was no way to read part of an output.
+
+| Option | Result |
+|---|---|
+| Cap what is captured | Bounded, but the record loses bytes. Refused by the outcome. |
+| Add output files to the conversation tree | Every checkout and every worker's linked checkout materialises each output. |
+| Point a ref at a blob | Reachable, but a clone of the branch leaves it behind and publication takes a second transaction. |
+| An output commit as the result event's second parent | **Chosen.** One transaction, reachable from the branch, absent from every tree and `--first-parent` walk. |
+
+Shell drains each stream into a file through one 64 KiB buffer. Git hashes
+both from disk into a parentless commit with the paths `stdout` and
+`stderr`, writing anything above 1 MiB straight into a pack. The
+[result event](../touchstone/history/output.rs) takes that commit as its
+second parent and then holds only status, exit and sizes. A reference is the
+commit, the path and a half-open byte range, as for a message. The spool
+stays as a read-only plain copy in the shared Git directory, named by the
+commit, so a range is one seek. A committed output never changes, so the
+copy needs no change detection. Where it is missing Git streams the object
+and earlier bytes are discarded as they pass.
+
+What the model receives inline is the one policy here. Up to 32 KiB of
+UTF-8 per stream arrives whole and is recorded with the event as before,
+since committing it added three Git processes and four synced objects to
+every short call. Its spool is kept as the plain copy, so every call has a
+file. Beyond that the receipt carries the first 16 KiB and last 8 KiB, cut
+at line ends, with the size of each stream, the ranges shown and the
+reference. Follow returns at most 32 KiB of a range per call with a `next`
+reference, since Follow records what it returns. `ts read` writes any range
+or all of it to a pipe as exact bytes and records nothing. The head shows
+what ran and the tail shows how it ended, which is where a failure reports.
+
+`qat-source` was considered for the reads and left out. Its cache and
+change detection serve a viewer that revisits a file that may change. A
+committed output is read once per request at a known offset, which the
+standard library does in one seek and read. No crate edge was added.
+
+Evidence. [Measurements](../touchstone/history/research/output.md) on
+identical commands: 1 GiB printed with a 5.0 MiB peak in 3.4 s, against
+6,912 MiB and 21.6 s. One hundred bytes from the middle take 0.03 s and
+4.4 MiB. The [executable test](../touchstone/tools/tests/output.rs) fails
+on `adbf3ef` with a 10,486,472 byte receipt and passes here. It asserts
+a peak below one hundredth of a 1 GiB output. The [library test](../touchstone/history/tests/output.rs)
+covers ranges across buffer and pack boundaries, a linked checkout, a
+missing copy and refused requests.
+
+Limits. An incompressible output costs twice its size on disk, once plain
+and once in Git. The plain copy is trusted like the object store beside it
+and is not rehashed on read. A committed output adds three Git processes
+to its call. The copy of recorded text has no object behind it. An Agent
+launcher's reply is still held and recorded as a message. Messages are
+still read and rehashed whole. A spool abandoned by a killed worker stays
+under `outputs/pending-*`. Results recorded before this change keep their
+text in the commit message and read as before.
+
+Reopen if text recorded with the event should be committed too, if disk use
+calls for dropping the plain copy of compressible output, if a clone must
+restore copies on first read, or if receipts should show a different part.
+
+## 2026-12-20 · D98 · A cold start makes a fixed number of Git calls
+
+After a restart, Touchstone launched Git repeatedly for each recorded
+message. It also waited for the reply's commit before showing the answer.
+At 2,048 messages the traced send took 134 s over 10,330 Git launches.
+The answer appeared 348 ms after the offline provider replied.
+
+| Option | Result |
+|---|---|
+| Read Git's object store directly | 62 and 183 ms traced at 16 and 2,048 messages. No Git process started in either timing window. Rejected because it required 1,057 lines of local object reading and verification. |
+| One batch for the context, session reads as before | 499 and 833 ms traced. Thirteen further calls reopened the checkout and found the owner, system text and route. |
+| Batch session and context together | **Chosen.** Five foreground Git calls on an ordinary cold resume and none on a continued turn. |
+
+The original zero-launch test counted background writers too. In the first
+direct-reader trial, a successful pipe write could precede Claude reading
+the prompt. A later named pipe delayed publication to enforce that ordering.
+The gate was dropped. A prompt commit can run concurrently with delivery
+as long as the provider and client can proceed with that writer blocked.
+
+A [cold resume](../touchstone/history/context.rs) reads configuration and
+refs, lists message creation commits, directory trees and blobs in one
+`git log`, verifies the named objects and reads commits and blobs over one
+`cat-file` pipe. Continued turns check checkout identity and replay refs
+on disk. The client gets the answer after the dated file is written.
+Only `done` confirms both commits.
+
+The [untraced measurements](../touchstone/history/research/record.md#cold-send-and-publication)
+show cold sends of 100–107 ms at 16 messages and 209–326 ms at 2,048, against
+53–61 and 190–207 ms for the direct reader and 1,109 and 120,152 ms before.
+Answers show in 5–10 ms. Verification takes 10–12 and 39–61 ms. The
+[caller test](../touchstone/tools/tests/publication.py) holds Git after five
+calls on a cold resume and from the start on a continued turn, and requires
+the reply to be delivered and shown before Git is released. A substituted
+commit, directory or blob is refused before anything is sent.
+
+Cold work and provider input still grow with the bytes of history. The
+foreground process count stays fixed. Peak child RSS at 2,048 messages was
+24.2 MiB against 14.1 MiB for the direct reader. New checkouts, recovery,
+replay, older unindexed histories and explicit assignment selections take
+other paths.
+
+Reopen if cold start comes to dominate measured interactive use.
+
+## 2026-12-20 · D99 · Roost reads text a backend keeps in files
+
+Roost's host held a copy of every item's text and its terminal view held
+another. Both stayed small through limits: 32 KiB an item, 256 KiB or 512
+items a conversation. With 4,000 short messages and one of 60 MiB the host
+kept 512 of the short ones and none of the long one, and peaked at 125 MiB
+while reading the one event line. A backend such as Touchstone already has
+each message as a file of known length.
+
+| Option | Result |
+|---|---|
+| Raise the limits | Memory follows message bytes in two processes. |
+| Move the pager out of the reader's binary and embed it per item | The right end state for highlighting across any position. It did not fit the slice, and the view would still need an index of items. |
+| Name a file and a byte range in the bridge, and read 64 KiB pages by position in the view | **Chosen.** The host records positions and reads nothing. Text backends are unchanged. |
+
+An `item` or `tool` event may carry `file`, `start` and `end` in place
+of `text` or `output`. The [adapter contract](../roost/plugins/README.md#text-kept-in-a-file)
+has the rules and [the architecture](../roost/ARCHITECTURE.md#reading-what-a-backend-keeps-in-files)
+says who reads what. Pages end at fixed offsets from the start of the item
+and each reader moves an inner end to the next line start by looking only
+at the bytes after it, so pages can be numbered without reading and read
+in any order. The file is checked once on arrival and its size and time on
+every later look. An agent item replaced by empty text is withdrawn.
+
+The 512-item and 256 KiB window also destroyed history. A recording
+backend sends short messages as text, and 513 of them pushed out every
+earlier entry, pages in files included. An adapter is never asked for
+older history again, so a conversation fed by one now keeps every entry.
+Each text item keeps its 32 KiB limit. Codex pages older history from
+its own store and keeps the window, as does a slot that follows another
+program's record.
+
+With the same 4,000 messages and 60 MiB message sent as files nothing is
+cut or dropped, both ends are reached and search finds the first, middle
+and last line. The [measurements](../roost/research/README.md#conversations-kept-in-files--2026-12-20)
+give the memory of each process. [Terminal cases](../roost/tests/reads.py)
+fail on the earlier binary.
+
+Reopen to window the index when a conversation's entries, not its bytes,
+set the memory: the host and the view each hold one small entry per item
+and per page, numbered when the item arrives, and the text of every text
+item. [D101](#2026-12-20--d101--entries-that-leave-the-window-go-to-a-file)
+does that. Code fence and lexer state now cross a page end. Reopen for a
+table or diagram divided by a page end and to show a call's whole output
+in place and not only in its own pane.
+
+## 2026-12-20 · D100 · Stream previews and name recorded tool results
+
+A Follow of one recorded message or an Agent answer can outgrow the
+inline preview. Reuse the existing file range when the dated file still
+matches the receipt byte for byte. A changed or missing file and a
+collection of results retain the structured preview. No second store
+or provider receipt change is needed. The [offline cases](../touchstone/tools/tests/stream.py)
+cover both providers, an edited file, a compound result and JSON escapes.
+
+A provider can repeat the entire message in one correction. Use Lodestone's
+decoder to split long previews on complete string units under the original
+item ID. The [measurements](../touchstone/history/research/reply.md) compare
+this with buffering the whole preview line and with spooling provider
+frames and recording replies from disk. The last option kept both processes
+below 3 MiB at 60 MiB but added a separate publication path for a size
+the offline fixture was chosen to stress. Keep the existing recording
+path. Reopen if replies routinely exceed a few MiB.
+
+## 2026-12-20 · D101 · Entries that leave the window go to a file
+
+After [D99](#2026-12-20--d99--roost-reads-text-a-backend-keeps-in-files)
+a conversation fed by an adapter kept every entry in the host and again in
+each terminal view. With 40,000 short messages and one of 60 MiB the host
+peaked at 20 MiB and the view at 33 MiB, the conversation took 2.5 s to
+load and a streamed reply slowed to 17,500 deltas a second. An item naming
+a file was numbered into one entry per 64 KiB page on arrival, so a sparse
+file of 1 TiB would have queued 16.8 million entries. The rule is that
+nothing is held that can be read. Short text a backend sent inline has
+nowhere to be read from unless Roost puts it somewhere.
+
+| Option | Result |
+|---|---|
+| Keep every entry in memory | Memory and the cost of each change follow the conversation's length. |
+| Ask the adapter for older history again | The backend has the record, but each adapter would need a new request and some cannot answer one. No capability was to be added. |
+| Hold the newest entries and an index of where the others are | The index still grows with every entry. |
+| Hold a window of the newest 512 entries and 256 KiB, and write each entry that leaves it to a private file that readers follow by position | **Chosen.** The host and a view hold a window whatever the length. |
+
+The [file](../roost/core/earlier.rs) is one per conversation and only
+appended to. A record carries its length at both ends, so it is read in
+either direction from any record's end. The host tells each reader how
+much is written and a reader never looks past that, so no record is read
+half written. Nothing is synced: the file lives as long as its host and
+the backend has the record. An item kept in a backend's file is one entry
+whatever its length, and whoever reads it numbers its pages.
+[The architecture](../roost/ARCHITECTURE.md#entries-that-leave-the-window)
+says who reads what.
+
+Four further choices follow from it.
+
+- **A late change.** An entry can change while its turn runs. Its record
+  is then marked replaced and the entry comes back as the newest, so there
+  is one version. Finding the record needs a place for each entry that can
+  still change. A map in memory would grow by about 30 bytes an entry for
+  the length of one unfinished turn. A table of places in a second file,
+  by a hash of turn and key, holds nothing, and is emptied when no turn
+  with records runs. An entry of an ended turn does not change.
+- **Readers without the file.** `show`, `events` and the graphical view
+  are sent the window under one line that counts the earlier entries and
+  names the terminal view and the export as the way to them.
+- **Privacy.** The files hold conversation text. They are created with
+  mode 0600 in a directory of mode 0700 beside the host's socket, named
+  from the socket's whole file name and marked by the host. A host removes
+  its files on stopping and a killed host's on the next start, and only
+  after proving without following a link that the directory is one it made
+  and its user owns. It removes only names it writes and unlinks a file
+  only when it is the one it holds open. Anything else is left as it is,
+  and the host then keeps entries in memory and says so.
+- **Keep.** A selection is checked under the host's lock, read from the
+  file in one pass outside it and refused as stale if the conversation,
+  its file or its count of replaced records changed meanwhile.
+
+With the same 40,000 messages the host now peaks near 2.7 MiB and the
+view near 3.3 MiB, against 1.8 and 2.0 MiB for ten messages. Loading
+takes 0.23 s and a streamed reply runs at 300,000 deltas a second. The
+[measurements](../roost/research/README.md#conversations-kept-in-files--2026-12-20)
+give every figure, and where the rest goes. [Terminal cases](../roost/tests/reads.py)
+cover scrolling across 4,000 entries, search and Keep on old ones, a late
+change, a killed host and an unrelated directory under the old name. Three
+of them fail on the earlier binary.
+
+Reopen if a backend can serve older history on request, which would make
+the file unnecessary. Reopen if entries of an ended turn must change, or
+if a conversation must outlive its host. Reopen to bring the view within
+1 MiB of its ten-message figure: it holds the host's window at about
+0.95 KiB a message, and a smaller record or a smaller window of its own
+would close the gap. Reopen the ownership proof on a system without
+`/usr/bin/id`.
+
+## 2026-12-20 · D103 · Install KKS independently of Cargo
 
 Cleaning Voicecore removed the Silero model and its ONNX library. A
 generated phrase still passed WebRTC but failed when Silero opened the
@@ -1212,7 +2009,7 @@ configuration with the installed files. Revisit bundling if other clients
 need to share a separately installed, versioned runtime or a new target
 architecture needs different binaries.
 
-## 2026-12-20 · D75 · Give each dictation transformation its own conversation
+## 2026-12-20 · D104 · Give each dictation transformation its own conversation
 
 One 15 minute take resumed a single Claude Code session for 149 requests.
 The last request carried 479,130 tokens of earlier turns. Changing the
@@ -1234,7 +2031,7 @@ before replacing text, including each part of a grouped reply. See the
 Reopen if a transformation needs more than the 8,000 preceding characters
 it is given, or if a provider offers a cheaper bounded memory.
 
-## 2026-12-20 · D76 · Keep a take independent of its sidebar
+## 2026-12-20 · D105 · Keep a take independent of its sidebar
 
 Reader and Dictation keep separate views. They can occupy opposite edges
 or take turns on one edge. Hiding the draft used to call the finish action.
@@ -1250,7 +2047,7 @@ Revisit a CRDT when independent editors need to merge concurrent changes.
 The first case to try is a delayed rewrite of one paragraph while a second
 editor inserts another paragraph above it, then edits the target itself.
 
-## 2026-12-20 · D77 · Use the receiving app’s Paste action for terminal dictation
+## 2026-12-20 · D106 · Use the receiving app’s Paste action for terminal dictation
 
 A [physical-key editor](research/dictate.md#terminal-field-delivery-20-december-2026)
 received twelve copies of the letter A in place of 226 UTF-16 units.
@@ -1264,7 +2061,7 @@ before delivery. Leave the draft available if the host refuses Paste.
 Reopen for an editor with a reliable direct text API or evidence that
 the clipboard interval drops or duplicates text in a supported host.
 
-## 2026-12-20 · D78 · Recover a shortcut after a missing release
+## 2026-12-20 · D107 · Recover a shortcut after a missing release
 
 The [Carbon fixture](research/dictate.md#shortcut-recovery-20-december-2026)
 lost a second press when the first release never arrived. A timer alone

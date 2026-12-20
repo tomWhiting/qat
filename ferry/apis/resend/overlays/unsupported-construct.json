@@ -1,0 +1,74 @@
+{
+ "purpose": "A construct the generator does not support (a required RegExp member) on a new method, with its specification entry. tests/isolation.sh uses it to show the gap blocks only what depends on it.",
+ "sdk": {
+  "src/emails/emails.ts": {
+   "replace": [
+    {
+     "find": "import type { RequestOptions } from '../common/interfaces/request-options.interface';",
+     "with": "import type { RequestOptions } from '../common/interfaces/request-options.interface';\nimport type { Response } from '../interfaces';\n\nexport interface MatchEmailOptions {\n  pattern: RegExp;\n  limit?: number;\n}\n\nexport interface MatchEmailResponseSuccess {\n  object: 'list';\n  data: string[];\n}\n\nexport type MatchEmailResponse = Response<MatchEmailResponseSuccess>;"
+    },
+    {
+     "find": "    this.receiving = new Receiving(resend);\n  }\n",
+     "with": "    this.receiving = new Receiving(resend);\n  }\n\n  async match(\n    payload: MatchEmailOptions,\n    requestOptions: RequestOptions = {},\n  ): Promise<MatchEmailResponse> {\n    const data = await this.resend.post<MatchEmailResponseSuccess>(\n      '/emails/match',\n      { pattern: payload.pattern.source, limit: payload.limit },\n      requestOptions,\n    );\n    return data;\n  }\n"
+    }
+   ]
+  }
+ },
+ "spec": [
+  {
+   "parent": "/paths",
+   "member": "/emails/match",
+   "value": {
+    "post": {
+     "operationId": "matchEmails",
+     "summary": "Find emails whose subject matches a pattern",
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "pattern"
+         ],
+         "properties": {
+          "pattern": {
+           "type": "string"
+          },
+          "limit": {
+           "type": "integer",
+           "maximum": 100
+          }
+         }
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "OK",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "object": {
+            "type": "string"
+           },
+           "data": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

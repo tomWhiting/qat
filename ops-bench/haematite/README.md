@@ -17,7 +17,7 @@ build, outside both worktrees.
 ```sh
 scratch=$(mktemp -d)
 cargo build --offline --locked -j1 -p ops-bench --example claims --example catalog --target-dir "$scratch/qat"
-python3 -IB ops-bench/haematite/trial.py ../../ablative-mono "$scratch" \
+python3 -IB ops-bench/haematite/trial.py ../../projects/ablative-mono "$scratch" \
     "$scratch/qat/debug/examples/claims" --catalog "$scratch/qat/debug/examples/catalog" --lint
 ```
 
@@ -38,7 +38,7 @@ exercises it against fresh stores without building the other trials.
 
 ```sh
 scratch=$(mktemp -d)
-just haematite-query "$scratch" ../../ablative-mono
+just haematite-query "$scratch" ../../projects/ablative-mono
 ```
 
 Either build produces the following executable. The loader writes a new

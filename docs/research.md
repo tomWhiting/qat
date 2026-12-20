@@ -32,6 +32,20 @@ Apply these criteria to the [query library experiments](queries.md).
 
 ## Experiment index
 
+[Preservation before publication](../touchstone/history/research/preservation.md)
+compares an append, a checkpoint and an editable checkout through Roost.
+D87 retired the separate recording.
+
+[Recording cost](../touchstone/history/research/record.md) measures a Roost
+turn and the first history page as the private Git repository grows.
+
+[Native reply size](../touchstone/history/research/reply.md) compares
+preview delivery and peak memory for two offline providers.
+
+[Output as files](../touchstone/history/research/output.md) measures peak
+memory and time for a Shell command printing up to 1 GiB and for reading
+a byte range of the recording.
+
 [One path](research/one-path.md) compares TypeScript, Wasm and native Rust for a bend.
 
 [Mac dictation](research/dictate.md) covers chip tracking, Swift storage

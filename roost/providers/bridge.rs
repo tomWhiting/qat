@@ -1,9 +1,14 @@
 //! External provider protocol. Run IDs disambiguate late output from a
 //! previous turn in the same slot. An adapter never chooses another slot.
+mod activity;
+mod tools;
 use crate::{
     data::catalog::{Choices, Kind, Listing},
     json::{Json, quote},
-    model::{Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Provider, Recent, Room},
+    model::{
+        Action, CONTROL_LIMIT, CONTROL_TIMEOUT, Change, Provider, REFERENCE_TIMEOUT, Recent,
+        Reference, Room,
+    },
     wire,
 };
 use lodestone_json::Value;
@@ -26,11 +31,16 @@ pub struct Bridge {
     serial: u64,
     controls: harness_wire::Calls<String, Reply, 64>,
     dynamic_models: bool,
-    approvals: Vec<(usize, String)>,
+    dynamic_skills: bool,
+    // One outstanding question per slot. The owner may be a provider follow-up.
+    approvals: Vec<(usize, String, String)>,
 }
 enum Reply {
     Data(Recent),
-    Models(Listing),
+    Text(Recent),
+    Prepared(usize),
+    Tasks(Recent),
+    Catalog(Kind, Listing),
 }
 #[expect(clippy::disallowed_types, reason = "4 KiB adapter greeting")]
 pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bridge> {
@@ -65,11 +75,28 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
                     | "usage"
                     | "control"
                     | "approval"
+                    | "effort"
+                    | "permissions"
+                    | "stage-permission"
+                    | "stage-effort"
+                    | "prepare"
+                    | "tasks"
+                    | "turns"
+                    | "references"
             ) {
                 capabilities.push(' ');
                 capabilities.push_str(&s)
             }
         }
+    }
+    let dynamic_skills = v.get("commands").is_none()
+        && v.get("capabilities").is_some_and(|caps| {
+            caps.children()
+                .take(16)
+                .any(|c| c.value.equals_str("skills"))
+        });
+    if dynamic_skills {
+        capabilities.push_str(" skills");
     }
     let dynamic_models = v.get("capabilities").is_some_and(|caps| {
         caps.children()
@@ -79,23 +106,18 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
     if dynamic_models {
         capabilities.push_str(" models");
     }
-    let mut choices = |key, kind, field, cap| {
-        let mut rows = Choices::default();
-        if let Some(list) = v.get(key) {
-            for item in list.children().map(|entry| entry.value) {
-                rows.push(
-                    kind,
-                    item.text(field),
-                    String::new(),
-                    &item.text("description"),
-                );
-            }
-            capabilities.push_str(cap);
-        }
-        rows
+    let commands = if v.get("commands").is_some() {
+        capabilities.push_str(" skills");
+        Choices::skills(&line).map_err(io::Error::other)?
+    } else {
+        Choices::default()
     };
-    let commands = choices("commands", Kind::Skill, "name", " skills");
-    let models = choices("models", Kind::Model, "id", " models");
+    let models = if v.get("models").is_some() {
+        capabilities.push_str(" models");
+        Choices::models(&line).map_err(io::Error::other)?
+    } else {
+        Choices::default()
+    };
     // Observation is exclusive. An adapter cannot advertise writes alongside it.
     if v.get("capabilities")
         .is_some_and(|caps| caps.children().any(|c| c.value.equals_str("observe")))
@@ -108,6 +130,7 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
         capabilities,
         commands,
         dynamic_models,
+        dynamic_skills,
         models,
         serial: 0,
         controls: Default::default(),
@@ -128,6 +151,47 @@ impl Provider for Bridge {
     }
     fn shutdown(&mut self) {
         let _ = self.tx.try_send(String::new());
+    }
+    fn prepare(&mut self, slot: usize) {
+        if self.offers("prepare") {
+            // Speculative. Failure must not block or consume the first prompt.
+            let _ = self.request("prepare", slot, "", Reply::Prepared(slot));
+        }
+    }
+    fn tasks(&mut self, room: &Room, slot: usize, reply: Recent) -> Result<(), String> {
+        if !self.offers("tasks") {
+            return Err("provider does not report background tasks".into());
+        }
+        self.request("tasks", slot, &room.thread, Reply::Tasks(reply))
+    }
+    fn configure(
+        &mut self,
+        room: &Room,
+        slot: usize,
+        setting: &str,
+        value: &str,
+        reply: Recent,
+    ) -> Result<(), String> {
+        let capability = match setting {
+            "permission" => "permissions",
+            "effort" => "effort",
+            _ => return Err("unknown setting".into()),
+        };
+        if !self
+            .capabilities
+            .split_whitespace()
+            .any(|c| c == capability)
+        {
+            return Err("provider does not support this setting".into());
+        }
+        let now = Instant::now();
+        self.controls.poll(now, |_| {});
+        self.serial += 1;
+        let run = format!("c{}-{}", std::process::id(), self.serial);
+        self.controls.dispatch(run,Reply::Data(reply),Some(now+CONTROL_TIMEOUT),|id|{
+            self.tx.try_send(format!(r#"{{"op":"configure","slot":{},"thread":{},"run":{},"setting":{},"value":{}}}"#,slot+1,quote(&room.thread),quote(id),quote(setting),quote(value))).map_err(|_|"provider writer full or closed")
+        })?;
+        Ok(())
     }
     fn control(
         &mut self,
@@ -150,6 +214,64 @@ impl Provider for Bridge {
                 slot+1,quote(&room.thread),quote(id),quote(method)
             )).map_err(|_|"provider writer full or closed")
         })?;
+        Ok(())
+    }
+    fn reference(
+        &mut self,
+        room: &Room,
+        slot: usize,
+        request: Reference<'_>,
+        reply: Recent,
+    ) -> Result<(), String> {
+        if !self.offers("references") {
+            return Err(format!("{} does not offer Touchstone actions", self.name));
+        }
+        let mut fields = String::new();
+        if let Some(run) = request.latest {
+            fields.push_str(&format!(r#","latest":{}"#, quote(run)));
+        }
+        if !request.selection.is_empty() {
+            fields.push_str(r#","selection":["#);
+            for (n, item) in request.selection.iter().enumerate() {
+                if n != 0 {
+                    fields.push(',');
+                }
+                fields.push_str(&format!(
+                    r#"{{"run":{},"id":{}"#,
+                    quote(item.run),
+                    quote(item.id)
+                ));
+                if let Some(text) = item.text {
+                    fields.push_str(&format!(r#","text":{}"#, quote(text)));
+                }
+                if let Some(span) = &item.bytes {
+                    fields.push_str(&format!(r#","start":{},"end":{}"#, span.start, span.end));
+                }
+                fields.push('}');
+            }
+            fields.push(']');
+        }
+        let now = Instant::now();
+        self.controls.poll(now, |_| {});
+        self.serial += 1;
+        let run = format!("c{}-{}", std::process::id(), self.serial);
+        self.controls.dispatch(
+            run,
+            Reply::Text(reply),
+            Some(now + REFERENCE_TIMEOUT),
+            |id| {
+                self.tx
+                    .try_send(format!(
+                        r#"{{"op":"reference","slot":{},"run":{},"thread":{},"action":{},"argument":{}{fields}}}"#,
+                        slot + 1,
+                        quote(id),
+                        quote(&room.thread),
+                        quote(request.action),
+                        quote(request.argument)
+                    ))
+                    .map_err(|_| "provider writer full or closed")
+            },
+        )?;
         Ok(())
     }
     fn recent(
@@ -182,8 +304,18 @@ impl Provider for Bridge {
         )?;
         Ok(())
     }
-    fn discover(&mut self, room: &Room, kind: Kind, reply: Listing) -> Result<(), String> {
-        if matches!(kind, Kind::Model) && self.dynamic_models && self.capabilities != "observe" {
+    fn discover(
+        &mut self,
+        room: &Room,
+        slot: usize,
+        kind: Kind,
+        reply: Listing,
+    ) -> Result<(), String> {
+        let (op, dynamic) = match kind {
+            Kind::Skill => ("skills", self.dynamic_skills),
+            Kind::Model => ("models", self.dynamic_models),
+        };
+        if dynamic && self.capabilities != "observe" {
             let now = Instant::now();
             self.controls.poll(now, |_| {});
             self.serial += 1;
@@ -192,12 +324,13 @@ impl Provider for Bridge {
                 .controls
                 .dispatch(
                     run,
-                    Reply::Models(reply),
+                    Reply::Catalog(kind, reply),
                     Some(now + crate::data::catalog::TIMEOUT),
                     |id| {
                         self.tx
                             .try_send(format!(
-                                r#"{{"op":"models","run":{},"thread":{}}}"#,
+                                r#"{{"op":"{op}","slot":{},"run":{},"thread":{}}}"#,
+                                slot + 1,
                                 quote(id),
                                 quote(&room.thread)
                             ))
@@ -247,7 +380,7 @@ impl Provider for Bridge {
             let index = self
                 .approvals
                 .iter()
-                .position(|(n, _)| *n == slot && r.question == Some(token))
+                .position(|(n, _, _)| *n == slot && r.question == Some(token))
                 .ok_or("request no longer pending here")?;
             let allow = match op {
                 "allow" => true,
@@ -258,8 +391,8 @@ impl Provider for Bridge {
                 .try_send(format!(
                     r#"{{"op":"answer","slot":{},"run":{},"id":{},"allow":{allow}}}"#,
                     slot + 1,
-                    quote(&r.turn),
-                    quote(&self.approvals[index].1)
+                    quote(&self.approvals[index].1),
+                    quote(&self.approvals[index].2)
                 ))
                 .map_err(|_| "provider writer full or closed")?;
             self.approvals.swap_remove(index);
@@ -291,7 +424,7 @@ impl Provider for Bridge {
             }
             Action::Send(text) if r.turn.is_empty() => ("send", text),
             Action::Skill { name, text } if r.turn.is_empty() => {
-                if self.commands.find(name).is_none() {
+                if r.skills.find(name).is_none() {
                     return Err("unknown provider command".into());
                 }
                 fields = format!(r#","command":{}"#, quote(name));
@@ -308,7 +441,24 @@ impl Provider for Bridge {
             if let Some(id) = &r.selected {
                 fields.push_str(&format!(r#","model":{}"#, quote(id)));
             }
-            format!("r{}-{}", std::process::id(), self.serial)
+            if supports("stage-effort")
+                && let Some(level) = &r.next_effort
+            {
+                fields.push_str(&format!(r#","effort":{}"#, quote(level)));
+            }
+            if supports("stage-permission")
+                && let Some(policy) = &r.next_permission
+            {
+                fields.push_str(&format!(r#","permission":{}"#, quote(policy)));
+            }
+            if self.name == "touchstone" {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| "invalid clock")?;
+                format!("r{}-{}-{}", std::process::id(), self.serial, at.as_nanos())
+            } else {
+                format!("r{}-{}", std::process::id(), self.serial)
+            }
         } else {
             r.turn.clone()
         };
@@ -322,11 +472,18 @@ impl Provider for Bridge {
             ))
             .map_err(|_| "provider writer full or closed")?;
         r.turn = run.clone();
-        r.model = self.name.clone();
+        if r.model.is_empty() {
+            r.model = self.name.clone();
+        }
         if op != "interrupt" {
             r.failed = false;
             let text = if display.is_empty() { text } else { &display };
-            r.put_at(&run, &format!("prompt-{}", self.serial), "you", text, false);
+            let key = if self.name == "touchstone" {
+                "prompt-user".into()
+            } else {
+                format!("prompt-{}", self.serial)
+            };
+            r.put_at(&run, &key, "you", text, false);
         }
         Ok(())
     }
@@ -336,23 +493,56 @@ impl Provider for Bridge {
         if run.starts_with('c') && v.get("event").is_some_and(|e| e.equals_str("control")) {
             if let Some(reply) = self.controls.resolve(&run, Instant::now(), |_| {}) {
                 let result = match (v.get("result"), v.get("error")) {
-                    (Some(data), None) if data.raw().len() <= CONTROL_LIMIT => Ok(data.raw_id()),
+                    (Some(data), None)
+                        if self.name == "touchstone" || data.raw().len() <= CONTROL_LIMIT =>
+                    {
+                        Ok(data.raw_id())
+                    }
                     (Some(_), None) => Err("control result exceeds 1 MiB".into()),
-                    (None, Some(error)) if error.raw().len() <= CONTROL_LIMIT => {
+                    (None, Some(error))
+                        if self.name == "touchstone" || error.raw().len() <= CONTROL_LIMIT =>
+                    {
                         Err(crate::json::decode(error))
                     }
                     _ => Err("invalid control reply".into()),
                 };
                 match reply {
+                    Reply::Prepared(slot) => {
+                        if let Ok(raw) = result
+                            && let Some(room) = rooms.get_mut(slot)
+                            && activity::prepared(room, &raw)
+                        {
+                            return Ok(Change::All);
+                        }
+                    }
+                    Reply::Tasks(tx) => {
+                        let _ = tx.try_send(result.and_then(|s| activity::snapshot(&s)));
+                    }
                     Reply::Data(tx) => {
                         let _ = tx.try_send(result);
                     }
-                    Reply::Models(tx) => {
-                        let _ = tx.try_send(result.and_then(|s| Choices::models(&s)));
+                    // The text is for a person. Anything else is a broken reply.
+                    Reply::Text(tx) => {
+                        let _ = tx.try_send(result.and_then(|raw| {
+                            Value::parse(raw.as_bytes())
+                                .ok()
+                                .filter(|v| v.raw()[0] == b'"')
+                                .map(crate::json::decode)
+                                .ok_or_else(|| "invalid reference reply".into())
+                        }));
+                    }
+                    Reply::Catalog(kind, tx) => {
+                        let _ = tx.try_send(result.and_then(|s| match kind {
+                            Kind::Model => Choices::models(&s),
+                            Kind::Skill => Choices::skills(&s),
+                        }));
                     }
                 }
             }
             return Ok(Change::None);
+        }
+        if let Some(change) = self.activity(rooms, &run, v) {
+            return Ok(change);
         }
         // Process activity can outlive the turn that started it.
         if v.get("event").is_some_and(|e| e.equals_str("background"))
@@ -370,10 +560,12 @@ impl Provider for Bridge {
             }
             return Ok(Change::None);
         }
-        let Some(slot) = rooms
-            .iter()
-            .position(|r| !run.is_empty() && (r.turn == run || r.observer.as_ref() == Some(&run)))
-        else {
+        let Some(slot) = rooms.iter().position(|r| {
+            !run.is_empty()
+                && (r.turn == run
+                    || r.observer.as_ref() == Some(&run)
+                    || r.follow_up.as_ref() == Some(&run))
+        }) else {
             return Ok(Change::None);
         };
         let thread = v.text("thread");
@@ -390,21 +582,24 @@ impl Provider for Bridge {
                 || (!rooms[slot].thread.is_empty() && rooms[slot].thread != thread))
         {
             let r = &mut rooms[slot];
-            self.approvals.retain(|(n, _)| *n != slot);
-            r.question = None;
+            self.close_question(slot, r, &run);
             r.error("Provider reported an inconsistent thread ID");
             r.turn.clear();
             return Ok(Change::All);
         }
         let r = &mut rooms[slot];
+        // An adapter is not asked for older history again, so what leaves
+        // this room's window is written to a file and not dropped. A slot
+        // that follows another program's record keeps the window alone:
+        // that record is the history and may grow for as long as it runs.
+        r.whole = r.whole || r.observer.is_none();
         let new = !thread.is_empty() && r.thread.is_empty();
         if new {
             r.thread = thread;
         }
         let event = v.text("event");
         if matches!(event.as_str(), "done" | "error") {
-            self.approvals.retain(|(n, _)| *n != slot);
-            r.question = None;
+            self.close_question(slot, r, &run);
         }
         if observed && matches!(event.as_str(), "done" | "error") {
             r.observer = Some(String::new());
@@ -429,7 +624,7 @@ impl Provider for Bridge {
                 self.serial += 1;
                 let n = self.serial;
                 r.question = Some(n);
-                self.approvals.push((slot, id));
+                self.approvals.push((slot, run.clone(), id));
                 r.note("request", &format!("{text}\n/allow {n}    /deny {n}"));
             }
             "cancelled" if !observed => {
@@ -437,7 +632,7 @@ impl Provider for Bridge {
                 let Some(i) = self
                     .approvals
                     .iter()
-                    .position(|(n, key)| *n == slot && *key == id)
+                    .position(|(n, owner, key)| *n == slot && *owner == run && *key == id)
                 else {
                     return Ok(Change::None);
                 };
@@ -450,7 +645,13 @@ impl Provider for Bridge {
                 r.title = wire::label(&v.text("title"));
                 r.dropped |= v.get("partial").is_some_and(|x| x.raw() == b"true");
             }
-            "session" => {}
+            "session" | "settings" if !observed => {
+                activity::settings(r, v);
+            }
+            "skills_changed" if !observed => {
+                r.generation += 1;
+                r.skills = Choices::default();
+            }
             "delta" | "item" => {
                 let kind = match v.text("kind").as_str() {
                     "you" if observed => "you",
@@ -465,7 +666,33 @@ impl Provider for Bridge {
                 if !valid(&id) {
                     return Err("provider item needs an id".into());
                 }
-                if observed {
+                // A file and a byte range stand in place of the text. Roost
+                // records where the bytes are and reads none of them here.
+                if let Some(file) = v.get("file") {
+                    let turn = v.text("turn");
+                    let scope = if !observed {
+                        run.as_str()
+                    } else if valid(&turn) {
+                        turn.as_str()
+                    } else {
+                        ""
+                    };
+                    let at = v
+                        .get("at")
+                        .and_then(|x| x.raw_id().parse::<u64>().ok())
+                        .filter(|t| observed && *t > 0);
+                    let range = tools::range(v);
+                    if event != "item"
+                        || !file.raw().starts_with(b"\"")
+                        || !range.is_some_and(|range| {
+                            r.file_at(scope, &id, kind, &crate::json::decode(file), range, at)
+                        })
+                    {
+                        return Err(
+                            "provider item needs a regular file that holds start..end".into()
+                        );
+                    }
+                } else if observed {
                     let turn = v.text("turn");
                     let at = v
                         .get("at")
@@ -486,12 +713,39 @@ impl Provider for Bridge {
                     return Ok(Change::Slot(slot));
                 }
             }
+            // A call and its result share the provider's call ID.
+            "tool" => {
+                let turn = v.text("turn");
+                let at = v
+                    .get("at")
+                    .and_then(|x| x.raw_id().parse::<u64>().ok())
+                    .filter(|t| observed && *t > 0);
+                let scope = if !observed {
+                    run.as_str()
+                } else if valid(&turn) {
+                    turn.as_str()
+                } else {
+                    ""
+                };
+                if !tools::record(r, scope, v, at, ("", "")) {
+                    return Err("provider tool event needs an id and, if it names one, a regular file that holds start..end".into());
+                }
+                if !new {
+                    return Ok(Change::Slot(slot));
+                }
+            }
             "usage" => r.usage = wire::label(&v.text("text")),
             "error" => {
+                if !observed {
+                    r.settle(&run);
+                }
                 r.error(&v.text("text"));
                 r.turn.clear();
             }
             "done" => {
+                if !observed {
+                    r.settle(&run);
+                }
                 r.turn.clear();
                 if v.text("status") == "interrupted" {
                     r.pause();
@@ -505,4 +759,188 @@ impl Provider for Bridge {
 }
 fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "bounded fixtures"
+)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{Receiver, sync_channel};
+
+    const GREETING: &[u8] =
+        b"{\"version\":1,\"provider\":\"keeper\",\"capabilities\":[\"resume\"]}\n";
+
+    fn started() -> (Bridge, Vec<Room>, String, Receiver<String>) {
+        let (tx, rx) = sync_channel(8);
+        let mut bridge = hello(tx, GREETING).unwrap();
+        let mut rooms = vec![Room::default()];
+        bridge.act(&mut rooms, 0, Action::Send("hello")).unwrap();
+        let run = Value::parse(rx.try_recv().unwrap().as_bytes())
+            .unwrap()
+            .text("run");
+        (bridge, rooms, run, rx)
+    }
+
+    fn fixture(name: &str, text: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("roost-bridge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.into_os_string().into_string().unwrap()
+    }
+
+    /// The file is sparse. The bridge asks once whether it holds the range,
+    /// records where the bytes are and reads none of them.
+    #[test]
+    fn an_item_naming_a_file_is_held_by_position() {
+        let (mut bridge, mut rooms, run, _rx) = started();
+        let path = fixture("answer.md", "");
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(200_003).unwrap();
+        let mut event = |rest: &str| {
+            bridge.event(
+                &mut rooms,
+                &format!(r#"{{"event":"item","run":"{run}","id":"answer","kind":"agent",{rest}}}"#),
+            )
+        };
+        assert!(matches!(
+            event(r#""text":"a preview""#),
+            Ok(Change::Slot(0))
+        ));
+        let sent = event(&format!(r#""file":"{path}","start":3,"end":200003"#));
+        assert!(matches!(sent, Ok(Change::Slot(0))));
+        let past = format!(r#""file":"{path}","start":3,"end":200004"#);
+        let vast = format!(r#""file":"{path}","start":0,"end":18446744073709551615"#);
+        for bad in [
+            past.as_str(),
+            vast.as_str(),
+            r#""file":"/nowhere/answer.md","start":0,"end":1"#,
+            r#""file":"/nowhere/answer.md","start":0,"end":18446744073709551615"#,
+            r#""file":"relative.md","start":0,"end":1"#,
+            r#""file":"/a.md","start":2,"end":1"#,
+            r#""file":"/a.md","start":0"#,
+            r#""file":"/a.md","start":"0","end":"1""#,
+            r#""file":7,"start":0,"end":1"#,
+            r#""file":"/a.md","start":-1,"end":1"#,
+        ] {
+            assert!(event(bad).is_err(), "{bad}");
+        }
+        let delta = format!(
+            r#"{{"event":"delta","run":"{run}","id":"more","kind":"agent","file":"/a.md","start":0,"end":1}}"#
+        );
+        assert!(bridge.event(&mut rooms, &delta).is_err());
+        // The prompt and the answer. The file takes the preview's place as
+        // one entry, whatever its length.
+        let room = &rooms[0];
+        assert_eq!(room.entries.len(), 2);
+        let answer = &room.entries[1];
+        let source = answer.source.as_ref().unwrap();
+        assert!(*source.path == *path && source.item == (3..200_003));
+        assert_eq!((source.page.clone(), source.count()), (3..200_003, 4));
+        assert!(!answer.gone && !answer.clipped && answer.body.is_empty());
+        assert!(answer.key == "answer" && answer.turn == run && room.whole);
+    }
+
+    /// The record holds the head of the output and names the file. The
+    /// export a search reads carries every byte, a bounded page at a time.
+    #[test]
+    fn tool_output_naming_a_file_stays_in_the_file_and_is_exported_whole() {
+        let (mut bridge, mut rooms, run, _rx) = started();
+        let long: String = (0..9000).map(|n| format!("row {n:04}\n")).collect();
+        let path = fixture("output", &format!("HEAD{long}TAIL"));
+        let mut event = |id: &str, rest: &str| {
+            bridge.event(
+                &mut rooms,
+                &format!(
+                    r#"{{"event":"tool","run":"{run}","id":"{id}","name":"Shell","status":"completed",{rest}}}"#
+                ),
+            )
+        };
+        let short = format!(r#""file":"{path}","start":4,"end":22"#);
+        assert!(event("short", &short).is_ok());
+        let whole = format!(r#""file":"{path}","start":4,"end":{}"#, 4 + long.len());
+        assert!(event("whole", &whole).is_ok());
+        assert!(event("bad", r#""file":"relative","start":0,"end":1"#).is_err());
+        // A file that does not hold the range refuses the event.
+        let missing = r#""file":"/nowhere/output","start":0,"end":9"#;
+        assert!(event("missing", missing).is_err());
+        let past = format!(r#""file":"{path}","start":4,"end":{}"#, long.len() + 9);
+        assert!(event("past", &past).is_err());
+        let body = |key: &str| {
+            let entry = rooms[0].entries.iter().find(|m| m.key == key).unwrap();
+            entry.body.clone()
+        };
+        assert!(
+            body("short").ends_with("\nrow 0000\nrow 0001\n"),
+            "{}",
+            body("short")
+        );
+        let whole = body("whole");
+        assert!(whole.contains("row 0000\n") && !whole.contains("HEAD"));
+        assert!(!whole.contains("[item clipped]") && !whole.contains("row 8999"));
+        assert!(
+            whole.len() < 6 * 1024,
+            "the record holds a head, not the output"
+        );
+        // The head ends with one line: how much there is and how to see it.
+        assert!(
+            whole.ends_with(
+                "… [the first 4096 of 81000 bytes · open details and press Enter for all]"
+            ),
+            "{}",
+            &whole[whole.len() - 90..]
+        );
+        let kept = crate::data::activity::kept(&whole).unwrap();
+        assert_eq!((&*kept.path, kept.item.clone()), (path.as_str(), 4..81_004));
+        assert!(
+            !rooms[0]
+                .entries
+                .iter()
+                .any(|m| m.key == "missing" || m.key == "past")
+        );
+        assert!(!rooms[0].dropped);
+        let mut cursor = String::new();
+        let mut rows = Vec::new();
+        loop {
+            let (tx, rx) = sync_channel(1);
+            bridge.page(&rooms[0], &cursor, tx).unwrap();
+            let page = rx.recv().unwrap().unwrap();
+            assert!(page.rows.len() < 300 * 1024);
+            let mut written = Vec::new();
+            page.write(&mut written).unwrap();
+            rows.extend(
+                String::from_utf8(written)
+                    .unwrap()
+                    .lines()
+                    .map(String::from),
+            );
+            if page.next.is_empty() {
+                break;
+            }
+            assert_ne!(page.next, cursor);
+            cursor = page.next;
+        }
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|row| Value::parse(row.as_bytes()).unwrap())
+            .filter(|row| row.text("id") == "whole")
+            .map(|row| row.text("text"))
+            .collect();
+        assert!(
+            texts.len() == 3 && texts[2].starts_with("Shell"),
+            "{}",
+            texts.len()
+        );
+        assert_eq!(format!("{}{}", texts[1], texts[0]), long);
+        // The record's row leaves the output to the pages: one hit a line.
+        assert!(
+            !texts[2].contains(&long[..40]),
+            "{}",
+            &texts[2][..200.min(texts[2].len())]
+        );
+    }
 }

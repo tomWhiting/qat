@@ -2,10 +2,13 @@
 use super::*;
 use message::Limited;
 
-struct Rail<'a, W>(&'a mut W);
+/// Rows of code beside a rail. The flag says the first of them continues
+/// a row that is already begun, so no line feed goes before it.
+pub(super) struct Rail<'a, W>(pub(super) &'a mut W, pub(super) bool);
 impl<W: Write> RowSink for Rail<'_, W> {
     fn writer(&mut self, _: usize) -> io::Result<impl Write + '_> {
-        write!(self.0, "\n│ ")?;
+        let begun = std::mem::take(&mut self.1);
+        write!(self.0, "{}│ ", if begun { "" } else { "\n" })?;
         Ok(&mut *self.0)
     }
 }
@@ -38,7 +41,7 @@ fn fence(info: &str, body: &str, cols: usize, out: &mut impl Write) -> io::Resul
     )?;
     Line::new(bytes, cols.saturating_sub(2), Label::Off)
         .with_breaks()
-        .paint_rows(&mut Rail(out), 0, 0, usize::MAX)?;
+        .paint_rows(&mut Rail(out, false), 0, 0, usize::MAX)?;
     write!(out, "\n{DIM}╰─{RESET}")
 }
 

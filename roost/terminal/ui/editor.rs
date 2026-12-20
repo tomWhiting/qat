@@ -1,16 +1,24 @@
 //! Prompt editing and recall for one conversation.
 use super::*;
+use bindings::BACKSPACE_WORD;
 
-const MAX_STASH: usize = 32;
+#[derive(Clone, Copy, Default)]
+pub(super) enum AfterSpeech {
+    #[default]
+    Review,
+    Send,
+    Queue,
+}
 
 /// Only the recogniser-owned suffix may be replaced. Once the user edits
 /// it the visible words belong to them, including intentional deletions.
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "current and last edited recognition snapshots, each at most 128 KiB"
+    reason = "current and last edited recognition snapshots"
 )]
 struct Take {
+    after: AfterSpeech,
     end: usize,
     tail: usize,
     previous: String,
@@ -21,6 +29,8 @@ struct Take {
 
 impl Take {
     fn edit(&mut self, from: usize, to: usize, inserted: usize) {
+        // A keystroke after Send changes the draft the user approved.
+        self.after = AfterSpeech::Review;
         self.touched = true;
         if from > self.end {
             return;
@@ -90,16 +100,10 @@ struct Stashed {
     recall: Option<Recall>,
 }
 
-impl Stashed {
-    fn bytes(&self) -> usize {
-        self.prompt.text.len() + self.recall.as_ref().map_or(0, |r| r.original.text.len())
-    }
-}
-
 #[derive(Default)]
 #[expect(
     clippy::disallowed_types,
-    reason = "one prompt and recall scratch, plus history and stash each capped at 32 entries and 128 KiB per slot"
+    reason = "one draft, explicit stashes and a rolling recall cache per slot"
 )]
 pub(super) struct Draft {
     pub(super) text: Vec<u8>,
@@ -115,12 +119,22 @@ pub(super) struct Draft {
     pub(super) legacy_name: String,
     // Local IDs only. Never keep inactive transcript bodies or styles.
     pub(super) fold_exceptions: Vec<u64>,
+    /// Calls opened or closed against the pane's setting, by local ID.
+    pub(super) open_calls: Vec<u64>,
     pub(super) selection: Option<u64>,
     take: Option<Take>,
 }
 impl Draft {
     pub(super) fn listening(&self) -> bool {
         self.take.is_some()
+    }
+    pub(super) fn after_speech(&self) -> AfterSpeech {
+        self.take.as_ref().map_or(AfterSpeech::Review, |t| t.after)
+    }
+    pub(super) fn set_after_speech(&mut self, after: AfterSpeech) {
+        if let Some(take) = &mut self.take {
+            take.after = after;
+        }
     }
     pub(super) fn listen(&mut self) {
         self.take = Some(Take {
@@ -142,9 +156,7 @@ impl Draft {
         let take = self.take.as_mut().ok_or("Dictation no longer active")?;
         let start = take.end - take.tail;
         let rest = take.suffix(&text);
-        if self.text.len() - take.tail + rest.len() > PROMPT {
-            return Err("Dictation exceeds remaining draft space");
-        }
+
         let same = self.text[start..take.end]
             .iter()
             .zip(rest.bytes())
@@ -207,7 +219,7 @@ impl Draft {
 
     /// Replace a typed command or prefill an empty editor after a stash.
     pub(super) fn replace_command(&mut self, prefix: &str) -> bool {
-        if self.listening() || self.overflow || self.pasted || prefix.len() > PROMPT {
+        if self.listening() || self.overflow || self.pasted {
             return false;
         }
         self.text.clear();
@@ -231,12 +243,6 @@ impl Draft {
             }
             self.accepted();
             return "Prompt restored";
-        }
-        let used = self.stash.iter().map(Stashed::bytes).sum::<usize>()
-            + self.text.len()
-            + self.recall.as_ref().map_or(0, |r| r.original.text.len());
-        if self.stash.len() >= MAX_STASH || used > PROMPT {
-            return "Stash full · draft unchanged";
         }
         // A heavily edited prompt can retain far more capacity than its text.
         self.text.shrink_to_fit();
@@ -266,7 +272,8 @@ impl Draft {
         let mut sent = std::mem::take(&mut self.text);
         if self.history.last() != Some(&sent) {
             while self.history.len() >= 32
-                || self.history.iter().map(|s| s.len()).sum::<usize>() + sent.len() > PROMPT
+                || (!self.history.is_empty()
+                    && self.history.iter().map(|s| s.len()).sum::<usize>() + sent.len() > PROMPT)
             {
                 self.history.remove(0);
             }
@@ -390,6 +397,29 @@ impl Draft {
         }
         i
     }
+    // A word is a run of non-whitespace. Keep punctuation, combining marks
+    // and emoji sequences with their neighbours, and cross hard breaks.
+    fn word_left(&self) -> usize {
+        let Ok(before) = std::str::from_utf8(&self.text[..self.caret]) else {
+            return self.caret;
+        };
+        before
+            .trim_end()
+            .trim_end_matches(|c: char| !c.is_whitespace())
+            .len()
+    }
+
+    fn word_right(&self) -> usize {
+        let Ok(after) = std::str::from_utf8(&self.text[self.caret..]) else {
+            return self.caret;
+        };
+        self.text.len()
+            - after
+                .trim_start()
+                .trim_start_matches(|c: char| !c.is_whitespace())
+                .len()
+    }
+
     pub(super) fn select_key(
         &mut self,
         selection: &mut selection::Selection,
@@ -403,8 +433,10 @@ impl Draft {
         let range = selection.draft(&self.text);
         if let Input::Key(
             k @ (Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down),
-            Mods::SHIFT,
+            mods,
         ) = input
+            && (mods == Mods::SHIFT
+                || (matches!(k, Key::Left | Key::Right) && mods == Mods::SHIFT.union(Mods::ALT)))
         {
             let anchor = range.map_or(self.caret, |r| {
                 if r.start == self.caret {
@@ -416,6 +448,7 @@ impl Draft {
             match k {
                 Key::Up | Key::Down => self.vertical(k == Key::Down),
                 Key::End => self.caret = self.text.len(),
+                _ if mods.contains(Mods::ALT) => self.edit(Input::Key(k, Mods::ALT)),
                 _ => self.edit(Input::Key(k, Mods::NONE)),
             }
             selection.span(anchor, self.caret);
@@ -432,12 +465,18 @@ impl Draft {
                     selection.clear_draft();
                     return true;
                 }
-                Input::Byte(8 | 15 | 32..=255) | Input::Key(Key::Delete, _) | Input::PasteStart => {
+                Input::Byte(8 | 15 | 32..=255)
+                | Input::Key(Key::Delete, _)
+                | BACKSPACE_WORD
+                | Input::PasteStart => {
                     self.caret = range.start;
                     self.changed(range.start, range.end, 0);
                     self.text.drain(range);
                     selection.clear_draft();
-                    if matches!(input, Input::Byte(8 | 127) | Input::Key(Key::Delete, _)) {
+                    if matches!(
+                        input,
+                        Input::Byte(8 | 127) | Input::Key(Key::Delete, _) | BACKSPACE_WORD
+                    ) {
                         if self.text.is_empty() {
                             self.pasted = false;
                             self.resume_id = false;
@@ -452,6 +491,8 @@ impl Draft {
     }
     pub(super) fn edit(&mut self, input: Input) {
         match input {
+            Input::Key(Key::Left, Mods::ALT) => self.caret = self.word_left(),
+            Input::Key(Key::Right, Mods::ALT) => self.caret = self.word_right(),
             Input::Key(Key::Left, _) => self.caret = self.previous(),
             Input::Key(Key::Right, _) => self.caret = self.next(),
             Input::Key(Key::Home, _) | Input::Byte(1) => self.caret = 0,
@@ -464,16 +505,20 @@ impl Draft {
                 self.changed(0, self.text.len(), 0);
                 self.restore(Scratch::default());
             }
-            Input::Byte(8 | 127) if self.caret > 0 => {
-                let prev = self.previous();
-                self.changed(prev, self.caret, 0);
-                self.text.drain(prev..self.caret);
-                self.caret = prev;
-            }
-            Input::Key(Key::Delete, _) => {
-                let next = self.next();
-                self.changed(self.caret, next, 0);
-                self.text.drain(self.caret..next);
+            Input::Byte(8 | 127) | BACKSPACE_WORD | Input::Key(Key::Delete, _) => {
+                let to = match input {
+                    BACKSPACE_WORD => self.word_left(),
+                    Input::Key(Key::Delete, Mods::ALT) => self.word_right(),
+                    Input::Key(Key::Delete, _) => self.next(),
+                    _ => self.previous(),
+                };
+                if to != self.caret {
+                    let start = self.caret.min(to);
+                    let end = self.caret.max(to);
+                    self.changed(start, end, 0);
+                    self.text.drain(start..end);
+                    self.caret = start;
+                }
             }
             Input::PasteStart => {
                 // Pasting an ID after an explicitly typed /resume is useful.
@@ -493,10 +538,6 @@ impl Draft {
         }
     }
     fn insert(&mut self, b: u8) {
-        if self.text.len() == PROMPT {
-            self.overflow = true;
-            return;
-        }
         self.changed(self.caret, self.caret, 1);
         self.text.insert(self.caret, b);
         self.caret += 1;
@@ -506,6 +547,36 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_edits_cross_lines_without_splitting_unicode_or_overdeleting_selection() {
+        let mut d = Draft::default();
+        type_text(&mut d, "cafe\u{301}  東京");
+        d.edit(Input::Byte(15));
+        type_text(&mut d, "  🐦\u{200d}🔥\u{3000}end");
+        let left = Input::Key(Key::Left, Mods::ALT);
+        let right = Input::Key(Key::Right, Mods::ALT);
+        d.edit(left);
+        d.edit(left);
+        assert_eq!(&d.text[d.caret..], "🐦\u{200d}🔥\u{3000}end".as_bytes());
+        d.edit(BACKSPACE_WORD);
+        assert_eq!(d.text, "cafe\u{301}  🐦\u{200d}🔥\u{3000}end".as_bytes());
+        d.edit(left);
+        assert_eq!(d.caret, 0);
+        d.edit(BACKSPACE_WORD);
+        d.edit(Input::Byte(127));
+        d.edit(right);
+        assert_eq!(d.caret, "cafe\u{301}".len());
+        let mut selection = selection::Selection::default();
+        assert!(d.select_key(
+            &mut selection,
+            Input::Key(Key::Right, Mods::ALT.union(Mods::SHIFT))
+        ));
+        assert!(d.select_key(&mut selection, BACKSPACE_WORD));
+        assert_eq!(d.text, "cafe\u{301}\u{3000}end".as_bytes());
+        d.edit(Input::Key(Key::Delete, Mods::ALT));
+        assert_eq!(d.text, "cafe\u{301}".as_bytes());
+    }
 
     #[test]
     fn streamed_revisions_follow_the_insertion_and_keep_the_caret() {
@@ -537,8 +608,8 @@ mod tests {
         type_text(&mut d, "ok");
         d.listen();
         d.recognise(" preview".into()).unwrap();
-        assert!(d.recognise("x".repeat(PROMPT)).is_err());
-        assert_eq!(d.text, b"ok preview");
+        d.recognise("x".repeat(PROMPT)).unwrap();
+        assert_eq!(d.text.len(), PROMPT + 2);
         assert!(!d.stop_listening(true));
         assert_eq!(d.text, b"ok");
         assert_eq!(d.caret, 2);
@@ -610,27 +681,23 @@ mod tests {
     }
 
     #[test]
-    fn overflow_is_preserved_and_byte_limit_never_evicts() {
+    fn large_draft_survives_stash_and_recall() {
         let mut d = Draft::default();
         d.text.resize(PROMPT, b'x');
         d.caret = PROMPT;
         d.edit(Input::Pasted(b'!'));
         d.stash();
+        d.accepted();
         assert!(!d.overflow);
-        type_text(&mut d, "y");
-        d.stash();
-        assert_eq!(d.text, b"y");
-        assert_eq!(d.caret, 1);
-        assert_eq!(d.stash_len(), 1);
-        d.edit(Input::Byte(21));
-        d.stash();
-        assert!(d.overflow);
-        assert_eq!(d.text.len(), PROMPT);
-        assert_eq!(d.caret, PROMPT);
+        assert_eq!(d.caret, PROMPT + 1);
+        d.remember();
+        d.edit(Input::Byte(18));
+        assert_eq!(d.text.len(), PROMPT + 1);
+        assert_eq!(d.text.last(), Some(&b'!'));
     }
 
     #[test]
-    fn count_limit_preserves_both_active_and_oldest_draft() {
+    fn stashes_restore_in_reverse_order() {
         let mut d = Draft::default();
         for byte in b'A'..b'A' + 32 {
             d.edit(Input::Byte(byte));
@@ -638,6 +705,7 @@ mod tests {
         }
         type_text(&mut d, "keep");
         d.stash();
+        d.accepted();
         assert_eq!(d.text, b"keep");
         for byte in (b'A'..b'A' + 32).rev() {
             d.accepted();
@@ -665,14 +733,15 @@ mod tests {
     }
 
     #[test]
-    fn suspended_recall_counts_its_original_in_the_stash_budget() {
+    fn suspended_recall_preserves_a_large_original() {
         let mut d = Draft::default();
         type_text(&mut d, "hi");
         d.remember();
         d.text.resize(PROMPT - 1, b'x');
         d.edit(Input::Byte(18));
         d.stash();
-        assert_eq!(d.stash_len(), 0);
+        assert_eq!(d.stash_len(), 1);
+        d.accepted();
         assert_eq!(d.text, b"hi");
         d.edit(Input::Byte(20));
         assert_eq!(d.text.len(), PROMPT - 1);

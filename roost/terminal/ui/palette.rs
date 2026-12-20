@@ -25,7 +25,16 @@ enum Action {
     Launch(Goal, bool),
     Start(&'static str, Goal, bool),
     Live(usize, usize),
+    Link(bool),
     Attention,
+    Document,
+    Assign(&'static str),
+    Run(&'static str),
+    Info,
+    Binding(&'static str),
+    Unavailable,
+    Permission,
+    Effort,
     Model,
     Skill,
     Voice(&'static str),
@@ -33,8 +42,14 @@ enum Action {
 }
 use Action::*;
 
+#[path = "links.rs"]
+mod links;
+pub(crate) use links::open_command;
+pub(super) mod guide;
 mod local;
 use local::LOCAL;
+#[path = "palette/settings.rs"]
+mod choices;
 mod overlay;
 
 #[expect(
@@ -53,6 +68,9 @@ struct Entry {
     reason = "local actions plus one compiled catalogue, or up to 256 provider choices"
 )]
 pub(super) struct Palette {
+    group: usize,
+    options: choices::Options,
+    link: Option<String>,
     entries: Vec<Entry>,
     hosts: Vec<Endpoint>,
     routing: Option<(Goal, bool)>,
@@ -72,8 +90,11 @@ pub(super) struct Palette {
     reason = "bounded catalogue labels, 128-byte query and one 4096-byte argument"
 )]
 impl Palette {
-    pub(super) fn new(provider: &str) -> Self {
-        let mut p = Self {
+    fn empty() -> Self {
+        Self {
+            group: 0,
+            options: Default::default(),
+            link: None,
             entries: Vec::new(),
             hosts: Vec::new(),
             routing: None,
@@ -85,20 +106,28 @@ impl Palette {
             heading: "Commands",
             empty: "No matches".into(),
             error: "",
-        };
+        }
+    }
+    pub(super) fn new(provider: &str) -> Self {
+        let mut p = Self::empty();
         let has = |cap| provider.split_whitespace().skip(1).any(|word| word == cap);
         for &(title, hint, terms, action) in LOCAL {
             let available = match action {
                 Browse("model") => has("models") || protocol::legacy_models(provider),
+                Browse("permissions" | "effort") => {
+                    !has("observe") && (has("models") || has("permissions") || has("effort"))
+                }
                 Browse("skills") => has("skills"),
+                Run("review-touchstone" | "touchstone") => true,
+                Run("subagents") => has("tasks"),
                 Launch(..) | Browse("device") => launch::can_route(provider),
                 Shortcut("fork" | "edit") => has("fork"),
                 Shortcut("recent") => has("recent"),
                 Prompt("resume") => has("resume") && !has("observe"),
                 Shortcut("reply") => has("approval") || has("approvals") || has("questions"),
-                Prompt("interrupt") => has("interrupt"),
-                Prompt("me") => true,
-                Prompt(_) | Shortcut("new") => !has("observe"),
+                Run("interrupt") => has("interrupt"),
+                Run("keys" | "reload") | Prompt("me") => true,
+                Run(_) | Prompt(_) | Shortcut("new") => !has("observe"),
                 _ => true,
             };
             if !available {
@@ -106,6 +135,10 @@ impl Palette {
             }
             if let Launch(goal, path) = action {
                 for b in launch::BUILTINS {
+                    // Native Touchstone supports opening a known ID, not saved-session enumeration.
+                    if b.key == "touchstone" && matches!(goal, Goal::Saved) {
+                        continue;
+                    }
                     p.add(
                         title.replace("{}", b.name),
                         hint,
@@ -161,6 +194,96 @@ impl Palette {
         p
     }
 
+    pub(super) fn open(v: &mut View) -> Self {
+        let mut p = Self::new(&v.provider);
+        for entry in &mut p.entries {
+            if let Shortcut(name) = entry.action {
+                entry.hint = v.keymap.hint(name);
+                entry.terms.push(' ');
+                entry.terms.push_str(&entry.hint.to_lowercase());
+            }
+        }
+        p.voice_choices(v, false);
+        p.filter();
+        if v.provider.split_whitespace().skip(1).any(|c| c == "skills") {
+            if let Some((at, data)) = &v.catalog
+                && at.elapsed() < Duration::from_secs(30)
+            {
+                p.loading = Some("shortcuts");
+                p.catalog(data);
+            } else if v.request_catalog() {
+                p.loading = Some("shortcuts");
+            }
+        }
+        p
+    }
+    pub(super) fn help(v: &View) -> Self {
+        let mut p = Self::empty();
+        p.heading = "Help";
+        for &(name, description) in guide::GUIDE {
+            let hint = v.keymap.hint(name);
+            let aliases = LOCAL
+                .iter()
+                .find(|(_, _, _, a)| matches!(a, Shortcut(n) if *n == name))
+                .map_or(String::new(), |(title, _, terms, _)| {
+                    format!("{title} {terms}")
+                });
+            p.add(
+                format!("{name}   {description}"),
+                &hint,
+                &format!("{hint} {aliases}"),
+                Binding(name),
+            );
+        }
+        for &line in HELP {
+            p.add(v.keymap.help(line), "", "", Info);
+        }
+        commands::help_entries(|name, doc| p.add(format!("/{name}   {doc}"), "", "", Info));
+        p.filter();
+        p
+    }
+    pub(super) fn documents(page: &str, provider: &str) -> Self {
+        let mut panel = Self::empty();
+        panel.heading = "Touchstones";
+        panel.empty = "No matching documents".into();
+        let scoped = provider.split_whitespace().any(|c| c == "scoped");
+        let interactive = provider.split_whitespace().any(|c| c == "worktree-agent");
+        for line in page.lines().skip(1) {
+            let mut fields = line.split_whitespace();
+            let (Some(id), Some(status), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                continue;
+            }
+            panel.add(format!("{status} · {path}"), id, id, Document);
+            if matches!(status, "accepted" | "pinned" | "proposed" | "declined") {
+                if scoped {
+                    panel.add(
+                        format!("Assign from {status} · {path}"),
+                        id,
+                        id,
+                        Assign("work"),
+                    );
+                }
+                if interactive {
+                    panel.add(
+                        format!("Start agent from {status} · {path}"),
+                        id,
+                        id,
+                        Assign("agent"),
+                    );
+                }
+            }
+        }
+        panel.filter();
+        panel
+    }
+    fn grouped(&self) -> bool {
+        self.heading == "Commands" && self.link.is_none() && !self.prompt
+    }
     fn add(&mut self, title: String, hint: &str, aliases: &str, action: Action) {
         let terms = format!("{title} {aliases}").to_lowercase();
         self.entries.push(Entry {
@@ -201,6 +324,16 @@ impl Palette {
         };
         let query = text.trim().trim_start_matches('/').to_lowercase();
         for (i, e) in self.entries.iter().enumerate() {
+            if self.group != 0
+                && self.group
+                    != match e.action {
+                        Skill | Unavailable => 2,
+                        Native(_) => 3,
+                        _ => 1,
+                    }
+            {
+                continue;
+            }
             if query.split_whitespace().all(|word| e.terms.contains(word)) {
                 // Stable declaration order for ties. Prefer titles over aliases.
                 let rank = if e.terms.starts_with(&query) {
@@ -233,10 +366,41 @@ impl Palette {
         let Some(topic) = self.loading.take() else {
             return false;
         };
-        let mut menu = commands::Menu::browsing(topic);
+        if self.settings_catalog(topic, data) {
+            return true;
+        }
+        let direct = topic == "shortcuts";
+        if direct && (self.prompt || self.heading != "Commands") {
+            return true;
+        }
+        let mut menu = commands::Menu::browsing(if direct { "skills" } else { topic });
         menu.catalog(data);
         let entries = menu.entries.unwrap_or_default();
-        self.empty = if entries.is_empty() {
+        if direct {
+            for (id, desc) in entries {
+                if commands::shortcut(&id) {
+                    self.add(
+                        format!("/{id}"),
+                        if desc.is_empty() { "Skill" } else { &desc },
+                        &desc,
+                        Skill,
+                    );
+                }
+            }
+            for (id, detail) in menu.unavailable {
+                if commands::shortcut(&id) {
+                    self.add(format!("/{id}"), &detail, &detail, Unavailable);
+                }
+            }
+            let selected = self.results.get(self.selected).map(|p| p.1);
+            self.filter();
+            if let Some(index) = selected.and_then(|id| self.results.iter().position(|p| p.1 == id))
+            {
+                self.selected = index;
+            }
+            return true;
+        }
+        self.empty = if entries.is_empty() && menu.unavailable.is_empty() {
             menu.failure
                 .unwrap_or_else(|| "No choices available".into())
         } else {
@@ -249,12 +413,79 @@ impl Palette {
                 self.add(id, &about, &about, Skill);
             }
         }
+        for (id, detail) in menu.unavailable {
+            self.add(id, &detail, &detail, Unavailable);
+        }
+        if topic == "skills" {
+            self.definitions(data);
+        }
         self.filter();
         true
     }
+
+    // Definitions, installed plugins and servers describe the provider.
+    // None are skill invocations or running tasks.
+    fn definitions(&mut self, data: &str) {
+        for (key, name, detail, action) in data
+            .lines()
+            .filter_map(|line| {
+                let (tag, row) = line.split_once('\t')?;
+                let kind = match tag {
+                    "agent" => "Agent definition",
+                    "unavailable-agent" => "Agent definition",
+                    "server" => "Server",
+                    "plugin" => "Plugin",
+                    _ => return None,
+                };
+                let (id, detail) = row.split_once('\t')?;
+                if id.is_empty()
+                    || id.len() > 128
+                    || detail.chars().count() > 128
+                    || row.chars().any(|c| c != '\t' && c.is_control())
+                    || detail.contains('\t')
+                {
+                    return None;
+                }
+                Some((
+                    kind,
+                    id,
+                    detail,
+                    if tag == "unavailable-agent" {
+                        Unavailable
+                    } else {
+                        Info
+                    },
+                ))
+            })
+            .take(256)
+        {
+            self.add(format!("{key} · {name}"), detail, detail, action);
+        }
+    }
+    fn voice_choices(&mut self, v: &View, include_overrides: bool) {
+        for choice in v.voice.choices() {
+            if choice.id.is_empty() && !include_overrides {
+                continue;
+            }
+            let title = if choice.active {
+                format!("✓ {}", choice.title)
+            } else {
+                choice.title.into()
+            };
+            let action = if choice.id.is_empty() {
+                Info
+            } else {
+                Voice(choice.id)
+            };
+            self.add(title, choice.about, choice.id, action);
+        }
+    }
     fn browse(&mut self, topic: &'static str, v: &mut View) -> bool {
         self.entries.clear();
+        self.group = 0;
+        self.loading = None;
         self.editor = Draft::default();
+        self.capture(v);
         self.heading = match topic {
             "device" => {
                 if !v.start_job(Task::Device, "") {
@@ -265,27 +496,23 @@ impl Palette {
                 "Finding sessions…"
             }
             "voice" => {
-                for &(id, mode) in crate::voice::Voice::MODES {
-                    let labels = mode.labels().concat();
-                    let title = if mode == v.voice {
-                        format!("✓ {id}")
-                    } else {
-                        id.into()
-                    };
-                    self.add(title, &labels, id, Voice(id));
-                }
+                self.voice_choices(v, true);
                 "Choose voice mode"
             }
             _ => {
-                if !v.start_job(Task::Catalog, "") {
+                if !v.request_catalog() {
                     return false;
                 }
                 self.loading = Some(topic);
                 self.empty = "Loading…".into();
-                if topic == "model" {
-                    "Choose model"
-                } else {
-                    "Choose skill"
+                match topic {
+                    "model" => "Choose model",
+                    "permissions" => {
+                        self.permission_summary();
+                        "Permissions"
+                    }
+                    "effort" => "Reasoning effort",
+                    _ => "Choose skill",
                 }
             }
         };
@@ -328,12 +555,12 @@ impl Palette {
             let project = format!("{}", endpoint.cwd.display());
             let key = self.hosts.len();
             self.hosts.push(endpoint);
-            for item in slots.children().take(128) {
+            for item in slots.children() {
                 let row = item.value;
                 let Some(n) = row
                     .get("slot")
                     .and_then(|v| v.raw_id().parse::<usize>().ok())
-                    .filter(|i| (1..=128).contains(i))
+                    .filter(|i| *i > 0)
                 else {
                     continue;
                 };
@@ -393,6 +620,35 @@ impl Palette {
         let area = self.area(size);
         let mut accept = false;
         match input {
+            Input::Key(Key::F(1), _) if self.heading == "Help" => return None,
+            Input::Byte(ch @ (b'?' | b':'))
+                if ((ch == b'?' && self.heading == "Help") || (ch == b':' && self.grouped()))
+                    && self.editor.text.is_empty()
+                    && v.drafts[&v.slot].text.is_empty() =>
+            {
+                v.drafts.get_mut(&v.slot).unwrap().edit(input);
+                return None;
+            }
+            Input::Byte(9) | Input::Key(Key::BackTab, _) if self.grouped() => {
+                self.group = (self.group + if input == Input::Byte(9) { 1 } else { 3 }) % 4;
+                self.filter();
+            }
+            Input::Mouse(m)
+                if m.kind == MouseKind::Motion && m.button == Button::None && !self.prompt =>
+            {
+                let (x, y) = (
+                    usize::from(m.col).saturating_sub(1),
+                    usize::from(m.row).saturating_sub(1),
+                );
+                if (area.x + 1..area.x + area.width - 1).contains(&x)
+                    && (area.y + 2..area.y + 2 + area.count).contains(&y)
+                {
+                    let index = area.start + y - area.y - 2;
+                    if index < self.results.len() {
+                        self.selected = index;
+                    }
+                }
+            }
             Input::Key(Key::Escape | Key::F(11), _) | Input::Byte(3 | 4 | 31) => return None,
             Input::Mouse(m) if m.kind == MouseKind::Press && m.mods.is_empty() => {
                 let x = usize::from(m.col).saturating_sub(1);
@@ -403,7 +659,11 @@ impl Palette {
                     {
                         return None;
                     }
-                    if !self.prompt && (area.y + 2..area.y + area.height - 1).contains(&y) {
+                    if !self.prompt
+                        && x > area.x
+                        && x + 1 < area.x + area.width
+                        && (area.y + 2..area.y + 2 + area.count).contains(&y)
+                    {
                         let index = area.start + y - area.y - 2;
                         if index < self.results.len() {
                             self.selected = index;
@@ -420,13 +680,27 @@ impl Palette {
             }
             Input::Key(Key::Up | Key::BackTab, _) if !self.prompt => self.move_by(-1),
             Input::Key(Key::Down, _) | Input::Byte(9) if !self.prompt => self.move_by(1),
-            Input::Key(Key::PageUp, _) if !self.prompt => {
-                self.move_by(-((area.height - 3) as isize))
+            Input::Key(Key::PageUp, _) if !self.prompt => self.move_by(-(area.count as isize)),
+            Input::Key(Key::PageDown, _) if !self.prompt => self.move_by(area.count as isize),
+            Input::Byte(13 | 10) => accept = true,
+            Input::Key(Key::Right, Mods::NONE)
+                if !self.prompt
+                    && self.editor.caret == self.editor.text.len()
+                    && !self.editor.overflow =>
+            {
+                // Optional arguments never stand between a choice and Enter.
+                match self.entry().map(|e| e.action) {
+                    Some(Skill) => {
+                        self.prompt = true;
+                        self.editor = Draft::default();
+                    }
+                    Some(Model) if v.provider.split_whitespace().any(|c| c == "stage-effort") => {
+                        let id = self.entry().unwrap().title.clone();
+                        self.efforts(&id, true);
+                    }
+                    _ => {}
+                }
             }
-            Input::Key(Key::PageDown, _) if !self.prompt => {
-                self.move_by((area.height - 3) as isize)
-            }
-            Input::Byte(13 | 10 | 25) => accept = true,
             Input::Byte(15)
                 if self
                     .entry()
@@ -461,10 +735,13 @@ impl Palette {
             && !self.editor.overflow
             && let Some(entry) = self.entry()
         {
-            let confirm = input == Input::Byte(25);
             let beside = input == Input::Byte(15);
             match entry.action {
-                Live(i, n) if !confirm => {
+                Link(open) if !beside => {
+                    self.follow_link(v, open);
+                    return None;
+                }
+                Live(i, n) => {
                     v.jump = Some(Jump {
                         host: self.hosts[i].clone(),
                         goal: Goal::Live(n),
@@ -472,7 +749,7 @@ impl Palette {
                     });
                     return None;
                 }
-                Start(provider, goal, path) if !confirm => {
+                Start(provider, goal, path) => {
                     if path && !self.prompt {
                         self.prompt = true;
                         self.editor = Draft::default();
@@ -496,10 +773,6 @@ impl Palette {
                     return None;
                 };
                 let value = text.trim();
-                if confirm && matches!(entry.action, Skill | Prompt("name" | "me" | "protocol")) {
-                    v.palette = Some(self);
-                    return None;
-                }
                 let (op, arg) = match entry.action {
                     Prompt(op @ ("name" | "me")) if !value.is_empty() => (op, String::from(value)),
                     Prompt("name" | "me") => {
@@ -520,17 +793,18 @@ impl Palette {
                         }
                     }
                     Prompt("protocol") => ("protocol", String::from(value)),
-                    Prompt(op @ ("send" | "queue")) if confirm => {
-                        if !v.send_message_only(op == "queue") {
-                            self.error = "Type a message in the draft first";
-                        } else {
-                            return None;
-                        }
+                    Assign(mode) if !value.is_empty() => {
+                        ("touchstone", format!("{mode} {} {value}", entry.hint))
+                    }
+                    Assign(_) => {
+                        self.error = "Enter a task";
                         ("", "".into())
                     }
-                    Prompt(op) if confirm => (op, String::new()),
-                    Skill => ("skill", format!("{} {value}", entry.title)),
-                    Native(m) if confirm => {
+                    Skill => (
+                        "skill",
+                        format!("{} {value}", entry.title.trim_start_matches('/')),
+                    ),
+                    Native(m) => {
                         let json = if value.is_empty() { "{}" } else { value };
                         if lodestone_json::Value::parse(json.as_bytes())
                             .is_ok_and(|v| v.raw()[0] == b'{')
@@ -547,7 +821,7 @@ impl Palette {
                     v.execute(op, &arg);
                     return None;
                 }
-            } else if !confirm {
+            } else {
                 match entry.action {
                     Attention => {
                         v.picker = Some(Picker::live(v.slot, &v.provider));
@@ -560,8 +834,49 @@ impl Palette {
                             return None;
                         }
                     }
+                    Run(op @ ("send" | "queue")) => {
+                        if !v.send_message_only(op == "queue") {
+                            v.notice = "Type a message in the draft first".into();
+                        }
+                        return None;
+                    }
+                    Document => {
+                        v.touchstone(&format!("preview {}", entry.hint));
+                        return None;
+                    }
+                    Run(op) => {
+                        v.execute(op, "");
+                        return None;
+                    }
+                    Info | Binding(_) | Unavailable => {}
+                    Effort => {
+                        if self.options.combined {
+                            v.execute("model", &format!("{} {}", self.options.model, entry.title));
+                        } else {
+                            v.execute("effort", &entry.title);
+                        }
+                        return None;
+                    }
                     Model => {
-                        v.execute("model", &entry.title);
+                        if protocol::legacy_models(&v.provider) {
+                            v.execute("model", &entry.title);
+                        } else {
+                            // Apply before returning to the draft so the next
+                            // Enter can send it with the selected model.
+                            v.command("model", &entry.title);
+                        }
+                        return None;
+                    }
+                    Permission => {
+                        v.execute("permission", &entry.title);
+                        return None;
+                    }
+                    Skill => {
+                        v.execute("skill", entry.title.trim_start_matches('/'));
+                        return None;
+                    }
+                    Voice("mic shared") => {
+                        v.execute("voice", "mic shared confirm");
                         return None;
                     }
                     Voice(id) => {
@@ -636,7 +951,7 @@ mod tests {
     fn claude_model_field_and_search_share_the_writable_picker() {
         for provider in ["claude send control models", "claude send control"] {
             let mut p = Palette::new(provider);
-            p.editor.text = b"model".to_vec();
+            p.editor.text = b"model".as_slice().into();
             p.filter();
             assert!(matches!(p.entry().unwrap().action, Browse("model")));
         }
@@ -661,6 +976,7 @@ mod tests {
         for (query, title) in [
             ("new claude", "New Claude session"),
             ("new codex", "New Codex session"),
+            ("new touchstone", "New Touchstone session"),
             ("device", "Device sessions"),
             ("MODEL", "Choose model"),
             ("/skills", "Browse skills"),

@@ -206,6 +206,11 @@ impl View {
                 Input::Key(Key::PageDown, _) | Input::Key(Key::Down, _) => {
                     *offset = offset.saturating_add(1)
                 }
+                // Enter goes on to the whole output when a file holds it.
+                Input::Byte(10 | 13)
+                    if self
+                        .details
+                        .is_some_and(|(id, _)| self.open_output(id, None)) => {}
                 Input::Key(Key::Escape, _) | Input::Byte(12 | 10 | 13) => self.details = None,
                 _ => {}
             }
@@ -223,6 +228,9 @@ impl View {
             .filter(|k| self.messages.contains_key(k))
             .or_else(|| self.messages.keys().next_back().copied())
         {
+            // Hold the call itself, not its place in a group, so the view
+            // cannot come to show another call.
+            let id = self.messages[&id].subject().map_or(id, |call| call.id);
             self.details = Some((id, 0));
         } else {
             self.notice = "No messages yet".into()
@@ -249,10 +257,20 @@ impl View {
                 meta.recipient(&self.default_agent)
             ),
         )?;
-        let Some(msg) = self.messages.get(&id) else {
+        // The message with this ID, or the group that holds the call with
+        // it. A call that has gone is reported, never replaced by another.
+        let held = self
+            .messages
+            .range(..=id)
+            .next_back()
+            .and_then(|(&at, msg)| {
+                let call = msg.calls.iter().find(|call| call.id == id);
+                (call.is_some() || (at == id && msg.calls.is_empty())).then_some((msg, call))
+            });
+        let Some((msg, call)) = held else {
             return field(rows, 1, w, DIM, "Item evicted · Esc back");
         };
-        let at = msg.observed;
+        let at = call.map_or(msg.observed, |c| c.observed);
         let time = if let Some((year, month, day)) = date(at, self.offset).filter(|_| at != 0) {
             let z = self.offset.abs() / 60;
             format!(
@@ -265,22 +283,47 @@ impl View {
         } else {
             "unavailable".into()
         };
-        let text = format!(
+        let body = call.map_or(msg.body.as_str(), |c| c.body.as_str());
+        let mut text = format!(
             "Kind     {}\nTime     {}\nThread   {}\nTurn     {}\nItem     {}\nModel    {}\nDisplay  {} bytes · {} lines\n{}",
             msg.kind,
             time,
             meta.thread,
             msg.turn,
-            msg.key,
+            call.map_or(msg.key.as_str(), |c| c.key.as_str()),
             meta.model,
-            msg.body.len(),
-            msg.body.lines().count(),
+            body.len(),
+            body.lines().count(),
             meta.usage
         );
+        // Everything the host holds for a call, with the provider's own
+        // identifiers and the arguments as they were sent.
+        if let Some(call) = call {
+            use std::fmt::Write as _;
+            if let Some(record) = roost_core::data::activity::Record::parse(&call.body) {
+                let _ = write!(text, "\n\nTool     {}", record.name);
+                if !record.label.is_empty() {
+                    let _ = write!(text, "\nLabel    {}", record.label);
+                }
+                for (key, value) in record.facts() {
+                    let _ = write!(text, "\n{key:<8} {value}");
+                }
+                for (part, section) in record.parts() {
+                    let _ = write!(text, "\n\n── {part} ──\n{section}");
+                }
+            } else {
+                let _ = write!(text, "\n\n── text ──\n{}", call.body);
+            }
+        }
         let line = plain(&text, w - 2);
         let offset = offset.min(line.count().saturating_sub(h - 2));
         self.details = Some((id, offset));
         line.paint_rows(&mut Indent(rows, b"  "), offset, 1, h - 2)?;
-        field(rows, h - 1, w, DIM, "  ↑ ↓ scroll   Esc back")
+        let keys = if self.has_output(id) {
+            "  ↑ ↓ scroll   Enter whole output   Esc back"
+        } else {
+            "  ↑ ↓ scroll   Esc back"
+        };
+        field(rows, h - 1, w, DIM, keys)
     }
 }

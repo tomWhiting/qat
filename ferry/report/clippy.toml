@@ -1,0 +1,3 @@
+# The report holds the whole ledger and its output in memory on the heap; both
+# are bounded by the size of the ledger file it is given. It does not inherit
+# lint settings from an enclosing directory.

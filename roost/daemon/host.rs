@@ -15,7 +15,7 @@ use std::time::Duration;
 
 #[expect(
     clippy::disallowed_types,
-    reason = "one provider, at most 128 rooms and 64 connected views"
+    reason = "one provider, per-room state and connected views"
 )]
 struct Host {
     provider: Box<dyn Provider>,
@@ -24,6 +24,9 @@ struct Host {
     revision: u64,
     stopping: Option<Arc<UnixStream>>,
     offline: Option<String>,
+    /// Where rooms write what leaves their windows. Without it they keep
+    /// every entry, and each new room says why.
+    shelf: Result<shelf::Shelf, String>,
 }
 #[expect(
     clippy::disallowed_types,
@@ -98,10 +101,20 @@ impl Host {
         });
     }
     fn view(&self, n: usize, revision: &str) -> Result<String, String> {
-        let timed = revision.ends_with("/2");
-        let since = revision.trim_end_matches("/2").parse().unwrap_or(0);
+        // `/3` is `/2` from a view that reads an item's file itself.
+        let files = revision.ends_with("/3");
+        let timed = files || revision.ends_with("/2");
+        let since = revision
+            .trim_end_matches("/2")
+            .trim_end_matches("/3")
+            .parse()
+            .unwrap_or(0);
         let room = self.rooms.get(n).ok_or("no such slot")?;
-        let first = room.entries.front().map_or(0, |m| m.id);
+        let earlier = room.earlier();
+        // A reader that is sent the window alone gets one line before it
+        // that counts the earlier entries, numbered as the first item.
+        let line = u64::from(!files && earlier.is_some());
+        let first = room.entries.front().map_or(0, |m| m.id) - line;
         let mut out = format!(
             "{}\t{first}\t{}\t{}\t{}",
             room.rev,
@@ -110,7 +123,25 @@ impl Host {
             wire::label(self.offline.as_deref().unwrap_or(""))
         );
         if timed {
-            out.push_str("\t2");
+            out.push_str("\t2\t");
+            // A resumed room can belong to a different project from its host.
+            if !room.cwd.is_empty() && !room.cwd.chars().any(char::is_control) {
+                out.push_str(&room.cwd);
+            }
+            // A view that reads files itself can ask again with `/3`.
+            out.push_str("\tfiles");
+            // Such a view reads the earlier entries itself: how much of
+            // their file is written, how many of its records were
+            // replaced, and where it is.
+            if let Some(earlier) = earlier.filter(|_| files) {
+                let _ = write!(
+                    out,
+                    "\t{}\t{}\t{}",
+                    earlier.len,
+                    room.replaced(),
+                    earlier.path
+                );
+            }
         }
         out.push('\0');
         for r in &self.rooms {
@@ -119,23 +150,35 @@ impl Host {
                 "{}\t{}\t{}\t{}\t{}",
                 r.status(),
                 wire::token(&r.thread),
-                wire::label(r.model()),
+                if timed {
+                    wire::token(&r.model)
+                } else {
+                    wire::token(r.model())
+                },
                 wire::label(&r.title),
                 wire::label(&r.usage)
             );
             if timed {
                 let _ = write!(
                     out,
-                    "\t{}\t{}\t{}",
+                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     wire::label(&r.agent),
                     r.rev,
-                    r.queued()
+                    r.queued(),
+                    wire::token(&r.effort),
+                    wire::token(&r.permission),
+                    wire::token(&r.sandbox),
+                    wire::token(&r.profile),
+                    wire::token(r.selected.as_deref().unwrap_or("")),
+                    wire::token(r.next_effort.as_deref().unwrap_or("")),
+                    wire::token(r.next_permission.as_deref().unwrap_or("")),
+                    wire::token(&r.resolved)
                 );
             }
             out.push('\0');
         }
         out.push('\0');
-        room.emit(&mut out, since, timed);
+        room.emit(&mut out, since, timed, files);
         Ok(out)
     }
     fn command(&mut self, op: &str, number: usize, arg: &str) -> Result<String, String> {
@@ -155,6 +198,9 @@ impl Host {
         } else {
             arg
         };
+        // Opening the browser can need a blank display slot. It must stay
+        // cold even when the user opts in to warming new conversations.
+        let browsing = op == "ensure" && arg == "browse";
         let op = match op {
             // Resolve against the live roster under the same lock as slot
             // allocation. Two clients opening one saved ID share the slot.
@@ -193,6 +239,13 @@ impl Host {
                     self.rooms.len()
                 ));
             }
+            "settings" => {
+                if !arg.is_empty() {
+                    return Err("settings takes only a slot".into());
+                }
+                let room = self.rooms.get(slot).ok_or("no such slot")?;
+                return Ok(settings::snapshot(self.provider.key(), room));
+            }
             "list" if arg == "--json" => {
                 use crate::json::quote;
                 let mut out = format!(
@@ -206,17 +259,26 @@ impl Host {
                     }
                     let _ = write!(
                         out,
-                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"agent":{},"usage":{},"request":{},"queued":{}}}"#,
+                        r#"{{"slot":{},"state":{},"thread":{},"turn":{},"model":{},"title":{},"agent":{},"usage":{},"request":{},"queued":{},"updated":{},"cwd":{},"effort":{},"permission":{},"sandbox":{},"profile":{},"nextModel":{},"nextEffort":{},"nextPermission":{}}}"#,
                         i + 1,
                         quote(r.status()),
                         quote(wire::token(&r.thread)),
                         quote(wire::token(&r.turn)),
-                        quote(r.model()),
+                        quote(&r.model),
                         quote(&wire::label(&r.title)),
                         quote(&r.agent),
                         quote(&wire::label(&r.usage)),
                         r.question.unwrap_or(0),
-                        r.queued()
+                        r.queued(),
+                        r.entries.back().map_or(0, |m| m.observed),
+                        quote(&r.cwd),
+                        quote(&r.effort),
+                        quote(&r.permission),
+                        quote(&r.sandbox),
+                        quote(&r.profile),
+                        quote(r.selected.as_deref().unwrap_or("")),
+                        quote(r.next_effort.as_deref().unwrap_or("")),
+                        quote(r.next_permission.as_deref().unwrap_or("")),
                     );
                 }
                 out.push_str("]}");
@@ -272,13 +334,30 @@ impl Host {
                 if r.dropped {
                     out.push_str("\n[older items evicted]")
                 }
-                for m in &r.entries {
-                    let _ = write!(out, "\n\n{}  {}", m.kind, m.body);
+                if let Some(line) = r.earlier_line() {
+                    let _ = write!(out, "\n{line}");
+                }
+                // This reply is built whole under the host lock, so only
+                // the newest text kept in files is read into it.
+                let (edge, part) = r.inline();
+                for m in r.entries.iter().filter(|m| !m.gone) {
+                    let take = match m.id.cmp(&edge) {
+                        std::cmp::Ordering::Greater => u64::MAX,
+                        std::cmp::Ordering::Equal => part,
+                        std::cmp::Ordering::Less => 0,
+                    };
+                    let _ = write!(out, "\n\n{}  ", m.kind);
+                    m.write(&mut out, take);
                 }
                 return Ok(out);
             }
             "stop" => {
-                if arg != "--force" && self.rooms.iter().any(|r| r.background_hold) {
+                if arg != "--force"
+                    && self
+                        .rooms
+                        .iter()
+                        .any(|r| r.background_hold || r.follow_up.is_some())
+                {
                     return Err(
                         "Background work may still be running. Detach instead or use stop --force"
                             .into(),
@@ -307,7 +386,8 @@ impl Host {
         if let Some(error) = &self.offline {
             return Err(error.clone());
         }
-        if arg.len() > PROMPT {
+        let native = self.provider.key() == "touchstone";
+        if !native && arg.len() > PROMPT {
             return Err("prompt exceeds 128 KiB".into());
         }
         if arg.trim().is_empty()
@@ -320,31 +400,39 @@ impl Host {
         }
         let create = matches!(op, "new" | "ask" | "resume" | "fork" | "before");
         let index = if create {
-            if self.rooms.len() >= SLOTS {
+            if !native && self.rooms.len() >= SLOTS {
                 return Err("slot limit reached".into());
             }
             if op == "resume" && self.rooms.iter().any(|r| r.thread == arg) {
                 return Err("this thread is already open".into());
             }
-            self.rooms.push(Room::default());
+            let mut room = Room::default();
+            match &mut self.shelf {
+                Ok(shelf) => room.earlier = shelf.log(),
+                Err(reason) if !reason.is_empty() => room.note("system", reason),
+                Err(_) => {}
+            }
+            self.rooms.push(room);
             self.rooms.len() - 1
         } else {
             slot
         };
         let r = self.rooms.get_mut(index).ok_or("no such slot")?;
         let action = match op {
-            "new" => None,
+            "new" => {
+                if !browsing {
+                    self.provider.prepare(index);
+                }
+                None
+            }
             "model" => {
-                let choice = r
-                    .models
-                    .find(arg)
-                    .ok_or("unknown model here · open /model to refresh")?;
-                r.selected = Some(choice.id.clone());
+                settings::select(r, arg, self.provider.capabilities())?;
                 None
             }
             "queue" => {
-                if r.queue.len() >= 8
-                    || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT
+                if !native
+                    && (r.queue.len() >= 8
+                        || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT)
                 {
                     return Err("queue full (8 messages or 128 KiB)".into());
                 }
@@ -365,7 +453,7 @@ impl Host {
                 turn: arg,
                 before: op == "before",
             }),
-            "send" | "ask" | "skill" if r.pending || r.question.is_some() => {
+            "send" | "ask" | "skill" if r.pending || r.question.is_some() || r.configuring => {
                 return Err("wait for the pending request or answer it first".into());
             }
             "send" | "ask" => Some(Action::Send(arg)),
@@ -404,17 +492,42 @@ impl Host {
 )]
 type Shared = Arc<Mutex<Host>>;
 
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "one bounded selection and one private reply per request"
+)]
+mod references;
 mod requests;
 mod server;
+mod settings;
+mod shelf;
 mod workspace;
 use server::client;
+/// The caller owns process configuration. The daemon owns the runtime.
+pub struct Launch {
+    pub cmd: std::process::Command,
+    pub external: bool,
+    pub identity: u64,
+}
+
+pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> io::Result<()> {
+    serve_with(path, count, None, register)
+}
+
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "one host, one connection worker per admitted view, at most 64"
 )]
-pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> io::Result<()> {
+pub fn serve_with<R>(
+    path: &Path,
+    count: usize,
+    launch: Option<Launch>,
+    register: impl FnOnce(&str) -> R,
+) -> io::Result<()> {
+    let identity = launch.as_ref().map(|l| l.identity);
     let lock = File::options()
         .write(true)
         .create(true)
@@ -446,7 +559,10 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
         }
         Box::new(Demo)
     } else {
-        let (codex, process, reader) = transport::launch()?;
+        let (codex, process, reader) = match launch {
+            Some(spec) => transport::launch_in(spec.cmd, spec.external)?,
+            None => transport::launch()?,
+        };
         engine = Some((process, reader));
         codex
     };
@@ -457,6 +573,7 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
         revision: 0,
         stopping: None,
         offline: None,
+        shelf: shelf::Shelf::beside(path),
     }));
     let state = shared.clone();
     let mut app_server = None;
@@ -476,6 +593,8 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
                 if let Some(run) = &mut r.observer {
                     run.clear();
                 }
+                // Nothing remains to answer a call that was still waiting.
+                r.abandon();
                 r.error(&reason);
             }
             h.offline = Some(reason);
@@ -510,25 +629,50 @@ pub fn serve<R>(path: &Path, count: usize, register: impl FnOnce(&str) -> R) -> 
     } else {
         None
     };
-    let clients = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    use std::sync::atomic::Ordering::Relaxed;
+    // The daemon may keep serving other projects after this listener exits.
+    // Close existing client sockets here instead of relying on process exit.
+    let mut clients: Vec<Weak<UnixStream>> = Vec::new();
     for connection in listener.incoming() {
-        let s = connection?;
+        let Ok(s) = connection else {
+            // A transient descriptor shortage must not stop running jobs.
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
         if shared.lock().unwrap().stopping.is_some() {
             break;
         }
-        if clients.load(Relaxed) >= 64 {
+        clients.retain(|c| c.strong_count() != 0);
+        if clients.len() >= 64 {
             continue;
         }
-        let (state, endpoint, clients) = (shared.clone(), path.to_owned(), clients.clone());
-        clients.fetch_add(1, Relaxed);
-        thread::spawn(move || {
-            let _ = client(s, state, &endpoint);
-            clients.fetch_sub(1, Relaxed);
+        let (state, endpoint) = (shared.clone(), path.to_owned());
+        let Ok(writer) = s.try_clone() else { continue };
+        let writer = Arc::new(writer);
+        clients.push(Arc::downgrade(&writer));
+        let _ = thread::Builder::new().spawn(move || {
+            let _ = client(s, writer, state, &endpoint, identity);
         });
     }
     drop(listener);
-    shared.lock().unwrap().provider.shutdown();
+    let stopping = {
+        let mut host = shared.lock().unwrap();
+        host.provider.shutdown();
+        // The earlier entries go with the host. A view that is still
+        // reading them is told so by its next read.
+        for room in &mut host.rooms {
+            room.earlier = None;
+        }
+        host.shelf = Err(String::new());
+        host.stopping.clone()
+    };
+    for client in clients.into_iter().filter_map(|c| c.upgrade()) {
+        if stopping
+            .as_ref()
+            .is_none_or(|writer| !Arc::ptr_eq(writer, &client))
+        {
+            let _ = client.shutdown(std::net::Shutdown::Both);
+        }
+    }
     fs::remove_file(path)?;
     drop(app_server);
     drop(lock);
@@ -594,6 +738,7 @@ mod tests {
             revision: 0,
             stopping: None,
             offline: None,
+            shelf: Err(String::new()),
         }
     }
 

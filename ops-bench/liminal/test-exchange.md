@@ -6,7 +6,7 @@ distinguish a missing decision from a missing revision? This tests the
 using public Git excerpts and synthetic history only.
 
 Run `just station` at the repository root with the sibling checkout at
-`../../ablative-mono`, or `just station /path/to/ablative-mono`. The
+`../../projects/ablative-mono`, or `just station /path/to/ablative-mono`. The
 [build driver](trial.py) needs local Go and Rust toolchains, the sibling
 SDK and cached Cargo inputs. The [caller](check.py) needs Python 3.11+,
 Git with `clone --revision`, local Git objects, the Liminal CLI and
@@ -145,7 +145,7 @@ failure alone cannot establish that a test ran.
 Choose new output paths. From the repository root run
 
 ```sh
-just station ../../ablative-mono target/public-reads.json
+just station ../../projects/ablative-mono target/public-reads.json
 just replay target/public-reads.json target/public-reads.html
 ```
 
