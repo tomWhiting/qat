@@ -202,9 +202,11 @@ fn method(
         .unwrap();
         for (n, t) in q {
             if t == "array" {
+                // The pinned client's query serializer uses arrayFormat=brackets.
+                let n_key = format!("{n}%5B%5D");
                 write!(
                     out,
-                    "for x in self.{n}.unwrap_or_default(){{pairs.push(({n:?},x));}}"
+                    "for x in self.{n}.unwrap_or_default(){{pairs.push(({n_key:?},x));}}"
                 )
                 .unwrap();
             } else {

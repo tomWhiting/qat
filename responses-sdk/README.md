@@ -4,8 +4,10 @@ This standalone crate builds requests and reads replies over a caller-supplied
 transport. Both generation and the SDK use Rust. The only Cargo dependency is
 the local [Ferry runtime](../ferry/runtime), which uses the standard library.
 Generation and normal builds require neither registry packages nor Node.
-The pinned schema audit passes. This is an offline-tested SDK with an
-external transport interface. The limits of the evidence are below.
+The pinned schema audit and executable TypeScript comparison pass.
+For macOS, see the optional [Foundation adapter](foundation/README.md)
+and [buildable example](foundation/examples/ask.rs). For a tool-free
+Touchstone assignment use the [worker launcher](foundation/TOUCHSTONE.md).
 
 ## Use
 
@@ -26,6 +28,7 @@ fn ask(http: impl Transport, key: &str, model: &str, input: &str, limit: usize)
     match reply.body {
         Payload::Json(response) => Ok(response.collect_output_text()),
         Payload::Stream(_) => Err(Error::Invalid("unexpected event stream")),
+        Payload::Empty => Err(Error::Invalid("missing response body")),
     }
 }
 ```
@@ -33,7 +36,10 @@ fn ask(http: impl Transport, key: &str, model: &str, input: &str, limit: usize)
 [Wire tests](tests/wire.rs) exercise every generated HTTP method. A real
 transport owns TLS, deadlines, redirect policy, header validation and frame
 limits. The SDK makes one send per call. It never reconnects or retries.
-Use `reply.meta.request_id()` and `response.usage()` for inspection. Accessors
+Use `reply.meta.request_id()` and `response.usage()` for inspection.
+If a buffered body fails after headers arrive, `Error::Read` retains the
+HTTP status, request ID and transport error. A failure before headers
+arrive returns `Error::Transport`. Accessors
 return `Option<&Json>` so absent, null, and future fields stay distinct.
 Pass `Null` to a nullable setter for explicit null. Omit the setter for
 absence. The byte budget
@@ -71,6 +77,7 @@ For a heterogeneous list, wrap the items with the relevant union's
 Views preserve data and do not run validation on construction. Use
 `record.validate()` for explicit checks on received data.
 
+A successful reply without content has `Payload::Empty`.
 Use `with_stream(true)` for SSE and iterate `Payload::Stream`. Check the
 terminal tag explicitly. Failure and incomplete events retain their payloads.
 EOF or a done marker without a dispatched terminal event reports interruption.
@@ -79,7 +86,20 @@ For WebSocket, supply `rt::Connect`, call `connect()`, then `socket.send` and
 `stream_id`. The standard sender rejects HTTP-only stream and background
 flags on response creation. Both error layouts retain the original JSON.
 Use `send_beta` with a `BetaClientKind` on a connection configured for beta
-events. The caller supplies any negotiation headers.
+events. The caller supplies any negotiation headers. Use `receive_frame()`
+for raw binary or text frames. The typed event reader never interprets
+binary data as a JSON event, even if it looks like a completion message.
+
+On a `ConnectShared` transport, `connect_shared()` opens one WebSocket.
+Clone the returned handle for a writer while a reader waits. Keep a single
+reader and route events by `stream_id`. Missing IDs remain absent. A
+duplicate or non-string ID fails with `Error::BadEvent` and the original
+bytes. The [two-lane test](tests/wire.rs) receives the second completion
+first. Use `previous_response_id` separately to choose conversation lineage.
+Closing a shared handle interrupts the whole socket. The pinned WebSocket
+protocol has no per-response cancellation event. HTTP cancellation is a
+separate operation for eligible background responses. A disconnect leaves
+outstanding responses unconfirmed.
 
 ## Reproduce
 
@@ -95,8 +115,10 @@ cargo run --offline --locked --bin generate -- --contract
 cargo test --offline --locked
 cargo clippy --offline --locked --all-targets --no-deps -- -D warnings
 cargo run --offline --locked --bin audit -- --details
-# Optional independent regex comparison using Node
-cargo test --offline --locked --lib -- --ignored --nocapture
+# Optional executable reference checks. The first line downloads pinned
+# archives when missing. The test runs without network access.
+sh reference.sh
+cargo test --offline --locked -- --ignored --nocapture
 ```
 
 Run `generate` without flags to replace `src/generated.rs` and `src/rules.json`. The contract
@@ -109,13 +131,15 @@ without unrelated paths or global OpenAPI configuration.
 
 The [OpenAPI snapshot](https://github.com/openai/openai-openapi/blob/a87fd4c77133a1d3142804403c8c277d9bfe85e4/openapi.json)
 drives generation. The [TypeScript snapshot](https://github.com/openai/openai-node/tree/37f3d4cea93d6fa172fabef3eda09f047eb298c1/src/resources/responses)
-serves as a separate reference. Neither source is executed.
+serves as a separate reference. Generation reads data only. The independent
+test runs the actual TypeScript client with an intercepted fetch and a
+substitute WebSocket. Tests used Node 26.13.1 and TypeScript 6.0.3.
 
 - Regeneration matched byte for byte. The contract slice matched the original
   JSON for 14 operations, 1,006 named schemas and three reusable responses.
   This includes seven beta HTTP variants as written in the spec. Query arrays
-  use repeated keys. Neither beta routing nor query serialization has been
-  compared with a live server.
+  use repeated bracketed keys. The comparison caught differences in path
+  escaping, array keys, Accept headers and empty HTTP 204 replies.
 - The audit compares 3,337 flattened named properties plus six inline deletion
   fields against the generated Rust argument types. All 1,039 generated
   rule sets are checked against their source assertions, including 31
@@ -132,7 +156,14 @@ serves as a separate reference. Neither source is executed.
   independently of discriminator hints. The 20 pattern implementations
   were checked against JavaScript on 415 inputs each. JSON nesting is bounded
   by Ferry's parser limit. The implementation is specific to this vocabulary.
-- The TypeScript check does not run the upstream SDK or compare its entire
-  semantic type graph. A passing audit covers the pinned schema. It cannot
-  guarantee live compatibility or detect all future server behaviour.
-  No credentials, live model calls or network transport were used in tests.
+- [Executable comparison](tests/reference.rs) checks methods, URLs, body
+  bytes, four application headers and observable response fields for all
+  14 HTTP operations. It exercises every 2xx status on deletion, an empty
+  JSON body, SSE, HTTP 429 with its request ID, both WebSocket handshake
+  URLs, all 11 standard and beta outgoing socket event types, incoming
+  events and binary frames. All credentials are dummy values.
+- These scenarios do not prove equivalence for every possible combination.
+  Rust checks the pinned outbound contract and leaves retries, reconnects,
+  pagination policy and transport-specific headers to the caller.
+  Server data remains accessible even where the TypeScript SDK wraps it
+  in a page. No external API account or billable request was used.
