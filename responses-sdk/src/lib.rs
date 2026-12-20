@@ -195,8 +195,19 @@ pub enum Error {
     Invalid(&'static str),
     Missing(&'static str),
     Transport(TransportError),
-    Http { meta: Meta, body: Vec<u8> },
-    InvalidBody { meta: Meta, body: Vec<u8> },
+    /// The server sent headers before the body failed or exceeded its limit.
+    Read {
+        meta: Meta,
+        error: TransportError,
+    },
+    Http {
+        meta: Meta,
+        body: Vec<u8>,
+    },
+    InvalidBody {
+        meta: Meta,
+        body: Vec<u8>,
+    },
     Sse(rt::SseError),
     BadEvent(Vec<u8>),
     Interrupted,
@@ -223,6 +234,8 @@ pub struct Reply<S> {
 }
 #[derive(Debug)]
 pub enum Payload<S> {
+    /// A successful response without content, including HTTP 204.
+    Empty,
     Json(Record<S>),
     Stream(Events),
 }
@@ -244,9 +257,9 @@ impl<T> Client<T> {
         }
     }
 }
-fn encode(s: &str) -> String {
+fn encode(s: &str, safe: &str) -> String {
     let mut out = String::new();
-    percent_encode(s, "-._~", false, &mut out);
+    percent_encode(s, safe, false, &mut out);
     out
 }
 impl<T: Transport> Client<T> {
@@ -269,7 +282,7 @@ impl<T: Transport> Client<T> {
             if matches!(id, "" | "." | "..") {
                 return Err(Error::Invalid("response_id"));
             }
-            url.push_str(&path.replace("{response_id}", &encode(id)));
+            url.push_str(&path.replace("{response_id}", &encode(id, "-._~!$&'()*+,;=:@")));
         } else {
             url.push_str(path);
         }
@@ -278,10 +291,18 @@ impl<T: Transport> Client<T> {
             url.push(sep);
             url.push_str(k);
             url.push('=');
-            url.push_str(&encode(&v));
+            url.push_str(&encode(&v, "-._~"));
             sep = '&';
         }
         let mut headers = self.headers.clone();
+        if header(&headers, "accept").is_none() {
+            let accept = if method == "DELETE" {
+                "*/*"
+            } else {
+                "application/json"
+            };
+            headers.push(("Accept".into(), accept.into()));
+        }
         if !betas.is_empty() {
             if betas
                 .iter()
@@ -294,7 +315,7 @@ impl<T: Transport> Client<T> {
         if body.is_some() {
             headers.push(("Content-Type".into(), "application/json".into()));
         }
-        let response = self.transport.send(Request {
+        let mut response = self.transport.send(Request {
             method: method.into(),
             url,
             headers,
@@ -319,10 +340,33 @@ impl<T: Transport> Client<T> {
                 body: Payload::Stream(Events::new(response.body, self.limit)),
             });
         }
-        let (status, headers, body) = response.read_all(self.limit)?;
-        let meta = Meta { status, headers };
+        let meta = Meta {
+            status: response.status,
+            headers: std::mem::take(&mut response.headers),
+        };
+        let (status, _, body) = match response.read_all(self.limit) {
+            Ok(parts) => parts,
+            Err(error) => return Err(Error::Read { meta, error }),
+        };
         if !ok {
             return Err(Error::Http { meta, body });
+        }
+        if status == 204
+            || (body.is_empty()
+                && header(&meta.headers, "content-type").is_some_and(|ct| {
+                    let mime = ct
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    mime == "application/json" || mime.ends_with("+json")
+                }))
+        {
+            return Ok(Reply {
+                meta,
+                body: Payload::Empty,
+            });
         }
         match Json::parse(&body) {
             Ok(json @ Json::Object(_)) => Ok(Reply {

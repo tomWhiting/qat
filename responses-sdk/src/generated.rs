@@ -3824,7 +3824,7 @@ impl<T:Transport> Client<T> { /// OpenAPI `deleteResponse`
  pub fn delete(&mut self, response_id:&str)->Result<Reply<types::DeleteResult>,Error>{
 
 self.send("DELETE","/responses/{response_id}",Some(response_id),Vec::new(),&[],None,false)} }
-#[derive(Default,Debug,Clone)] pub struct RetrieveQuery {pub include:Option<Vec<String>>,pub stream:Option<bool>,pub starting_after:Option<i64>,pub include_obfuscation:Option<bool>,} impl RetrieveQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();for x in self.include.unwrap_or_default(){pairs.push(("include",x));}
+#[derive(Default,Debug,Clone)] pub struct RetrieveQuery {pub include:Option<Vec<String>>,pub stream:Option<bool>,pub starting_after:Option<i64>,pub include_obfuscation:Option<bool>,} impl RetrieveQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();for x in self.include.unwrap_or_default(){pairs.push(("include%5B%5D",x));}
 if let Some(x)=self.stream{pairs.push(("stream",x.to_string()));}
 if let Some(x)=self.starting_after{pairs.push(("starting_after",x.to_string()));}
 if let Some(x)=self.include_obfuscation{pairs.push(("include_obfuscation",x.to_string()));}pairs}}
@@ -3848,7 +3848,7 @@ self.send("POST","/responses/{response_id}/cancel?beta=true",Some(response_id),V
 #[derive(Default,Debug,Clone)] pub struct ListInputItemsQuery {pub limit:Option<i64>,pub order:Option<String>,pub after:Option<String>,pub include:Option<Vec<String>>,} impl ListInputItemsQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();
 if let Some(x)=self.limit{pairs.push(("limit",x.to_string()));}
 if let Some(x)=self.order{pairs.push(("order",x.to_string()));}
-if let Some(x)=self.after{pairs.push(("after",x.to_string()));}for x in self.include.unwrap_or_default(){pairs.push(("include",x));}pairs}}
+if let Some(x)=self.after{pairs.push(("after",x.to_string()));}for x in self.include.unwrap_or_default(){pairs.push(("include%5B%5D",x));}pairs}}
 impl<T:Transport> Client<T> { /// OpenAPI `listInputItems`
  pub fn list_input_items(&mut self, response_id:&str, query:ListInputItemsQuery)->Result<Reply<types::ResponseItemList>,Error>{
 
@@ -3860,7 +3860,7 @@ self.send("GET","/responses/{response_id}/input_items",Some(response_id),query.p
 #[derive(Default,Debug,Clone)] pub struct BetaListInputItemsQuery {pub limit:Option<i64>,pub order:Option<String>,pub after:Option<String>,pub include:Option<Vec<String>>,} impl BetaListInputItemsQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();
 if let Some(x)=self.limit{pairs.push(("limit",x.to_string()));}
 if let Some(x)=self.order{pairs.push(("order",x.to_string()));}
-if let Some(x)=self.after{pairs.push(("after",x.to_string()));}for x in self.include.unwrap_or_default(){pairs.push(("include",x));}pairs}}
+if let Some(x)=self.after{pairs.push(("after",x.to_string()));}for x in self.include.unwrap_or_default(){pairs.push(("include%5B%5D",x));}pairs}}
 impl<T:Transport> Client<T> { /// OpenAPI `beta_listInputItems`
  pub fn beta_list_input_items(&mut self, response_id:&str, betas:&[&str], query:BetaListInputItemsQuery)->Result<Reply<types::BetaResponseItemList>,Error>{
 
@@ -3875,7 +3875,7 @@ impl<T:Transport> Client<T> { /// OpenAPI `beta_deleteResponse`
 
 validate::validate("beta_deleteResponse/openai-beta",&betas.to_vec().into_json()).map_err(Error::Schema)?;
 self.send("DELETE","/responses/{response_id}?beta=true",Some(response_id),Vec::new(),betas,None,false)} }
-#[derive(Default,Debug,Clone)] pub struct BetaRetrieveQuery {pub include:Option<Vec<String>>,pub stream:Option<bool>,pub starting_after:Option<i64>,pub include_obfuscation:Option<bool>,} impl BetaRetrieveQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();for x in self.include.unwrap_or_default(){pairs.push(("include",x));}
+#[derive(Default,Debug,Clone)] pub struct BetaRetrieveQuery {pub include:Option<Vec<String>>,pub stream:Option<bool>,pub starting_after:Option<i64>,pub include_obfuscation:Option<bool>,} impl BetaRetrieveQuery {fn pairs(self)->Vec<(&'static str,String)>{let mut pairs=Vec::new();for x in self.include.unwrap_or_default(){pairs.push(("include%5B%5D",x));}
 if let Some(x)=self.stream{pairs.push(("stream",x.to_string()));}
 if let Some(x)=self.starting_after{pairs.push(("starting_after",x.to_string()));}
 if let Some(x)=self.include_obfuscation{pairs.push(("include_obfuscation",x.to_string()));}pairs}}

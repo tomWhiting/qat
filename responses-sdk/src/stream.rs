@@ -18,6 +18,8 @@ impl Event {
                 if raw.get("type").and_then(Json::as_str).is_some()
                     && raw.as_object().is_some_and(|fields| {
                         fields.iter().filter(|(k, _)| k == "type").count() == 1
+                            && fields.iter().filter(|(k, _)| k == "stream_id").count() <= 1
+                            && raw.get("stream_id").is_none_or(|id| id.as_str().is_some())
                     }) =>
             {
                 Ok(Self { raw })
@@ -126,16 +128,24 @@ impl Iterator for Events {
     }
 }
 
-pub struct Socket {
-    inner: Box<dyn Duplex>,
+/// Clones of the returned connection must share one handshake. A blocked
+/// reader must permit a concurrent send and close must wake pending reads.
+pub trait ConnectShared {
+    type Connection: Duplex + Clone + Send;
+    fn connect_shared(&mut self, request: Request) -> Result<Self::Connection, TransportError>;
+}
+
+#[derive(Clone)]
+pub struct Socket<D: ?Sized = dyn Duplex> {
+    inner: Box<D>,
     limit: usize,
 }
 #[expect(
     clippy::disallowed_macros,
     reason = "WebSocket handshake URLs belong to the transport"
 )]
-impl<T: Connect> Client<T> {
-    pub fn connect(&mut self) -> Result<Socket, Error> {
+impl<T> Client<T> {
+    fn handshake(&self) -> Result<Request, Error> {
         let base = if let Some(rest) = self.base.strip_prefix("https://") {
             format!("wss://{rest}")
         } else if let Some(rest) = self.base.strip_prefix("http://") {
@@ -143,19 +153,37 @@ impl<T: Connect> Client<T> {
         } else {
             return Err(Error::Invalid("expected HTTP(S) base URL"));
         };
-        let request = Request {
+        Ok(Request {
             method: "GET".into(),
             url: format!("{base}/responses"),
             headers: self.headers.clone(),
             body: None,
-        };
+        })
+    }
+}
+impl<T: Connect> Client<T> {
+    pub fn connect(&mut self) -> Result<Socket, Error> {
         Ok(Socket {
-            inner: self.transport.connect(request)?,
+            inner: self.transport.connect(self.handshake()?)?,
             limit: self.limit,
         })
     }
 }
-impl Socket {
+impl<T: ConnectShared> Client<T> {
+    /// Clone this socket for a writer or cancellation handle. Use one reader
+    /// and route events by stream_id. Cloning never repeats the handshake.
+    pub fn connect_shared(&mut self) -> Result<Socket<T::Connection>, Error> {
+        Ok(Socket {
+            inner: Box::new(self.transport.connect_shared(self.handshake()?)?),
+            limit: self.limit,
+        })
+    }
+}
+impl<D: Duplex + ?Sized> Socket<D> {
+    /// Inspect transport-specific details such as the peer's close reason.
+    pub fn connection(&self) -> &D {
+        &self.inner
+    }
     pub fn send(&mut self, kind: ClientKind, payload: impl IntoJson) -> Result<(), Error> {
         self.send_event(kind.tag(), payload, ClientKind::SCHEMA)
     }
@@ -185,18 +213,25 @@ impl Socket {
         self.inner.send(Frame::Text(data.to_text()))?;
         Ok(())
     }
-    pub fn receive(&mut self) -> Result<Option<Event>, Error> {
-        let Some(frame) = self.inner.receive()? else {
-            return Ok(None);
+    /// Read the next frame unchanged, including binary data and non-JSON text.
+    pub fn receive_frame(&mut self) -> Result<Option<Frame>, Error> {
+        let frame = self.inner.receive()?;
+        let length = match &frame {
+            Some(Frame::Text(s)) => s.len(),
+            Some(Frame::Binary(v)) => v.len(),
+            None => 0,
         };
-        let data = match frame {
-            Frame::Text(s) => s.into_bytes(),
-            Frame::Binary(v) => v,
-        };
-        if data.len() > self.limit {
+        if length > self.limit {
             return Err(Error::Invalid("WebSocket message exceeds limit"));
         }
-        Event::parse(data).map(Some)
+        Ok(frame)
+    }
+    pub fn receive(&mut self) -> Result<Option<Event>, Error> {
+        match self.receive_frame()? {
+            Some(Frame::Text(s)) => Event::parse(s.into_bytes()).map(Some),
+            Some(Frame::Binary(bytes)) => Err(Error::BadEvent(bytes)),
+            None => Ok(None),
+        }
     }
     pub fn close(&mut self) -> Result<(), Error> {
         Ok(self.inner.close()?)

@@ -155,7 +155,7 @@ fn all_other_operations_path_and_query() {
     assert_eq!(
         paths,
         [
-            "GET /a%2Fb%3F%23?include=file_search_call.results&include=reasoning.encrypted_content&stream=false&starting_after=3",
+            "GET /a%2Fb%3F%23?include%5B%5D=file_search_call.results&include%5B%5D=reasoning.encrypted_content&stream=false&starting_after=3",
             "DELETE /r",
             "POST /r/cancel",
             "GET /r/input_items?after=x%2By%20%26",
@@ -201,10 +201,10 @@ fn failure_retains_bytes_and_never_retries() {
     c.transport.reply = Some(response(200, "application/json", &"x".repeat(4097)));
     assert!(matches!(
         c.cancel("r"),
-        Err(Error::Transport(rt::TransportError {
+        Err(Error::Read { meta, error: rt::TransportError {
             kind: rt::TransportErrorKind::TooLarge,
             ..
-        }))
+        }}) if meta.status==200 && meta.request_id()==Some("req_1")
     ));
 }
 struct Bytewise(std::io::Cursor<Vec<u8>>);
@@ -497,4 +497,135 @@ fn conditional_constraints_and_decimal_boundaries() {
             .build();
         assert_eq!(r.validate().is_ok(), ok, "{num}");
     }
+}
+
+#[test]
+fn binary_frame_cannot_complete_a_response() {
+    let binary = br#"{"type":"response.completed"}"#;
+    let peer = Ws {
+        incoming: Some(Frame::Binary(binary.to_vec())),
+        ..Default::default()
+    };
+    let mut c = Client::new(peer, "https://example.test/v1", vec![], 4096);
+    assert!(matches!(c.connect().unwrap().receive(),Err(Error::BadEvent(bytes)) if bytes==binary));
+}
+
+#[test]
+fn ambiguous_socket_routing_never_selects_a_lane() {
+    for raw in [
+        r#"{"type":"response.completed","stream_id":"a","stream_id":"b"}"#,
+        r#"{"type":"response.completed","stream_id":false}"#,
+        r#"{"type":"response.completed","stream_id":null}"#,
+    ] {
+        let peer = Ws {
+            incoming: Some(Frame::Text(raw.to_owned())),
+            ..Default::default()
+        };
+        let mut c = Client::new(peer, "https://example.test/v1", vec![], 4096);
+        assert!(
+            matches!(c.connect().unwrap().receive(), Err(Error::BadEvent(bytes)) if bytes == raw.as_bytes())
+        );
+    }
+}
+
+#[test]
+fn one_handshake_allows_a_blocked_reader_and_reversed_completions() {
+    use std::sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    };
+    use std::time::Duration;
+    #[derive(Clone)]
+    struct LanePeer {
+        frames: SyncSender<Frame>,
+        incoming: Arc<Mutex<Receiver<Frame>>>,
+        ready: SyncSender<()>,
+    }
+    impl ConnectShared for LanePeer {
+        type Connection = Self;
+        fn connect_shared(&mut self, request: Request) -> Result<Self, rt::TransportError> {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.url, "wss://example.test/v1/responses");
+            assert_eq!(rt::header(&request.headers, "Authorization"), Some("dummy"));
+            Ok(self.clone())
+        }
+    }
+    impl Duplex for LanePeer {
+        fn send(&mut self, frame: Frame) -> Result<(), rt::TransportError> {
+            let Frame::Text(message) = frame else {
+                panic!()
+            };
+            let body = Json::parse(message.as_bytes()).unwrap();
+            assert_eq!(body.get("type").unwrap().as_str(), Some("response.create"));
+            match body.get("stream_id").unwrap().as_str().unwrap() {
+                "a" => self
+                    .frames
+                    .try_send(Frame::Text(
+                        r#"{"type":"response.created","stream_id":"a"}"#.into(),
+                    ))
+                    .unwrap(),
+                "b" => {
+                    for id in ["b", "a"] {
+                        self.frames
+                            .try_send(Frame::Text(format!(
+                                r#"{{"type":"response.completed","stream_id":"{id}"}}"#
+                            )))
+                            .unwrap();
+                    }
+                }
+                _ => panic!(),
+            }
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Option<Frame>, rt::TransportError> {
+            self.ready.try_send(()).unwrap();
+            Ok(Some(
+                self.incoming
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap(),
+            ))
+        }
+        fn close(&mut self) -> Result<(), rt::TransportError> {
+            Ok(())
+        }
+    }
+    let (frames, incoming) = sync_channel(2);
+    let (ready, waiting) = sync_channel(3);
+    let peer = LanePeer {
+        frames,
+        incoming: Arc::new(Mutex::new(incoming)),
+        ready,
+    };
+    let mut client = Client::new(
+        peer,
+        "https://example.test/v1",
+        vec![("Authorization".into(), "dummy".into())],
+        4096,
+    );
+    let mut writer = client.connect_shared().unwrap();
+    let mut reader = writer.clone();
+    let read = std::thread::spawn(move || {
+        for (lane, tag) in [
+            ("a", "response.created"),
+            ("b", "response.completed"),
+            ("a", "response.completed"),
+        ] {
+            let e = reader.receive().unwrap().unwrap();
+            assert_eq!((e.stream_id(), e.tag()), (Some(lane), tag));
+        }
+    });
+    for id in ["a", "b"] {
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        writer
+            .send(
+                ClientKind::ResponseCreate,
+                ResponsesClientEventResponseCreate::builder()
+                    .with_stream_id(id)
+                    .with_input("hello"),
+            )
+            .unwrap();
+    }
+    read.join().unwrap();
 }
