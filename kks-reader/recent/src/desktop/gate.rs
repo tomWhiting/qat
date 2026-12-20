@@ -286,10 +286,11 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "needs Voicecore's generated garden fixture, pinned model and runtime"]
+    #[ignore = "run research/dictation-speech.sh with the installed app"]
     fn voiced_then_quiet() {
-        let base = "../../../../voice/voicecore/target/voicecore-evidence/models";
-        let bytes = std::fs::read("../target/measure/garden.wav").unwrap();
+        let settings = std::env::var("KKS_GATE").expect("run research/dictation-speech.sh");
+        let settings = Json::parse(&settings).unwrap();
+        let bytes = super::super::replay::garden_bytes();
         assert_eq!(&bytes[22..28], &[1, 0, 128, 62, 0, 0]);
         assert_eq!(&bytes[34..36], &[16, 0]);
         let mut pos = 12;
@@ -311,10 +312,17 @@ mod tests {
             ("Both", false),
             ("Both", true),
         ] {
-            let config = format!(
-                r#"{{"engine":"{engine}","requireBoth":{strict},"mode":0,"margin":2,"rise":1.02,"follow":0.05,"model":"{base}/silero_vad.onnx","library":"{base}/libonnxruntime.1.32.0.dylib","on":0.5,"off":0.35,"hang":3,"before":160,"after":300,"suppress":true}}"#
-            );
-            let mut g = Gate::new(&Json::parse(&config).unwrap()).unwrap();
+            // Use the desktop's actual settings and paths, varying only detector choice.
+            let mut config = settings.clone();
+            let Json::Obj(ref mut fields) = config else { panic!("expected gate settings") };
+            for (key, value) in fields {
+                match key.as_str() {
+                    "engine" => *value = Json::Str(engine.into()),
+                    "requireBoth" => *value = Json::Bool(strict),
+                    _ => {}
+                }
+            }
+            let mut g = Gate::new(&config).unwrap();
             let mut h = History::new(1);
             let mut sent = vec![];
             let mut decisions = vec![];

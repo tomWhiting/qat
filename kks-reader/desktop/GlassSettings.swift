@@ -11,7 +11,12 @@ struct GlassSettings: View {
     @State private var book = GlassBook.read()
     @State private var denied = false
     @AppStorage(GlassBook.liveKey) private var live = false
-    @AppStorage("workspace.floatingDictation.dock") private var draftDock = 4
+    @AppStorage("workspace.floatingDictation.dock") private var draftDock = WorkspacePanel.defaultDraftDock
+    @AppStorage("readerEdge") private var readerEdge = "left"
+    private var placement: Int {
+        if side == .draft { return draftDock }
+        return readerEdge == "right" ? 6 : readerEdge == "left" ? 5 : 0
+    }
     @AppStorage("readerFontFamily") private var family = "Palatino"
     @AppStorage("readerFontSize") private var size = 16.0
     @Environment(\.accessibilityReduceTransparency) private var reduced
@@ -75,27 +80,33 @@ struct GlassSettings: View {
                     ForEach(GlassSide.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).frame(maxWidth:260)
                 Spacer()
-                if side == .draft {
-                    Menu("Position") {
-                        ForEach(WorkspacePanel.draftPositions,id:\.0) { id,name in
-                            Button {
+                Menu("Position") {
+                    let choices = side == .draft ? WorkspacePanel.draftPositions : WorkspacePanel.readerPositions
+                    ForEach(choices,id:\.0) { id,name in
+                        Button {
+                            if side == .draft {
                                 draftDock = id
                                 NotificationCenter.default.post(name:.draftDockChanged,object:nil)
-                            } label: {
-                                if draftDock == id { Label(name,systemImage:"checkmark") }
-                                else { Text(name) }
+                            } else {
+                                readerEdge = id == 5 ? "left" : id == 6 ? "right" : "floating"
+                                NotificationCenter.default.post(name:.readerEdgeChanged,object:nil)
                             }
+                        } label: {
+                            if placement == id { Label(name,systemImage:"checkmark") }
+                            else { Text(name) }
                         }
-                    }.fixedSize()
-                }
+                    }
+                }.fixedSize()
                 Button("Match both") {
                     apply(look,to:side.other)
                     if side == .reader { draftInk = readerInk } else { readerInk = draftInk }
                 }.help("Copy this look to " + side.other.rawValue)
                 Button("Reset") { apply(look.style.initial,to:side) }.help("Restore this preset on " + side.rawValue)
             }
+            Text("Choose the same edge to share a sidebar. Drag the inner grip to resize or double-click to reset.")
+                .font(.caption).foregroundStyle(.secondary)
             access
-            GlassSample(look:look,side:side,family:family,size:size,ink:ink,rightEdge:draftDock == 6)
+            GlassSample(look:look,side:side,family:family,size:size,ink:ink,placement:placement)
                 .overlay(alignment:.topLeading) {
                     Text(activity.active.contains(side) ? "Sample" : "Preview only")
                         .font(.caption2.weight(.medium)).foregroundStyle(.white)
@@ -143,7 +154,7 @@ private struct GlassSample: View {
     let family: String
     let size: Double
     let ink: OverlayInk
-    let rightEdge: Bool
+    let placement: Int
     @State private var result: CGImage?
     private static let scene: CGImage = {
         let bitmap = CGContext(data:nil,width:1200,height:272,bitsPerComponent:8,bytesPerRow:0,
@@ -180,9 +191,9 @@ private struct GlassSample: View {
         return bitmap.makeImage()!
     }()
 
-    private var left: Bool { side == .reader }
+    private var left: Bool { [1,3,5].contains(placement) || (placement == 0 && side == .reader) }
     private var text: some View {
-        Text(left ? "The blue hour\nLights along the water" : "I’d like to keep the light\nbehind the words.")
+        Text(side == .reader ? "The blue hour\nLights along the water" : "I’d like to keep the light\nbehind the words.")
             .font(family == "System" ? .system(size:size) : .custom(family,size:size))
             .foregroundStyle(.white).shadow(radius:2).lineLimit(2).minimumScaleFactor(0.72)
     }
@@ -215,15 +226,15 @@ private struct GlassSample: View {
                     .frame(width:width*0.7,height:86).padding(.horizontal,12).allowsHitTesting(false)
             }.frame(width:width,height:geo.size.height)
         }.frame(height:114).clipShape(RoundedRectangle(cornerRadius:10))
-        .task(id:Key(look:look,side:side,rightEdge:rightEdge)) {
+        .task(id:Key(look:look,side:side,placement:placement)) {
             do { try await Task.sleep(for:.milliseconds(32)) } catch { return }
-            let source = Self.scene, choice = look, dock = left ? 5 : (rightEdge ? 6 : 4)
+            let source = Self.scene, choice = look, dock = placement, onLeft = left
             let filtered = await Task.detached(priority:.userInitiated) {
                 // The visible glass occupies 65% of the scene. Align the
                 // filter edge with the mask, not with the far side of the sample.
                 let scene = CIImage(cgImage:source)
                 let width = scene.extent.width*0.65
-                let x = dock == 5 ? 0 : scene.extent.width-width
+                let x = onLeft ? 0 : scene.extent.width-width
                 let rect = CGRect(x:x,y:0,width:width,height:scene.extent.height)
                 let input = scene.cropped(to:rect).transformed(by:.init(translationX:-x,y:0))
                 return GlassFilter(choice,placement:dock,size:input.extent.size,scale:Double(source.width)/600).render(input)
@@ -231,5 +242,5 @@ private struct GlassSample: View {
             if !Task.isCancelled { result = filtered }
         }
     }
-    private struct Key: Equatable { let look: GlassLook; let side: GlassSide; let rightEdge: Bool }
+    private struct Key: Equatable { let look: GlassLook; let side: GlassSide; let placement: Int }
 }

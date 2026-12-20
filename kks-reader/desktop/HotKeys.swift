@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import OSLog
 
 struct Shortcut: Codable, Hashable {
     static func == (l: Self, r: Self) -> Bool { l.code == r.code && l.modifiers == r.modifiers }
@@ -64,10 +65,12 @@ final class ShortcutPanel: NSPanel {
         contentView?.addSubview(prompt)
     }
 
-    func present() {
+    private var single = false
+    func present(single:Bool = false) {
+        self.single = single
         settle?.cancel()
         strokes = []
-        prompt.stringValue = "Press up to four keys · Esc cancels"
+        prompt.stringValue = single ? "Press one shortcut · Esc cancels" : "Press up to four keys · Esc cancels"
         center()
         NSApp.activate()
         makeKeyAndOrderFront(nil)
@@ -93,7 +96,7 @@ final class ShortcutPanel: NSPanel {
         if key.code == UInt32(kVK_Escape) && key.modifiers == 0 { orderOut(nil); return }
         strokes.append(key)
         prompt.stringValue = strokes.map(\.label).joined(separator:"  ›  ") + "   …"
-        if strokes.count == 4 { finishRecording(); return }
+        if single || strokes.count == 4 { finishRecording(); return }
         settle = Task { [weak self] in
             do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
             self?.finishRecording()
@@ -116,9 +119,60 @@ enum Binding: UInt32, CaseIterable {
     case screenshot, recording, play, stop, back, forward, follow, copyReader, pin
     case streaming, remember, addNote, rolling, timeline, macAudio, readClipboard, switchReading, pauseTake, toggleTake, dictateRaw
     case directField, finish, finishInsert
+    // Append only. Raw values address saved shortcuts.
+    case startOnly, pauseOnly, resumeOnly, insertOnly, cancelInsert, insertNow, disableEdits
+    case plainDraft, cleanDraft, fieldAtStop, showTake, hideTake
+    case startMic, stopMic, startMac, stopMac
+    case playOnly, pauseReader, resumeReader, showReader, hideReader, showWorkspace, hideWorkspace
+
+    case gesture
+
+    static let starts: [Binding] = [.directField, .fieldAtStop, .plainDraft, .cleanDraft]
+    var startProfile: ShortcutProfile? {
+        guard Self.starts.contains(self) else { return nil }
+        let field = self == .directField || self == .fieldAtStop
+        let steps = self == .cleanDraft ? [PresetStep(key:TakeRule.clean.key,timing:.chunks,placement:.rewrite)] : []
+        // Fixed identities allow built-in choices to share the preset picker.
+        let id = UUID(uuid:(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,UInt8(rawValue)))
+        return ShortcutProfile(id:id,name:name,kind:field ? .field : .draft,steps:steps,streamField:self == .directField)
+    }
+
+    enum Context: String, CaseIterable {
+        case idle = "Idle", connecting = "Connecting", speaking = "Recording"
+        case pausing = "Pausing", paused = "Paused", finishing = "Finishing"
+        case review = "Review", held = "Review paused", instruction = "Instruction"
+        case mic = "Background mic", mac = "Mac playback"
+    }
+
+    // The same scopes drive conflict detection, registration and dispatch.
+    var contexts: [Context] {
+        switch self {
+        case .gesture: [.idle,.speaking,.paused,.finishing,.review,.held]
+        case .startOnly,.directField,.fieldAtStop,.plainDraft,.cleanDraft,.dictateRaw,.startMic,.startMac: [.idle]
+        case .stopMic: [.mic]
+        case .stopMac: [.mac]
+        case .rolling: [.idle,.mic]
+        case .macAudio: [.idle,.mac]
+        case .finish: [.connecting,.speaking,.paused]
+        case .finishInsert: [.speaking,.paused]
+        case .pauseOnly: [.speaking,.finishing,.review]
+        case .resumeOnly: [.paused,.held]
+        case .pauseTake: [.speaking,.paused,.finishing,.review,.held]
+        case .insertOnly,.cancelInsert: [.finishing,.review,.held]
+        case .insertNow: [.review,.held]
+        case .keep,.toggleTake,.showTake,.hideTake,.disableEdits:
+            [.connecting,.speaking,.pausing,.paused,.finishing,.review,.held,.instruction]
+        default: Context.allCases
+        }
+    }
 
     var group: String {
         switch self {
+        case .playOnly,.pauseReader,.resumeReader,.showReader,.hideReader: "Reader"
+        case .showWorkspace,.hideWorkspace: "Workspace"
+        case .startMic,.stopMic,.startMac,.stopMac: "Capture"
+        case .gesture,.startOnly,.pauseOnly,.resumeOnly,.insertOnly,.cancelInsert,.insertNow,.disableEdits,
+             .plainDraft,.cleanDraft,.fieldAtStop,.showTake,.hideTake: "Dictation"
         case .dictate, .directField, .finish, .finishInsert, .dictateRaw, .pauseTake, .toggleTake, .keep, .drafts, .copyLast, .copyOriginal, .streaming, .rolling, .timeline, .macAudio: "Dictation"
         case .play, .stop, .back, .forward, .follow, .copyReader, .read, .reader, .pin, .readClipboard, .switchReading: "Reader"
         case .screenshot, .recording, .remember, .addSelection, .useClipboard, .lastDraft: "Capture"
@@ -127,13 +181,37 @@ enum Binding: UInt32, CaseIterable {
     }
     var name: String {
         switch self {
+        case .gesture: "Start / Pause / Resume · double-tap to stop and insert"
         case .dictate: "Dictate / Finish / Insert"
-        case .directField: "Dictate directly into field · no AI edits"
-        case .finish: "Finish · while dictating"
-        case .finishInsert: "Finish & insert when ready · while dictating"
+        case .startOnly: "Start dictation"
+        case .directField: "Stream to field · no AI"
+        case .fieldAtStop: "Insert in field at stop · no AI"
+        case .plainDraft: "Floating draft · no AI"
+        case .cleanDraft: "Clean as I speak · floating draft"
+        case .finish: "Stop dictation"
+        case .finishInsert: "Stop and insert when ready"
+        case .pauseOnly: "Pause dictation"
+        case .resumeOnly: "Resume dictation"
+        case .insertOnly: "Insert draft when ready"
+        case .cancelInsert: "Cancel pending insertion"
+        case .insertNow: "Stop edits and insert current draft"
+        case .disableEdits: "Turn off AI edits for this take"
+        case .showTake: "Show dictation"
+        case .hideTake: "Hide dictation"
+        case .startMic: "Start background microphone"
+        case .stopMic: "Stop background microphone"
+        case .startMac: "Start Mac playback transcription"
+        case .stopMac: "Stop Mac playback transcription"
+        case .playOnly: "Play reading"
+        case .pauseReader: "Pause reading"
+        case .resumeReader: "Resume reading"
+        case .showReader: "Show Reader"
+        case .hideReader: "Hide Reader"
+        case .showWorkspace: "Show workspace"
+        case .hideWorkspace: "Hide workspace"
         case .dictateRaw: "Start without cleanup or additions"
         case .toggleTake: "Show / Hide Dictation"
-        case .pauseTake: "Pause / Resume"
+        case .pauseTake: "Pause / Resume · Dictation or Reader"
         case .keep: "Keep as draft"
         case .workspace: "Show / Hide workspace"
         case .read: "Read selection"
@@ -202,6 +280,8 @@ struct ShortcutProfile: Codable, Identifiable, Equatable {
 
 @MainActor
 final class HotKeys: ObservableObject {
+    // No key labels, preset names, selection, clipboard or transcript contents.
+    private let log = Logger(subsystem:"au.ablative.kks.dictate",category:"Shortcuts")
     private struct Route {
         let keys: [Shortcut]
         let label: String
@@ -214,11 +294,14 @@ final class HotKeys: ObservableObject {
         defaultPreset = id
         defaults.set(id?.uuidString,forKey:"shortcut.defaultPreset")
     }
-    var preferred:ShortcutProfile? { profiles.first { $0.id == defaultPreset && !$0.kind.reading } }
+    var dictationChoices:[ShortcutProfile] { Binding.starts.compactMap(\.startProfile) + profiles.filter { !$0.kind.reading } }
+    var preferred:ShortcutProfile? { dictationChoices.first { $0.id == defaultPreset } }
 
     @Published private(set) var quickFinish = true
     var launch: ((ShortcutProfile) -> Void)?
-    private var listening = false
+    private(set) var context = Binding.Context.idle
+    private var listening:Bool { context == .speaking }
+    private var taking:Bool { context != .idle }
     private var startingKeys = [Shortcut]()
 
     func setQuickFinish(_ value:Bool) {
@@ -226,13 +309,41 @@ final class HotKeys: ObservableObject {
         defaults.set(value,forKey:"shortcut.quickFinish")
         reset()
     }
-    func listeningForFinish(_ value:Bool) {
-        guard value != listening else { return }
-        listening = value
+    private var playing = false
+    func playback(_ enabled:Bool) {
+        guard enabled != playing else { return }
+        playing = enabled
+        guard !taking else { return }
+        // Playback can start or finish between two strokes of an unrelated
+        // shortcut. Only the shared Pause binding changes availability.
+        if pending.isEmpty || pending.first == chords[.pauseTake] { reset() }
+        else { prune() }
+        if active(.pauseTake), let first = chords[.pauseTake], !register(first) {
+            problem?("Reader pause shortcut unavailable")
+        }
+    }
+
+    func enter(_ next:Binding.Context) {
+        guard next != context else { return }
+        context = next
+        if !taking { startingKeys = [] }
         reset()
-        if value {
-            for key in [Binding.finish, .finishInsert] {
-                if let first = chords[key], !register(first) { problem?("Finish shortcut unavailable") }
+        registerActive()
+    }
+
+    private func registerActive() {
+        if listening, chords[.finish] == nil, chords[.finishInsert] == nil, let first = startingKeys.first,
+           !register(first) { problem?("Finish shortcut unavailable") }
+        for key in chords.keys where active(key) {
+            if let first = chords[key], !register(first) { problem?(key.name + " shortcut unavailable") }
+        }
+        for profile in profiles where profile.kind.reading || !taking {
+            guard let first = profile.strokes.first else { continue }
+            if !register(first) {
+                problem?(profile.title + " shortcut unavailable")
+            } else if unavailable.contains(profile.id),
+                      conflicts(profile.strokes,for:.preset(profile.id)).isEmpty {
+                unavailable.remove(profile.id)
             }
         }
     }
@@ -241,11 +352,11 @@ final class HotKeys: ObservableObject {
     func saveProfile(_ value:ShortcutProfile, remove:Bool = false) -> Bool {
         reset()
         let strokes = value.strokes
-        let rebinding = profiles.first(where:{ $0.id == value.id })?.strokes != strokes
+        let old = profiles.first(where:{ $0.id == value.id })
+        let rebinding = old?.strokes != strokes || old?.kind.reading != value.kind.reading
         if !remove, rebinding, let first = strokes.first {
             guard strokes.count <= 4, !strokes.dropFirst().contains(where:{ $0 == Binding.keep.standard }),
-                  !profiles.contains(where:{ $0.id != value.id && $0.strokes == strokes }),
-                  !chords.keys.contains(where:{ sequence($0) == strokes }),
+                  conflicts(strokes,for:.preset(value.id),reading:value.kind.reading).isEmpty,
                   register(first) else { return false }
         }
         if remove { profiles.removeAll { $0.id == value.id } }
@@ -270,11 +381,11 @@ final class HotKeys: ObservableObject {
         }
         var list = Binding.allCases.compactMap { key -> Route? in
             guard active(key), chords[key] != nil, !(key == .dictate && quick(trigger)) else { return nil }
-            if taking && (key == .directField || key == .dictateRaw) { return nil }
             return Route(keys:sequence(key),label:key.name) { [weak self] in
                 if let self, !taking, [.directField,.dictateRaw,.dictate].contains(key) {
                     startingKeys = sequence(key)
                 }
+                self?.log.notice("Dispatch \(String(describing:key),privacy:.public)")
                 self?.action?(key)
                 if self?.taking == false { self?.startingKeys = [] }
             }
@@ -283,13 +394,17 @@ final class HotKeys: ObservableObject {
             if !profile.kind.reading && taking { continue }
             list.append(Route(keys:profile.strokes,label:profile.title) { [weak self] in
                 if !profile.kind.reading { self?.startingKeys = profile.strokes }
+                self?.log.notice("Dispatch preset, reading=\(profile.kind.reading,privacy:.public)")
                 self?.launch?(profile)
                 if self?.taking == false { self?.startingKeys = [] }
             })
         }
-        if listening, !startingKeys.isEmpty, startingKeys != trigger, !quick(startingKeys),
+        if listening, chords[.finish] == nil, chords[.finishInsert] == nil, !startingKeys.isEmpty, startingKeys != trigger, !quick(startingKeys),
            !list.contains(where:{ $0.keys == startingKeys }) {
             list.append(Route(keys:startingKeys,label:"Finish") { [weak self] in self?.action?(.finish) })
+        }
+        if (listening || context == .paused), let key = chords[.gesture] {
+            list.append(Route(keys:[key,key],label:"Stop and insert") { [weak self] in self?.action?(.finishInsert) })
         }
         let triggers = startingKeys == trigger ? [trigger] : [trigger,startingKeys]
         for trigger in triggers where quick(trigger) {
@@ -305,11 +420,10 @@ final class HotKeys: ObservableObject {
     private var pending:[Shortcut] = []
     var hint: ((String?) -> Void)?
     private var timeout: Task<Void, Never>?
-    private var taking = false
     var recording: ((Shortcut) -> Bool)?
     var problem: ((String) -> Void)?
-    private var chords = [Binding: Shortcut]()
-    private var pressed = Set<UInt32>()
+    @Published private var chords = [Binding: Shortcut]()
+    private var pressed = [UInt32:Task<Void,Never>]()
     private let defaults: UserDefaults
     var action: ((Binding) -> Void)?
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -331,6 +445,21 @@ final class HotKeys: ObservableObject {
         return key.standard
     }
 
+    private func savedTail(_ key:Binding) -> [Shortcut] {
+        let decoder = PropertyListDecoder()
+        if let data = defaults.data(forKey:key.preference + ".tail"),
+           let tail = try? decoder.decode([Shortcut].self,from:data) { return tail }
+        if let data = defaults.data(forKey:key.preference + ".second"),
+           let second = try? decoder.decode(Shortcut.self,from:data) { return [second] }
+        return []
+    }
+
+    func configured(_ key:Binding) -> String? {
+        if let label = display(key) { return label }
+        guard let first = desired(key) else { return nil }
+        return ([first] + savedTail(key)).map(\.label).joined(separator:"  ›  ")
+    }
+
     func install() -> Bool {
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
@@ -344,23 +473,20 @@ final class HotKeys: ObservableObject {
             let keys = Unmanaged<HotKeys>.fromOpaque(owner).takeUnretainedValue()
             let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             MainActor.assumeIsolated {
-                let id = key.id
-                if !down { keys.pressed.remove(id) }
-                else if let stroke = keys.refs.first(where: { $0.value.id == id })?.key,
-                        keys.pressed.insert(id).inserted { keys.press(stroke) }
+                keys.receive(key.id,down:down)
             }
             return noErr
         }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        guard status == noErr else { return false }
+        guard status == noErr else {
+            log.error("Event handler failed status=\(status,privacy:.public)")
+            return false
+        }
         for key in Binding.allCases {
             if let value = desired(key) {
-                let second = defaults.data(forKey: key.preference + ".second").flatMap {
-                    try? PropertyListDecoder().decode(Shortcut.self, from: $0)
+                let rest = savedTail(key)
+                if !bind(value,to:key,tail:rest,save:false) {
+                    log.error("Could not load \(String(describing:key),privacy:.public)")
                 }
-                let rest = defaults.data(forKey:key.preference + ".tail").flatMap {
-                    try? PropertyListDecoder().decode([Shortcut].self,from:$0)
-                } ?? (second.map { [$0] } ?? [])
-                _ = bind(value,to:key,tail:rest,save:false)
             }
         }
         defaultPreset = defaults.string(forKey:"shortcut.defaultPreset").flatMap(UUID.init(uuidString:))
@@ -370,7 +496,7 @@ final class HotKeys: ObservableObject {
             profiles = saved
             for profile in saved {
                 if let first = profile.strokes.first,
-                   chords.keys.contains(where:{ sequence($0) == profile.strokes }) || !register(first) {
+                   !conflicts(profile.strokes,for:.preset(profile.id)).isEmpty || !register(first) {
                     unavailable.insert(profile.id)
                 }
             }
@@ -380,25 +506,59 @@ final class HotKeys: ObservableObject {
 
     private func register(_ stroke: Shortcut) -> Bool {
         if refs[stroke] != nil { return true }
+        guard CGKeyCode(exactly:stroke.code) != nil else { return false }
         var ref: EventHotKeyRef?
         nextID &+= 1
-        guard RegisterEventHotKey(stroke.code, stroke.modifiers,
+        let status = RegisterEventHotKey(stroke.code, stroke.modifiers,
               EventHotKeyID(signature: 0x4B4B5344, id: nextID),
-              GetEventDispatcherTarget(), 0, &ref) == noErr, let ref else { return false }
+              GetEventDispatcherTarget(), 0, &ref)
+        guard status == noErr, let ref else {
+            log.error("Registration failed id=\(self.nextID,privacy:.public) status=\(status,privacy:.public)")
+            return false
+        }
         refs[stroke] = (nextID, ref)
         return true
     }
 
     private func active(_ key: Binding) -> Bool {
-        if key == .finish || key == .finishInsert { return listening }
-        return (key != .keep && key != .pauseTake && key != .toggleTake) || taking
+        if key == .pauseTake, playing, !taking, let first = chords[key] {
+            // A saved idle shortcut still owns its prefix while the Reader plays.
+            return !chords.contains { $0.key != key && $0.value == first && $0.key.contexts.contains(.idle) }
+                && !profiles.contains { $0.strokes.first == first }
+        }
+        return key.contexts.contains(context)
     }
 
-    // Only the prefixes and single shortcuts stay registered. A plain
-    // follow-up letter is captured just during the chord's short lifetime.
+    private func receive(_ id:UInt32, down:Bool) {
+        guard down else { pressed.removeValue(forKey:id)?.cancel(); return }
+        guard let stroke = refs.first(where:{ $0.value.id == id })?.key else { return }
+        guard pressed[id] == nil else {
+            log.debug("Suppressed held shortcut id=\(id,privacy:.public)")
+            return
+        }
+        log.notice("Press id=\(id,privacy:.public) context=\(self.context.rawValue,privacy:.public) depth=\(self.pending.count,privacy:.public)")
+        // Carbon can miss the release. Only check this registered key while
+        // it is latched. An elapsed timeout alone cannot prove a release.
+        pressed[id] = Task { [weak self] in
+            repeat {
+                do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+                guard !Task.isCancelled, self != nil else { return }
+            } while CGEventSource.keyState(.combinedSessionState,key:CGKeyCode(stroke.code))
+            self?.pressed[id] = nil
+            self?.log.notice("Recovered missing release id=\(id,privacy:.public)")
+        }
+        press(stroke)
+    }
+
     func releasePressed() {
+        pressed.values.forEach { $0.cancel() }
         pressed.removeAll()
         reset()
+    }
+
+    func reactivate() {
+        releasePressed()
+        registerActive()
     }
 
     func reset() {
@@ -406,10 +566,27 @@ final class HotKeys: ObservableObject {
         timeout = nil
         if !pending.isEmpty { hint?(nil) }
         pending = []
-        let needed = Set(chords.compactMap { active($0.key) ? $0.value : nil } + profiles.compactMap { $0.strokes.first })
-        for (key, entry) in refs where !needed.contains(key) {
+        prune()
+    }
+
+    // Only the prefixes and single shortcuts stay registered. A plain
+    // follow-up letter is captured just during the chord's short lifetime.
+    private func prune() {
+        var retained = Set(chords.compactMap { active($0.key) ? $0.value : nil } + profiles.compactMap {
+            ($0.kind.reading || !taking) ? $0.strokes.first : nil
+        })
+        if !pending.isEmpty {
+            for route in routes() where route.keys.count > pending.count && route.keys.starts(with:pending) {
+                retained.insert(route.keys[pending.count])
+            }
+            if let cancel = Binding.keep.standard { retained.insert(cancel) }
+        }
+        if listening, chords[.finish] == nil, chords[.finishInsert] == nil, let first = startingKeys.first {
+            retained.insert(first)
+        }
+        for (key, entry) in refs where !retained.contains(key) {
             UnregisterEventHotKey(entry.ref)
-            pressed.remove(entry.id)
+            pressed.removeValue(forKey:entry.id)?.cancel()
             refs[key] = nil
         }
     }
@@ -433,6 +610,7 @@ final class HotKeys: ObservableObject {
             reset()
             if let fallback { fallback.run() }
             else if retry { press(stroke) }
+            else { log.notice("No action in \(self.context.rawValue,privacy:.public)") }
             return
         }
         // Only the next strokes are global while a prefix is pending.
@@ -451,14 +629,79 @@ final class HotKeys: ObservableObject {
         if let cancel = Binding.keep.standard { _ = register(cancel) }
         pending = prefix
         if let fallback { labels.append("Wait  " + fallback.label) }
-        hint?(prefix.map(\.label).joined(separator:" › ") + "\n" + labels.prefix(8).joined(separator:"\n"))
-        let delay = prefix.count == 1 && triggersQuickFinish(prefix[0]) ? 480 : 1400
+        let tapping = prefix.count == 1 && prefix[0] == chords[.gesture] && (listening || context == .paused)
+        if !tapping { hint?(prefix.map(\.label).joined(separator:" › ") + "\n" + labels.prefix(8).joined(separator:"\n")) }
+        let delay = tapping ? 340 : (prefix.count == 1 && triggersQuickFinish(prefix[0]) ? 480 : 1400)
         timeout = Task { [weak self] in
             do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
             guard let self, self.pending == prefix else { return }
+            self.log.notice("Chord timeout depth=\(prefix.count,privacy:.public) fallback=\(fallback != nil,privacy:.public)")
             self.reset()
             fallback?.run()
         }
+    }
+
+    enum Slot: Equatable {
+        case action(Binding)
+        case preset(UUID)
+    }
+
+    func conflicts(_ strokes:[Shortcut], for target:Slot, reading:Bool? = nil) -> [Slot] {
+        guard !strokes.isEmpty else { return [] }
+        let scope: [Binding.Context]
+        switch target {
+        case .action(let key): scope = key.contexts
+        case .preset(let id):
+            let reads = reading ?? profiles.first { $0.id == id }?.kind.reading ?? true
+            scope = reads ? Binding.Context.allCases : [.idle]
+        }
+        func overlaps(_ other:[Shortcut], _ slot:Slot) -> Bool {
+            // The one-button gesture needs its first stroke immediately when idle
+            // and owns its double tap while recording and paused.
+            if target == .action(.gesture) || slot == .action(.gesture) { return other.first == strokes.first }
+            return other == strokes
+        }
+        var owners = [Slot]()
+        for key in Binding.allCases where .action(key) != target && overlaps(sequence(key),.action(key)) {
+            if scope.contains(where:key.contexts.contains) { owners.append(.action(key)) }
+        }
+        for p in profiles where .preset(p.id) != target && overlaps(p.strokes,.preset(p.id)) {
+            if p.kind.reading || scope.contains(.idle) { owners.append(.preset(p.id)) }
+        }
+        return owners
+    }
+
+    func title(_ slot:Slot) -> String? {
+        switch slot {
+        case .action(let key): key.name
+        case .preset(let id): profiles.first { $0.id == id }?.title
+        }
+    }
+
+    // Recheck ownership after confirmation. Register before releasing anything,
+    // and keep the existing prefix registered until both rows have changed.
+    func assign(_ strokes:[Shortcut], to target:Slot, moving sources:[Slot] = []) -> Bool {
+        guard handler != nil, let first = strokes.first, strokes.count <= 4,
+              target != .action(.gesture) || strokes.count == 1,
+              !strokes.dropFirst().contains(where:{ $0 == Binding.keep.standard }),
+              title(target) != nil, conflicts(strokes,for:target) == sources else { return false }
+        reset()
+        guard register(first) else { return false }
+        func put(_ values:[Shortcut], in slot:Slot) {
+            switch slot {
+            case .action(let key):
+                storeBinding(values.first,Array(values.dropFirst()),for:key,save:true)
+            case .preset(let id):
+                guard let i = profiles.firstIndex(where:{ $0.id == id }) else { return }
+                profiles[i].strokes = values
+                unavailable.remove(id)
+                defaults.set(try? PropertyListEncoder().encode(profiles),forKey:"shortcut.profiles")
+            }
+        }
+        for source in sources { put([],in:source) }
+        put(strokes,in:target)
+        reset()
+        return true
     }
 
     func bind(_ value: Shortcut?, to key: Binding, second: Shortcut? = nil, tail:[Shortcut] = [], save: Bool = true) -> Bool {
@@ -466,15 +709,17 @@ final class HotKeys: ObservableObject {
         reset()
         let rest = second.map { [$0] } ?? tail
         if let value {
-            guard rest.count <= 3, !rest.contains(where:{ $0 == Binding.keep.standard }),
-                  !profiles.contains(where:{ $0.strokes == [value] + rest }),
-                  !chords.contains(where: { id, first in
-                    id != key && first == value && tails[id,default:[]] == rest
-                  }), register(value) else { return false }
+            guard key != .gesture || rest.isEmpty, rest.count <= 3, !rest.contains(where:{ $0 == Binding.keep.standard }),
+                  conflicts([value] + rest,for:.action(key)).isEmpty, register(value) else { return false }
         }
-        chords[key] = value
-        tails[key] = value == nil ? nil : rest
+        storeBinding(value,rest,for:key,save:save)
         reset()
+        return true
+    }
+
+    private func storeBinding(_ value:Shortcut?, _ rest:[Shortcut], for key:Binding, save:Bool) {
+        tails[key] = value == nil ? nil : rest
+        chords[key] = value
         if save {
             let encoder = PropertyListEncoder()
             defaults.set(value.flatMap { try? encoder.encode($0) },forKey:key.preference)
@@ -482,20 +727,10 @@ final class HotKeys: ObservableObject {
             defaults.removeObject(forKey:key.preference + ".second")
             defaults.set(value == nil,forKey:key.preference + ".off")
         }
-        return true
-    }
-
-    func interceptEscape(_ active: Bool) {
-        taking = active
-        if !active { startingKeys = [] }
-        reset()
-        if active, let first = chords[.keep], !register(first) { problem?("Draft shortcut unavailable") }
-        if active, let first = chords[.toggleTake], !register(first) { problem?("Dictation panel shortcut unavailable") }
-        if active, let first = chords[.pauseTake], !register(first) { problem?("Pause shortcut unavailable") }
     }
 
     func close() {
-        reset()
+        releasePressed()
         refs.values.forEach { UnregisterEventHotKey($0.ref) }
         refs.removeAll()
         if let handler { RemoveEventHandler(handler) }

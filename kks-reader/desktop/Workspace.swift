@@ -376,7 +376,7 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         reply.isHidden = respond == nil
         reply.isEnabled = false
         if act != nil { reply.toolTip = "Act on a selection or this document" }
-        page.add(row(versions, caption(""), reply, wording))
+        page.add(row(versions, caption(""), page.swapSidebar, reply, wording))
         page.dismissed = { [weak self] in self?.selectionTask?.cancel(); self?.movie.player?.pause() }
         NotificationCenter.default.addObserver(self, selector: #selector(selected),
             name: NSTextView.didChangeSelectionNotification, object: content)
@@ -407,10 +407,12 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
             scrub, clock,
             ActionButton("Follow speech", "scope") { [weak self] in self?.resumeFollow() },
             ActionButton("Copy selection or item", "doc.on.doc") { [weak self] in self?.copyText() },
-            more)
+            more, page.hideButton())
         clock.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         page.add(controls)
     }
+
+    func pairWithDraft(_ draft: WorkspacePanel) { page.pair(with:draft) }
 
     private func applyInk() {
         ink = .read(.reader)
@@ -695,10 +697,21 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
                              text: text, origin: "\(kind):\(item.id)", offset: range.location)
     }
 
+    func actionReference() -> TakeReference? {
+        guard let item, item.media == nil else { return nil }
+        // A visible selection limits what the assistant can receive, even
+        // when its rendered span has no usable source text.
+        let activeView = usingSpeechSelection ? spoken : content
+        if activeView.selectedRange().length > 0 { return selectedReference() }
+        return TakeReference(title:item.label,text:item.text,origin:"reader:\(item.id)")
+    }
+
     private func actionMenu() {
         guard let act else { replyToSelection(); return }
-        guard let item, item.media == nil else { return }
-        let reference = selectedReference() ?? TakeReference(title:item.label,text:item.text,origin:"reader:\(item.id)")
+        guard let reference = actionReference() else {
+            readerMessage("Select a passage with text, or clear the selection to use the full document.")
+            return
+        }
         let menu = NSMenu()
         for (label,prompt) in [("Ask a question…",""),("Explain…","Explain this in plain language, with a concrete example."),
             ("Check for conflicts…","Identify contradictions within and between the attached sources. Quote the conflicting passages and identify each source."),
@@ -1272,6 +1285,13 @@ final class Workspace: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
     func perform(_ key: Binding) {
         switch key {
         case .workspace: toggle()
+        case .showWorkspace, .hideWorkspace:
+            if panels.contains(where:{ $0.isVisible }) != (key == .showWorkspace) { toggle() }
+        case .showReader, .hideReader:
+            if page.presented != (key == .showReader) { perform(.reader) }
+        case .playOnly: if reader.reading == nil { togglePlayback() }
+        case .pauseReader, .resumeReader:
+            if reader.reading != nil { reader.control(key == .pauseReader ? "hold" : "resume") }
         case .read: selection(read: true)
         case .readClipboard: readClipboard()
         case .switchReading:

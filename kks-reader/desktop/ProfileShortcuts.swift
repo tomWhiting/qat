@@ -56,29 +56,136 @@ extension ShortcutProfile {
     }
 }
 
-struct ProfileShortcuts: View {
-    @ObservedObject var prefs:Preferences
-    @ObservedObject var keys:HotKeys
-    let filter:String
+struct ShortcutList: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject var keys: HotKeys
+    @SwiftUI.Binding var filter: String
+    let editPresets: (Bool) -> Void
+    @State private var category = "Dictation"
+
+    private var searching: Bool { !filter.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+    private func match(_ text:String) -> Bool {
+        filter.split(whereSeparator:\.isWhitespace).allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    }
+
+    private static let groups: [(String, String, [Binding])] = [
+        ("Dictation","Recording", [.startOnly,.finish,.pauseOnly,.resumeOnly,.finishInsert]),
+        ("Dictation","Combined shortcuts", [.gesture,.dictate,.pauseTake,.toggleTake,.streaming]),
+        ("Dictation","Start in a specific mode", Binding.starts + [.dictateRaw]),
+        ("Dictation","Draft and insertion", [.insertOnly,.cancelInsert,.disableEdits,.insertNow,.keep,.showTake,.hideTake]),
+        ("Dictation","History", [.drafts,.copyLast,.copyOriginal,.timeline]),
+        ("Reader","Playback", [.read,.readClipboard,.playOnly,.pauseReader,.resumeReader,.stop,.back,.forward]),
+        ("Reader","View", [.showReader,.hideReader,.switchReading,.follow,.copyReader,.pin]),
+        ("Reader","Combined shortcuts", [.reader,.play]),
+        ("Workspace","Panels", [.showWorkspace,.hideWorkspace,.workspace,.history,.notes,.addNote]),
+        ("Capture","Background transcription", [.startMic,.stopMic,.startMac,.stopMac,.rolling,.macAudio]),
+        ("Capture","Save context", [.screenshot,.recording,.remember,.addSelection,.useClipboard,.lastDraft])
+    ]
+    static var listed:[Binding] { groups.flatMap { $0.2 } }
 
     var body:some View {
-        VStack(alignment:.leading,spacing:8) {
-            Toggle("Quick finish for a repeated Dictate key",isOn:SwiftUI.Binding(
-                get:{ keys.quickFinish },set:{ keys.setQuickFinish($0) }))
-            Text("With a double-tap start, tap once while dictating to finish, or twice within 0.48 s to finish and insert when ready. Separate Finish bindings or a shortcut on that single key take priority.")
+        VStack(alignment:.leading,spacing:12) {
+            TextField("Find any action, preset or shortcut",text:$filter)
+                .textFieldStyle(.roundedBorder)
+                .overlay(alignment:.trailing) {
+                    if !filter.isEmpty {
+                        Button { filter = "" } label: { Image(systemName:"xmark.circle.fill") }
+                            .buttonStyle(.plain).padding(.trailing,5).accessibilityLabel("Clear search")
+                    }
+                }
+            if !searching {
+                Picker("Category",selection:$category) {
+                    ForEach(["Dictation","Presets","Reader","Workspace","Capture"],id:\.self) { Text($0) }
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            Text(searching ? "Matching across all categories" : "Click a shortcut to record up to four strokes. Pause 1.4 seconds to save.")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("Presets").font(.headline)
-            Text("Create and edit presets in Dictation or Reader.").font(.caption).foregroundStyle(.secondary)
-            ForEach(keys.profiles) { profile in
-                if filter.isEmpty || profile.title.localizedCaseInsensitiveContains(filter) {
-                    HStack {
-                        Text(profile.title)
-                        Spacer()
-                        PresetBinding(prefs:prefs,keys:keys,profile:profile)
+            if !searching && category == "Dictation" {
+                Text("Use one key in different contexts. For example, bind the same key to Pause and Resume.").font(.caption).foregroundStyle(.secondary)
+                if let label = keys.display(.dictate) {
+                    Text("Dictate / Finish / Insert uses \(label). Record it on a separate action to move it.")
+                        .font(.callout)
+                }
+                if let label = keys.display(.pauseTake) {
+                    Text("Pause / Resume uses \(label) for dictation, or Reader when no draft is open and the key is free.").font(.callout)
+                }
+            }
+            if searching || category == "Presets" {
+                HStack {
+                    Text("Presets").font(.headline)
+                    Spacer()
+                    Button("Dictation presets…") { editPresets(false) }
+                    Button("Reader presets…") { editPresets(true) }
+                }.controlSize(.small)
+                if keys.profiles.isEmpty && !searching {
+                    Text("Create a preset to bind a model, destination and instructions to one shortcut.").foregroundStyle(.secondary)
+                }
+                ForEach(keys.profiles) { profile in
+                    if match("Preset " + profile.title + " " + profile.kind.rawValue + " " + profile.strokes.map(\.label).joined()) {
+                        HStack {
+                            Text(profile.title)
+                            Text(profile.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            PresetBinding(prefs:prefs,keys:keys,profile:profile)
+                        }
                     }
                 }
             }
+            ForEach(Self.groups.indices,id:\.self) { index in
+                let group = Self.groups[index]
+                if searching || category == group.0 {
+                    let rows = group.2.filter { key in
+                        match([group.0,group.1,key.name,keys.configured(key) ?? "",scope(key),
+                               key == .finish || key == .finishInsert ? "finish" : "",
+                               key == .disableEdits ? "model cleanup" : ""].joined(separator:" "))
+                    }
+                    if !rows.isEmpty {
+                        Text(searching ? group.0 + " · " + group.1 : group.1).font(.headline)
+                        VStack(spacing:0) {
+                            ForEach(rows,id:\.self) { key in
+                                if key != rows.first { Divider() }
+                                shortcutRow(key)
+                            }
+                        }.padding(.horizontal,10)
+                            .background(.quaternary.opacity(0.45),in:RoundedRectangle(cornerRadius:9))
+                    }
+                }
+            }
+            if !searching && category == "Dictation" {
+                Toggle("Quick finish on a repeated Dictate key",isOn:SwiftUI.Binding(
+                    get:{ keys.quickFinish },set:{ keys.setQuickFinish($0) }))
+                Text("Only for double-tap Dictate and presets. A dedicated Stop or Stop and insert shortcut takes priority. Shared prefixes wait for the next stroke.").font(.caption).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func scope(_ key:Binding) -> String {
+        if key == .gesture { return "Tap to start, pause or resume. Double-tap within 340 ms to finish and insert. Tap to insert a finished draft." }
+        if key == .pauseTake { return "Dictation first · otherwise active Reader playback" }
+        let values = key.contexts
+        if values.count == Binding.Context.allCases.count { return "" }
+        if values.count > 5 { return "During dictation" }
+        return values.map(\.rawValue).joined(separator:" · ")
+    }
+
+    private func shortcutRow(_ key:Binding) -> some View {
+        HStack(spacing:10) {
+            VStack(alignment:.leading,spacing:1) {
+                Text(key.name).fixedSize(horizontal:false,vertical:true)
+                if !scope(key).isEmpty { Text(scope(key)).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if !keys.assigned(key), keys.configured(key) != nil {
+                Text("Unavailable").font(.caption).foregroundStyle(.orange)
+            }
+            Button(keys.configured(key) ?? "Record") {
+                prefs.run(.record(key))
+            }.accessibilityLabel("Record " + key.name)
+            Button { prefs.run(.clear(key)) } label: { Image(systemName:"xmark.circle") }
+                .disabled(keys.desired(key) == nil).help("Clear " + key.name)
+            Button { prefs.run(.reset(key)) } label: { Image(systemName:"arrow.counterclockwise") }
+                .disabled(key.standard == nil).help("Restore default for " + key.name)
+        }.controlSize(.small).padding(.vertical,6)
     }
 }
 
@@ -139,9 +246,9 @@ struct PresetSettings:View {
                 Button("New preset",systemImage:"plus") { add() }
             }
             if !reading {
-                Picker("Default Dictate key",selection:SwiftUI.Binding(get:{ keys.preferred?.id },set:{ keys.setDefault($0) })) {
+                Picker("Default for Start and Dictate",selection:SwiftUI.Binding(get:{ keys.preferred?.id },set:{ keys.setDefault($0) })) {
                     Text("Use settings below").tag(UUID?.none)
-                    ForEach(profiles) { profile in Text(profile.title).tag(Optional(profile.id)) }
+                    ForEach(keys.dictationChoices) { profile in Text(profile.title).tag(Optional(profile.id)) }
                 }
             }
             ForEach(profiles) { profile in

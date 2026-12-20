@@ -2,14 +2,15 @@ import Darwin
 import Foundation
 
 // One active turn per agent. The owner journals accepted revisions separately.
-// Send a self-contained request (scope, instructions, references and relevant
-// history) so an expired Claude session can be replaced without losing the edit.
+// Every call is a new conversation that nothing is saved from. The request
+// carries its own scope, instructions, references and relevant history, so
+// an earlier operation or reply can never colour this one.
 @MainActor
 final class TakeAgent {
-    typealias Reply = Result<(UUID, String), Error>
+    typealias Reply = Result<String, Error>
     private var turn: Turn?
 
-    func run(session: UUID?, system: String, request: String, model: String? = nil,
+    func run(system: String, request: String, model: String? = nil,
              onText: @escaping @MainActor (String) -> Void,
              completion: @escaping @MainActor (Reply) -> Void) {
         cancel()
@@ -19,18 +20,12 @@ final class TakeAgent {
             completion(.failure(Problem("Check the prompt (32 KiB) and input (1 MiB).")))
             return
         }
-        let current = Turn(id: session ?? UUID(), onText: onText) { [weak self] result in
-            guard let self else { return }
-            self.turn = nil
-            if session != nil, case let .failure(error as Problem) = result, error == .expired {
-                // Retry only an explicit missing-session refusal before any
-                // answer. Do not repeat a failed or partially delivered turn.
-                self.run(session: nil, system: system, request: request, model: model,
-                         onText: onText, completion: completion)
-            } else { completion(result) }
+        let current = Turn(id: UUID(), onText: onText) { [weak self] result in
+            self?.turn = nil
+            completion(result)
         }
         turn = current
-        current.start(resume: session != nil, system: system, request: request, model: model)
+        current.start(system: system, request: request, model: model)
     }
 
     func cancel() {
@@ -42,7 +37,6 @@ final class TakeAgent {
 private struct Problem: LocalizedError, Equatable {
     let errorDescription: String?
     init(_ description: String) { errorDescription = description }
-    static let expired = Problem("Claude no longer has this session.")
 }
 
 private struct AgentEvent: Decodable, Sendable {
@@ -101,7 +95,7 @@ private final class Turn {
         self.completion = completion
     }
 
-    func start(resume: Bool, system: String, request: String, model override: String?) {
+    func start(system: String, request: String, model override: String?) {
         var env = HelperEnvironment.values
         let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
         for key in ["KKS_MOUTH_TOKEN","KKS_VOICE_TOKEN","KKS_VOICE_TUNNEL_TOKEN"] { env.removeValue(forKey:key) }
@@ -121,8 +115,8 @@ private final class Turn {
             "--verbose", "--include-partial-messages", "--disable-slash-commands", "--tools", "",
             "--safe-mode", "--setting-sources", "", "--strict-mcp-config",
             "--settings", #"{"disableAllHooks":true}"#,
-            "--system-prompt", system, "--system-prompt-snapshot", "off",
-            resume ? "--resume" : "--session-id", id.uuidString.lowercased()]
+            "--system-prompt", system, "--no-session-persistence",
+            "--session-id", id.uuidString.lowercased()]
         let input = Pipe(), output = Pipe(), errors = Pipe()
         process.standardInput = input
         process.standardOutput = output
@@ -199,23 +193,11 @@ private final class Turn {
     }
 
     private func settle() {
-        guard !stopped, let sent, let diagnostic, let exit else { return }
-        if partial.isEmpty, result?.subtype != "success",
-           ([diagnostic, result?.result ?? ""] + (result?.errors ?? [])).contains(where: { message in
-               let value = message.lowercased()
-               return value.contains("no conversation found with session id") || value.contains("session not found")
-           }) {
-            finish(.failure(Problem.expired))
-            return
-        }
+        guard !stopped, let sent, diagnostic != nil, let exit else { return }
         guard exit == 0, sent, !incomplete, let result, result.subtype == "success",
               result.is_error != true, result.session_id.flatMap(UUID.init(uuidString:)) == id else {
-            let message: String
-            if exit == 127 { message = "Couldn’t find the Claude command." }
-            else if diagnostic.contains("unknown option") && diagnostic.contains("--system-prompt-snapshot") {
-                message = "Resume with custom prompts requires Claude Code 2.1.257 or later."
-            } else { message = "Incomplete Claude reply. The original is unchanged." }
-            finish(.failure(Problem(message)))
+            finish(.failure(Problem(exit == 127 ? "Couldn’t find the Claude command."
+                                    : "Incomplete Claude reply. The original is unchanged.")))
             return
         }
         let answer = result.result ?? partial
@@ -224,7 +206,7 @@ private final class Turn {
             return
         }
         if refresh != nil { onText(partial) }
-        finish(.success((id, answer)))
+        finish(.success(answer))
     }
 
     private func finish(_ result: TakeAgent.Reply) {

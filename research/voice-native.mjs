@@ -6,10 +6,11 @@ import {createHash} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {once} from 'node:events'
+import {homedir} from 'node:os'
 import {resolve} from 'node:path'
 import {mkdirSync} from 'node:fs'
 
-const helpers = resolve('kks-reader/target/KKS Dictate.app/Contents/Helpers')
+const helpers = resolve(homedir(), 'Applications/KKS Dictate.app/Contents/Helpers')
 const work = resolve('kks-reader/target/measure/native-voice')
 mkdirSync(work,{recursive:true})
 let switches=0, refreshed=0, installs=0, checked=0, mouthChanges=0

@@ -6,25 +6,34 @@ and `w` to save. Scroll at your own pace and press `f` to follow again.
 
 From the repository root, `just listen` sends one clipboard snapshot to
 Haiku for rewriting. Use `just listen read FILE` for local reading.
-For a standalone build, run the commands below from `kks-reader/`.
+For the Mac desktop app, see [KKS Dictate](#kks-dictate-for-mac).
 
 ## Run
 
-The binary is `target/release/kks-reader` (`cargo build --offline -j1 --release`
-from this directory, builds only into `./target`). It needs `koko`, `mpv` and
+The Mac app includes the current terminal reader. To use it from your shell,
+add its helpers to your path or link just the reader into a directory on
+your path. For example, if you use `~/.local/bin` and have no existing link,
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$HOME/Applications/KKS Dictate.app/Contents/Helpers/kks-reader" "$HOME/.local/bin/kks-reader"
+```
+
+For a standalone installation, run `cargo install --offline --locked --path .`
+from `kks-reader/`. Local playback needs `koko`, `mpv` and
 `~/.kokoro/models/{kokoro-v1.0-timestamped.onnx,voices-v1.0.bin}`.
 
 ```sh
-./target/release/kks-reader      # clipboard, once -> Haiku full rewrite -> Kokoro -> mpv
-./target/release/kks-reader --mode summary        # the same with a summary (also key-points, untagged)
-./target/release/kks-reader --consent no          # clipboard read as written, nothing leaves the machine
-./target/release/kks-reader read FILE             # a file as written, entirely local
-cat FILE | ./target/release/kks-reader read -     # standard input as written
-./target/release/kks-reader read FILE --mode full # a file through the rewrite
-./target/release/kks-reader read FILE --session DIR   # w saves there
-./target/release/kks-reader open DIR              # reopen: no model, no synthesis, kept audio through mpv
-./target/release/kks-reader legacy FILE.json      # a kept kks-live recording (needs its .wav)
-./target/release/kks-reader help
+kks-reader      # clipboard, once -> Haiku full rewrite -> Kokoro -> mpv
+kks-reader --mode summary        # the same with a summary (also key-points, untagged)
+kks-reader --consent no          # clipboard read as written, nothing leaves the machine
+kks-reader read FILE             # a file as written, entirely local
+cat FILE | kks-reader read -     # standard input as written
+kks-reader read FILE --mode full # a file through the rewrite
+kks-reader read FILE --session DIR   # w saves there
+kks-reader open DIR              # reopen: no model, no synthesis, kept audio through mpv
+kks-reader legacy FILE.json      # a kept kks-live recording (needs its .wav)
+kks-reader help
 ```
 
 Nothing is asked and nothing is printed before the reader opens. The first
@@ -73,7 +82,7 @@ Press `o` on a message in the reader, as above. To start from the shell
 instead, open your saved messages from the repository root in Rex.
 
 ```sh
-kks-reader/target/release/kks-reader recent --side --messages
+kks-reader recent --side --messages
 ```
 
 Or press `h` in Recent. The list includes the Markdown files already saved
@@ -111,9 +120,11 @@ default to `pbpaste` and `pbcopy` and accept `KKS_CLIPBOARD_CMD` and
 Editing the app? The [desktop code map](desktop/README.md) points to the
 settings, panels, key bindings and dictation pipeline.
 
-Open `target/KKS Dictate.app` from this directory. The mic icon in the
-menu bar is the app. Opening it starts no recording. Under **Field access
-needed**, request access for this copy and allow KKS Dictate in macOS
+Open `~/Applications/KKS Dictate.app`. The menu bar icon is
+a mic when idle, a red waveform when recording and an ellipsis during
+transitions. Opening the menu starts no recording. The field access line
+sits immediately above **Floating draft**. Under **Field access needed**,
+request access for this copy and allow KKS Dictate in macOS
 Accessibility settings. If it already appears enabled, choose **Show this
 build in Finder**, remove the stale entry from Accessibility and drag
 this copy into the list. Reopen the menu to check **Field access granted**.
@@ -128,7 +139,37 @@ granting it, return to your field and start again.
   for everyone using that listener. Wait for the live name to change before
   starting. Refresh reads the current state without requesting a switch.
 - **Indicator** chooses text cursor or pointer, size and a meter-only view.
-- **Shortcuts** filters by action name. Click Record once. Start with a
+- **Mic menu** starts **Stream to field · no AI**, **Clean as I speak**
+  or **Floating draft · no AI** in one selection. Under **Presets**, choose
+  **Insert in field at stop** for a single field insertion, or choose a
+  saved preset. **Default for Start and Dictate** remembers the next mode.
+  **Turn off AI edits for this take** stops further transformations and
+  keeps the current draft. Speech recognition continues.
+- **Keyboard shortcuts… → Dictation → Recording** lets you bind Start,
+  Stop, Pause, Resume and Stop and insert independently. **Draft and
+  insertion** includes Insert draft when ready. Press Stop once to finish
+  a floating draft for review, or Stop and insert once with the destination
+  focused. The latter waits for final speech and any edits. Separate keys
+  start unassigned. The original Dictate and Pause toggles remain under
+  **Combined shortcuts**. Each row shows when the action is available.
+  To use one key for Start and Stop, record it on both rows. The same
+  works for Pause and Resume. If the key already belongs to a combined
+  action, confirm **Move shortcut** once to free it. The prompt names
+  every overlapping binding. Cancel keeps all the original shortcuts.
+  An unavailable saved shortcut still shows its keys. Search by context
+  (for example, "Paused") to see when a binding works. Use distinct first
+  keys for actions in the same context to avoid chord waits.
+- **Dictation → Combined shortcuts → Start / Pause / Resume** uses one
+  shortcut. Tap once to start, then tap to pause or resume. While recording
+  or paused, tap twice within 340 ms to stop and insert once the text is
+  ready. A single tap in those states waits for the double-tap interval.
+  In a finished floating draft, tap once to insert. This binding starts
+  unassigned and needs its own first stroke.
+- **Pause / Resume · Dictation or Reader** controls the open dictation
+  first. Otherwise it pauses or resumes active Reader playback if the key
+  is free. A shortcut already in use when idle keeps priority.
+- **Shortcuts** searches actions, presets and key labels across all five
+  categories. Click Record once. Start with a
   modified key or function key, then type up to three more strokes.
   Wait 1.4 seconds to finish or press Escape to cancel. A shared prefix
   shows its choices by the cursor. Waiting runs the shorter binding if
@@ -149,20 +190,35 @@ granting it, return to your field and start again.
 - **Reader → New preset** pairs a selection or clipboard with a reading
   prompt. Record a shortcut on any preset or under **Shortcuts**. You can
   also run it from **mic menu → Presets** without assigning keys. The
-  **Default Dictate key** picker sets which preset ordinary Dictate uses.
+  **Default for Start and Dictate** picker also offers the built-in modes.
 - **Quick finish** is on by default for a repeated Dictate or profile trigger.
   For example, record ⌥; twice. Use both strokes to start. While recording,
   press once to finish or twice within 480 ms to finish and insert once the
   draft is ready. Place the cursor first. Changing destination or editing
   disarms the pending insertion. A direct field take already inserts as it
   goes. Other profile shortcuts can be repeated in full to finish. A single
-  shortcut on that key or a dedicated Finish binding takes precedence.
+  shortcut on that key takes precedence. Binding Stop or Stop and insert
+  disables the repeated preset finish gesture.
   The shortcut hint shows the next keys. Esc cancels a pending sequence.
 - **Reader** sets the speech engine, voice or blend, speed and wording for the next
   read. As written reads the original. Choosing a transformation sends the
   selection or document to Claude. Reader keeps the original in place.
 - **Workspace** controls clipboard history for this session, the minimum
   number of characters to remember, app exclusions and Liminal widgets.
+
+### If a shortcut stops responding
+
+In Console, filter on process **Dictate** and category **Shortcuts**.
+For the last ten minutes in Terminal, use
+
+```sh
+/usr/bin/log show --last 10m --style compact --predicate 'process == "Dictate" AND subsystem == "au.ablative.kks.dictate" AND category == "Shortcuts"'
+```
+
+**Press** means KKS received a registered shortcut. **Dispatch** identifies
+the action or preset type selected. A dispatch alone cannot confirm that
+playback or insertion succeeded. **Recovered missing release** means the
+key was up when KKS checked. The log omits key names, preset names and text.
 
 ### Transformations
 
@@ -200,11 +256,17 @@ Import opens a draft for review. Save to make it available. The bundled
 ### Dictating into a floating draft
 
 Choose **Settings → Dictation → Floating draft**. This is the default
-for a new installation. A saved Field preference still applies. Choose
-**Settings → Appearance → Dictation → Position → Right edge** to mirror
-Reader across the full usable height of the display. Only the inside
-edge fades. The words grow up from the controls at the bottom. Resize
-the width independently of Reader. Click the top grip to change position.
+for a new installation. A saved Field or panel position still applies.
+Reader starts on the left and Dictation on the right. Words grow up from
+the controls at the bottom. Use **Settings → Appearance**, choose Reader
+or Dictation, then **Position** to change sides. Choose the same edge for
+both to share one sidebar. With both available, use the book or waveform
+button to switch between them. The active take keeps receiving speech.
+
+Drag the grip halfway down the inner edge to resize. Double-click to
+reset the width or right-click for docking options. The **×** at the
+bottom hides just that sidebar. Use **⌃⌥B** to bring Reader back and
+**⌃⌥⇧D** for Dictation. To finish a take use Dictate or Save to history.
 
 **Bottom right** keeps a shorter backdrop that grows with the words.
 It meets the bottom and right edges of the usable display. Hover at the top to
@@ -255,7 +317,7 @@ the tint. Turn off Live desktop optics to stop both streams.
 
 | While | Dictate (⌃⌥D) | Pause (⌃⌥P) |
 | --- | --- | --- |
-| Idle | Start | Inactive |
+| Idle | Start | Pause or resume active Reader playback |
 | Speaking | Finish | Stop capture and finish this segment |
 | Paused | Finish the take | Continue in the same take |
 | Finishing transcription or edits | Request one insertion here when ready | Cancel the request and hold the draft |
@@ -287,7 +349,10 @@ part of a write.
 Place the cursor **before** pressing Dictate. An early insertion request
 waits for the current recording and its edits to finish. It stays bound
 to that destination. Clicking or typing elsewhere invalidates the request.
-Editing the draft or pressing Pause cancels it. While waiting for edits,
+Editing the draft or pressing Pause cancels it. A fresh explicit Insert
+replaces the earlier destination. An open options popover alone only holds
+automatic insertion. If field access fails, look for the reason by the
+cursor and in the draft. While waiting for edits,
 choose **Stop processing and insert current draft** in the menu bar to use
 the last committed text immediately. Streaming previews stay out of insertion.
 
@@ -342,9 +407,20 @@ transcript, keeping each operation available separately. Instructions with
 the same target share one request, except for independent new versions.
 While stopped, configure the stages and choose **Run**.
 
+Each request is a new conversation. It names the operation and carries
+its guidance, the surrounding text, your attachments and your own
+corrections. A Transform added while you speak joins its stage where
+that stage has reached. Text the stage already released stays as it is.
+For a single rewrite, a recognised refusal leaves the words in place
+and the stage moves on. In a combined reply KKS checks each part, keeps
+the usable results and holds insertion for review if a part is missing
+or declined. Use **Retry** for the incomplete work. Refusal detection
+uses wording and can miss a bad edit. Original and earlier versions
+remain available in Recent Dictations.
+
 In **Recent Dictations**, select a revision and choose **Transform…**.
 The editor opens a separate copy of the selected text without its previous
-attachments or agent session. For example, choose **Whole document → New
+attachments. For example, choose **Whole document → New
 version → Project requirements** and **Run**. The saved source stays intact.
 
 If recognition changes across a manual edit and the join is uncertain,
@@ -364,19 +440,16 @@ future drafts. Previous revisions retain the prompts used to produce them.
 Words and attachments stay with their dictation. **Dictate a reply to selection** starts with the selected
 passage attached and no automatic operations.
 Automatic operations start off. Enabling them sends relevant text and
-attached context to Claude. Sequential edits share one conversation.
-Independent versions use fresh sessions. The app retains local history.
-Requests include bounded surrounding text and up to eight recent instructions
-or manual corrections from the active branch. If Claude reports that the
-session expired, the next attempt starts a new one with that context.
+attached context to Claude. The app retains local revision history.
 
 Each clipboard attachment gets its own number and preview. Use the paperclip
 to inspect or remove attachments. Attach clipboard text,
 paths copied as text, a file chosen by name or dropped on the draft, or
 passages from previous reads and dictations. Use up to 12 references and
 128 KiB of UTF-8 text in total. The saved snapshot is independent of later
-file changes. Removing it affects future requests. Already sent context can
-remain in the Claude session. In Reader, use the action menu on a selection or the full text.
+file changes. Removing an attachment excludes it from future reference lists.
+In Reader, use the action menu on a selection or clear the selection to use
+the full text. A selection without usable text stops the action.
 Ask, explain, check for conflicts, draft a reply or supply your own
 instruction. Attach other sources before applying. The answer stays
 open for review. Dictate a reply to selection starts a new dictation
@@ -409,25 +482,25 @@ the field can remain. Copy the full draft from the mic menu if needed.
 including formatted selections, and writable editors without the range
 access needed to check and revise drafts.
 
-For explicit insertion into a surface without a writable selection,
-KKS uses the host’s **Edit → Paste** once for multiline text, tabs or
-text too long for the typing path (8,192 UTF-16 units, 20 per grapheme). This preserves Markdown line breaks and tabs. Use a text prompt
-with safe multiline paste handling. The receiving terminal decides how
-to interpret pasted lines. KKS temporarily replaces the clipboard and
-restores the previous contents after half a second unless you copied
-something newer. With a protected or oversized clipboard, missing Paste
-action or focus change, the draft stays available for manual copying.
+In Rex and other apps without a writable selection, KKS uses the app’s
+**Edit → Paste**. Each paste borrows the clipboard for half a second.
+KKS restores the previous contents unless you copied something newer.
+A protected or oversized clipboard, unavailable Paste action or changed
+destination can stop insertion. The draft remains in **Recent dictations**.
 
-For live Field dictation without a writable selection, KKS uses the cursor.
-With streaming enabled, KKS types complete words shared by two successive
-drafts and the remaining suffix on Stop. With streaming off it types once
-at Stop. These Unicode events go to the original foreground process.
-Line breaks and control characters become spaces. No Return or Backspace
-is sent. Finish with the shortcut because mouse clicks disarm this path.
-Avoid changing panes or typing while dictating. A custom terminal can
-ignore events or change the active cursor without a visible focus change.
-Use this only at a text prompt. Earlier words cannot be withdrawn with
-Escape. If a recognition correction changes words already typed, KKS
+- **Insert** from a draft or History pastes the whole text once, including
+  Markdown line breaks and tabs. Use a prompt that handles multiline paste
+  safely. The receiving terminal decides how to interpret pasted lines.
+- **Field** pastes complete words shared by two successive drafts and the
+  remaining words on Pause or Stop. While one paste is in flight the newest
+  draft supersedes any unsent words. With streaming off, the whole field
+  insertion waits for Stop. Field turns line breaks and control characters
+  into spaces. KKS sends no Return or Backspace.
+
+Finish with the shortcut because mouse clicks disarm this path. Avoid
+changing panes or typing while dictating. A terminal can move the cursor
+without exposing a focus change. Use this only at a text prompt. Escape
+cannot withdraw earlier pastes. If recognition changes earlier words, KKS
 looks for matching words on either side of the cut. It leaves earlier
 wording in place. **Typing paused** means the match is ambiguous. Capture
 continues and typing can resume when the wording settles. **Draft only**
@@ -453,8 +526,10 @@ draft and last update before assuming words are gone.
 
 Foreground sessions are checkpointed on this Mac under
 `$XDG_STATE_HOME/kks-reader/dictations` (default
-`~/.local/state/kks-reader/dictations`). A crash can still lose the
-newest update. Text, reference snapshots and versions stay until deletion
+`~/.local/state/kks-reader/dictations`). If an edit reached disk ahead
+of its named revision, History reopens it as **Recovered draft** with
+the previous revision still available. A crash can still lose changes
+since the last checkpoint. Text, reference snapshots and versions stay until deletion
 by default. Set a number of days in Settings → History for expiry.
 Deleting a session also removes its recovery audio. It does not delete
 separately saved Reader items, clipboard copies or Claude's session files.
@@ -495,8 +570,11 @@ Listening starts with the first audio block. A silent input warning clears
 when signal returns. A stopped stream ends the take.
 
 Build on macOS 14 or later with Swift 6.2 or newer and the same prerequisites as
-Recent. Run `sh desktop/build.sh` from `kks-reader`. The build signs the
-local bundle ad hoc. A rebuild may require renewed Accessibility access.
+Recent. Run `sh desktop/build.sh` from `kks-reader`. The app and its helpers
+use a [pinned signing certificate](desktop/README.md#local-signing). See
+[offline speech files](desktop/README.md#offline-speech-files) before the first build.
+The first switch from ad hoc signing may require granting access once
+more. Keep the same certificate and bundle identifier across rebuilds.
 Copy any wanted drafts before quitting and reopening after an update.
 [Chip timing and live field checks](../docs/research/dictate.md) cover
 generated speech and a separate AppKit editor. Microphone capture,
@@ -536,8 +614,10 @@ line is the WebRTC level threshold or Silero's current probability threshold.
 
 - WebRTC offers four modes, noise margin and two controls for how quickly
   the background estimate adapts.
-- Silero v5.1 uses Voicecore’s local model and ONNX Runtime. Choose the
-  pinned model and a trusted library if the checkout has moved. Adjust the
+- Silero v5.1 and ONNX Runtime ship inside the signed app. Old automatic
+  paths migrate without resetting tuning. Under **Thresholds and model
+  files**, choose trusted files outside build folders or select **Use
+  bundled files** to clear overrides. Adjust the
   onset and release probabilities and hold time. Release must be lower.
 - Muting keeps the sample clock intact. It replaces excluded microphone
   samples with silence in the outgoing copy. The default lead-in of 160 ms
@@ -699,8 +779,8 @@ the insertion payload.
 **⌃⌥B** shows or hides Reader without stopping speech. It slides in from
 the left by default. Use **…** then the dock icon or **Settings → Reader** to
 choose the left edge, right edge or a floating panel. The sheet uses
-the available display height. Resize its width by dragging the edge.
-**…** reveals history, source, keep, remove, input, comments, docking and hide.
+the available display height. Resize its width by dragging the inner grip.
+The **×** hides Reader. **…** reveals history, source, keep, remove, input, comments and docking.
 
 Highlight a paragraph in your current app and press **⌃⌥R**. Reader opens
 beside it and reads it aloud. KKS asks Accessibility for selected text or
@@ -874,7 +954,7 @@ build requires Go 1.27 and the local Liminal Go SDK at the path in
 From the repository root, open a side pane alongside your work in Rex.
 
 ```sh
-kks-reader/target/release/kks-reader recent --side
+kks-reader recent --side
 ```
 
 Leave out `--side` to use the current terminal. Give it a document now
@@ -956,8 +1036,8 @@ rules to retained drafts. Whole items preserve changed original wording
 in `link.json`. A partial clip uses the original timed words.
 
 ```sh
-kks-reader/target/release/kks-reader recent --list notes.md
-kks-reader/target/release/kks-reader open DIR
+kks-reader recent --list notes.md
+kks-reader open DIR
 ```
 
 Use a directory printed by the first command. Omit the file to list all
@@ -973,12 +1053,12 @@ The companion uses the adjacent Voicecore checkout in
 `projects/voice/voicecore` and its pinned nightly. Build from this directory.
 
 ```sh
-cargo build --locked --release -j1
-(cd recent && cargo build --locked --release -j1)
+cargo install --locked --path . -j1
+(cd recent && cargo install --locked --path . --bin kks-recent -j1)
 ```
 
-The launcher looks for `kks-recent` beside itself, then in the companion's
-build directory. `KKS_RECENT_CMD` overrides that location.
+The launcher looks for `kks-recent` beside itself, then inside the Mac app
+in `~/Applications`, then on `PATH`. `KKS_RECENT_CMD` overrides discovery.
 
 The pane uses `qat_terminal::Control::poll_many` to wait for input,
 resize and recognition together. Only the transcript scrolls inside the

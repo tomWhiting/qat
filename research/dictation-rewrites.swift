@@ -112,8 +112,13 @@ final class RewriteTrial: NSObject, NSApplicationDelegate {
         print("After audio helper failure Play reused the linked text, with one provider call and no duplicate lines.")
         var copied = ""
         let preview = RewritePreview { copied = $0; return true }
-        preview.update("Meet at ten.",final:false)
-        preview.update("Meet at eleven.",final:false)
+        // The Field path waits for eight non-hesitation words in each
+        // live batch. A short final correction still runs below.
+        let short = "Meet me at the station at ten."
+        let meeting = "Please meet me at the station at eleven."
+        precondition(!CleanupInput.enough(short,minimum:8) && CleanupInput.enough(meeting,minimum:8))
+        preview.update(short,final:false)
+        preview.update(meeting,final:false)
         let panel = NSApp.windows.compactMap { $0 as? WorkspacePanel }.first { $0.title == "Dictation rewrite" }!
         func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap { views($0) } }
         let all = views(panel.body)
@@ -122,9 +127,9 @@ final class RewriteTrial: NSObject, NSApplicationDelegate {
         let source = text[0], result = text[1]
         for _ in 0..<160 where result.string != "Eleven." { try await Task.sleep(for:.milliseconds(25)) }
         guard result.string == "Eleven." else { throw WorkspaceError("No live output: " + result.string) }
-        preview.update("Meet at eleven. Bring tea.",final:true)
+        preview.update(meeting + " Bring tea.",final:true)
         for _ in 0..<160 where result.string != "Eleven. Tea." { try await Task.sleep(for:.milliseconds(25)) }
-        guard result.string == "Eleven. Tea.", source.string == "Meet at eleven. Bring tea." else {
+        guard result.string == "Eleven. Tea.", source.string == meeting + " Bring tea." else {
             throw WorkspaceError("Preview lost the earlier sentence: " + result.string)
         }
         result.listenAtCharacter?(9)
@@ -137,7 +142,7 @@ final class RewriteTrial: NSObject, NSApplicationDelegate {
         precondition(result.string.isEmpty && source.string.isEmpty)
         print("Live text, changed draft, final suffix, source click, copy and dismiss passed.")
         let revised = RewritePreview { _ in false }
-        revised.update("Meet at eleven.", final: false)
+        revised.update(meeting, final: false)
         let other = NSApp.windows.compactMap { $0 as? WorkspacePanel }.first { $0 !== panel && $0.title == "Dictation rewrite" }!
         let revisedViews = views(other.body).compactMap { $0 as? CopyingTextView }
         let output = revisedViews[1]
@@ -152,13 +157,13 @@ final class RewriteTrial: NSObject, NSApplicationDelegate {
         revised.dismiss()
         print("Correction after first preview replaced the old sentence and link.")
         let amended = RewritePreview { _ in false }
-        amended.update("Meet at eleven.", final: false)
+        amended.update(meeting, final: false)
         let current = NSApp.windows.compactMap { $0 as? WorkspacePanel }.first { $0.isVisible && $0.title == "Dictation rewrite" }!
         let panes = views(current.body).compactMap { $0 as? CopyingTextView }
         let words = panes[1]
         for _ in 0..<160 where words.string != "Eleven." { try await Task.sleep(for: .milliseconds(25)) }
         guard words.string == "Eleven." else { throw WorkspaceError("Missing first batch") }
-        let changed = "Meet at eleven. Actually, make that noon."
+        let changed = meeting + " Actually, make that noon so we can have lunch."
         amended.update(changed, final: false)
         for _ in 0..<340 where words.string != "Eleven. Noon." { try await Task.sleep(for: .milliseconds(25)) }
         guard words.string == "Eleven. Noon." else { throw WorkspaceError("Missing second batch") }
@@ -166,7 +171,7 @@ final class RewriteTrial: NSObject, NSApplicationDelegate {
         for _ in 0..<160 where words.string != "Noon." { try await Task.sleep(for: .milliseconds(25)) }
         guard words.string == "Noon." else { throw WorkspaceError("Contradictory final: " + words.string) }
         words.listenAtCharacter?(0)
-        for point in [0, 18] {
+        for point in [0, (changed as NSString).range(of:"Actually").location] {
             precondition(panes[0].layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: point, effectiveRange: nil) != nil)
         }
         amended.dismiss()

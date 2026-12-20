@@ -40,6 +40,8 @@ covers early key presses and interrupted rewrites. The [live panel trial](resear
 compares real desktop filters and tests revised speech during cleanup.
 The [transformation trials](research/dictate.md#transformation-library-19-december-2026)
 follow a custom operation through dictation and linked reading.
+[Sidebars and recovery](research/dictate.md#sidebars-and-recovery-20-december-2026)
+cover changing views during a take, restoring edits and handling a declined part of a reply.
 [Voicecore controls](research/dictate.md#native-voicecore-controls-19-december-2026)
 exercise subscription changes, shared reader controls and speech playback.
 [Downloads and shortcut profiles](research/dictate.md#downloads-and-shortcut-profiles)

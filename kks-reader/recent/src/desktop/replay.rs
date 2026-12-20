@@ -22,6 +22,11 @@ fn field() { replay(Backend::Local, false, 1); }
 #[ignore = "generated speech across a real rolling item change"]
 fn rotation() { replay(Backend::Local, true, 6); }
 
+pub(super) fn garden_bytes() -> Vec<u8> {
+    let file = std::env::var_os("KKS_GARDEN_WAV").expect("set KKS_GARDEN_WAV to the generated phrase");
+    std::fs::read(file).unwrap()
+}
+
 fn replay(backend: Backend, rolling: bool, repeats: usize) {
     let full = std::env::var_os("KKS_VOICE_CHANNELS").is_none();
     let mut channels = std::collections::BTreeSet::new();
@@ -31,7 +36,7 @@ fn replay(backend: Backend, rolling: bool, repeats: usize) {
     let mut assembled = String::new();
     let mut count = 0;
     assert!(std::env::var_os("KKS_CONSENTED_VOICES").is_none());
-    let bytes = std::fs::read("../target/measure/garden.wav").unwrap();
+    let bytes = garden_bytes();
     assert_eq!(&bytes[8..12], b"WAVE");
     assert_eq!(&bytes[22..28], &[1, 0, 128, 62, 0, 0]);
     assert_eq!(&bytes[34..36], &[16, 0]);

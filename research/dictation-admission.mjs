@@ -4,11 +4,13 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { writeFileSync, openSync, closeSync, mkdtempSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { once } from 'node:events'
 
 const overrunTest = process.argv[2] === '--overrun-test'
 const wordTest = process.argv[2] === '--word-test'
-const helper = process.argv[2] ?? 'kks-reader/recent/target/release/kks-recent'
+const helper = process.argv[2] ?? join(homedir(), 'Applications/KKS Dictate.app/Contents/Helpers/kks-recent')
 const missing = 'Missing or ambiguous selected transcript'
 async function exercise(refusals, failures = 0, recovery = false, cause = missing) {
   let attempts = 0, first, bytes = 0

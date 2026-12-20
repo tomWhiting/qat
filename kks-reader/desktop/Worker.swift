@@ -40,7 +40,18 @@ final class Worker {
         }
         env["MallocLargeCache"] = "0"
         env["ORT_DISABLE_TELEMETRY"] = "1"
-        env["KKS_GATE"] = system ? nil : (monitor ?? GateOptions.saved.wire)
+        if system {
+            env.removeValue(forKey: "KKS_GATE")
+        } else if let monitor {
+            env["KKS_GATE"] = monitor
+        } else {
+            let gate = GateOptions.saved
+            if let problem = gate.problem {
+                throw NSError(domain: "KKS.SpeechDetection", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: problem])
+            }
+            env["KKS_GATE"] = gate.wire
+        }
         env["KKS_DICTATION"] = remote ? "remote" : "local"
         env["KKS_TAKE_AUDIO"] = recover && !rolling && !system ? "1" : nil
         env["KKS_VOICE_INPUT"] = UserDefaults.standard.string(forKey: "voiceInput")
@@ -107,39 +118,5 @@ final class Worker {
                 if child.isRunning { child.terminate() }
             }
         }
-    }
-}
-
-struct GateOptions: Codable, Equatable {
-    var engine = "WebRTC"
-    var requireBoth: Bool? // Missing in settings written before dual detection.
-    var mode = 0
-    var margin = 2.0, follow = 0.05, rise = 1.02
-    var on = 0.50, off = 0.35, hang = 3
-    var before = 160, after = 300
-    var suppress = true
-    static var models: URL {
-        let root = (0..<5).reduce(Bundle.main.bundleURL) { url, _ in url.deletingLastPathComponent() }
-        return root.appendingPathComponent("voice/voicecore/target/voicecore-evidence/models")
-    }
-    var model = Self.models.appendingPathComponent("silero_vad.onnx").path
-    var library = Self.models.appendingPathComponent("libonnxruntime.1.32.0.dylib").path
-    var pause = 800, paragraph = 1800, overlap = 2
-
-    static var saved: Self {
-        if let data = UserDefaults.standard.data(forKey:"speechGate"),
-           let value = try? JSONDecoder().decode(Self.self,from:data) { return value }
-        return Self()
-    }
-    var problem: String? {
-        guard engine == "Silero" || engine == "Both" else { return nil }
-        if off >= on { return "Release must be lower than onset." }
-        if !FileManager.default.fileExists(atPath:model) { return "Choose the Silero v5.1 model file." }
-        if !FileManager.default.fileExists(atPath:library) { return "Choose the Voicecore ONNX Runtime library." }
-        return nil
-    }
-    var wire: String? {
-        guard engine != "Service only", let bytes = try? JSONEncoder().encode(self) else { return nil }
-        return String(decoding:bytes,as:UTF8.self)
     }
 }

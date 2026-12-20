@@ -8,7 +8,7 @@ Find a decision by subject. The numbers are stable search terms.
 | Subject | Decisions |
 |---|---|
 | Product and practice | D1–D5, D23, D25, D27–D29, D33, D38, D57–D58 |
-| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D73 |
+| Crates, input and terminal | D6–D10, D13, D18, D34, D60, D64–D78 |
 | Search, indexing and performance | D11–D12, D14–D16, D22, D30–D31, D35–D37, D39, D41–D42, D44, D47–D49, D51 |
 | Tables and JSON | D17, D19–D21, D24, D26, D32, D40, D43, D45–D46, D50, D52–D56, D59, D61–D63 |
 
@@ -1192,3 +1192,84 @@ the CLI for the selected address and verifies its generation and PID.
 [GUI cases](../roost/gui/tests/integration.mjs) cover a retired primary
 with a live secondary. Revisit address selection when moving from D71
 to a user daemon. Keep old hosts usable during that migration.
+
+## 2026-12-20 · D74 · Install KKS independently of Cargo
+
+Cleaning Voicecore removed the Silero model and its ONNX library. A
+generated phrase still passed WebRTC but failed when Silero opened the
+old checkout path. Changing just the model folder would leave the app
+and the side pane tied to disposable build products.
+
+Install [KKS Dictate](../kks-reader/desktop/README.md#offline-speech-files)
+in the user's Applications folder with signed helpers, runtime and sealed
+model. Keep the pinned build inputs alongside the signing fingerprint in
+Application Support. Save only custom file choices. Migrate the two old
+defaults separately so choosing one file does not reset the other or
+erase detector tuning.
+
+The [speech trial](../research/dictation-speech.sh) exercises the desktop
+configuration with the installed files. Revisit bundling if other clients
+need to share a separately installed, versioned runtime or a new target
+architecture needs different binaries.
+
+## 2026-12-20 · D75 · Give each dictation transformation its own conversation
+
+One 15 minute take resumed a single Claude Code session for 149 requests.
+The last request carried 479,130 tokens of earlier turns. Changing the
+operation replaced the system prompt and rewrote that context three times.
+The model then answered a Key points request with an apology about
+cleaning, and the editor wrote that sentence over the draft six times.
+
+Options were to keep one session and trim it, to keep a session per
+operation, or to send every request as a new unsaved conversation. Each
+request already carried its scope, guidance, references and surrounding
+text. Only the last option removes the earlier operation from view.
+
+[Each request](../kks-reader/desktop/TakeAgent.swift) now starts a new
+conversation and saves nothing. The request names its operation. History
+carries the author's corrections and typed revision requests only. KKS checks
+for [recognisable refusals](../kks-reader/desktop/Transformations.swift)
+before replacing text, including each part of a grouped reply. See the
+[evidence](research/dictate.md#stateless-transformations-20-december-2026).
+Reopen if a transformation needs more than the 8,000 preceding characters
+it is given, or if a provider offers a cheaper bounded memory.
+
+## 2026-12-20 · D76 · Keep a take independent of its sidebar
+
+Reader and Dictation keep separate views. They can occupy opposite edges
+or take turns on one edge. Hiding the draft used to call the finish action.
+Switching or dismissing now changes visibility only. One shared editor
+would couple playback and capture and risk losing the inactive selection.
+Revisit if the same passage needs simultaneous reading and editing in one view.
+
+The [recovery trial](research/dictate.md#sidebars-and-recovery-20-december-2026)
+found a newer working copy behind a named revision. Recover the checkpoint
+as a child so both remain reachable. The grouped refusal was an unwanted
+write by one editor. Replicating it would also replicate the loss.
+Revisit a CRDT when independent editors need to merge concurrent changes.
+The first case to try is a delayed rewrite of one paragraph while a second
+editor inserts another paragraph above it, then edits the target itself.
+
+## 2026-12-20 · D77 · Use the receiving app’s Paste action for terminal dictation
+
+A [physical-key editor](research/dictate.md#terminal-field-delivery-20-december-2026)
+received twelve copies of the letter A in place of 226 UTF-16 units.
+Changing the batch size or virtual key would still send physical keys
+to a host that can ignore the text. Keep direct Accessibility edits in
+writable fields. Elsewhere use the same guarded Paste action for live
+speech, final words and explicit inserts of any length. Hold at most one
+unsent suffix until the previous clipboard loan ends. Recheck the target
+before delivery. Leave the draft available if the host refuses Paste.
+
+Reopen for an editor with a reliable direct text API or evidence that
+the clipboard interval drops or duplicates text in a supported host.
+
+## 2026-12-20 · D78 · Recover a shortcut after a missing release
+
+The [Carbon fixture](research/dictate.md#shortcut-recovery-20-december-2026)
+lost a second press when the first release never arrived. A timer alone
+could trigger another action while the key is still held. Check just the
+registered key every 200 ms while awaiting release. Cancel the check on
+release or unregistration. Preserve unrelated chords when playback
+changes. Reopen if a held key repeats an action or a missed shortcut
+leaves no press in the system log.

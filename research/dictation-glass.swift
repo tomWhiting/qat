@@ -20,6 +20,8 @@ struct GlassTrial {
         settings.set(0.46, forKey: "dictationShade")
         precondition(abs(GlassBook.read().look(.draft).tint/100 - 0.0828) < 0.0001)
         settings.removeObject(forKey: "dictationShade")
+        // Start with the saved bottom-right layout, then exercise the full-height sidebars.
+        settings.set(4, forKey:"workspace.floatingDictation.dock")
         let draft = WorkspacePanel("floatingDictation", "Trial", "waveform", size, 2)
         let reader = WorkspacePanel("reader", "Trial", "book", size, 2)
         for panel in [draft, reader] {

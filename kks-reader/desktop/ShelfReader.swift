@@ -173,7 +173,10 @@ final class ShelfReader {
     private var original = ""
     private var base = 0
     private(set) var loaded: UUID?
-    private(set) var reading: UUID?
+    var playbackChanged: ((Bool) -> Void)?
+    private(set) var reading: UUID? {
+        didSet { if (reading != nil) != (oldValue != nil) { playbackChanged?(reading != nil) } }
+    }
     var notice: ((String) -> Void)?
     var line: ((String, [NSRange]) -> Void)?
     var draft: ((String) -> Void)?

@@ -31,6 +31,7 @@ pub fn history() -> io::Result<ExitCode> {
 
 enum Event {
     Input(Command),
+    Paused(bool),
     Seek(u64),
     Listen(Point),
     Stop,
@@ -428,6 +429,12 @@ pub fn read(args: &Args) -> io::Result<ExitCode> {
                         }
                         continue;
                     }
+                    state @ ("hold" | "resume") => {
+                        if input.send(Event::Paused(state == "hold")).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     "pause" => Command::TogglePause,
                     "back" => Command::ScrubBack,
                     "forward" => Command::ScrubForward,
@@ -687,6 +694,12 @@ fn play(
                     reader.seek(ms);
                 }
                 previous = None;
+            }
+            Event::Paused(paused) => {
+                pending = None;
+                if reader.paused() != paused {
+                    reader.apply(Command::TogglePause);
+                }
             }
             Event::Input(Command::Quit) => return Ok(()),
             Event::Input(command) => {

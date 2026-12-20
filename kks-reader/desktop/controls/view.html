@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>KKS · Controls</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--paper:#f5f6f8;--line:#dddfe4;--soft:#646971;--ink:#202329;--accent:#0463cc;--tint:#e3efff;--warm:#925306;--honey:#fff2d5}
+@media(prefers-color-scheme:dark){:root{--bg:#202125;--paper:#28292e;--line:#3d4147;--soft:#b7bac2;--ink:#f6f8fa;--accent:#80bdff;--tint:#15395e;--warm:#ffc46f;--honey:#483617}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.46 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}button{border:0;background:none}button:hover,summary:hover{background:var(--paper)}:focus-visible{outline:3px solid var(--accent);outline-offset:-2px}main{max-width:1190px;margin:auto;padding:30px 4.5% 80px}header,.brand,nav,.bar,.tabs,.between,.strokes,.line{display:flex;align-items:center;gap:12px}.between,header{justify-content:space-between}.brand{font-weight:650;letter-spacing:-.4px;font-size:19px}.mark{display:flex;align-items:center;justify-content:center;gap:3px;background:linear-gradient(150deg,#20a9f8,#075dd5);border-radius:10px;color:white;width:36px;height:36px}.mark i{background:currentColor;width:3px;height:10px;border-radius:5px}.mark i:nth-child(2){height:20px}.mark i:nth-child(3){height:15px}.mark i:nth-child(4){height:23px}.label,small,.meta,.hint{font-size:13px;color:var(--soft)}nav{background:var(--paper);padding:3px;gap:2px;border-radius:10px}nav button{font-weight:550;border-radius:8px;padding:6px 15px;font-size:14px}nav button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px #0002;color:var(--accent)}
+h1{font-size:34px;letter-spacing:-1.1px;line-height:1.2;margin:30px 0 6px}h2{font-size:18px;letter-spacing:-.3px;margin:24px 0 9px}p{margin:4px 0 12px}.intro{color:var(--soft);max-width:76ch;font-size:16px}.bar{position:sticky;top:0;z-index:1;background:var(--bg);padding:15px 0 13px;display:block;border-bottom:1px solid var(--line)}.search{flex:1;display:flex;align-items:center;gap:9px;background:var(--paper);padding:7px 12px;border-radius:10px;min-width:0}.search:focus-within{box-shadow:0 0 0 2px var(--accent)}.search input{width:100%;min-width:0;outline:0;border:none;background:none}.search svg{width:17px;flex:none;color:var(--soft)}select{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:7px 10px;font-size:14px;max-width:40%}.tabs{gap:5px;overflow:auto;padding-top:12px}.tabs button,.tag{font-size:13px;padding:5px 11px;border-radius:20px;white-space:nowrap;color:var(--soft);font-weight:550}.tabs button[aria-pressed=true],.tag{background:var(--tint);color:var(--accent)}.tag{display:inline-block;margin:0 4px 4px 0}.tabs span{font-variant-numeric:tabular-nums;font-size:12px;padding-left:4px}.between{margin:13px 0}.between button,.link{font-size:14px;color:var(--accent);padding:4px;border-radius:5px}
+.block{border:1px solid var(--line);border-radius:14px;overflow:hidden}details+details,.entry+.entry{border-top:1px solid var(--line)}summary{list-style:none;padding:12px 15px;display:grid;grid-template-columns:1fr minmax(110px,26%) minmax(150px,24%) 10px;align-items:center;gap:16px}summary::-webkit-details-marker{display:none}summary::after{content:"›";color:var(--soft);font-size:19px;line-height:1;justify-self:end}details[open] summary::after{transform:rotate(90deg)}details[open] summary{background:var(--paper)}summary b{font-weight:550}summary small{line-height:1.35}.strokes{justify-content:flex-end;gap:6px;font-size:13px;color:var(--soft);flex-wrap:wrap}kbd{display:inline-block;white-space:nowrap;background:var(--paper);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:2px 7px;color:var(--ink);font:500 14px/1.35 -apple-system,system-ui,sans-serif}
+.more{padding:14px 16px 16px}.more p{max-width:74ch}.more .meta{margin:9px 0 0}.delay{color:var(--warm);font-size:12px;background:var(--honey);padding:3px 7px;border-radius:6px;white-space:nowrap;display:inline-block;margin-left:7px} .caution{color:var(--warm);margin:10px 0;font-size:14px}.entry{padding:15px 18px;display:grid;grid-template-columns:30% 1fr;gap:20px}.entry p{margin:0;max-width:65ch}.entry strong{display:block;margin-bottom:3px}.number{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;color:var(--accent)}.empty{padding:40px 15px;text-align:center}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.flow article{padding:17px;background:var(--paper);border-radius:13px}.flow strong{display:block;margin-bottom:6px}.flow p{margin:0;font-size:14px}.flow small{font-weight:600;color:var(--accent);display:block;margin-bottom:8px}footer{border-top:1px solid var(--line);margin-top:35px;padding-top:16px;color:var(--soft);font-size:13px}.prose{max-width:75ch}.review h2{margin-top:30px}.review p{line-height:1.55}.review .link{padding:0} [hidden]{display:none!important}
+@media(max-width:760px){header{align-items:flex-start;flex-direction:column;gap:16px}main{padding:16px}nav{width:100%}nav button{flex:1;padding:7px 3px}.brand{font-size:17px}h1{font-size:28px;margin-top:22px}summary{grid-template-columns:1fr minmax(75px,38%) 10px;gap:4px 8px;padding:11px 12px}summary small{grid-column:1;grid-row:2}.strokes{grid-column:2;grid-row:1/3}summary::after{grid-column:3;grid-row:1/3}.entry,.flow{grid-template-columns:1fr;gap:6px}.line{gap:8px}.review .line{flex-wrap:wrap}.review select{max-width:55%}.search{padding:8px}.search input{font-size:14px}.hint{display:none}select{max-width:36%;font-size:13px}.intro{font-size:15px}.delay{margin-left:4px}.bar{padding:11px 0}.tabs button{padding:5px 9px}}
+</style>
+<main>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>KKS Dictate <span class="meta" id="version"></span></div>
+<nav aria-label="Views"><button data-view="keys">Shortcuts</button><button data-view="actions">Actions</button><button data-view="review">Assessment</button></nav></header>
+<section id="browse"><h1 id="title"></h1><p class="intro" id="intro"></p>
+<div class="bar"><div class="line"><label class="search"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 20 20"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>
+<input id="q" type="search" aria-label="Search actions, shortcuts and states" placeholder="Search actions, keys or states" autocomplete="off"><span class="hint">/</span></label>
+<select id="mode" aria-label="Filter controls"></select></div>
+<div id="topics" class="tabs" aria-label="Topics"></div></div>
+<div class="between"><small id="count" role="status"></small><div><button id="clear" hidden>Reset filters</button><button id="expand">Expand all</button></div></div>
+<div id="results"></div></section>
+<section class="review" id="review" hidden><h1>One intent, one action</h1>
+<p class="intro">“How do I put these words here?” Today the answer depends on whether the microphone has stopped and whether the editor has finished.</p>
+<h2>What happens today</h2>
+<div class="flow"><article><small>01 &nbsp; Recording or paused</small><strong>Stop and insert when ready</strong><p>Stops input and requests delivery. This shortcut stops working as soon as finalisation begins.</p></article>
+<article><small>02 &nbsp; Finishing or reviewing</small><strong>Insert draft when ready</strong><p>Captures the destination now. Waits for edits if needed. A change of field can cancel delivery.</p></article>
+<article><small>03 &nbsp; In history</small><strong>Insert</strong><p>Places the chosen version at the cursor. The live draft shortcut no longer applies.</p></article></div>
+<p style="margin-top:16px" id="timer"></p>
+<button class="link" data-go="actions" data-query="insert">Compare insertion actions →</button>
+<h2>Try a different state</h2>
+<p class="prose">Choose a moment in a floating dictation. These are the current routes for a normal take with a writable destination. This preview never sends text.</p>
+<div class="line"><label for="state">Dictation</label><select id="state"><option>Idle</option><option>Recording</option><option>Paused</option><option>Finishing</option><option selected>Review</option><option>Review paused</option></select><label><input type="checkbox" id="playing"> Reader playing</label></div>
+<div id="example" class="block" style="margin-top:14px" aria-live="polite"></div>
+<h2>Which keys make you wait?</h2>
+<p class="prose">A short command can also start a longer one. When both are available, KKS waits up to 1.4 seconds before running the short command. Changing state while it waits cancels that sequence. This is a possible cause of a missed press. We have no trace of the exact missed keystroke.</p>
+<div class="block" id="delays"></div>
+<p id="reuse" style="margin-top:13px"></p><button class="link" data-go="keys" data-mode="3">Review shared prefixes →</button>
+<h2>How I’d organise the controls</h2>
+<div class="block">
+<div class="entry"><strong>Recording</strong><div>Start, Pause, Resume and Stop. Stop ends capture. Pausing keeps the take open. A second Pause leaves it paused. Offer a toggle separately.</div></div>
+<div class="entry"><strong>Playback</strong><div>Play, Pause, Resume, Stop and Seek belong to a specific reading. Play starts or resumes. While it is playing, Play does nothing. Offer Play / Pause as a convenience.</div></div>
+<div class="entry"><strong>Delivery</strong><div>One visible <b>Insert at cursor</b> button and one assignable action. If recording, finish the take. If already finishing, queue once. If ready, deliver immediately. Show the destination, any wait and a reason if blocked. Never press Return.</div></div>
+<div class="entry"><strong>Review</strong><div>Give the timer its own Hold and Resume controls. Let Stop edits and insert current draft remain a deliberate override. Saving and copying never imply insertion.</div></div>
+<div class="entry"><strong>Shared keys</strong><div>Let an explicit target win. For a shared Pause key, show whether the next press will affect recording, playback or the timer. Warn about delays when recording a binding. Keep presets and multi-tap conveniences separate.</div></div>
+</div>
+<h2>One small component to try in Lorien</h2>
+<p class="prose">Give an action one name, a target, the conditions that enable it and an observable result. The button, menu and shortcut can all use that description. Try it first with a reading playing while a draft is open. Can you predict what Pause will affect before pressing it? Does the other activity carry on?</p>
+<h2>Pacific Rim assessment</h2>
+<p class="prose">My assessment of the current controls and this review. Lower is better. A score of 1 means the work fully delivers on its promise.</p>
+<div class="block">
+<div class="entry"><strong><span class="number">4</span>Purpose</strong><div>The map brings the routes to insertion together. The running app still makes you find another command after you press Stop.</div></div>
+<div class="entry"><strong><span class="number">2</span>Discipline</strong><div>All built-in bindings come from the current Swift definitions. The review reads saved choices without registering keys, changing settings or taking over the microphone.</div></div>
+<div class="entry"><strong><span class="number">4</span>Craftsmanship</strong><div>The map separates registration from what the handler can actually do. The extra panel actions were traced by hand. A changing field, a chord timeout and a rejected paste still need to be distinguishable in the app.</div></div>
+<div class="entry"><strong><span class="number">3</span>Imagination</strong><div>Showing exactly which longer commands make a key wait gives a useful alternative to a blanket conflict warning. The next improvement is to preview which action wins in the situation you are in.</div></div>
+<div class="entry"><strong><span class="number">4</span>Selflessness</strong><div>You can look up a goal such as “speaking aloud” without learning the internal vocabulary. You still have to leave the app to see this explanation. Bring the answer to the relevant control.</div></div>
+</div>
+<h2>Scope and dependencies</h2>
+<p class="prose">This page covers every built-in binding, saved presets and the listed contextual controls. It groups repeated commands and skips ordinary form fields, system text commands and individual generated menu items. A saved key is not proof that macOS registered it.</p>
+<p class="prose">SwiftUI and AppKit use Apple frameworks. The standalone Reader links the local qat-terminal and qat-view crates. Voicecore brings external Rust dependencies and uses ONNX Runtime with the Silero model for neural detection. The widget helper uses the local Liminal Go SDK. This page runs offline and loads no external scripts.</p></section>
+<footer id="foot"></footer>
+</main>
+<script>
+const {rows,meta}=/*SNAPSHOT*/;
+const $=id=>document.getElementById(id)
+const topics={A:'All',D:'Dictation',R:'Reader',T:'Transport',C:'Capture',W:'Workspace',H:'History'}
+const synonyms={D:'dictating dictate dictation transcription',R:'speaking aloud speak aloud read aloud reading reader playback speech tts',C:'capture',W:'workspace context',H:'history',T:'transport media control'}
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const normalize=s=>s.toLowerCase().replace(/option|alt/g,'⌥').replace(/control|ctrl/g,'⌃').replace(/command|cmd/g,'⌘').replace(/shift/g,'⇧').replace(/[›+\s]/g,'')
+const keys=rows.filter(r=>r.contexts), byId=id=>rows.find(r=>r.id===id)
+const waits=keys.filter(r=>r.waits.length)
+const built=keys.filter(r=>r.origin!=='Preset')
+const keycaps=r=>r.strokes.length?r.strokes.map(s=>'<kbd>'+esc(s)+'</kbd>').join(' › '):r.contexts?'Unassigned':esc(r.group.split(' · ')[0])
+for(const r of rows){
+ if(r.terms.includes('transport'))r.tags+='T'
+ if(r.terms.includes('reader')&&!r.tags.includes('R'))r.tags+='R'
+ if(r.terms.includes('dictation')&&!r.tags.includes('D'))r.tags+='D'
+ if(r.terms.includes('history')&&!r.tags.includes('H'))r.tags+='H'
+ if(r.id==='pauseTake')r.terms+=' play pause resume'
+ if(r.id==='finishInsert'||r.id==='insertOnly'||r.id==='insertNow')r.terms+=' insert at cursor insert dictation'
+ if(r.id==='insertOnly')r.terms+=' finished draft'
+ if(r.id==='playOnly')r.terms+=' playing'
+ r.search=normalize([r.name,r.keys,r.terms,r.group,r.when,r.effect,r.origin,r.file,...Array.from(r.tags,t=>synonyms[t]),...(r.contexts?.length===byId("dictate").contexts.length?[]:r.contexts||[]),r.waits.length?'delay waits shared prefix':''].join(' '))
+}
+let current='keys',topic='A',expanded=false
+const modes={keys:['All bindings','Assigned','Unassigned','Shared prefixes','Presets'],actions:['All actions','Has binding slot','Panel or menu','Changes playback','Editing']}
+function filter(r){
+ const m=$('mode').selectedIndex
+ if(current==='keys')return !!r.contexts&&[true,!!r.keys,!r.keys,r.waits.length>0,r.origin==='Preset'][m]
+ return [true,!!r.contexts,!r.contexts,r.tags.includes('T')&&r.tags.includes('R'),r.terms.includes('editing')][m]
+}
+function content(r){
+ const detail=r.contexts?'Shortcut scope · '+(r.contexts.length===byId("dictate").contexts.length?'All dictation states':r.contexts.join(' · '))+'<br>'+r.origin+' · ':'Panel or menu · '
+ const next=r.waits.map(byId)
+ const warning=next.length?'<div class="caution">Waits up to 1.4 s where it overlaps '+next.map(v=>esc(v.name)+' '+keycaps(v)).join(' or ')+'. A change of state clears the pending shortcut.</div>':''
+ const trace='<div class="meta">'+detail+esc(r.file)+(r.contexts&&r.origin!=='Preset'?' · .'+esc(r.id):'')+'</div>'
+ const outcome=current==='actions'?'<span style="display:block;margin-top:5px;color:var(--soft);font-size:14px;font-weight:400">'+esc(r.effect)+'</span>':''
+ return '<details'+(expanded?' open':'')+'><summary><b>'+esc(r.name)+(next.length?'<span class="delay">1.4 s</span>':'')+outcome+'</b><small>'+esc(r.when)+'</small><span class="strokes">'+keycaps(r)+'</span></summary><div class="more">'+(current==='actions'?'':'<p>'+esc(r.effect)+'</p>')+warning+Array.from(r.tags,t=>'<button class="tag" data-topic="'+t+'">'+topics[t]+'</button>').join('')+trace+'</div></details>'
+}
+function render(){
+ if(current==='review')return
+ const query=$('q').value.trim().split(/\s+/).map(normalize)
+ const hits=rows.filter(r=>filter(r)&&query.every(q=>r.search.includes(q)))
+ const counts=t=>hits.filter(r=>t==='A'||r.tags.includes(t))
+ $('topics').innerHTML=Object.entries(topics).map(([t,n])=>'<button data-topic="'+t+'" aria-pressed="'+(t===topic)+'">'+n+' <span>'+counts(t).length+'</span></button>').join('')
+ const shown=counts(topic)
+ $('count').textContent=shown.length+' '+(current==='keys'?'bindings':'actions')+' · '+shown.filter(r=>r.keys).length+' assigned'
+ $('clear').hidden=!$('q').value&&topic==='A'&&!$('mode').selectedIndex
+ $('expand').hidden=!shown.length
+ $('expand').textContent=expanded?'Collapse all':'Expand all'
+ const groups=new Map()
+ for(const r of shown){
+    const label=r.group
+    if(!groups.has(label))groups.set(label,[])
+    groups.get(label).push(r)
+ }
+ $('results').innerHTML=shown.length?[...groups].map(([g,rs])=>'<h2>'+esc(g)+'</h2><div class="block">'+rs.map(content).join('')+'</div>').join(''):'<div class="empty">No results in this view. <button class="link" data-reset>Show everything</button></div>'
+}
+function view(name){
+ current=name;topic='A';expanded=false
+ $('q').value=''; $('review').hidden=name!=='review';$('browse').hidden=name==='review'
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===name))
+ if(name!=='review'){
+  $('mode').innerHTML=modes[name].map(n=>'<option>'+n+'</option>').join('')
+  $('title').textContent=name==='keys'?'Keyboard shortcuts':'Action catalogue'
+  $('intro').textContent=name==='keys'?built.length+' built-in actions and '+(keys.length-built.length)+' presets. Open a row to see what changes. Amber marks a key that can wait for another stroke.':'Browse by purpose, including controls that only appear in a panel or menu. The middle column tells you when an action makes sense.'
+  render()
+ }
+ history.replaceState(null,'','#'+name);window.scrollTo(0,0)
+}
+function reset(){topic='A';$('q').value='';$('mode').selectedIndex=0;render();window.scrollTo(0,0)}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.view)view(b.dataset.view)
+ if(b.dataset.topic){topic=b.dataset.topic;render();window.scrollTo(0,0)}
+ if(b.id==='clear'||b.hasAttribute('data-reset'))reset()
+ if(b.id==='expand'){expanded=!expanded;document.querySelectorAll('details').forEach(el=>el.open=expanded);b.textContent=expanded?'Collapse all':'Expand all'}
+ if(b.dataset.go){view(b.dataset.go);$('q').value=b.dataset.query||'';$('mode').selectedIndex=Number(b.dataset.mode||0);render()}
+})
+$('q').oninput=$('mode').onchange=()=>{render();window.scrollTo(0,0)}
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&document.activeElement!==$('q')&&!e.metaKey&&!e.ctrlKey){e.preventDefault();if(current==='review')view('actions');$('q').focus()}
+ if(e.key==='Escape'&&current!=='review')reset()
+})
+$('version').textContent=meta.release+' · '+meta.build+(meta.example?' · Example keys':'')
+$('foot').textContent=meta.example?'Illustrative key assignments. This offline review does not read your preferences or change shortcuts.':'Read-only snapshot · '+new Date(meta.date).toLocaleString('en-AU',{dateStyle:'medium',timeStyle:'short'})+' · Saved shortcuts and defaults. macOS registration and live delivery are untested. Executing actions or editing settings requires KKS.'
+$('timer').textContent=(meta.example?'The example ':'Your ')+meta.seconds+'-second countdown is set to '+(meta.auto?'Insert and keep. Automatic insertion needs the destination to stay unchanged.':'Keep in history. Waiting for zero saves the draft without inserting it.')
+$('delays').innerHTML=waits.map(r=>'<div class="entry"><div><strong>'+keycaps(r)+'</strong>'+esc(r.name)+'</div><div>'+r.waits.map(id=>{let next=byId(id);return '<div style="margin:2px 0 7px">'+keycaps(next)+' &nbsp; '+esc(next.name)+'<br><small>'+r.contexts.filter(c=>next.contexts.includes(c)).join(' · ')+'</small></div>'}).join('')+'</div></div>').join('')
+const start=byId('startOnly'), stop=byId('finishInsert')
+$('reuse').innerHTML=start.keys&&stop.strokes[0]===start.strokes[0]?'Here the same first key works well. '+keycaps(start)+' starts a take when idle. '+keycaps(stop)+' stops and inserts only while recording or paused. Those states never overlap, so these two bindings alone add no delay.':'Start and Stop and insert have separate contexts. They can share a shortcut without a timing decision.'
+function scenario(){
+ const s=$('state').value,i=$('state').selectedIndex,reading=$('playing').checked
+ const actions=[
+ ['dictate',['Start the default take','Stop and go to review','Finish the paused draft','Queue insertion','Insert or wait for edits','Insert or wait for edits'][i]],
+ ['pauseTake',[reading?'Pause Reader':'No active playback or take','Pause recording','Resume recording','Hold delivery','Hold the countdown','Resume the countdown if the draft is ready'][i]],
+ ['finishInsert',i===1||i===2?'Stop and queue insertion':'Outside the recording context'],
+ ['insertOnly',i>=3?'Insert once the draft is ready':'Outside the draft insertion context'],
+ ['play',reading?'Pause Reader independently':'Start reading if an item is ready']
+ ]
+ $('example').innerHTML=actions.map(([id,what])=>{
+  const a=byId(id),longer=a.waits.map(byId).filter(b=>b.contexts.includes(s))
+  return '<div class="entry"><div><strong>'+keycaps(a)+'</strong>'+esc(a.name)+'</div><div>'+what+(longer.length?'<br><span class="caution">Waits for a possible next stroke</span>':'')+'</div></div>'
+ }).join('')
+}
+$('state').onchange=$('playing').onchange=scenario
+scenario()
+addEventListener('hashchange',()=>view(['actions','review'].includes(location.hash.slice(1))?location.hash.slice(1):'keys'))
+view(['actions','review'].includes(location.hash.slice(1))?location.hash.slice(1):'keys')
+</script></html>

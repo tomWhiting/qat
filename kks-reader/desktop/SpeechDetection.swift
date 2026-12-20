@@ -336,7 +336,7 @@ struct SpeechDetectionSettings: View {
                 panel.message = title
                 if panel.runModal() == .OK, let url = panel.url { value.wrappedValue = url.path }
             }
-            Text(value.wrappedValue.isEmpty ? "Choose file" : value.wrappedValue)
+            Text(value.wrappedValue.isEmpty ? "Included with KKS" : value.wrappedValue)
                 .lineLimit(1).truncationMode(.middle).font(.caption).help(value.wrappedValue)
         }
     }
@@ -389,6 +389,12 @@ struct SpeechDetectionSettings: View {
                         Text("Onset starts speech. A lower release threshold keeps it open across brief dips. Hold delays closing for consecutive quiet windows. Raise onset if noise triggers speech. Lower release or increase hold if speech breaks up.").font(.caption)
                         file("Silero v5.1 (.onnx)",$options.model)
                         file("Trusted ONNX Runtime (.dylib)",$options.library)
+                        if !options.model.isEmpty || !options.library.isEmpty {
+                            Button("Use bundled files") {
+                                options.model = ""
+                                options.library = ""
+                            }
+                        }
                     }
                 }
                 Divider()
@@ -411,9 +417,7 @@ struct SpeechDetectionSettings: View {
         .onChange(of:prefs.active) { if prefs.active { runningOptions = GateOptions.saved } }
         .onChange(of:options) {
             if options.paragraph < options.pause { options.paragraph = options.pause }
-            if options.problem == nil, let data = try? JSONEncoder().encode(options) {
-                UserDefaults.standard.set(data,forKey:"speechGate")
-            }
+            if options.problem == nil { options.save() }
             if options.problem != nil { showFiles = true }
             if prefs.active { return }
             if options.engine == "Service only" || options.problem != nil || !prefs.gate.testing { prefs.gate.stop() }

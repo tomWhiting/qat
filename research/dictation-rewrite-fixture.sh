@@ -31,14 +31,14 @@ case "$system" in
             "Use plain language."*"Could we meet"*)
                 printf '%s\n' '{"event":{"type":"content_block_delta","delta":{"text":"<p from=\"1 3\">Friday at eleven?</p><p from=\"2\"/>"}}}' '{"type":"result","subtype":"success","is_error":false}'
                 exit 0 ;;
-            "<source_text>"*"Meet at eleven."*"Actually, make that noon."*)
+            *"Earlier transcript for context only."*"meet me at the station at eleven."*"<source_text>"*"Actually, make that noon"*) line=Noon ;;
+            "<source_text>"*"meet me at the station at eleven."*"Actually, make that noon"*)
                 printf '%s\n' '{"event":{"type":"content_block_delta","delta":{"text":"<s refs=\"1 2\">Noon.</s>"}}}' '{"type":"result","subtype":"success","is_error":false}'
                 exit 0 ;;
-            "<source_text>"*"Meet at eleven."*"Bring tea."*)
+            "<source_text>"*"meet me at the station at eleven."*"Bring tea."*)
                 printf '%s\n' '{"event":{"type":"content_block_delta","delta":{"text":"<s id=\"1\">Eleven.</s><s id=\"2\">Tea.</s>"}}}' '{"type":"result","subtype":"success","is_error":false}'
                 exit 0 ;;
-            "<source_text>"*"Meet at eleven."*) line=Eleven ;;
-            "<source_text>"*"Actually, make that noon."*) line=Noon ;;
+            "<source_text>"*"meet me at the station at eleven."*) line=Eleven ;;
             "<source_text>"*"Bring tea."*) line=Tea ;;
             *) exit 7 ;;
         esac ;;

@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 final class Preferences: ObservableObject {
+    @Published var shortcutsRequest: UUID?
+    @Published var presetsRequest: UUID?
     let keys: HotKeys
     private let defaults: UserDefaults
     @Published var remote: Bool {
@@ -213,6 +215,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         if !prefs.active && !prefs.busy { prefs.refresh() }
         present()
     }
+    func showBindings(presets:Bool) {
+        if presets { prefs.presetsRequest = UUID() } else { prefs.shortcutsRequest = UUID() }
+        present()
+    }
     func showPrompts() {
         prefs.promptRequest = UUID()
         present()
@@ -259,7 +265,7 @@ enum SectionID: String, CaseIterable {
         case .reader: "Presets, profiles, speech engine, voice, speed, playback, history, read aloud"
         case .appearance: "Font, blur, glass, colour, color, word highlight, contrast, position"
         case .chip: "Cursor, compact, meter, pointer"
-        case .shortcuts: "Keys, bindings, chords, hotkey, profiles, direct to field, finish and insert"
+        case .shortcuts: "Keys, bindings, chords, hotkey, profiles, start stop pause resume, direct to field, finish and insert"
         case .context: "Clipboard, widget, copies, exclusions, Liminal"
         case .history: "Retention, saved audio, expiry, background recording, minutes"
         }
@@ -377,6 +383,12 @@ private struct SettingsPage: View {
                     .accessibilityHidden(id != section)
                 }
             }.background(Color(nsColor:.windowBackgroundColor))
+        }
+        .onChange(of:prefs.shortcutsRequest,initial:true) {
+            if prefs.shortcutsRequest != nil { query = ""; select(.shortcuts) }
+        }
+        .onChange(of:prefs.presetsRequest,initial:true) {
+            if prefs.presetsRequest != nil { query = ""; select(.dictation) }
         }
         .onChange(of:prefs.remote) { if !prefs.active { prefs.gate.stop() } }
         .onChange(of:prefs.promptRequest,initial:true) { if prefs.promptRequest != nil { select(.rewrites) } }
@@ -538,6 +550,7 @@ private struct SettingsPage: View {
                 if prefs.stream {
                     Toggle("Wait for Stop in terminals and other fields without editing support", isOn: $terminalAtStop)
                 }
+                Text("In terminals, KKS uses Paste and restores your clipboard. A protected clipboard leaves the words in Recent dictations.").font(.caption).foregroundStyle(.secondary)
                 Toggle("Copy when insertion is unavailable", isOn: $prefs.copyFallback)
             }
             HStack {
@@ -569,29 +582,9 @@ private struct SettingsPage: View {
     }
 
     private var shortcuts: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Find an action", text: $filter).textFieldStyle(.roundedBorder)
-            Text("Press up to four keys in sequence. Pause 1.4 seconds to save. When shortcuts share a prefix, wait to run the shorter action or press Esc to cancel.").font(.caption).foregroundStyle(.secondary)
-            ProfileShortcuts(prefs:prefs,keys:prefs.keys,filter:filter)
-            ForEach(["Dictation","Workspace","Reader","Capture"], id: \.self) { title in
-                let items = Binding.allCases.filter { $0.group == title && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)) }
-                if !items.isEmpty {
-                    Text(title).font(.headline).foregroundStyle(.secondary).padding(.top, 6)
-                    ForEach(items, id: \.self) { key in
-                        HStack(spacing: 8) {
-                            Text(key.name).fixedSize(horizontal: false, vertical: true).help(key.name)
-                            Spacer()
-                            Button(prefs.keys.display(key) ?? (prefs.keys.desired(key) == nil ? "Record" : "Unavailable")) {
-                                prefs.run(.record(key))
-                            }.frame(minWidth: 86)
-                            Button { prefs.run(.clear(key)) } label: { Image(systemName: "xmark.circle") }
-                                .disabled(prefs.keys.desired(key) == nil).help("Clear \(key.name)")
-                            Button { prefs.run(.reset(key)) } label: { Image(systemName: "arrow.counterclockwise") }
-                                .disabled(key.standard == nil).help("Restore the default")
-                        }.controlSize(.small)
-                    }
-                }
-            }
+        ShortcutList(prefs:prefs,keys:prefs.keys,filter:$filter) { target in
+            query = ""
+            select(target ? .reader : .dictation)
         }
     }
 

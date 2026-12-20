@@ -102,7 +102,7 @@ final class TakeEditor: ObservableObject {
     private var batchIDs = Set<UUID>()
     private var variants = [UUID:TakeAgent]()
     private var versionErrors = [String]()
-    private var reviewJoin = false
+    private(set) var reviewJoin = false
     private var target: NSRange?
     @Published private var finalizing = false
     private var finished = false
@@ -261,7 +261,6 @@ final class TakeEditor: ObservableObject {
         // The visible draft owns manual edits. Original already preserves
         // the recogniser's full alternate wording, even at an uncertain join.
         reviewJoin = tail.uncertain
-        if reviewJoin { hold?() }
         take.interrupted = error != nil
         take.snapshot(error == nil ? (pause ? "Paused" : "Transcript") : "Interrupted")
         for alt in alternatives {
@@ -532,6 +531,14 @@ final class TakeEditor: ObservableObject {
                 if rule.when != .off { pass.suspended = nil }
             }
             pass.paragraphCount = groupSize ?? existingRule?.paragraphCount
+            // A transform added while speaking joins its stage where that
+            // stage has reached. Text the stage already released stays as it is.
+            if speechActive, existingRule == nil, placement == .rewrite, pass.rule.when != .whole,
+               let reached = list.filter({ $0.placement == .rewrite && $0.rule.when == pass.rule.when &&
+                   $0.groupSize == pass.groupSize && $0.handEdited != true }).map(\.cursor).max() {
+                pass.cursor = min(reached,take.text.utf16.count)
+                pass.result = (take.text as NSString).substring(to:pass.cursor)
+            }
             if let id { pass.id = id }
             newID = pass.id
             list.insert(pass, at: existing ?? list.count)
@@ -660,7 +667,7 @@ final class TakeEditor: ObservableObject {
 
     private func pump() {
         guard !busy, edits == nil else { return }
-        if panel?.attachments.isLoading == true {
+        if passes.contains(where:{ $0.rule.when != .off }), panel?.attachments.isLoading == true {
             waiting?.cancel()
             waiting = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
@@ -729,14 +736,14 @@ final class TakeEditor: ObservableObject {
         panel?.message("Creating " + batch.map(\.rule.name).joined(separator:" · "))
         for step in batch {
             let system = step.rule.prompt(speech:false,linked:false)
-            let prompt = "Produce a separate document from Target.\nInstruction: \(step.rule.instruction)\nRecent revisions:\n\(trail)\nReference material:\n\(refs)\nTarget:\n\(source)"
-            variants[step.id]?.run(session:nil,system:system,request:prompt,model:take.modelOverride,onText:{ _ in }) { [weak self] result in
+            let prompt = "Produce a separate document from Target.\nOperation: \(step.rule.name)\nInstruction: \(step.rule.instruction)\nRecent revisions:\n\(trail)\nReference material:\n\(refs)\nTarget:\n\(source)"
+            variants[step.id]?.run(system:system,request:prompt,model:take.modelOverride,onText:{ _ in }) { [weak self] result in
                 guard let self, self.generation == token else { return }
                 self.variants[step.id] = nil
                 if let i = self.passes.firstIndex(where:{ $0.id == step.id }),
                    self.passes[i] == step, self.take.text == source {
                     switch result {
-                    case .success(let (_,value)):
+                    case .success(let value):
                         self.take.passes?[i].result = value
                         self.take.passes?[i].cursor = source.utf16.count
                         self.take.passes?[i].complete = true
@@ -791,6 +798,27 @@ final class TakeEditor: ObservableObject {
         if speechActive { schedule() } else { explicitRun = true; finish() }
     }
 
+    // Freeze accepted text and completed additions. A transient preview
+    // never becomes the draft, even if its turn finishes after cancellation.
+    func disableTransformations() {
+        hold?()
+        let settle = finalizing
+        cancel()
+        flushEdit()
+        var list = passes
+        for i in list.indices where list[i].rule.when != .off {
+            list[i].rule.when = .off
+        }
+        operationRevision &+= 1
+        take.passes = list
+        missingAdditions.removeAll()
+        take.snapshot("AI edits off")
+        save()
+        panel?.refresh()
+        panel?.message("AI edits off · current text kept")
+        if settle { finish() }
+    }
+
     func stopProcessing() {
         hold?()
         cancel()
@@ -819,8 +847,10 @@ final class TakeEditor: ObservableObject {
 
 
 extension TakeEditor {
-    // Follow only the active branch. Claude remembers prior turns on resume,
-    // but hand edits made here need an explicit, bounded piece of context.
+    // Follow only the active branch. Each request starts a new conversation,
+    // so the author's own corrections and typed requests travel as explicit,
+    // bounded context. Stage instructions stay out. The request states the
+    // current operation once, and an earlier one must not compete with it.
     private func revisionContext() -> String {
         var recent = [String]()
         var node = take.current
@@ -836,8 +866,8 @@ extension TakeEditor {
                 let start = prefix.suffix(60)
                 let correction = version.text.dropFirst(prefix.count).prefix(440)
                 recent.append("Manual correction, current wording: \(start)\(correction)")
-            } else if !version.instruction.isEmpty {
-                recent.append("\(version.title) \(version.instruction.prefix(500))")
+            } else if version.title == TakeRule.revision.name, !version.instruction.isEmpty {
+                recent.append("Requested revision: \(version.instruction.prefix(500))")
             }
             node = parent
         }
@@ -875,6 +905,7 @@ extension TakeEditor {
         let request = """
         \(mode) Apply the current operation to the target. The instruction below is optional guidance. The remaining sections are context.
         \(boundary)
+        Operation: \(rule.name)
         Instruction: \(rule.instruction)
         Recent revisions:
         \(trail)
@@ -894,7 +925,7 @@ extension TakeEditor {
         target = scope
         panel?.beginPreview(pass, scope:scope)
         var preview = ""
-        agent.run(session:take.session,system:system,request:request,model:take.modelOverride,onText:{ [weak self] value in
+        agent.run(system:system,request:request,model:take.modelOverride,onText:{ [weak self] value in
             guard let self, self.generation == token else { return }
             preview = value
             if !batch.multiple { self.panel?.preview(value) }
@@ -910,16 +941,44 @@ extension TakeEditor {
             case .failure(let error):
                 self.panel?.refresh()
                 self.markIncomplete(batch.steps,reason:error.localizedDescription)
-            case .success(let (session, raw)):
-                guard let parts = batch.parts(raw), parts.contains(where:{ $0 != nil }) else {
+            case .success(var raw):
+                // An apology or a refusal describes the task. It must never
+                // replace the words it was asked to work on. A transform keeps
+                // the passage as spoken and moves on, so one passage cannot
+                // stall the take. A declined addition waits for Retry.
+                let declined = !question && ReplyCheck.declined(raw,target:excerpt)
+                if declined && (batch.multiple || pass.placement != .rewrite) {
+                    self.panel?.refresh()
+                    self.markIncomplete(batch.steps,reason:"the model declined")
+                    self.pump()
+                    return
+                }
+                if declined { raw = excerpt }
+                guard var parts = batch.parts(raw), parts.contains(where:{ $0 != nil }) else {
                     self.panel?.refresh()
                     self.markIncomplete(batch.steps,reason:"unreadable model response")
                     self.pump()
                     return
                 }
+                // A grouped reply starts with a JSON object even when the
+                // replacement itself is a refusal. Keep each valid sibling.
+                var missingReason = "missing result"
+                if batch.multiple {
+                    for i in parts.indices {
+                        if let part = parts[i], ReplyCheck.declined(part,target:excerpt) {
+                            parts[i] = nil
+                            missingReason = "missing or declined result"
+                        }
+                    }
+                    if parts.allSatisfy({ $0 == nil }) {
+                        self.panel?.refresh()
+                        self.markIncomplete(batch.steps,reason:missingReason)
+                        self.pump()
+                        return
+                    }
+                }
                 let missing = zip(batch.outputs,parts).compactMap { step, part in part == nil ? step : nil }
                 let output = parts[0] ?? ""
-                self.take.session = session
                 let live = self.take.text
                 let slot = self.passes.firstIndex { $0.id == pass.id }
                 guard let scope = moved, let portion = Range(scope,in:live),
@@ -942,7 +1001,7 @@ extension TakeEditor {
                 // A partial stream is never safe to insert. If a visibly
                 // different edit collapses to an echo of the input, hold
                 // the draft instead of silently inserting the original.
-                if !batch.multiple, pass.placement == .rewrite, !preview.isEmpty,
+                if !declined, !batch.multiple, pass.placement == .rewrite, !preview.isEmpty,
                    output == excerpt, !output.hasPrefix(preview) {
                     self.failed = true
                     self.panel?.refresh()
@@ -1026,9 +1085,10 @@ extension TakeEditor {
                 self.save()
                 if parts[0] != nil { self.panel?.applied(next,scope:scope) }
                 else { self.panel?.refresh() }
-                if missing.isEmpty { self.panel?.message("") }
+                if declined { self.panel?.message(rule.name + " left one passage as you said it. The model declined to edit it.") }
+                else if missing.isEmpty { self.panel?.message("") }
                 else {
-                    self.markIncomplete(missing, reason:"missing result")
+                    self.markIncomplete(missing, reason:missingReason)
                 }
             }
             if targeted && self.failed && !self.finalizing { self.pendingAdditions = false; return }

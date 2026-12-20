@@ -27,7 +27,7 @@ cat >> "$dir/Session.swift" <<'SWIFT'
 @main @MainActor struct SessionTrial {
     static func main() async throws {
         let args = CommandLine.arguments
-        if args.contains("-p") && args.contains("--no-session-persistence") {
+        if args.contains("-p") && !args.contains("--session-id") {
             _ = FileHandle.standardInput.readDataToEndOfFile()
             let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["XDG_STATE_HOME"]!)
             func emit(_ value:[String:Any]) throws {
@@ -50,13 +50,13 @@ cat >> "$dir/Session.swift" <<'SWIFT'
             return
         }
         if args.contains("-p") {
-            let id = args[(args.firstIndex(of:"--resume") ?? args.firstIndex(of:"--session-id")!) + 1]
+            precondition(!args.contains("--resume") && args.contains("--no-session-persistence"))
+            let id = args[args.firstIndex(of:"--session-id")! + 1]
             let content = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
             precondition(content.contains("purple station") && !content.contains("DO_NOT_SHARE_PATH"))
             let appendix = content.contains("Generate an addition")
             let change = content.contains("Instruction: make stronger")
             let chunk = content.contains("Instruction: chunk")
-            if change { precondition(args.contains("--resume")) }
             let system = args[args.firstIndex(of:"--system-prompt")! + 1]
             if content.contains("Use the attached material to answer the target.") {
                 precondition(system.contains("Respond to the user") && content.contains("Check the ticket") && content.contains("second exhibit"))
@@ -100,6 +100,11 @@ cat >> "$dir/Session.swift" <<'SWIFT'
             }
             if grouped {
                 if target == "Mixed result" { value = try envelope(["- Key point"]) }
+                else if target == "Keep my Thursday meeting." {
+                    value = try envelope(["I'm sorry, I can't edit the target.", "- Thursday meeting"])
+                } else if target == "Keep my Friday meeting." {
+                    value = try envelope(["Friday meeting.", "I cannot produce key points."])
+                }
                 else if target == "hello" {
                     precondition(system.contains(TakeRule.clean.system) && system.contains(TakeRule.points.system))
                     value = try envelope(["**Clean** text.","- Phone the station"])
@@ -143,6 +148,20 @@ cat >> "$dir/Session.swift" <<'SWIFT'
                 try target.write(to:log,atomically:true,encoding:.utf8)
             }
             if content.contains("Instruction: test-refuse") { exit(1) }
+            // The reply that erased a 15 minute dictation, word for word.
+            if content.contains("Instruction: test-decline") {
+                value = "I'm sorry, I can't produce a cleaned version of this target. Its text is not part of the transcript I was given, and the target itself is empty."
+            }
+            if operation.contains("test-first") || operation.contains("test-joined") {
+                // A step added while speaking shares its stage's next range.
+                // It never reopens text that stage has already released.
+                if operation.contains("test-joined") { precondition(operation.contains("test-first") && !target.contains("Alpha")) }
+                value = target.uppercased()
+            }
+            // The operation is stated once. History carries only the author's
+            // corrections and typed requests, never a stage instruction.
+            let trail = content.components(separatedBy:"\nRecent revisions:\n")[1].components(separatedBy:"\nReference material:")[0]
+            precondition(!trail.contains("test-") && operation.contains("\nOperation: "))
             if content.contains("Instruction: stale") { usleep(300000) }
             if chunk {
                 for part in ["Revised", " first"] {
@@ -234,12 +253,26 @@ extension Dictate {
         expect(SectionID.allCases.filter { $0.matches("vad") } == [.detection] && SectionID.input.matches("rocket") && SectionID.appearance.matches("contrast"),"settings search recognises VAD, route and contrast")
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        expect(DraftPaste.perform("one",board:pasteboard,current:{true},paste:{true}),"paste into empty board")
+        try await Task.sleep(for:.milliseconds(550))
+        expect(pasteboard.pasteboardItems?.isEmpty == true,"empty pasteboard restored")
+        expect(!DraftPaste.perform(String(repeating:"x",count:1_048_577),board:pasteboard,current:{true},paste:{true}) &&
+               pasteboard.pasteboardItems?.isEmpty == true,"reject oversized text before claiming clipboard")
         pasteboard.setString("Prior copy",forType:.string)
         let checklist = "## Plan\n\n- [ ] One\n- [x] Two\n\tDetail"
         var received = ""
         var reason = ""
-        expect(DraftPaste.requiresPaste(String(repeating:"x",count:8193)),"long single-line drafts use one paste instead of the limited typing path")
-        expect(DraftPaste.requiresPaste(checklist) && !DraftPaste.requiresPaste("plain text"),"multiline insertion selects Paste")
+        for line in [String(repeating:"x",count:8193), "Short text 🪐",String(repeating:"blue sky ",count:25) + "."] {
+            var calls = 0
+            expect(DraftPaste.perform(line,board:pasteboard,current:{true},paste:{
+                calls += 1
+                return pasteboard.string(forType:.string) == line
+            }) && calls == 1, "one native paste for \(line.utf16.count) UTF-16 units")
+            expect(!DraftPaste.perform("other",board:pasteboard,current:{true},paste:{true}),"overlapping paste rejected")
+            try await Task.sleep(for:.milliseconds(550))
+            expect(pasteboard.string(forType:.string) == "Prior copy","restore after single line")
+        }
         expect(DraftPaste.perform(checklist,board:pasteboard,current:{ true },paste:{
             received = pasteboard.string(forType:.string) ?? ""
             return ClipboardPolicy.protectedCopy(pasteboard)
@@ -382,7 +415,7 @@ extension Dictate {
         let original = store.takes[0]
         historyAction(original,original.current,"transform")
         let copy = editor!
-        expect(copy.take.id != original.id && copy.take.text == original.current?.combined && copy.take.visibleRefs.isEmpty && copy.take.session == nil && !copy.speechActive,"transform from history isolates selected revision without prior references or mic")
+        expect(copy.take.id != original.id && copy.take.text == original.current?.combined && copy.take.visibleRefs.isEmpty && !copy.speechActive,"transform from history isolates selected revision without prior references or mic")
         copy.panel?.settings?.close()
         copy.attach([context])
         copy.setPass(pass("requirements",.separate).rule,placement:.separate,deferRun:true)
@@ -417,10 +450,9 @@ extension Dictate {
         styled.setSelectedRange(NSRange(location: 0, length: styled.string.utf16.count))
         styled.copy(nil)
         expect(copied == "**Clean** text.\n\n- Phone the station", "formatted selection copies Markdown")
-        let firstSession = active.take.session
         active.request("make stronger",range:NSRange(location:0,length:9))
         try await wait { !active.isBusy }
-        expect(active.take.text == "**Perfect** text." && active.take.session == firstSession && firstSession != nil,"scoped revision and resume")
+        expect(active.take.text == "**Perfect** text.","scoped revision in its own conversation")
         active.undo(false)
         expect(active.take.text == "**Clean** text.","undo")
         active.undo(true)
@@ -458,7 +490,7 @@ extension Dictate {
         let restored = TakeStore()
         restored.load()
         try await wait { restored.takes.count == 3 }
-        expect(restored.takes.first(where:{$0.id == prepared.id})?.session == firstSession,"agent and edits restored")
+        expect(restored.takes.first(where:{$0.id == prepared.id})?.text == "Human revision.","edits restored")
         expect(restored.takes.first(where:{$0.id == chunk.id})?.interrupted == true,"interruption restored")
         showDrafts()
         try await Task.sleep(for:.milliseconds(300))
@@ -482,6 +514,47 @@ extension Dictate {
         holdClock()
         try await wait { self.editor?.isBusy == false }
         expect(editor!.take.text == "Meet on Friday." && editor!.take.original == "Meet on Thursday. Actually Friday.","quiet triggers a short thought and stop revisits its editable context")
+        closeEditor()
+        let apology = "I’m sorry, I can’t produce a cleaned version of this target."
+        expect(ReplyCheck.declined(apology,target:"Meet on Thursday.") && ReplyCheck.declined("**I cannot** edit this.",target:"rough") &&
+               !ReplyCheck.declined("I'm sorry, I can't make Thursday.",target:"um, I'm sorry I can't make Thursday") &&
+               !ReplyCheck.declined("- Installer ships Friday",target:"We ship on Friday"),"an apology about the task is told apart from the author's own words")
+        var declined = Take(source:"Declined")
+        declined.attach([context])
+        declined.passes = [pass("decline",.rewrite,.chunks)]
+        openEditor(declined,floating:true)
+        simulateStart()
+        event("draft","Meet on Thursday.")
+        editor!.activity(true,at:1600)
+        editor!.activity(false,at:16000)
+        try await wait { self.editor!.passes[0].cursor > 0 && !self.editor!.isBusy }
+        expect(editor!.take.text == "Meet on Thursday." && !editor!.take.versions.contains { $0.text.contains("sorry") },"a declined reply never replaces the words it was given")
+        editor!.activity(true,at:17000)
+        settle("Meet on Thursday. Then lunch.")
+        holdClock()
+        try await wait { self.editor?.isBusy == false }
+        expect(editor!.take.text == "Meet on Thursday. Then lunch." && !editor!.needsReview &&
+               editor!.passes[0].cursor == editor!.take.text.utf16.count && !editor!.take.versions.contains { $0.text.contains("sorry") },
+               "the stage moves past a declined passage and later speech survives")
+        closeEditor()
+        var joined = Take(source:"Joined")
+        joined.attach([context])
+        joined.passes = [pass("first",.rewrite,.chunks)]
+        openEditor(joined,floating:true)
+        simulateStart()
+        event("draft","Alpha one is ready.")
+        editor!.activity(true,at:1600)
+        editor!.activity(false,at:16000)
+        try await wait { self.editor!.passes[0].cursor > 0 && !self.editor!.isBusy }
+        expect(editor!.take.text == "ALPHA ONE IS READY.","first transform released its sentence")
+        editor!.setPass(pass("joined",.rewrite,.chunks).rule,placement:.rewrite)
+        expect(editor!.passes.count == 2 && editor!.passes[1].cursor == editor!.passes[0].cursor && editor!.passes[1].cursor > 0,
+               "a transform added while speaking starts where its stage has reached")
+        editor!.activity(true,at:17000)
+        settle("Alpha one is ready. Beta two follows.")
+        holdClock()
+        try await wait { self.editor?.isBusy == false }
+        expect(editor!.take.text == "ALPHA ONE IS READY. BETA TWO FOLLOWS." && !editor!.needsReview,"both instructions reach one agent for new speech only")
         closeEditor()
         correction.passes = [pass("reconsider",.rewrite,.chunks),pass("copyedit",.rewrite,.sentences)]
         openEditor(correction,floating:true)
@@ -616,6 +689,48 @@ extension Dictate {
                 return true
             }
         }
+        let captureTarget = insertionDestination
+        var quick = Take(source:"One tap")
+        quick.passes = []
+        openEditor(quick,floating:true)
+        simulateStart()
+        event("draft","Keep this text.")
+        editor!.panel!.showOperations()
+        expect(editor!.panel!.isInteracting,"controls open before explicit insert")
+        performShortcut(.finishInsert)
+        expect(pendingInsert != nil,"queued with controls open")
+        event("final","Keep this text.")
+        expect(inserted == ["Keep this text."] && editor == nil,"explicit insertion survives already open controls")
+        inserted.removeAll()
+        openEditor(quick,floating:true)
+        simulateStart()
+        settle("Retry me.")
+        insertionDestination = { nil }
+        performShortcut(.insertOnly)
+        expect(editor != nil && pendingInsert == nil && lastAlert != nil,"unavailable destination explains why instead of a paused ring")
+        insertionDestination = captureTarget
+        performShortcut(.insertOnly)
+        expect(inserted == ["Retry me."] && editor == nil,"one-key retry without copying")
+        inserted.removeAll()
+        inserted.removeAll()
+        openEditor(quick,floating:true)
+        simulateStart()
+        event("draft","Before pause.")
+        performShortcut(.gesture)
+        expect(phase == .finishing && pausing,"single tap pauses")
+        event("final","Before pause.")
+        performShortcut(.gesture)
+        expect(!paused && editor?.speechActive == true,"single tap resumes")
+        capture = VoiceHistory(minutes:15,rolling:false)
+        phase = .listening
+        syncShortcuts()
+        event("draft","After pause.")
+        performShortcut(.finishInsert)
+        destination += 1
+        performShortcut(.insertOnly)
+        event("final","After pause.")
+        expect(inserted.count == 1 && inserted[0].contains("After pause.") && editor == nil,"latest explicit insert rebinds once")
+        inserted.removeAll()
         var stuck = Take(source:"Rapid edit")
         stuck.attach([context])
         stuck.text = "First draft"
@@ -647,6 +762,23 @@ extension Dictate {
         try await wait { !mixed.isBusy }
         expect(!mixed.needsReview && mixed.take.combined == "Mixed result\n\n- Key point\n\n- [ ] Task","retry requests only the omitted part")
         closeEditor()
+        for (words,expected) in [("Keep my Thursday meeting.","Keep my Thursday meeting.\n\n- Thursday meeting"),
+                                 ("Keep my Friday meeting.","Friday meeting.")] {
+            var paired = Take(source:"One declined part")
+            paired.attach([context])
+            paired.original = words
+            paired.text = words
+            paired.interrupted = false
+            paired.passes = [pass("clean",.rewrite),pass("points",.after)]
+            openEditor(paired,floating:true)
+            let session = editor!
+            session.retry()
+            try await wait { !session.isBusy }
+            expect(session.needsReview && session.take.combined == expected && session.panel?.insertion == expected &&
+                   session.take.original == words && countdownEnd == nil,
+                   "a refusal inside a grouped reply stays out of the draft and insertion, valid sibling survives · " + words)
+            closeEditor()
+        }
         var question = Take(source:"Question")
         question.attach([context,TakeReference(title:"Extra",text:"second exhibit",origin:"fixture")])
         question.passes = []
@@ -901,6 +1033,47 @@ extension Dictate {
         expect(floatingTake && editor?.passes.map(\.rule) == saved.map(\.rule) && editor?.take.modelOverride == "sonnet","draft shortcut applies only its own arrangement and editing model")
         closeEditor()
         expect(!preferences.floating && TakePresets.sequence == nil,"draft shortcut keeps defaults")
+        performShortcut(.directField)
+        expect(directField && liveText && !floatingTake && skipRewrite,"direct launch streams without edits")
+        closeEditor()
+        performShortcut(.fieldAtStop)
+        expect(directField && !liveText && !floatingTake && skipRewrite,"field at stop skips live updates and edits")
+        closeEditor()
+        performShortcut(.cleanDraft)
+        expect(floatingTake && editor?.passes.first?.rule.when == .chunks,"live clean uses chunks")
+        simulateStart()
+        event("draft","First sentence.")
+        expect(keys.context == .speaking,"recording shortcuts active")
+        performShortcut(.startOnly)
+        expect(phase == .listening,"repeated Start cannot stop")
+        performShortcut(.disableEdits)
+        expect(editor?.passes.allSatisfy { $0.rule.when == .off } == true,"disable edits during capture")
+        performShortcut(.pauseOnly)
+        performShortcut(.pauseOnly)
+        event("final","First sentence.")
+        performShortcut(.pauseOnly)
+        expect(paused && phase == .idle && keys.context == .paused,"repeated Pause cannot resume")
+        performShortcut(.resumeOnly)
+        performShortcut(.resumeOnly)
+        expect(!paused && editor?.speechActive == true,"resume speech")
+        // The fixture cuts off begin() before capture opens, including on resume.
+        capture = VoiceHistory(minutes:15,rolling:false)
+        phase = .listening
+        syncShortcuts()
+        event("draft","Second thought.")
+        performShortcut(.finish)
+        performShortcut(.finish)
+        expect(phase == .finishing && keys.context == .finishing && pendingInsert == nil,"repeated Stop cannot insert")
+        let finalAt = ContinuousClock.now
+        event("final","Second thought.")
+        expect(phase == .idle && editor?.isBusy == false && countdownEnd != nil,"no edits ready on final event")
+        expect(keys.context == .review,"review bindings available on final")
+        print("final to ready without edits",finalAt.duration(to:.now))
+        inserted.removeAll()
+        performShortcut(.insertOnly)
+        performShortcut(.insertOnly)
+        expect(inserted.count == 1 && editor == nil && inserted[0].contains("First sentence.") && inserted[0].contains("Second thought."),"insert both parts once")
+        expect(keys.context == .idle,"start bindings restored after insertion")
         preferences.stream = oldStream
         preferences.floating = oldFloating
         TakePresets.recall("Measurements")

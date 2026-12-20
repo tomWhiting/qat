@@ -1,0 +1,166 @@
+# Dictation · Recording|D|Dictate.swift
+startOnly|Idle|Start the default preset, or use the current dictation settings.|transport record
+pauseOnly|Recording or reviewing|Stop input and hold this take. During finalisation or review, hold delivery and cancel a queued insert.|transport pause countdown editing
+resumeOnly|Recording paused or review held|Continue the same recording, or restart the review clock when the draft is ready. A draft needing review stays held.|transport continue countdown
+finish|Recording or paused|Finish the take. A floating draft goes to review. Direct mode completes delivery to its original field. While connecting, cancel instead.|transport stop finish
+# Dictation · Insertion|D|Dictate.swift
+finishInsert|Recording or paused|Finish a floating take and queue it at the current cursor. Once stopped, use Insert draft when ready instead.|transport finish paste cursor field send
+insertOnly|Finishing or reviewing a floating draft|Use the current cursor. Insert now if ready or wait for outstanding edits. A change of destination can disarm the request.|paste cursor field send editing
+insertNow|Reviewing a floating draft|Stop remaining edits and insert the available draft. This can omit work still in flight.|paste cursor field send editing
+cancelInsert|Insertion queued|Cancel delivery and hold the draft for review. The text stays available.|paste cursor field send countdown
+keep|Take or draft open|End recording or close review and retain the draft. Withdraw unchanged provisional field text where possible.|save history escape
+# Dictation · Start in a mode|D|Dictate.swift
+directField|Idle|Start sending words to the current field as you speak. Skip AI changes.|record stream live cursor paste
+fieldAtStop|Idle|Capture the field now. Send the transcript there at stop, with AI edits off.|record cursor paste finish send
+plainDraft|Idle|Start a floating draft with no transformations. Decide where to insert after speaking.|record raw
+cleanDraft|Idle|Start a floating draft and clean it up in chunks as you speak.|record editing AI rewrite
+dictateRaw|Idle|Use the configured destination and skip cleanup and additions for this take.|record raw AI
+streaming|Idle phase, including review|Toggle the field streaming preference. This does not send the draft or start a recording.|setting live field
+# Dictation · Draft|D|Dictate.swift
+disableEdits|Open take outside an instruction|Disable transformations for this take. Keep the text already available.|cleanup model editing AI rewrite
+showTake|Floating panel hidden|Reveal the draft without changing capture.|panel visibility editing
+hideTake|Floating panel visible|Dismiss the panel while leaving the take active.|panel visibility editing
+toggleTake|Floating panel available|Reverse its visibility without pausing the recording.|panel visibility toggle editing
+# Shared controls|DR|Dictate.swift
+pauseTake|Open take or active Reader|Give the take priority. Pause or resume recording, hold or release review, or cancel queued insertion. With no take, toggle active playback if the key is free.|transport playback countdown toggle
+# Dictation · Combined controls|D|Dictate.swift
+dictate|Depends on the current activity|Start when idle, stop while recording, finish a paused draft, or insert during finalisation or review. During connection it cancels. During background capture it stops.|transport record finish stop paste cursor send combined
+gesture|Idle, recording, paused or review|Tap to start, pause or resume. While recording or paused, double-tap within 340 ms to stop and insert. In review, tap to insert.|transport record stop paste cursor combined
+# Dictation · History|DH|Dictate.swift
+drafts|Any time|Open Recent dictations and hold a running draft countdown.|versions browse search
+copyLast|Latest take available|Copy the combined dictation including additions.|clipboard output
+copyOriginal|Latest take available|Copy the original recognised words.|clipboard transcript raw
+# Reader · Playback|R|Workspace.swift
+playOnly|Text ready and no playback session|Begin playback of the current item or passage. A paused session needs Resume.|transport start
+pauseReader|Reader session active|Set playback to paused. Repeating the command keeps it paused.|transport hold
+resumeReader|Reader session paused|Set playback to running. Repeating the command keeps it running.|transport continue
+stop|Reader session active|End playback. The text stays available.|transport finish
+play|Text ready or Reader session active|Start if stopped. Otherwise switch between playing and paused.|transport toggle resume
+back|Reader session active|Seek back five seconds.|transport seek rewind
+forward|Reader session active|Seek ahead five seconds.|transport seek skip
+follow|Reading position available|Return the view to the current spoken words.|scroll position
+# Reader · Sources and views|R|Workspace.swift
+read|Selected text available|Capture the selection and begin reading it aloud.|selection start
+readClipboard|Clipboard contains text|Read the current clipboard text aloud.|clipboard start
+switchReading|Item with spoken rendition|Show Reader and switch between original and spoken wording if available.|toggle source
+copyReader|Current item or selection|Copy selected words or the item. For media, copy its file reference.|clipboard
+pin|Keep is enabled|Use the current item’s Keep control in the workspace.|history bookmark save
+showReader|Reader hidden|Reveal Reader without starting speech.|panel visibility
+hideReader|Reader visible|Hide the sheet. Playback can continue.|panel visibility
+reader|Any time|Toggle Reader visibility independently of playback.|panel visibility toggle
+# Background · Microphone|DC|Dictate.swift
+startMic|Idle|Begin rolling microphone transcription in the voice timeline.|transport start record
+stopMic|Background microphone active|Finish the rolling microphone session.|transport stop record
+rolling|Idle or background microphone active|Start or stop rolling microphone capture.|transport toggle record
+# Background · Mac audio|C|Dictate.swift
+startMac|Idle|Begin transcribing Mac output into the voice timeline.|transport start record audio
+stopMac|Mac playback capture active|Finish transcribing Mac output.|transport stop record audio
+macAudio|Idle or capturing Mac output|Start or stop transcribing the Mac’s audio.|transport toggle record audio
+# Background · Timeline|CH|Dictate.swift
+timeline|Any time|Open recent voice activity, original audio and time ranges.|speech audio history
+# Workspace · Panels|W|Workspace.swift
+showWorkspace|Workspace hidden|Restore the last panel arrangement, initially History and Reader.|panel visibility
+hideWorkspace|Workspace visible|Remember and dismiss the visible panels.|panel visibility
+workspace|Any time|Alternate between the current panels and the saved arrangement.|panel visibility toggle
+# Workspace · Context|WH|Workspace.swift
+history|Any time|Open the workspace item list and load available files.|clipboard browse search
+notes|Current item or selection|Open annotations for a passage or item.|comment tag link
+addNote|Notes panel visible|Save the current comment or relationship.|comment tag link
+remember|Any time|Toggle whether new clipboard copies enter context history.|clipboard tracking toggle
+# Workspace · Capture|WC|Workspace.swift
+addSelection|Selected text available|Bring selected text into the workspace without starting speech.|text import
+useClipboard|Clipboard contains text|Capture clipboard text as a context item.|text import
+lastDraft|Recent dictation available|Bring the latest draft into the workspace as text.|dictation history transcript
+screenshot|Screen capture available|Choose an area and capture a still image.|screen image
+recording|Screen capture available|Choose a region for a screen recording.|screen video
+# Mic menu|D|Dictate.swift
+Insert at cursor / Insert when ready|Review or finishing|The top menu item becomes Insert. It targets the active field or queues the draft while processing.|paste send cursor
+Floating draft|Idle and no default preset|Choose whether the next take opens in the overlay.|setting destination
+Copy when insertion unavailable|Field mode, no preset|Allow clipboard fallback when there is no writable field.|clipboard destination paste
+Default for Start and Dictate|Idle|Choose a named preset or the general dictation settings.|preset
+Manage presets|Idle|Edit recipes for dictation or reading.|reader presets
+This Mac / Rocket Fish|Idle phase|Choose the transcription service for subsequent takes.|service voicecore
+# Floating draft · Editing|D|TakePanel.swift
+Edit text or revise selection|Draft text|Edit at the caret or ask for a revision of the selected passage.|editing
+Dictate instruction|Draft open|Pause recording if needed and capture a spoken edit instruction.|editing microphone
+Apply|Instruction ready|Send the requested change to the editor for the chosen text.|editing rewrite
+Undo|Revision available|Return to an earlier edit.|editing
+Redo|Undone edit available|Reapply the change.|editing
+Choose model|Open draft|Override the editing model or inherit the default.|editing AI
+Toggle rewrite|Open draft|Suspend or restore the in-place transformation group.|editing cleanup
+Toggle additions|Open draft|Suspend or restore the additions group.|editing append prepend
+Stop processing|Editing underway|Stop transformations and keep the available draft for review.|editing cancel
+Retry processing|Editing stopped|Run processing again on the draft.|editing
+Save to history|Open draft|Keep the take without inserting it.|history keep
+# Floating draft · Output|D|TakePanel.swift
+Choose version|Draft available|View combined text, transcript, original or a generated result. A separate version can affect insertion.|editing output
+Insert only this view|Version menu when offered|Change which text goes into the next insertion. This switch does not insert anything.|paste cursor output
+Copy combined|Draft available|Copy the transcript and additions.|clipboard
+Copy transcript|Draft available|Copy the current transcript on its own.|clipboard
+Copy original|Draft available|Copy the recorded wording before editing.|clipboard
+Copy result|Result available|Copy one completed transformation.|clipboard
+Copy Markdown|Visible version|Copy the Markdown behind the rich display.|clipboard
+Read this version|Visible text|Open the version for reading aloud.|reader playback speaking aloud
+# Transformations|D|TakeControls.swift
+Add instruction|Open draft|Choose a processing stage and add an instruction.|editing cleanup
+New instruction|Open draft|Write guidance for a new transformation.|editing
+Edit instruction|Instruction present|Change the chosen step.|editing
+Remove instruction|Instruction present|Remove one step from the draft.|editing
+Choose output|Instruction present|Choose where its result goes, including separate versions when supported.|editing append prepend
+Run|Document ready with steps|Apply the transformation sequence.|editing
+Use for new dictations|Steps configured|Save the current approach as a default for future drafts.|editing defaults
+# Attach context|D|TakeAttachments.swift
+Clipboard text|Clipboard has text|Add this copy as a reference for the rewrite agent.|editing
+Files from clipboard paths|Clipboard holds paths|Resolve the paths and attach file content.|editing
+Choose files|Open draft|Select files to attach. Dropping files is another route.|editing
+Enter file paths|Open draft|Choose files by entering paths.|editing
+Reads and dictations|History available|Select a passage or entire earlier item as context.|editing reader history
+Inspect or remove attachment|Reference present|Check what is attached or remove it from the draft.|editing
+# Recent dictations|DH|TakeHistory.swift
+Filter history|History open|Narrow sessions by text, date, source or transformation.|search
+Open|Saved version|Continue editing the chosen version in a floating draft.|editing
+Resume|Saved version|Continue recording from this revision.|transport record
+Branch|Saved version|Start a parallel revision from the selection.|editing
+Restore|Saved version|Make it current without discarding later versions.|editing undo
+Transform|Saved text|Open a new transformation draft with the selected text.|editing
+Read|Saved version|Read this revision aloud.|reader playback speaking aloud
+Copy|Saved version|Copy a passage or the chosen version as Markdown.|clipboard
+Insert|Saved version and writable field|Place this version at the active cursor. This is a history action, separate from live Insert.|paste send
+Retry transcription|Retained recording|Create a new transcript from the saved audio.|recovery
+Keep recording / Use default audio retention|Audio available|Change retention for that recording.|retention
+Delete audio|Recording present|Confirm removal of the audio.|remove
+Delete dictation|Saved take|Confirm removal of the session and its audio.|remove
+# Reader · Passage and source|R|Workspace.swift
+Seek to word|Playable passage|Click in the passage to choose where to listen from.|transport playback
+Scrub|Reading timeline|Change position using the playback slider.|transport playback
+Show both|Spoken version available|Place original and spoken text side by side.|view
+Change wording|Reader text|Choose the reading transformation.|prompt
+Inspect source|Linked passage|Follow a spoken span back to its original text.|source evidence
+Dictate a reply to selection|Referenced selection|Use the selected passage as context for a reply.|dictation
+Ask a question|Text or selection|Open a draft with a reference to the source.|dictation
+Explain|Text or selection|Start an explanation request with the passage attached.|dictation
+Check for conflicts|Text or selection|Start a request to compare claims in the sources.|dictation
+Compose a reply|Text or selection|Prepare a reply with the source attached.|dictation
+Custom instruction|Text or selection|Start a custom request for this item.|dictation
+Manage reading prompts|Reader tools|Edit the prompts offered for reading.|settings
+# Voice timeline|CH|VoicePanel.swift
+Last 30s|Recent audio|Select the most recent half minute.|range
+Play original|Selected range|Play captured audio for the selection.|transport playback
+Read aloud|Selected transcript|Send the words to Reader for playback.|reader speaking aloud
+Open in Reader|Selected transcript|Show the words in Reader without starting speech.|reader
+Copy|Selected words|Copy the selected range.|clipboard
+Copy live draft|Provisional text|Copy the current live words.|clipboard
+Name & remember|Voice track available|Name the chosen speaker reference.|speaker
+Remember clip|Clip available|Choose a voice reference from the range.|speaker
+Dismiss emotion estimates|Estimates present|Remove the emotion estimates from this take.|signals
+Forget this take|Timeline entry|Remove the take from the timeline.|delete
+# Workspace · Items and widgets|W|Workspace.swift
+Back|Previous item|Return to the last item visited.|history
+Reload KKS history|History visible|Refresh saved files.|history
+Play captured audio|Item has audio|Listen to its original recording.|transport playback
+Link to|Item or selection|Pick a related item and save the link.|notes tags
+Remove item|Current item|Confirm removal of this item and its links.|history
+Clear recent context|Context menu|Clear recent workspace items.|history
+Show widget|Configured service|Reveal the chosen service panel.|liminal
+Edit widgets|Context menu|Edit the set of service panels.|liminal
+Reload widgets|Context menu|Read widget definitions again.|liminal

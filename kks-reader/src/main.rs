@@ -470,11 +470,17 @@ fn recent_program() -> io::Result<PathBuf> {
         if sibling.is_file() {
             return sibling;
         }
-        let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("recent/target").join(profile).join("kks-recent")
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::home_dir() {
+            let installed = home.join("Applications/KKS Dictate.app/Contents/Helpers/kks-recent");
+            if installed.is_file() {
+                return installed;
+            }
+        }
+        PathBuf::from("kks-recent")
     });
     if program.is_absolute() && !program.is_file() {
-        return Err(fail(format!("{} is missing (build kks-reader/recent first)", program.display())));
+        return Err(fail(format!("{} is missing (install kks-recent or set KKS_RECENT_CMD)", program.display())));
     }
     Ok(program)
 }

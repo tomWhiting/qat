@@ -102,6 +102,7 @@ target/measure/Frames
 
 say -v Samantha -o target/measure/garden.wav --file-format=WAVE --data-format=LEI16@16000 \
   'The yellow bicycle is waiting by the garden gate. Please bring the blue umbrella when you walk to the station.'
+export KKS_GARDEN_WAV="$PWD/target/measure/garden.wav"
 cd recent
 cargo test --offline --release --locked -j1 --bin kks-recent --no-run
 # Use the test executable path printed above for TEST_BINARY.
@@ -227,7 +228,8 @@ This exercises the generic cursor adapter forced on a disposable native
 view. It does not establish that a terminal accepts Unicode key events,
 that the installed app has Accessibility access or that every change of
 pane is visible through AX. No personal clipboard, speech or terminal
-input was used.
+input was used. [Terminal field delivery](#terminal-field-delivery-20-december-2026)
+replaces this fixture with a receiver that uses the physical keys.
 
 ## Corrected prefixes and settings, 18 December 2026
 
@@ -1270,3 +1272,300 @@ and a separate whole-document version, rejected an empty custom instruction,
 and bypassed the steps for Field. Removing the default cleared its selection.
 The signed build passed. This did not exercise a live microphone or editing
 service or drive the new settings controls with a mouse.
+
+### Separate dictation controls, 20 December 2026 · 0.28.0 (36)
+
+Can a preset start a take without a second press accidentally ending it?
+The controls fixture on the original routing failed when the same preset
+was pressed again with a separate Stop chord assigned. Dedicated Stop or
+Stop and insert now disables both the implicit preset finish and the 480 ms
+double-tap decision. Distinct shortcuts do not wait for that decision.
+A binding that also begins a longer chord still waits for disambiguation.
+The Swift controls fixture passed the repeat case, original combined
+gestures, preset persistence and coverage of every action in Shortcuts.
+
+Separate speech finalisation from editing. On the first stop transition the
+worker offers the tail immediately instead of first waiting up to 40 ms.
+Subsequent passes still block. Without enabled edits the editor no longer
+waits for reference files. Neither change bounds service response time.
+On macOS arm64, starting from 7a08c96, the local synthetic listener in
+`bun research/dictation-admission.mjs --overrun-test` received the replayed
+prefix and all 15 blocks with one final. The four Reader desktop tests
+passed with `cargo test --locked --offline --release --bin kks-reader
+desktop::tests` in kks-reader. These tests do not time live recognition,
+exercise physical key delivery or insert into another application.
+
+The first resumed session fixture omitted its second synthetic capture,
+so the delegate ignored the final event. Recreating capture on resume in
+the fixture, `sh research/dictation-session.sh` passed 186 checks including
+switching off edits during capture, repeated Start, Pause and Stop, and
+inserting both parts once. In that run the no-edit countdown was active
+8.9 ms after entering the simulated final event handler. This excludes the
+wait for final words. The release build and strict signature check passed.
+
+### Contextual shortcuts, 20 December 2026 · 0.28.1 (37)
+
+The controls trial on the previous implementation failed when clearing a
+working binding produced no observable change for the settings list.
+The shortcut table now publishes action changes. The list distinguishes
+an unavailable saved key from an empty binding and surfaces combined keys
+beside the separate controls.
+
+A shortcut can serve actions whose contexts never overlap. The same
+contexts decide which actions register keys, accept strokes and require a
+move. Changing context discards an incomplete chord. The AppKit controls
+trial passed after reloading Start, Stop and Insert on a single chord and
+Pause and Resume on a single stroke. It also exercised unconfirmed and
+confirmed transfers, moving a preset shortcut while retaining independent
+bindings and keeping longer chords distinct. Generated strokes exercise
+the dispatcher without sending keystrokes to another app.
+
+### Explicit insertion with open controls, 20 December 2026 · 0.28.2 (38)
+
+An open transformation popover cancelled an explicit Stop and insert when
+the final words arrived. The synthetic AppKit session failed after confirming
+that the destination was queued. Explicit requests now take precedence
+over automatic countdown holds. A subsequent Insert replaces the pending
+destination. A later edit, Pause or changed destination still prevents
+delivery. An unavailable field leaves the draft available with an explanation.
+
+On macOS arm64, `sh research/dictation-session.sh` passed 197 checks including
+the popover case, unavailable destination then retry, pause and resume,
+and explicit retargeting with one insertion. The controls fixture exercised
+single and double presses, cancellation across states and playback routing.
+The signed app passed strict verification. The tests use generated events
+and substitute destinations. They do not establish the running app's
+Accessibility grant or verify delivery to a physical terminal.
+
+### Local signing identity, 20 December 2026 · 0.28.3 (39)
+
+The ad hoc build identified the app by its code hash. The local build now
+pins the leaf signing certificate outside the checkout and signs all four
+helpers before signing the app. Missing fingerprint and unavailable-keychain
+runs stopped without publishing. The first staged verification passed the
+requirement as a filename. Using the inline `-R=` form corrected that error.
+
+On macOS arm64, the staged build 38 and release build 39 had different code
+hashes. Both passed `codesign --verify --deep --strict` with login-keychain
+access. For each of the five signed items the designated requirements
+from `codesign -d -r-` matched, and each build verified against the other's
+requirement in both directions. This covers signing continuity. Live privacy
+prompts and grants were not exercised. No system trust change was required.
+
+### Installation and detector recovery, 20 December 2026 · 0.28.4 (40)
+
+macOS arm64, working tree over 7a08c96. With the Voicecore build folder
+gone, the old release detector test heard the generated phrase through
+WebRTC then failed to open Silero. After [D74](../decisions.md#2026-12-20--d74--install-kks-independently-of-cargo),
+`sh research/dictation-speech.sh` checked four combinations of migrated
+and custom paths against isolated defaults. It sent the resulting settings
+to the release detector test. WebRTC, Silero, either and both each found
+one speech span in 136,446 samples. The combined decisions agreed with
+the independent detectors. Both tests passed, including invalid settings.
+Match both worker environment settings during reproduction. Voicecore
+refused to load without telemetry disabled and the large-block cache off.
+Its ONNX memory accounting still used fallback estimates.
+
+The first build hit duplicate Swift modules after a cache path change.
+The desktop now owns a separate module cache under the reader's Cargo
+output. Build 40 passed deep strict signature verification with the same
+designated requirement as 39. The directory swap was exercised separately
+on two disposable folders. The old staged copies were retired. No live
+microphone, terminal paste, privacy prompt or destructive clean trial.
+
+`sh research/dictation-session.sh` passed 197 checks, including explicit
+insertion with a popover open and retry after a missing field. The four
+Reader desktop tests also passed. These use substitute text destinations.
+
+#### Pacific Rim review · 1 best, 10 worst
+
+- Purpose 2. The installed app can detect speech independently of the checkout.
+- Discipline 2. Recovery used the original pinned files and existing detector.
+- Craftsmanship 3. Both paths migrate independently. A live permission and
+  insertion check is still outstanding.
+- Imagination 3. A single link lets the terminal use the Reader shipped with
+  every app update without another install.
+- Selflessness 3. Existing tuning survives. Preparing a different build machine
+  still requires the pinned inputs and a signing identity.
+
+### Stateless transformations, 20 December 2026
+
+Why did a 15 minute draft shrink from 8,265 characters to 148? The saved
+take and its Claude Code 2.1.353 session log on macOS arm64 give the
+sequence. Every request used `claude-haiku-5-5`. The session held 149
+requests, processed 31.9 million input tokens and reached 479,130 tokens
+of context. Its own record priced the take at $3.25. Of 137 Clean replies
+53 were discarded because recognition revised the words in flight.
+
+A Key points transform was added during speech at "As I speak". It
+started at the beginning of text its stage had already released. The
+first reply was an apology about cleaning. The editor accepted it as the
+replacement, then returned it inside each following target with a request
+to keep the beginning unchanged. Six requests in 23 seconds replaced the
+draft. The cleaned text survived as a version and the raw text and audio
+were intact.
+
+After [D75](../decisions.md#2026-12-20--d75--give-each-dictation-transformation-its-own-conversation),
+one request to the installed Claude command with `--no-session-persistence`
+and a new `--session-id` returned two supported bullets, the same session
+identifier and no saved file. Across 3,435 saved request and reply pairs
+from 510 earlier sessions the reply check flagged nine. All nine were
+apologies or commentary about the task. It flagged only the first of the
+six replies in the take above. The other five targets already began with
+that sentence, which the check allows as the author's own words.
+
+`sh research/dictation-session.sh` passed 203 checks. The new cases
+return the recorded apology, keep the spoken words, move the stage on
+and keep later speech. A transform added during speech takes its stage's
+position and shares one request for new words. The agent fixture passed
+with a new unsaved conversation per call. The new cases were not run
+against the previous code. `sh research/dictation-rewrites.sh` stopped at
+"No live output" in Field preview after its transformation cases passed.
+The [follow-up trial](#sidebars-and-recovery-20-december-2026) explains the failure. No live microphone,
+signed build or installation. Cost and latency after the change are unmeasured.
+
+### Sidebars and recovery, 20 December 2026
+
+Working tree over `7a08c96` on Apple silicon, Swift 6, macOS 14 deployment
+target. The [sidebar trial](../../research/kks-sidebars.sh) compiles the
+AppKit views and uses a disposable store in the reader build directory.
+Run `sh research/kks-sidebars.sh` on a Mac with a graphical session.
+
+- The initial trial failed six checks. In particular, a saved working
+  copy said Tuesday while the current version still said Monday. A manual
+  edit can be checkpointed at 650 ms before the 700 ms version debounce.
+  The trial writes exactly that intermediate state and loads a new store.
+  History now selects Tuesday and keeps Monday as its parent. An unchanged
+  edit and a deliberately selected Original keep their previous heads.
+- Generated mouse events exercise both inward grips, widths after hiding,
+  double-click reset and the visible display bounds. Hiding during a take
+  used to invoke the finish callback. New words now reach the same draft
+  through dismissal and a switch to Reader and back. A whitespace selection
+  used to expand to the whole item for an assistant action. It now yields
+  no reference. All 32 checks passed.
+- `sh research/dictation-session.sh` failed when a synthetic apology
+  inside a JSON result replaced a meeting transcript. Checking the decoded
+  results individually preserved the source and the useful addition.
+  Reversing which result was declined kept the edit and omitted the
+  addition. Both held automatic insertion. All 205 session checks passed.
+  This covers recognised refusal wording, not the meaning of arbitrary edits.
+- The Field preview in `sh research/dictation-rewrites.sh` waited for
+  output after three words. Live batches require eight non-hesitation
+  words. With a full first and second batch, the fixture also checks the
+  earlier context separately from the target. Replay, links across the
+  two batches and a two-word final correction passed. The production
+  threshold is unchanged. The existing glass trial passed with a saved
+  bottom-right position before switching to the right edge.
+
+These are synthetic inputs, local model substitutes, a private pasteboard
+and generated AppKit events. No live microphone, physical shortcut, real
+target insertion or simultaneous editing on separate machines was exercised.
+
+#### Installed release 0.28.5 (41)
+
+On 20 December, `sh kks-reader/desktop/build.sh` replaced build 40 with
+the working tree based on `7a08c96`. The 108 inputs in the local
+comparison, including all 48 top-level Swift files, matched before and
+after the build. Swift used `-O` and both Rust builds used `--release`.
+The installed bundle passed deep strict verification with the previous
+identifier and pinned local certificate. Each of the four helpers and
+the speech runtime also passed the certificate check. The installed
+plist, 14 transformation documents and detector matched their inputs.
+The running process stayed open. Live dictation on 41 remains untried.
+
+### Warm spare timing, 20 December 2026
+
+How much of each transformation wait is the Claude command starting? On
+macOS arm64 with Claude Code 2.1.353 and `claude-haiku-5-5`, working tree
+over 7a08c96, one script sent the same request eight times from `/`. The
+request was a Clean operation with about 1,800 characters of earlier text
+and a 170 character target. Four calls started `claude -p` with the
+desktop's flags and the request on standard input. Four started the same
+command with `--input-format stream-json`, completed the `initialize`
+control request, waited three seconds and then wrote one user message.
+
+| Start | First text, median | Reply complete, median |
+|---|---|---|
+| New process per call | 1.93 s | 2.28 s |
+| Process already initialised | 0.84 s | 1.15 s |
+
+The provider reported 1.06 to 1.95 s of its own time per call in both
+groups. The four warm replies had the same wording. Quality was not
+checked against an eval. No direct API call or Codex call was timed. The
+desktop still starts a process per call. Its own 350 ms scheduling delay,
+eight-word threshold and one call at a time are unchanged and unmeasured.
+
+### Terminal field delivery, 20 December 2026
+
+Could a complete transcript reach a prompt as twelve letters A? On
+Darwin 25.6.0 arm64, working tree over `7a08c96`, the old cursor adapter
+sent 226 ASCII characters in twelve batches on virtual key zero. A
+disposable editor ignoring the attached Unicode received exactly twelve
+letters A. The failure affected live Field, Pause, Stop and short one-line
+inserts from a draft or History. Writable Accessibility ranges take a
+different path. See [D77](../decisions.md#2026-12-20--d77--use-the-receiving-apps-paste-action-for-terminal-dictation).
+
+- `sh research/dictation-ax-build.sh` builds the drivers under
+  `kks-reader/target/measure`. `AXTrial --cursor` failed on the old
+  sender. With host Paste, the same editor received 0, 226 and 250
+  UTF-16 units. The final replaced a queued draft. A delayed final
+  following Stop kept the corrected ending. Cancellation and a new take
+  suppressed the queued suffix. Both neighbours, the caret and the
+  original private clipboard matched.
+- Generated listening, two draft and final events passed `FieldTrial`
+  and `AXTrial` in a writable editor. A separate run detached before
+  the final. A repeat with diagnostics caught foreground loss with no
+  visible caret and the previous character count intact.
+- `sh research/dictation-session.sh` passed 215 checks, including short,
+  long, multiline and overlapping pastes, empty and protected clipboards,
+  a newer copy, an escape sequence and payloads over 1 MiB.
+- With an operator-approved foreground test, start `RexTrial --receive`
+  directly in a disposable Rex tab (`--shell=none --keep-open`). Select
+  the tab on the actual client. Run `RexTrial --send` from outside it.
+  Both its AX title and text must contain the receiver marker. Check
+  the receiver before restoring the previous tab and closing the fixture.
+  The original three-paste run matched all 253 bytes. With a separate
+  Stop-only case and action status logging, the receiver matched 226,
+  241, 253 and finally 265 bytes with no extras. All four AX actions
+  returned success. The clipboard types and text matched afterward.
+  Other runs stopped early. One reported Paste unavailable before
+  byte zero, with no further cause established. Another lost both tab
+  markers after 241 bytes and withheld the next insert.
+
+The receiver compares generated UTF-8 in a raw terminal. No microphone,
+shell input or personal prompts were used. These tests exercised the
+delivery code separately from the installed app’s global shortcut.
+The receiving terminal can accept an action without exposing readback.
+Reopen if Paste is refused while the target, clipboard and input stay
+unchanged. Distinguish a missing menu item from a failed AX action
+before considering a retry. An ambiguous retry could duplicate text.
+
+### Shortcut recovery, 20 December 2026
+
+On Darwin 25.6.0 arm64, working tree over `8e74276`, the
+[controls fixture](../../research/dictation-controls.swift) delivered
+Carbon hot-key events to its own dispatcher. Two downs before release
+must run one action. Omit the release, wait 470 ms with the key up and
+send another down. Build 42's handler dropped that press. With
+[D78](../decisions.md#2026-12-20--d78--recover-a-shortcut-after-a-missing-release),
+the log recorded recovery after 214 ms and the next two presses both
+dispatched. Reader start and stop preserved unrelated two-stroke chords.
+Reactivation cancelled the pending chord. The rest of the controls
+fixture passed with isolated preferences and a private pasteboard.
+
+```sh
+cd kks-reader/desktop
+out=../target/measure/shortcut-index
+mkdir -p "$out/modules"
+set --
+for file in *.swift; do
+    if [ "$file" != Dictate.swift ]; then set -- "$@" "$file"; fi
+done
+MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -swift-version 6 -parse-as-library -warnings-as-errors -module-cache-path "$out/modules" "$@" ../../research/dictation-controls.swift -o "$out/Controls"
+"$out/Controls"
+```
+
+The prior app had no shortcut trace. The fixture exercises the callback,
+not a physical key, sleep cycle or the original intermittent event. On
+recurrence check [the shortcut log](../../kks-reader/README.md#if-a-shortcut-stops-responding)
+for delivery, chord timeout and dispatch separately.

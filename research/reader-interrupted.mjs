@@ -5,6 +5,7 @@ import {spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {appendFileSync, mkdirSync, mkdtempSync, readFileSync} from 'node:fs'
 import {createInterface} from 'node:readline'
+import {homedir} from 'node:os'
 import {resolve} from 'node:path'
 
 const sentences = ['We walked down to the harbour before the sun came up.', 'The last boat was blue.']
@@ -27,7 +28,7 @@ if (base) {
     process.exitCode = spawnSync('koko', process.argv.slice(2), {stdio:'inherit'}).status ?? 1
   }
 } else {
-  const exe = process.argv[2] ?? 'kks-reader/target/release/kks-reader'
+  const exe = process.argv[2] ?? resolve(homedir(), 'Applications/KKS Dictate.app/Contents/Helpers/kks-reader')
   const parent = resolve('kks-reader/target/measure')
   mkdirSync(parent,{recursive:true})
   for (const cut of ['tail','empty','clean']) {

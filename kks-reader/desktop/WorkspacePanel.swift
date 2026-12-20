@@ -244,26 +244,45 @@ private final class DraftGrip: NSView {
 
 private final class SheetWidthGrip: NSView {
     var leftSheet = false
-    private var start: (NSRect, CGFloat)?
+    private var start: (width: CGFloat, x: CGFloat)?
+    private var hovered = false
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        addTrackingArea(NSTrackingArea(rect:.zero, options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited],
+                                      owner:self,userInfo:nil))
+    }
+    required init?(coder:NSCoder) { nil }
+    override func mouseEntered(with event:NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event:NSEvent) { hovered = false; needsDisplay = true }
+    override func draw(_ dirtyRect:NSRect) {
+        let active = hovered || start != nil
+        let bar = NSRect(x:bounds.midX-2,y:bounds.midY-25,width:4,height:50)
+        NSColor.black.withAlphaComponent(0.22).setFill()
+        NSBezierPath(roundedRect:bar.insetBy(dx:-1,dy:-1),xRadius:3,yRadius:3).fill()
+        NSColor.white.withAlphaComponent(active ? 0.84 : 0.42).setFill()
+        NSBezierPath(roundedRect:bar,xRadius:2,yRadius:2).fill()
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
     override func mouseDown(with event: NSEvent) {
         guard let panel = window as? WorkspacePanel else { return }
-        start = (panel.frame, NSEvent.mouseLocation.x)
-        panel.windowWillStartLiveResize(Notification(name:NSWindow.willStartLiveResizeNotification))
+        if event.clickCount == 2 { panel.resetSidebarWidth(); return }
+        start = (panel.frame.width, panel.convertPoint(toScreen:event.locationInWindow).x)
+        panel.beginWidthDrag()
+        needsDisplay = true
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let (initial,x) = start, let window, let area = window.screen?.visibleFrame else { return }
-        let delta = (NSEvent.mouseLocation.x-x) * (leftSheet ? 1 : -1)
-        let width = min(area.width,max(380,window.minSize.width,initial.width+delta))
-        window.setFrame(NSRect(x:leftSheet ? area.minX : area.maxX-width,y:area.minY,
-                               width:width,height:area.height),display:true)
+        guard let start, let panel = window as? WorkspacePanel else { return }
+        let x = panel.convertPoint(toScreen:event.locationInWindow).x
+        panel.dragWidth(start.width + (x - start.x) * (leftSheet ? 1 : -1))
     }
     override func mouseUp(with event: NSEvent) {
         guard start != nil else { return }
         start = nil
-        (window as? WorkspacePanel)?.windowDidEndLiveResize(Notification(name:NSWindow.didEndLiveResizeNotification))
+        needsDisplay = true
+        (window as? WorkspacePanel)?.endWidthDrag()
     }
+    override func rightMouseDown(with event:NSEvent) { (window as? WorkspacePanel)?.chooseDock() }
 }
 
 extension Notification.Name {
@@ -279,7 +298,8 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     private let heading = Grip()
     private var sheetEdge: String {
         if isReader { return UserDefaults.standard.string(forKey: "readerEdge") ?? "left" }
-        return isDraft && dock == 6 ? "right" : "floating"
+        guard isDraft else { return "floating" }
+        return dock == 5 ? "left" : dock == 6 ? "right" : "floating"
     }
     var usesEdge: Bool { ["left", "right"].contains(sheetEdge) }
     private let widthGrip = SheetWidthGrip()
@@ -300,7 +320,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
             let left = sheetEdge == "left"
             widthGrip.leftSheet = left
             widthGrip.autoresizingMask = [.height,left ? .minXMargin : .maxXMargin]
-            widthGrip.frame = NSRect(x:left ? host.bounds.width-7 : 0,y:0,width:7,height:host.bounds.height)
+            widthGrip.frame = NSRect(x:left ? host.bounds.width-14 : 0,y:0,width:14,height:host.bounds.height)
             if widthGrip.superview == nil {
                 widthGrip.toolTip = "Drag to resize"
                 host.addSubview(widthGrip)
@@ -330,6 +350,43 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     }
     private var closing: Task<Void, Never>?
     var presented: Bool { isVisible && closing == nil }
+    // Two activities may share a screen edge. Keep their views, selections,
+    // audio and lifetimes independent. Only the visible one owns the space.
+    private weak var companion: WorkspacePanel?
+    private weak var lastScreen: NSScreen?
+    lazy var swapSidebar: ActionButton = {
+        let button = ActionButton(isReader ? "Show Dictation" : "Show Reader",
+                                  isReader ? "waveform" : "book") { [weak self] in
+            guard let self, let companion else { return }
+            companion.show(on:screen)
+        }
+        button.isHidden = true
+        return button
+    }()
+    func pair(with other: WorkspacePanel?) {
+        companion?.companion = nil
+        companion?.swapSidebar.isHidden = true
+        companion = other
+        other?.companion = self
+        updateSwitch()
+    }
+    private var sharesEdge: Bool {
+        guard usesEdge, let companion, companion.sheetEdge == sheetEdge else { return false }
+        let here = presented ? screen : lastScreen
+        let there = companion.presented ? companion.screen : companion.lastScreen
+        return here == nil || there == nil || here == there
+    }
+    private func updateSwitch() {
+        guard isReader || isDraft else { return }
+        let hidden = !sharesEdge
+        swapSidebar.isHidden = hidden
+        companion?.swapSidebar.isHidden = hidden
+    }
+    func hideButton() -> NSButton {
+        ActionButton(isReader ? "Hide Reader" : "Hide Dictation","xmark") { [weak self] in
+            self?.dismiss(slide:true)
+        }
+    }
     var arrange: ((Bool) -> Void)?
     private var arrangedForEdge: Bool?
     func toolbarButton(_ button: NSButton) { heading.insertArrangedSubview(button, at: isReader ? 1 : 2) }
@@ -492,6 +549,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     }
 
     private func updateOptics() {
+        guard !draggingWidth else { return }
         guard let live, let look = backdrop, presented else { endOptics(); return }
         live.update(look,placement:placement,window:self) { [weak self] in self?.showPixels($0) }
     }
@@ -503,10 +561,10 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     func windowDidChangeScreen(_ notification: Notification) { updateOptics() }
     func windowWillClose(_ notification: Notification) { endOptics() }
 
-    @objc private func changedEdge() { if presented { show() } }
+    @objc private func changedEdge() { if presented { show() } else { updateSwitch() } }
     @objc private func changedDraftDock() {
-        dock = UserDefaults.standard.integer(forKey: key + ".dock")
-        if presented { show() }
+        dock = UserDefaults.standard.object(forKey:key + ".dock") as? Int ?? place
+        if presented { show() } else { updateSwitch() }
     }
     private let place: Int
     private let initial: NSSize
@@ -534,7 +592,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     init(_ id: String, _ name: String, _ symbol: String, _ size: NSSize, _ place: Int) {
         self.key = "workspace.\(id)"
         let floatingDraft = id == "floatingDictation"
-        self.place = floatingDraft ? 4 : place
+        self.place = floatingDraft ? Self.defaultDraftDock : place
         self.initial = size
         self.dock = UserDefaults.standard.object(forKey: "workspace.\(id).dock") as? Int ?? self.place
         if floatingDraft, let stored = UserDefaults.standard.object(forKey: "workspace.\(id).height") as? Double {
@@ -601,7 +659,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
         body.spacing = floatingDraft ? 4 : 8
         body.alignment = .leading
         effect.addSubview(body)
-        let padding: CGFloat = floatingDraft ? 8 : 12
+        let padding: CGFloat = overlay ? 14 : 12
         NSLayoutConstraint.activate([
             body.leftAnchor.constraint(equalTo: effect.leftAnchor, constant: padding),
             body.rightAnchor.constraint(equalTo: effect.rightAnchor, constant: -padding),
@@ -639,7 +697,9 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
             heading.addArrangedSubview(caption(name, strong: true))
         }
         heading.addArrangedSubview(ActionButton("Dock panel", "rectangle.split.2x1") { [weak self] in self?.chooseDock() })
-        heading.addArrangedSubview(ActionButton("Hide panel", "xmark") { [weak self] in self?.dismiss(slide: true) })
+        if !isReader {
+            heading.addArrangedSubview(ActionButton("Hide panel", "xmark") { [weak self] in self?.dismiss(slide: true) })
+        }
         add(heading)
     }
 
@@ -655,9 +715,10 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     func show(on preferred: NSScreen?) {
         let entering = !presented
         if entering { configureSheet() }
-        defer { configureSheet(); positionVeil(); updateOptics() }
+        defer { configureSheet(); updateSwitch(); positionVeil(); updateOptics() }
         let active = entering ? NSScreen.screens.first { $0 == preferred } : self.screen
         guard let screen = active ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        lastScreen = screen
         let area = isDraft ? screen.visibleFrame : screen.visibleFrame.insetBy(dx: 12, dy: 12)
         positionVeil()
         closing?.cancel()
@@ -665,6 +726,10 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
         contentView?.layer?.removeAnimation(forKey: "slide")
         if arrangedForEdge != usesEdge {
             arrangedForEdge = usesEdge
+            // Let the inward grip own the entire edge. The system's resize
+            // border can otherwise take the drag and move the docked edge.
+            if usesEdge { styleMask.remove(.resizable) }
+            else if !styleMask.contains(.resizable) { styleMask.insert(.resizable) }
             if let grip = contentView?.subviews.first(where: { $0 is DraftGrip }) {
                 grip.toolTip = usesEdge ? "Click to change position" :
                     "Drag centre to set a minimum height, double-click to fit, drag sides to move, right-click to dock"
@@ -677,11 +742,12 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
             let edge = screen.visibleFrame
             let requested = isDraft ? (stored?.width ?? initial.width)
                 : CGFloat(UserDefaults.standard.object(forKey: "readerSheetWidth") as? Double ?? 464)
-            let width = min(edge.width, max(minSize.width, 380, requested))
-            let x = sheetEdge == "left" ? edge.minX : edge.maxX - width
-            restoring = true
-            setFrame(NSRect(x: x, y: edge.minY, width: width, height: edge.height), display: true)
-            restoring = false
+            if sharesEdge, let companion, companion.presented {
+                setSidebarFrame(width:companion.frame.width, in:edge)
+                companion.dismiss(notify:false)
+            } else {
+                setSidebarFrame(width:requested, in:edge)
+            }
             orderFrontRegardless()
             if entering { slideIn(true) }
             return
@@ -701,6 +767,41 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
         setFrame(rect, display: true)
         restoring = false
         orderFrontRegardless()
+    }
+
+    private var draggingWidth = false
+    private func setSidebarFrame(width: CGFloat, in area: NSRect) {
+        let width = min(area.width, max(minSize.width, 380, width.rounded()))
+        let x = sheetEdge == "left" ? area.minX : area.maxX - width
+        restoring = true
+        setFrame(NSRect(x:x, y:area.minY, width:width, height:area.height), display:true)
+        restoring = false
+    }
+    fileprivate func beginWidthDrag() {
+        draggingWidth = true
+        endOptics()
+    }
+    fileprivate func dragWidth(_ width: CGFloat) {
+        guard draggingWidth, usesEdge, let area = screen?.visibleFrame else { return }
+        setSidebarFrame(width:width, in:area)
+    }
+    fileprivate func endWidthDrag() {
+        guard draggingWidth else { return }
+        draggingWidth = false
+        if usesEdge { rememberSidebarWidth() }
+        updateOptics()
+    }
+    fileprivate func resetSidebarWidth() {
+        beginWidthDrag()
+        dragWidth(isReader ? 464 : initial.width)
+        endWidthDrag()
+    }
+    private func rememberSidebarWidth() {
+        if isDraft {
+            var saved = UserDefaults.standard.string(forKey:key).map(NSRectFromString) ?? frame
+            saved.size.width = frame.width
+            UserDefaults.standard.set(NSStringFromRect(saved), forKey:key)
+        } else { UserDefaults.standard.set(Double(frame.width), forKey:"readerSheetWidth") }
     }
 
     /// Requested height includes the grip and padding (22 pt). Size changes
@@ -762,6 +863,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     }
 
     func dismiss(slide: Bool = false, notify: Bool = true) {
+        endWidthDrag()
         removeMonitors()
         closing?.cancel()
         closing = nil
@@ -806,11 +908,7 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) {
         defer { updateOptics() }
         if usesEdge {
-            if isDraft {
-                var saved = UserDefaults.standard.string(forKey: key).map(NSRectFromString) ?? frame
-                saved.size.width = frame.width
-                UserDefaults.standard.set(NSStringFromRect(saved), forKey: key)
-            } else { UserDefaults.standard.set(Double(frame.width), forKey: "readerSheetWidth") }
+            rememberSidebarWidth()
             show()
             return
         }
@@ -827,7 +925,10 @@ final class WorkspacePanel: NSPanel, NSWindowDelegate {
     }
 
     private static let corners = [(0,"Float here"), (1,"Top left"), (2,"Top right"), (3,"Bottom left"), (4,"Bottom right")]
-    static let draftPositions = [(6, "Right edge")] + corners
+    static let defaultDraftDock = 6
+    private static let edges = [(5, "Left edge"), (6, "Right edge")]
+    static let draftPositions = edges + corners
+    static let readerPositions = edges + [(0, "Floating")]
 
     fileprivate func chooseDock() {
         let menu = NSMenu()

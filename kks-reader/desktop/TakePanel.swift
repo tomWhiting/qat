@@ -199,7 +199,8 @@ final class TakePanel: NSObject, NSTextViewDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         window.minSize.width = 390
         let selection = ActionButton("Edit text or revise selection", "pencil.line") { [weak self] in self?.editOrRevise() }
-        let controls = row(rewriteSwitch,appendSwitch,rewrite,attachments.button,spacer,views,selection,options)
+        let controls = row(rewriteSwitch,appendSwitch,rewrite,attachments.button,spacer,views,selection,options,
+                           window.swapSidebar,window.hideButton())
         controls.spacing = 5
         controls.setCustomSpacing(1,after:rewriteSwitch)
         controls.setCustomSpacing(1,after:appendSwitch)
@@ -215,7 +216,11 @@ final class TakePanel: NSObject, NSTextViewDelegate {
         attachments.display(owner.take.visibleRefs)
         attachments.interacting = { [weak owner] in owner?.hold?() }
         attachments.changed = { [weak owner] in owner?.attach($0) }
-        window.dismissed = { [weak owner] in owner?.dismiss?() }
+        // Hiding the view never runs the separate Save to history action.
+        window.dismissed = { [weak self] in
+            self?.hiddenScreen = self?.window.screen
+            self?.settings?.close()
+        }
         refresh()
     }
 
@@ -237,6 +242,7 @@ final class TakePanel: NSObject, NSTextViewDelegate {
         refresh()
     }
     func close() {
+        window.pair(with:nil)
         window.dismissed = nil
         attachments.display([])
         resize?.cancel()
@@ -650,6 +656,9 @@ final class TakePanel: NSObject, NSTextViewDelegate {
             choice("Revise selected text…") { self.requestSelection() }
             if owner.canUndo { choice("Undo") { owner.undo(false) } }
             if owner.canRedo { choice("Redo") { owner.undo(true) } }
+            if owner.isBusy || owner.passes.contains(where:{ $0.rule.when != .off }) {
+                choice("Turn off AI edits for this take") { owner.disableTransformations() }
+            }
             if owner.isBusy { choice("Stop processing") { owner.stopProcessing() } }
             else { choice("Retry processing") { owner.retry() } }
             menu.addItem(.separator())

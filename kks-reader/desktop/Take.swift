@@ -86,7 +86,6 @@ struct Take: Identifiable, Codable, Sendable {
     var refs = [TakeReference]()
     var attached = [UUID]()
     var interrupted = true
-    var session: UUID?
     var modelOverride: String?
     var rewrite = TakeRule.clean
     var append = TakeRule.points
@@ -172,7 +171,14 @@ final class TakeStore {
                             let bytes = try Data(contentsOf: file)
                             var record = try PropertyListDecoder().decode(Take.self, from: bytes)
                             guard record.id.uuidString == file.deletingPathExtension().lastPathComponent else { unreadable = true; continue }
-                            if record.interrupted { record.snapshot("Recovered draft") }
+                            // A manual edit can reach disk before its debounced
+                            // version, even after recording finished. History
+                            // opens the head, so recover the working copy first.
+                            // A deliberately selected Original has no head.
+                            if record.interrupted || record.head != nil || record.text != record.original ||
+                               !record.appendix.isEmpty || record.passes?.contains(where: { !$0.result.isEmpty }) == true {
+                                record.snapshot("Recovered draft")
+                            }
                             loaded.append(record)
                         } catch { unreadable = true }
                     }

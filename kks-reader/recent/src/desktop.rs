@@ -148,6 +148,7 @@ fn dictate<Device>(
     let mut muted = false;
     let mut connecting = Instant::now();
     loop {
+        let draining = stopping;
         // Capture signals no fd. Bound the wait to the same 40 ms as Recent.
         if !stopping {
             match control.recv_timeout(Duration::from_millis(40)) {
@@ -254,7 +255,9 @@ fn dictate<Device>(
         item.end = voice.end(&history);
         // Once the mic is off, block on the decoder except when queued PCM
         // still needs to be handed over. The socket bounds its final drain.
-        let mut wait = if stopping {
+        // On the stop transition, hand over the tail and commit immediately.
+        // Subsequent passes still block while the listener drains.
+        let mut wait = if draining {
             Duration::from_millis(40)
         } else {
             Duration::ZERO
