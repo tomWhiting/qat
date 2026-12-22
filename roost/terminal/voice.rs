@@ -30,7 +30,33 @@ pub const USAGE: &str =
     "/voice to choose · /voice read local|voicecore · /voice mic local|private|shared";
 pub const SHARED_WARNING: &str = "VoiceCore may log shared audio · /voice mic shared confirm";
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "one selected voice setting at launch or helper start"
+)]
+fn setting(key: &str) -> Option<String> {
+    use crate::json::Json;
+    let exe = env::current_exe().ok()?.canonicalize().ok()?;
+    let bytes = std::fs::read(exe.with_file_name("roost-voicecore.json")).ok()?;
+    let value = lodestone_json::Value::parse(&bytes).ok()?.text(key);
+    (!value.is_empty()).then_some(value)
+}
+
 impl Voice {
+    /// An address alone never opts a mic into streaming. Shared audio
+    /// needs the same explicit confirmation as the in-session command.
+    pub fn configured() -> Self {
+        let mic = match setting("mic").as_deref() {
+            Some("private") => Mic::Private,
+            Some("shared confirm") => Mic::Shared,
+            _ => Mic::Local,
+        };
+        Self {
+            mic,
+            remote_read: false,
+        }
+    }
+
     // Keep the old combined profiles as shortcuts. A single route change
     // must never opt the other direction into a network service.
     pub fn parse(mut self, mode: &str) -> Option<Self> {
@@ -168,6 +194,12 @@ impl Voice {
             return Err(io::Error::other("Build plugins/voicecore beside Roost"));
         }
         let mut c = Command::new(path);
+        if mic == Mic::Shared
+            && env::var_os("ROOST_EARS").is_none()
+            && let Some(origin) = setting("shared_ears")
+        {
+            c.env("ROOST_EARS", origin);
+        }
         c.env(
             "ROOST_VOICECORE",
             if mic == Mic::Shared {
@@ -250,8 +282,8 @@ impl Route {
     pub(crate) fn failed(self, cause: impl std::fmt::Display) -> io::Error {
         let (route, help) = match self {
             Self::Local => ("Local mic", "check mic and speech permissions"),
-            Self::Private => ("Private VoiceCore", "run roost voice check"),
-            Self::Shared => ("Shared VoiceCore", "run roost voice check --shared"),
+            Self::Private => ("Private VoiceCore", "roost voice mic-check --private"),
+            Self::Shared => ("Shared VoiceCore", "roost voice mic-check --shared"),
             Self::Custom(key) => (key, "check helper and permissions"),
             Self::Say => ("Local read", "check /usr/bin/say"),
             Self::Read => ("VoiceCore read", "run roost voice voices"),
@@ -274,10 +306,39 @@ pub fn inspect(mut args: impl Iterator<Item = impl AsRef<str>>) -> io::Result<()
   /voice private     require the private recognition route
 ROOST_TTS and ROOST_STT override their respective helpers.
   roost voice voices
+  roost voice mic-check [--private|--shared]    check configured input only, no audio
   roost voice check [--shared]    service handshake only
   roost voice verify [--shared]   fixed test sentence, no mic or speakers"
         );
         return Ok(());
+    }
+    // Never launch an arbitrary STT command just to test it: a helper
+    // may start recording as soon as it is executed.
+    if op == "mic-check" {
+        let mode = match (args.next().as_ref().map(AsRef::as_ref), args.next()) {
+            (Some("--private"), None) => Mic::Private,
+            (Some("--shared"), None) => Mic::Shared,
+            (None, None) => {
+                let configured = Voice::configured();
+                match configured.command(true)?.1 {
+                    Route::Custom(_) => {
+                        println!("ROOST_STT override · custom helper not started");
+                        return Ok(());
+                    }
+                    Route::Local => {
+                        println!("Local dictation helper present · microphone not opened");
+                        return Ok(());
+                    }
+                    _ => configured.mic,
+                }
+            }
+            _ => {
+                return Err(io::Error::other(
+                    "Expected voice mic-check [--private|--shared]",
+                ));
+            }
+        };
+        return Err(Voice::helper(mode)?.arg(op).exec());
     }
     let mode = match args.next().as_ref().map(AsRef::as_ref) {
         None => Mic::Private,

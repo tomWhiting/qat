@@ -420,12 +420,36 @@ helper, then built-in defaults. For example, a machine-local file can contain
 The file is local to this build. A clean removes it. The optional `style`
 key takes a voice ID. Leave it out to use the server default.
 
+Set `"mic":"private"` in this file to start terminal views with private
+VoiceCore dictation and local reading. Leave it out for on-device input.
+If the private listener has only one slot, a second service can handle
+shared dictation. Set `"shared_ears":"ws://other-host:8097"` alongside
+`ears`. Roost uses this address only for the shared route, including
+`roost voice verify --shared`. An explicit `ROOST_EARS` overrides both.
+Roost never switches a private recording to shared when a listener is busy.
+
+Choose `/voice mic shared confirm` in the terminal if server logging and
+observers are acceptable. To make that choice on every launch, set
+`"mic":"shared confirm"`. An address alone or `"mic":"shared"` does
+not enable network dictation. Voice flags and helper overrides take precedence.
+
+`roost voice mic-check` follows the configured startup mic. It checks for
+the local helper or reports a custom override without executing it. For
+VoiceCore it performs an empty recognition handshake without contacting
+playback, opening the microphone or sending audio. `--private` or `--shared`
+checks that specific VoiceCore route instead. This does not test microphone
+permission or sound levels. During recording, **Audio arriving** means input
+has crossed the sound threshold; **Live text** means words have come back.
+
 `check` gets the voice list and completes an empty recognition stream.
 `verify` synthesises “The blue boat arrives at seven.” in memory, converts
 it to 16 kHz mono and verifies the returned words, allowing the numeral 7.
 Neither opens the microphone or speakers. Both use private recognition by
 default. Add `--shared` only to use the ordinary listener. Run
 `plugins/voicecore/check` for offline tests against a localhost fixture.
+With `ROOST_STT_STREAM=1`, the helper's `verify` operation writes the same
+draft revisions and final text as dictation. The fixture holds back each
+revision until the preceding words are visible in the terminal.
 
 Speech uses one `say` request on the mouth's `/v1/stream` and queues at most
 twenty 100 ms buffers. Recognition sends mono f32le in 20 ms packets and
@@ -519,6 +543,14 @@ next invocation. Normal CLI permissions and charges apply. It does not bridge
 interactive approvals, steering, saved-thread discovery or forks. Supply a
 history reader for older material. A bridge resume selects an ID locally and
 contacts the provider on the next send.
+
+An adapter with `history` and `resume` can display a saved conversation
+immediately. Roost sends `{"op":"history","slot":1,"run":"h42-1","thread":"abc"}`.
+Stream `item` records in reading order with the request's `run`, original
+`turn`, `id`, speaker `kind` (including `you`) and Unix seconds in `at`.
+Use the same text or file ranges as live items. Return saved model
+`settings` when known and end with `done` or `error`. Reading history
+must never submit a prompt.
 
 A custom executable uses newline-delimited UTF-8 JSON over stdin/stdout.
 Flush each line, reserve stderr for diagnostics and exit on stdin EOF. Emit

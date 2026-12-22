@@ -400,3 +400,30 @@ fn hits_follow_painted_cells_across_wrap_and_breaks() {
     assert_eq!(narrow.hit(2, 0), Some(6..7));
     assert_eq!(raw.hit(usize::MAX, usize::MAX), None);
 }
+
+#[test]
+fn word_wrap_keeps_source_offsets_styles_and_wide_cells() {
+    let mut line = Line::plain(b"one two three", 10, Label::Off).with_word_wrap();
+    assert_eq!(line.offset(1), 8);
+    assert_eq!(line.hit(1, 0), Some(8..9));
+    assert_eq!(line.hit(0, 9), None);
+    line.select(9..11);
+    assert_eq!(painted(&line, 1, 1), b"\x1b[3;1Ht\x1b[7mhr\x1b[27mee");
+    let tab = Line::plain(b"column\tvalue", 10, Label::Off).with_word_wrap();
+    assert_eq!(tab.hit(1, 0), Some(7..8));
+    let wide = Line::new("ab \x1b[0;31m界界".as_bytes(), 6, Label::Off).with_word_wrap();
+    assert_eq!(wide.hit(1, 1), Some(10..13));
+    for (source, expected) in [
+        ("four next", "four\nnext"),
+        ("a bb ccc", "a bb\nccc"),
+        ("abcdefghi", "abcd\nefgh\ni"),
+        ("ab cd\nef", "ab \ncd\nef"),
+    ] {
+        let line = Line::plain(source.as_bytes(), 4, Label::Off)
+            .with_breaks()
+            .with_word_wrap();
+        let mut out = Vec::new();
+        line.paint_stream(&mut out).expect("paint wrapped text");
+        assert_eq!(out, expected.as_bytes());
+    }
+}

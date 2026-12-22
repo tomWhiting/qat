@@ -285,6 +285,34 @@ fn editor_replacement_and_interrupted_publication_reopen_without_losing_either_v
 }
 
 #[test]
+fn an_empty_passage_cannot_publish_a_comment_or_a_partial_selection() -> std::io::Result<()> {
+    let repo = Repo::new();
+    let h = History::create(&repo.0)?;
+    let pin = h.message("main", &h.tip("main")?, STAMP, "π!")?;
+    let selected = Source {
+        bytes: Some(0..2),
+        ..pin.source()
+    };
+    let empty = Source {
+        bytes: Some(2..2),
+        ..pin.source()
+    };
+    let sources = [selected, empty];
+    assert!(History::passage(&format!("{}:{}:2..2", pin.revision, pin.path)).is_err());
+    assert!(h.comment(&sources, "review").is_err());
+    assert!(h.keep(&sources).is_err());
+    assert_eq!(h.tip("main")?, pin.revision);
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+    assert_eq!(h.read(&sources[0])?, "π");
+    assert!(h.read(&sources[1]).is_err());
+    assert!(
+        h.read_page(&sources[1..], |_, _| panic!("empty passage returned"))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn no_substitution_for_missing_objects_malformed_sources_or_unsafe_paths() -> std::io::Result<()> {
     let repo = Repo::new();
     assert!(History::open(&repo.0).is_err());
@@ -460,6 +488,12 @@ fn never_publish_substituted_bytes_from_a_damaged_object_store() -> std::io::Res
     fs::copy(object(&first), &copy)?;
     fs::rename(copy, object(&second))?;
     assert!(h.read(&second.source()).is_err());
+    assert!(
+        h.read_page(&[second.source()], |_, _| panic!(
+            "substituted body returned"
+        ))
+        .is_err()
+    );
     assert!(h.record("main", &first.source(), "other").is_err());
     assert_eq!(h.tip("main")?, first.revision);
     Ok(())
@@ -556,5 +590,54 @@ fn concurrent_first_launch_has_one_prompt_and_rejects_wrong_object() -> std::io:
     assert_eq!(h.tip("main")?, before);
     repo.git(&["update-ref", "refs/touchstone/system", &before]);
     assert!(h.pinned_system().is_err());
+    Ok(())
+}
+
+#[test]
+fn page_reads_are_the_same_as_single_pins_including_revisions_and_repeated_ranges()
+-> std::io::Result<()> {
+    let repo = Repo::new();
+    let h = History::create(&repo.0)?;
+    let first = h.message("main", &h.tip("main")?, STAMP, "early 🐕")?;
+    let second = h.record("main", &first.source(), "later")?;
+    let mut range = first.source();
+    range.bytes = Some(6..10);
+    let inputs = [second.source(), range, first.source(), second.source()];
+    let mut got = Vec::new();
+    h.read_page(&inputs, |i, bytes| {
+        assert_eq!(i, got.len());
+        assert_eq!(bytes, h.read(&inputs[i])?);
+        got.push(bytes.to_owned());
+        Ok(())
+    })?;
+    assert_eq!(got, ["later", "🐕", "early 🐕", "later"]);
+    let mut invalid = first.source();
+    invalid.bytes = Some(6..7);
+    assert!(
+        h.read_page(&[invalid], |_, _| panic!("broken UTF-8"))
+            .is_err()
+    );
+    let ids = [&first.revision[..], &second.revision[..]];
+    let long = (0..65).map(|n| ids[n % 2]).collect::<Vec<_>>();
+    let expected = [h.description(ids[0])?, h.description(ids[1])?];
+    let mut count = 0;
+    h.describe_page(&long, |i, facts| {
+        assert_eq!(i, count);
+        assert_eq!(facts, expected[i % 2]);
+        count += 1;
+        Ok(())
+    })?;
+    assert_eq!(count, 65);
+    assert!(
+        h.describe_page(&["main"], |_, _| panic!("not a full ID"))
+            .is_err()
+    );
+    assert!(
+        h.read_page(&[second.source()], |_, text| {
+            assert_eq!(text, "later");
+            Err(std::io::Error::other("stop"))
+        })
+        .is_err()
+    );
     Ok(())
 }

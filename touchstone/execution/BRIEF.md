@@ -1,6 +1,6 @@
 # Assignment 2 · Scoped execution and Codex
 
-Start in `/Users/deanwhiting/Developer/seats/astra/qat/touchstone/execution/`.
+Start in `touchstone/execution/`.
 Read [conventions](../AGENTS.md), [the scoped loop](../SPEC.md#context-and-scoped-work),
 [shared values](../lib.rs), [A–F](../fixtures/README.md) and
 [Roost ownership](../../roost/ARCHITECTURE.md).
@@ -25,7 +25,7 @@ without merging the worker branch or keeping its checkout open.
 | History owner | Revision lookup, storage, worktrees and acceptance of edits. Pass source references across the boundary. |
 | Integrator | Host lifecycle, tool registration policy, callback coordination, shared wiring, command palette, workspace manifests and Roost protocol regeneration. Send them the precise wire examples and any missing capability. |
 
-The fork is `/Users/deanwhiting/Developer/tom/projects/harness/ref/codex-channels`.
+Use a separate checkout of the Codex Channels fork for provider changes.
 Verify its current revision and local instructions first. Keep its existing
 channel handling, normal CLI, configuration, approvals and sandbox intact.
 Keep Touchstone terminology, Git handling and authoring policy in the client.
@@ -72,7 +72,7 @@ existing protocol is sufficient, show that and leave the fork untouched.
   instructions and can continue. No child tool traffic leaks into its input.
 - [x] [Request B after C exists](../../roost/tests/touchstone.py). Supply exactly the [chosen sources in order](tests/prompt.rs)
   or explain the unavailable boundary. No fallback to current content.
-- [x] [Exercise success](../../roost/providers/codex/scoped.rs), invalid output, cancellation, late or duplicated
+- [x] [Exercise success](../tools/tests/swarm.py), invalid output, cancellation, late or duplicated
   results, out-of-order siblings and disconnect after submission. Distinguish
   unknown delivery from failure. No automatic duplicate launch.
 - [x] Show that an older server or disabled integration still supports

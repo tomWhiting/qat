@@ -55,6 +55,7 @@ impl Panes {
     fn composing(&self) -> bool {
         let v = &self.views[self.focus];
         !self.discard
+            && v.note.is_none()
             && v.palette.is_none()
             && v.reply.is_none()
             && v.details.is_none()
@@ -141,6 +142,8 @@ impl Panes {
         let mut allow_read = mic.is_none() && self.audio(Task::Read).is_none();
         for (i, v) in self.views.iter_mut().enumerate() {
             v.mic = mic;
+            // Hidden panes have no activity label to refresh.
+            v.pulse_at = None;
             if i == self.focus || layout != Layout::One {
                 if v.refresh {
                     v.refresh_view(allow_read)?;
@@ -408,6 +411,19 @@ impl Panes {
         Ok(())
     }
     fn input(&mut self, mut input: Input, size: Size, out: &mut impl Write) -> io::Result<bool> {
+        let editing = self.views[self.focus].note.is_some();
+        if editing && !matches!(input, Input::Mouse(_)) {
+            self.views[self.focus].note_key(input);
+            return Ok(false);
+        }
+        if self.composing() {
+            let Some(next) = self.views[self.focus].leader_key(input) else {
+                return Ok(false);
+            };
+            input = next;
+        } else {
+            self.views[self.focus].leader = Default::default();
+        }
         if let Some(panel) = self.views[self.focus].palette.take() {
             if let Input::Mouse(m) = input
                 && (!self.mouse || m.col == 0 || m.row == 0)
@@ -442,7 +458,8 @@ impl Panes {
             && (!self.mouse
                 || (m.kind != MouseKind::Press
                     && !(m.kind == MouseKind::Motion && m.button == Button::None)
-                    && (m.button != Button::Left || !self.views[self.focus].selection.dragging()))
+                    && (m.button != Button::Left
+                        || (!editing && !self.views[self.focus].selection.dragging())))
                 || !m.mods.is_empty()
                 || m.col == 0
                 || m.row == 0
@@ -556,6 +573,12 @@ impl Panes {
                     }
                     Layout::One => {}
                 }
+                if editing {
+                    if target == self.focus {
+                        self.views[target].note_mouse(*m);
+                    }
+                    return Ok(false);
+                }
                 if m.kind == MouseKind::Motion && m.button == Button::None {
                     for (n, v) in self.views.iter_mut().enumerate() {
                         v.hover = (n == target).then_some((usize::from(m.row), usize::from(m.col)));
@@ -656,12 +679,14 @@ pub(super) fn run(
         let now = Instant::now();
         let take = app.audio(Task::Dictate);
         for (i, v) in app.views.iter_mut().enumerate() {
+            if v.pulse_at.is_some_and(|at| now >= at) {
+                v.pulse_at = None;
+                dirty = true;
+            }
             dirty |= v.check_jobs(now);
             v.finish_open(i == app.focus);
             dirty |= v.poll_search(now);
         }
-        // One bounded step towards a page that is shown plain meanwhile.
-        dirty |= carry::step();
         for i in 0..app.views.len() {
             if let Some(jump) = app.views[i].jump.take() {
                 if let Err(e) = app.jump(i, jump, control.size()) {
@@ -680,7 +705,7 @@ pub(super) fn run(
                 app.views[app.focus].notice = app.views[owner].notice.clone();
             }
         }
-        if escape.is_some_and(|t| now >= t) {
+        if escape.is_some_and(|t| now >= t) && !control.input_pending()? {
             app.clear_chord(&keys);
             for input in keys.expire(app.composing()) {
                 if app.input(input, control.size(), &mut out)? {
@@ -691,7 +716,14 @@ pub(super) fn run(
             next = now;
             dirty = true;
         }
-        if dirty && now >= next {
+        dirty |= app.views[app.focus].leader.reveal(now);
+        // The owner only releases the next byte when we poll again. A page
+        // walk or paint can take longer than the Escape timeout. Don't put
+        // either between the bytes of one terminal sequence, or schedule
+        // zero-time wakeups for work we're deferring.
+        let render = escape.is_none();
+        dirty |= render && carry::step();
+        if render && dirty && now >= next {
             // Only pages this frame looks at keep a walk going.
             carry::forget();
             app.paint(&mut screen, control.size(), &mut out)?;
@@ -711,11 +743,21 @@ pub(super) fn run(
             .min();
         // A walk has no clock to wait for, so the loop comes straight back
         // to it after looking for input. With none pending this adds nothing.
-        let walk = carry::walking().then_some(now);
-        let deadline = [dirty.then_some(next), escape, job, search, walk]
-            .into_iter()
-            .flatten()
-            .min();
+        let walk = (render && carry::walking()).then_some(now);
+        let pulse = app.views.iter().filter_map(|v| v.pulse_at).min();
+        let leader = app.views[app.focus].leader.deadline();
+        let deadline = [
+            (render && dirty).then_some(next),
+            escape,
+            job,
+            search,
+            walk,
+            pulse,
+            leader,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let timeout = deadline.map_or(-1, |t| {
             t.saturating_duration_since(Instant::now())
                 .as_nanos()
@@ -769,6 +811,7 @@ pub(super) fn run(
                     }
                 }
                 if let Some(chord) = keys.chord() {
+                    app.views[app.focus].leader = Default::default();
                     app.views[app.focus].notice = (*chord).into();
                     immediate = true;
                 }

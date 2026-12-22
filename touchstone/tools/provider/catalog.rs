@@ -1,4 +1,4 @@
-//! Ask each provider for its catalog before starting any conversation.
+//! Discover CLI models and include signed-in `ChatGPT` models.
 //! Only the model ID crosses the Roost picker. Keep its provider here.
 use super::{claude, codex, frames::Frames};
 use crate::{Fields, Result, Value, bad, object, quote, raw};
@@ -15,6 +15,43 @@ struct Model {
     display: String,
 }
 
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with(['-', '/'])
+        && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn plan_models() -> Vec<(String, String)> {
+    #[cfg(target_os = "macos")]
+    {
+        super::responses::plan::models()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
+// Internal child selection takes precedence over the account default.
+pub fn configured_model() -> Option<String> {
+    explicit_model().or_else(|| plan_models().into_iter().next().map(|m| m.0))
+}
+
+fn explicit_model() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let selected = std::env::var("TOUCHSTONE_PROVIDER").as_deref() == Ok("responses");
+    let id = if selected {
+        std::env::var("TOUCHSTONE_MODEL").ok()
+    } else {
+        None
+    }
+    .or_else(|| std::env::var("TOUCHSTONE_RESPONSES_MODEL").ok())?;
+    let raw = id.strip_prefix("responses/").unwrap_or(&id);
+    valid_id(raw).then(|| raw.to_owned())
+}
+
 #[derive(Default)]
 pub struct Catalog {
     rows: Vec<Model>,
@@ -22,6 +59,30 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    fn refresh(
+        &mut self,
+        codex: Result<Vec<Model>>,
+        claude: Result<Vec<Model>>,
+        responses: Vec<(String, String)>,
+    ) -> Result<()> {
+        if let (Err(a), Err(b)) = (&codex, &claude)
+            && responses.is_empty()
+        {
+            return Err(bad(&format!("Codex: {a}. Claude: {b}")));
+        }
+        self.refreshed = (codex.is_ok() && claude.is_ok()).then(Instant::now);
+        self.rows = codex.unwrap_or_default();
+        self.rows.extend(claude.unwrap_or_default());
+        for (id, title) in responses {
+            self.rows.push(Model {
+                id: format!("responses/{id}"),
+                provider: "responses",
+                display: format!("Responses · {title}"),
+            });
+        }
+        Ok(())
+    }
+
     pub fn provider(&self, id: &str) -> Result<&'static str> {
         self.rows
             .iter()
@@ -38,12 +99,13 @@ impl Catalog {
             let codex = thread::spawn(|| discover("codex"));
             let claude = discover("claude");
             let codex = codex.join().expect("Codex model discovery");
-            if let (Err(a), Err(b)) = (&codex, &claude) {
-                return Err(bad(&format!("Codex: {a}. Claude: {b}")));
+            let mut models = plan_models();
+            if let Some(id) = explicit_model()
+                && !models.iter().any(|row| row.0 == id)
+            {
+                models.push((id.clone(), id));
             }
-            self.refreshed = (codex.is_ok() && claude.is_ok()).then(Instant::now);
-            self.rows = codex.unwrap_or_default();
-            self.rows.extend(claude.unwrap_or_default());
+            self.refresh(codex, claude, models)?;
         }
         let rows = self
             .rows
@@ -156,8 +218,8 @@ fn models(provider: &'static str, list: Value<'_>, rows: &mut Vec<Model>) {
                 .filter(|id| id != "default")
         };
         let Some(id) = id else { continue };
-        if id.starts_with(['-', '/'])
-            || id.chars().any(|c| c.is_whitespace() || c.is_control())
+        if !valid_id(&id)
+            || (cfg!(target_os = "macos") && id.starts_with("responses/"))
             || row.get("hidden").is_some_and(|v| raw(v) != "false")
             || row
                 .get("interactiveOnly")
@@ -187,5 +249,46 @@ fn models(provider: &'static str, list: Value<'_>, rows: &mut Vec<Model>) {
             provider,
             display,
         });
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::{Catalog, Result, bad, models};
+
+    #[test]
+    fn responses_does_not_require_a_cli() -> Result<()> {
+        let mut catalog = Catalog::default();
+        let missing = || Err(bad("missing CLI"));
+        assert!(catalog.refresh(missing(), missing(), Vec::new()).is_err());
+        catalog.refresh(
+            missing(),
+            missing(),
+            vec![("model-x".into(), "Model X".into())],
+        )?;
+        assert_eq!(catalog.provider("responses/model-x")?, "responses");
+        assert!(catalog.provider("model-x").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn picker_distinguishes_the_same_model_on_two_providers() -> Result<()> {
+        let mut catalog = Catalog::default();
+        let mut codex = Vec::new();
+        models(
+            "codex",
+            crate::json::parse(r#"[{"model":"model-x"},{"model":"responses/model-x"}]"#)?,
+            &mut codex,
+        );
+        catalog.refresh(
+            Ok(codex),
+            Ok(Vec::new()),
+            vec![("model-x".into(), "Model X".into())],
+        )?;
+        let result = catalog.list()?;
+        assert_eq!(result.matches("responses/model-x").count(), 1);
+        assert_eq!(catalog.provider("model-x")?, "codex");
+        assert_eq!(catalog.provider("responses/model-x")?, "responses");
+        Ok(())
     }
 }

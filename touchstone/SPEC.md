@@ -1,4 +1,4 @@
-# Touchstone
+# Longhand
 
 **Design and current scope** · [Guiding discussion](guiding-light-context.md)
 
@@ -8,10 +8,16 @@ open the plan as it was sent, as either agent received it, or as it stands now.
 Follow the finding back to the work behind it.
 
 The first message needs no title, project classification, template or plan.
-A **Touchstone** is a reference someone chooses to give significance to.
-It can become important long after it was written.
+A **Touchstone** is a reference, not a rating. A plan, one task in it and
+an ordered group of both can each be passed around by ID. Binding creates
+one reference. There is no second step to promote it.
 
 ## The first useful loop
+
+A client can also branch from a single kept message or passage. The new
+session owns a copy of the Git ancestry through that message, retains the
+selection and records its parent. Branching sends no prompt. Subsequent
+feedback belongs to the session where the reader chooses to send it.
 
 1. Choose **Keep as Touchstone** on one or more messages or a passage.
    Keep an exact reference. This alone is a complete operation.
@@ -83,8 +89,8 @@ Search and backlinks are derived views and can be rebuilt.
 
 ## The conversation checkout
 
-**Touchstone owns sessions. Roost is a client.** Launch in the project.
-Touchstone chooses the history checkout and passes its absolute path to
+**Longhand owns sessions. Roost is a client.** Launch in the project.
+Longhand chooses the history checkout and passes its absolute path to
 the launcher as `$TOUCHSTONE_HISTORY`. Its [home](tools/README.md#home-and-profiles)
 defaults to `~/.touchstone/`. An absolute `TOUCHSTONE_HOME` selects another
 home. Clients use the initiating user's configuration, even under a
@@ -111,6 +117,9 @@ A branch is a perspective, never a security boundary.
 
 Write the prompt as Markdown before delivery. Let Git commit the frozen
 bytes in the background, even if an editor has already changed the file.
+Finish custom launcher setup before starting this prompt's Git writer.
+Wait for neither the launcher's output nor a tool it calls before starting
+the writer: its first Follow may need the prompt being published.
 Record delivery separately. A missing acknowledgement leaves an unknown
 outcome. Never retry by reading.
 
@@ -142,7 +151,7 @@ prose alone does not keep a Git object alive. Preserve referenced external
 payloads with the history. Use Git notes for later annotations that can
 change independently. Losing a note must never change replay.
 
-**Git records ancestry. References connect independent work.** Touchstone
+**Git records ancestry. References connect independent work.** Longhand
 never merges conversation branches. This rule concerns conversation
 history only. The project being worked on keeps its own Git workflow.
 
@@ -160,6 +169,53 @@ adopt text, record the selected edit in a new commit on the receiving
 branch with its previous tip as the sole parent. Cite the source revision,
 path and optional passage in the event. Leave the source branch untouched.
 Receiving a result never imports the worker's transcript or instructions.
+
+A comment requires an explicit selection. Check every member before writing
+anything. Bind the passages in order followed by a new ordinary Markdown
+note. No fallback to a nearby turn, no inferred instruction, no change to
+the selected messages and no inference call. A later save of the note is a
+separate revision, not a change to the binding. As with any multi-commit
+operation, a storage failure after publishing a note may leave it unbound.
+
+A request for `comments` rechecks the selected messages and compares the
+ordered (revision, path, byte range) sources of comments on this branch.
+Independent passage IDs for identical sources match. Missing selections,
+invalid ranges and stale displays are not whole-history queries. Neither
+lookup nor `open` modifies the selection or the note.
+
+`find-comments TEXT` is a separate opt-in read. Match one literal,
+case-sensitive line (1–1,024 UTF-8 bytes, nonblank, no controls). Check up
+to 32 comment events on the selected branch, newest first, with a full ID
+for `older-comments ID TEXT` if there is more. Reject a foreign cursor.
+Show one occurrence per binding: original note, otherwise current file,
+otherwise the first matching pinned member in selection order. Never search
+unselected bytes. Use the binding ID, not an inferred revision ID. A current
+file is a stable local UTF-8 file up to 1 MiB; report unavailable files.
+`read-note ID` reads the working file at request time. Require a comment
+with at least one source or a one-member binding of a whole original
+local note. Reject a bare revision, an unrelated group or a passage.
+Neither operation records an external save. An explicit `open ID@current`
+or `append` captures only the named current documents, never adjacent drafts.
+
+`new-note TEXT` validates the same Markdown as `revise` and rejects a
+selection. The client can seed its local buffer with copied text; this
+request creates an independent document, not a passage link. On success
+return `Saved REVISION` after publishing both a note and a one-member
+binding. Report the revision if binding publication fails after recording
+the note. The reported revision is for inspection, not a confirmed base
+for writing. An explicit `longhand bind REVISION` can list the original
+without creating another document or capturing changes. Never issue a new
+save just because a reply was lost.
+
+`edit ID` resolves a whole local note, a single-note binding or the note
+of a comment. Capture saved changes to that file alone and return its last
+revision and exact text. `revise BASE TEXT` accepts nonblank Markdown up to
+128 KiB (tab, CR and LF are the only allowed controls). Require both the
+latest revision of that path and unchanged working bytes. A new turn is
+not a change to that path. Saving identical bytes returns the same ID.
+`note-copy BASE TEXT` explicitly creates a separate note citing the base
+and pins it in a new one-member binding. A copy is not an update to the
+comment. None of these requests sends a turn or assigns work.
 
 ### Save and accept edits
 
@@ -198,11 +254,56 @@ worker's deliberations. Opening B must still show B.
 
 ## Context and scoped work
 
+`longhand text -` saves a Markdown note without sending it. Its revision is
+an ordinary immutable reference. Reading that text does not evaluate any
+part of it. Only an explicit assignment such as `longhand agent --from REF`
+uses the text as a prompt. `--anchor` independently chooses source material.
+`passage REF START..END` pins a nonempty half-open UTF-8 byte range within
+that text. Cutting a passage again counts from its own beginning. Neither
+operation consults a newer working file or widens the original selection.
+
+`--instructions REF` or Agent `instructions` explicitly chooses one pinned
+Markdown revision or passage. Deliver profile body, directions and task in
+that order, separated by the usual Markdown divider. Absent layers add no
+divider. A direction is literal prose, never profile metadata. Keep its ID
+on the assignment and on explicit retries. Reconstructed context uses the
+task without the directions. Explicit reads of history remain possible.
+
+The CLI and native Agent tool use the same assignment and completion path.
+`tools: [shell]` offers only Shell to that worker and its descendants unless
+narrowed further. It limits native tool presentation, not OS permissions:
+Bash can run the CLI. A profile's prose belongs only to its own assignment.
+
+The plain CLI `bind` returns the same binding ID the client can open and an
+agent can use as its anchor. Explicit references keep their order and any
+repetitions. `--last N` selects N original user/assistant messages on the
+current branch, oldest first, or fails without binding. `members` returns
+direct IDs without expanding nested groups. Names are optional labels.
+
+On the submitting branch, `ps --brief` reads the latest page of assignment
+statuses and descriptions without publishing another event. A missing
+completion is unknown. `answer JOB` returns the original assistant Markdown
+revision of a successfully completed assignment, not a copy or the current
+contents of a working file. Failed, incomplete or missing answers cannot
+silently become input to another assignment. The immutable revision can be
+read across branches. Reading either view dispatches nothing.
+
+Follow `answer:JOB` on the submitting branch for the same checked Markdown
+as a message item. The call retains the selector. The receipt targets the
+resolved revision, including when mixed with other references or repeated.
+An invalid or ambiguous lookup fails before publishing any partial result.
+A bare job ID still returns the job. No action input is accepted for this read.
+
+On Unix, `ext` lists executables in the user's Longhand extensions directory
+without running them. `ext NAME` explicitly runs one with the caller's
+permissions. No manifest, project search, new provider tool or new shell
+is required. See [usage and limits](tools/README.md#groups-and-scripts).
+
 Choose separately where work branches and what the worker receives. The
 Git branch records where the work started. The provider request records
 what went into context. A worktree is just a place to edit files.
 
-The Touchstone Agent tool always starts background work **in the project**.
+The Longhand Agent tool always starts background work **in the project**.
 It inherits the root tool access. Its history worktree follows the anchor.
 A profile changes the instructions for that assignment only. The compiled
 author and reviewer profiles inherit all available tools. A user can
@@ -211,7 +312,7 @@ with a different profile. A launcher must honour these restrictions.
 
 A client has no `work` or `agent` operation of its own. An earlier Roost
 integration sent an isolated text request or opened a fresh Codex thread
-in a linked checkout. Roost no longer contains it. Touchstone refuses
+in a linked checkout. Roost no longer contains it. Longhand refuses
 both by name. Start work from a kept reference through the Agent tool.
 Selecting a passage controls what is sent initially. It cannot restrict
 what an agent can discover through its tools.
@@ -254,7 +355,7 @@ files from a terminal, an editor or Roost. Keep the model-facing choices small.
 
 ### Four tools
 
-The [Touchstone executable](tools/README.md) implements these calls for
+The [Longhand executable](tools/README.md) implements these calls for
 shell use and serves client turns over standard I/O. The [plan](PLAN.md#independent-tools) tracks verification.
 The [default prompt](tools/system.md) and [built-in profiles](tools/profiles)
 are compiled into the executable. Keep the runtime explanation fixed. Append
@@ -272,26 +373,43 @@ An explicit selection replaces recent context even when empty. An unanchored
 descendant inherits that selection and the tasks since it. Either way,
 the worker can still follow references into the history it can access.
 
+Call descriptions are free text, not event fields. A Git subject that looks
+like `Members:`, `Agent:` or `Event: message` cannot add a collection row,
+displace a real cursor, or change the messages used on resume.
+
 Every call carries a short `description` of intent. Each tool accepts piped
 input and can send its output onward through an optional `pipe`. A trailing
 question mark denotes an optional argument.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| Shell | `command`, `background?` | Run a command in the project. |
-| Agent | `prompt`, `anchor?`, `profile?` | Start background work. The anchor supplies context. Only the child loads the selected profile and its instructions. |
-| Bind | `refs`, `name?` | Associate an ordered array of references. Return a durable reference even when unnamed. |
+| Shell | `command`, `background?`, `brief?`, `refs_only?` | Run a command in the project. |
+| Agent | `prompt`, `anchor?`, `instructions?`, `profile?` | Start background work. The anchor supplies context. Only the child loads the selected profile and its instructions. |
+| Bind | `refs`, `name?`, `brief?` | Associate an ordered array of references. Return a durable reference even when unnamed. |
 | Follow | `ref`, `input?` | Read one reference or an array of references. Supply input to one advertised action to perform it. |
 
 Binding alone is useful. It requires no inference, document creation or
 acceptance. Pipe a binding to Agent to commission an interpretation, or
 to Shell to work with its contents. The originals keep their identities.
 
+`brief: true` requests a compact acknowledgement for Bind or an ordinary
+inline Shell success. Preserve references, both Shell streams and exit status,
+and ordered Bind member links. Only the immediate receipt changes. Pipes
+still use all recorded rows. Do not shorten failures or clipped results.
+
+With `refs_only: true`, Shell returns no stream bodies, previews or local
+paths. Keep status, exit, action and result identities and both stream sizes
+and references, including on command failure. Preserve the original bytes
+for exact reads and selected ranges even after removal of plain copies.
+Keep pending and incomplete diagnostics. Reject conflicting true flags
+before starting the command. No option is inherited by another call.
+
 ### Follow a reference
 
-Collections have references too. Follow `"actions"`, `"agents"`, `"messages"`
-or `"bindings"` to discover their members. Follow a member to see what
-it connects to. Neither operation needs a mode or a list argument.
+Collections have references too. Follow `"actions"`, `"agents"`, `"messages"`,
+`"bindings"`, `"taps"` or `"feedback"` to discover their members. Follow a member to see what
+it connects to. Neither operation needs a mode or a list argument. Feedback
+consists of session bindings named `feedback: NOTE`, not an external report.
 
 Each returned item has a `ref`, a `links` array and an `actions` array.
 Either array can be empty. Links say what can be followed and why.
@@ -360,41 +478,67 @@ record must never repeat an action. Report uncertain execution after a
 disconnect rather than automatically rerunning it.
 
 Capture only output available at the observation point. If a pipeline has
-already discarded lines, the record cannot supply them. Keep large payloads
+already discarded lines, the record cannot supply them. An explicit
+[`ts tap`](tools/README.md#keep-an-intermediate-stream) before a filter adds
+an observation point. Distinguish EOF from an incomplete prefix and from the
+producer's own exit status. Never tap pipelines implicitly. Keep large payloads
 out of the ordinary Markdown checkout. Preserve retrievable data within the
 configured limits and expose omissions. Shell output of any size is kept as
 [files in an output commit](tools/README.md#output-of-any-size) and read by
-commit, path and byte range. A receipt shows a bounded part and states the size. Keep history private by default.
+commit, path and byte range. By default a receipt shows a bounded part and states the size. Keep history private by default.
 Sharing a result must not publish the repository or unrelated credentials.
 
 ## Roost and Codex
 
 Follow [Roost's ownership boundaries](../roost/ARCHITECTURE.md). Keep the
-history usable without a renderer. Roost is the client. Touchstone is the
+history usable without a renderer. Roost is the client. Longhand is the
 harness. It owns the conversation, prompt, tools and dispatch. Codex app
-server and Claude Code via the Agent SDK or CLI belong behind Touchstone
-as inference providers. The [built-in adapters](tools/README.md#from-roost)
-use app-server dynamic functions and a local stdio MCP server respectively.
+server, Claude Code and [Responses](tools/README.md#direct-responses-on-macos)
+belong behind Longhand. The adapters use dynamic functions, local stdio
+MCP and Responses function calls respectively. Agent may choose a different
+provider and model for a child. Inherit tool restrictions and preserve
+the exact selection and its order across the switch. Follow a message’s
+`revisions` to find observed saves without moving the original reference.
+
+On macOS, sign in with ChatGPT for direct Responses and choose a model
+from the plan without environment setup. Keep the grant out of history.
+Direct Responses streams over HTTP or a session WebSocket. Show previews,
+tool calls and results as they arrive. Only completed output can dispatch a
+tool or become an answer. Preserve available response identifiers and usage
+including cached tokens. Never retry or change transport on a disconnect.
 Keep custom launchers optional. A provider must preserve the supplied
 instructions and tool surface or disclose any difference. Native session identity stays with
-Touchstone regardless of the provider. Restore the recorded provider and model
+Longhand regardless of the provider. Restore the recorded provider and model
 on resume unless the caller explicitly chooses a different route. Repeating
 a run ID in the same session must never dispatch the same work again.
+
+With the `timeline` capability, a client may ask for a new session before
+an original user prompt (`before`), through a recorded answer (`fork`) or at
+the idle tip (`fork` without a turn). Resolve turn IDs in that session only.
+Copy the reachable Git prefix, not the parent's working files or provider
+connection. Reject unknown turns before publishing a session. Opening the
+branch must neither modify the original nor dispatch inference.
+
+Find saved sessions in their project by message title or ID. Opening a
+session displays its original messages before the next send, including
+recorded failures. A later change to a Markdown file cannot replace what
+was said. A rejected worker frame must release the reader before waiting
+for the writer to exit.
 
 A display update can span several events under one item ID. A single
 recorded tool result may travel by file range while its bytes still
 match the receipt. The model receives the original receipt.
 
-A client links no Touchstone code. It reaches a history only by asking
+A client links no Longhand code. It reaches a history only by asking
 this backend over the [provider protocol](../roost/plugins/README.md#provider).
-`ts --stdio` advertises `references` and answers one `reference` request
+`longhand --stdio` advertises `references` and answers one `reference` request
 at a time with text. It lists, opens, previews and keeps references, pages
 the original messages, prints the checkout path and appends a cited passage.
 None of these starts a model. Keep with nothing selected means the final
 answer of the run the client names as newest. It requires that run's
 successfully recorded answer and otherwise keeps nothing. [One function](tools/references.rs)
 decides this. A conversation a client drives directly on Codex or Claude
-is outside Touchstone. It is not recorded here. The terminal and GUI follow
+is outside Longhand. It is not recorded here. The terminal and GUI follow
 the same references. No provider or Git library dependencies flow into qat,
 Lodestone or the rendering primitives. Keep production Rust free of external
 crates.
@@ -424,9 +568,9 @@ scope and cost before live model calls, parallel agent runs or load tests.
 | Run the two-worker case | F follows the receiving tip alone. Its reference still opens D after both worker worktrees close. Taking one finding preserves unrelated edits. Neither worker's instructions enter the parent's next request. |
 | Inspect a failed action and correct it | Inspection runs nothing. One explicit retry creates one linked attempt. Reverse-order results stay paired. |
 | Restart during capture or dispatch | No false completion, duplicate send, lost draft or silent fallback to a newer body. |
-| Close worktrees and rebuild indexes | Git still recovers source revisions. Touchstone reconstructs references, branches and action outcomes without a running worker. |
+| Close worktrees and rebuild indexes | Git still recovers source revisions. Longhand reconstructs references, branches and action outcomes without a running worker. |
 | Keep after a failed turn | With nothing selected, Keep refuses. It never opens an earlier answer, commentary or partial text. |
-| Use a backend without Touchstone | Ordinary Codex and Claude still start, resume and work. A Touchstone action there is refused in the backend's name and nothing is written. |
+| Use a backend without Longhand | Ordinary Codex and Claude still start, resume and work. A Longhand action there is refused in the backend's name and nothing is written. |
 
 Measure commit latency, history lookup, time to open a branch, checkout
 bytes, peak memory and idle activity against the same input without capture.

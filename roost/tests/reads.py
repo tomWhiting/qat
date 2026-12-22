@@ -313,7 +313,11 @@ def files(store):
     answer.unlink()
     os.mkfifo(answer)
     view.send(b"\x1b[F")
-    view.until("not a regular file")
+    # The absolute path can leave only "not" on this screen row. Check
+    # the whole diagnostic across a soft wrap, not one particular width.
+    deadline = time.monotonic() + 5
+    while "not a regular file" not in " ".join((shown := view.text()).split()):
+        assert time.monotonic() < deadline, shown
     view.send(b"still typing")
     view.until("still typing")
     view.send(b"\x15")
@@ -746,7 +750,8 @@ def late(store):
     deadline = time.monotonic() + 5
     while "draft, first version" in (shown := view.text()) or "running" in shown:
         assert time.monotonic() < deadline, shown
-    assert "an early answer that stays" in shown and "Reading history" in shown, shown
+    # The older answer stays put, but the final update is unread.
+    assert "an early answer that stays" in shown and "↓ New output · End to follow" in shown, shown
     assert "draft" not in shown and "sleep 600" not in shown, shown
     # Every reader gets one version of each, the final one.
     rows = [json.loads(row) for row in smoke.cli("export", "1").splitlines()]

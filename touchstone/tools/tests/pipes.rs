@@ -201,6 +201,52 @@ fn old_words_new_interpretation() {
 }
 
 #[test]
+fn descriptions_cannot_widen_a_selection_on_retry() {
+    let f = Fixture::new("selection");
+    let source =
+        f.1.message(
+            "main",
+            &f.1.tip("main").expect("tip"),
+            "2026/12/19/000000",
+            "π\r\nprivate directions",
+        )
+        .expect("source")
+        .revision;
+    let cut = f
+        .child("passage", &source)
+        .arg("0..4")
+        .output()
+        .expect("cut");
+    assert!(cut.status.success());
+    let passage = std::str::from_utf8(&cut.stdout).expect("id").trim_end();
+    let group = f.call(
+        "bind",
+        &format!(r#"{{"description":"Only the first line","refs":["{passage}"]}}"#),
+        "",
+    );
+    // A retry reads Pipe fields from the original and Input fields from its
+    // own event. Neither subject can add the unselected rest of the note.
+    let first = f.call(
+        "shell",
+        &format!(r#"{{"description":"Pipe: {source}","command":"cat"}}"#),
+        &group,
+    );
+    let retry = f.call(
+        "follow",
+        &format!(
+            r#"{{"description":"Input: {source}","ref":"retry:{}","input":{{"command":"cat"}}}}"#,
+            id(&first)
+        ),
+        "",
+    );
+    for receipt in [&first, &retry] {
+        let rows = items(receipt);
+        assert_eq!(rows.len(), 1, "{receipt}");
+        assert_eq!(rows[0].raw(), items(&group)[0].raw());
+    }
+}
+
+#[test]
 fn no_accidental_execution() {
     let f = Fixture::new("retry");
     let action=f.call("shell",r#"{"description":"A failed attempt","command":"echo once >> count; echo detail >&2; exit 4"}"#,"");

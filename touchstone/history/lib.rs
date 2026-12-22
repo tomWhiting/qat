@@ -19,10 +19,11 @@ impl<'a> Snapshot<'a> {
         if self.revision != source.revision || self.path != source.path {
             return None;
         }
-        source
-            .bytes
-            .as_ref()
-            .map_or(Some(self.body), |range| self.body.get(range.clone()))
+        match &source.bytes {
+            None => Some(self.body),
+            Some(range) if range.is_empty() => None,
+            Some(range) => self.body.get(range.clone()),
+        }
     }
 }
 
@@ -586,6 +587,27 @@ impl History {
     /// # Errors
     /// Reject invalid selections and report publication failures.
     pub fn keep(&self, sources: &[Source<'_>]) -> io::Result<String> {
+        self.keep_selection(sources, None).map(|(id, _)| id)
+    }
+
+    /// Bind selected passages followed by an ordinary, separately editable note.
+    ///
+    /// # Errors
+    /// Reject empty notes and invalid selections before publishing any text.
+    /// On publication failure an already saved note remains in history.
+    pub fn comment(&self, sources: &[Source<'_>], body: &str) -> io::Result<(String, Pin)> {
+        if body.trim().is_empty() || body.contains('\0') || body.len() > 1024 * 1024 {
+            return Err(invalid("expected a nonblank Markdown comment up to 1 MiB"));
+        }
+        let (id, note) = self.keep_selection(sources, Some(body))?;
+        Ok((id, note.ok_or_else(|| invalid("missing comment"))?))
+    }
+
+    fn keep_selection(
+        &self,
+        sources: &[Source<'_>],
+        comment: Option<&str>,
+    ) -> io::Result<(String, Option<Pin>)> {
         if sources.is_empty() {
             return Err(invalid("expected at least one source"));
         }
@@ -611,14 +633,28 @@ impl History {
                 members.push(tip.clone());
             }
         }
-        self.event(
+        let note = if let Some(body) = comment {
+            let pin = self.observed(self.branch(), &tip, &stamp(0)?, body, "Role: note\n")?;
+            tip.clone_from(&pin.revision);
+            members.push(tip.clone());
+            Some(pin)
+        } else {
+            None
+        };
+        let action = if note.is_some() {
+            "Comment"
+        } else {
+            "Keep selection"
+        };
+        let id = self.event(
             self.branch(),
             &tip,
             &format!(
-                "Action: Keep selection\nTool: bind\nMembers: {}\n",
+                "Action: {action}\nTool: bind\nMembers: {}\n",
                 members.join(" ")
             ),
-        )
+        )?;
+        Ok((id, note))
     }
 
     /// Binding labels for client navigation.
@@ -626,14 +662,28 @@ impl History {
     /// # Errors
     /// Fails on unreadable history.
     pub fn recent_bindings(&self) -> io::Result<String> {
-        self.git(&[
+        let entries = self.git(&[
             "log",
             "--first-parent",
             "--grep=^Members: ",
-            "--format=%H %(trailers:key=Name,valueonly,separator=) %s",
+            "--format=%H%x00%s%x00%(trailers:key=Name,valueonly,separator=)",
             &git::head(self.branch())?,
             "--",
-        ])
+        ])?;
+        let mut rows = String::new();
+        for entry in entries.lines() {
+            let (id, rest) = entry
+                .split_once('\0')
+                .ok_or_else(|| invalid("missing binding ID"))?;
+            let (title, name) = rest
+                .split_once('\0')
+                .ok_or_else(|| invalid("missing binding title"))?;
+            if self.matches_field(id, title, "Members: ", &[])? {
+                use std::fmt::Write as _;
+                let _ = writeln!(rows, "{id} {name} {title}");
+            }
+        }
+        Ok(rows)
     }
 
     /// Read receipts newest first, including a branch still being written.
@@ -706,15 +756,82 @@ impl History {
         } else {
             format!("^{prefix}.*({})", targets.join("|"))
         };
+        // Grep sees Git subjects too. Collect 32 facts and the next cursor,
+        // not 33 grep hits. An extra candidate lets us resume at a pinned
+        // revision even if an entire batch was only matching subjects.
+        let mut cursor = tip.to_owned();
+        let mut page = String::new();
+        let mut count = 0;
+        loop {
+            let candidates = self.git(&[
+                "log",
+                "--first-parent",
+                "-34",
+                "--format=%H%x00%s",
+                "--extended-regexp",
+                &format!("--grep={pattern}"),
+                &cursor,
+                "--",
+            ])?;
+            let mut entries = candidates.lines();
+            for entry in entries.by_ref().take(33) {
+                let (id, title) = entry
+                    .split_once('\0')
+                    .ok_or_else(|| invalid("missing event title"))?;
+                if self.matches_field(id, title, prefix, targets)? {
+                    page.push_str(id);
+                    page.push('\n');
+                    count += 1;
+                    if count == 33 {
+                        return Ok(page);
+                    }
+                }
+            }
+            let Some(next) = entries.next() else {
+                return Ok(page);
+            };
+            let (id, _) = next
+                .split_once('\0')
+                .ok_or_else(|| invalid("missing cursor"))?;
+            id.clone_into(&mut cursor);
+        }
+    }
+
+    // Only ambiguous subjects need an extra object read. Do not discard a
+    // genuine match just because the same words also appear in its title.
+    fn matches_field(
+        &self,
+        id: &str,
+        title: &str,
+        prefix: &str,
+        targets: &[&str],
+    ) -> io::Result<bool> {
+        if !title.starts_with(prefix.trim_end()) {
+            return Ok(true);
+        }
+        Ok(self.description(id)?.lines().skip(1).any(|line| {
+            line.strip_prefix(prefix).is_some_and(|value| {
+                targets.is_empty() || targets.iter().any(|target| value.contains(target))
+            })
+        }))
+    }
+
+    /// Up to 32 versions of one tracked document plus the next cursor.
+    /// Follow only the chosen branch, including its inherited originals.
+    ///
+    /// # Errors
+    /// Refuses malformed paths, revisions and unavailable history.
+    pub fn revisions(&self, tip: &str, path: &str) -> io::Result<String> {
+        git::revision(tip)?;
+        git::path(path)?;
         self.git(&[
             "log",
             "--first-parent",
             "-33",
             "--format=%H",
-            "--extended-regexp",
-            &format!("--grep={pattern}"),
             tip,
             "--",
+            path,
         ])
     }
 
@@ -728,6 +845,9 @@ impl History {
             "--first-parent",
             "-32",
             &format!("--skip={offset}"),
+            // A metadata-only action can have the subject “Event: message”.
+            "--all-match",
+            "--grep=^Body: ",
             "--grep=^Event: message$",
             "--format=%H:%(trailers:key=Body,valueonly,separator=)  %s",
             &git::head(&self.branch)?,

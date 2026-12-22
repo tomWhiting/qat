@@ -17,11 +17,17 @@ PATHS = {
     "roost-plugins": ROOT / "roost/plugins",
     "roost": ROOT / "roost", "roost-markup": ROOT / "roost/markup",
     "touchstone": ROOT / "touchstone",
+    "responses-sdk": ROOT / "responses-sdk",
+    "responses-foundation": ROOT / "responses-sdk/foundation",
+    "ferry-rt": ROOT / "ferry/runtime",
     **{"touchstone-" + n: ROOT / "touchstone" / n for n in ("history", "execution", "roost", "tools")},
 }
 EDGES = {
     "touchstone-history": {"touchstone"},
-    "touchstone-tools": {"touchstone", "touchstone-history", "lodestone-json"},
+    "touchstone-tools": {"touchstone", "touchstone-history", "lodestone-json",
+                          "responses-sdk", "responses-foundation"},
+    "responses-sdk": {"ferry-rt"},
+    "responses-foundation": {"ferry-rt", "responses-sdk"},
     "touchstone-execution": {"touchstone"},
     "qat": QAT | (LOD - {"lodestone-pipeline"}),
     "lodestone-jq": {"lodestone-json"},
@@ -89,7 +95,8 @@ def roost_sources():
 
 def main():
     packages = []
-    for workspace in ("qat", "roost", "kks-reader", "touchstone"):
+    for workspace in ("qat", "roost", "kks-reader", "touchstone", "responses-sdk",
+                      "responses-foundation", "ferry-rt"):
         manifest = subprocess.check_output([
             "cargo", "metadata", "--format-version", "1", "--locked", "--offline",
             "--no-deps", "--manifest-path", str(PATHS[workspace] / "Cargo.toml")
@@ -112,6 +119,8 @@ def main():
     by_name = {p["name"]: p for p in packages}
     for owner, target in [
         ("touchstone-tools", "roost"), ("touchstone-history", "touchstone-tools"),
+        ("touchstone-history", "responses-sdk"), ("roost", "responses-foundation"),
+        ("responses-sdk", "touchstone-tools"), ("ferry-rt", "outside"),
         ("touchstone", "roost"), ("touchstone", "outside"),
         ("touchstone-history", "touchstone-execution"), ("touchstone-execution", "touchstone-history"),
         ("touchstone-history", "roost-core"), ("touchstone-execution", "codex-core"),

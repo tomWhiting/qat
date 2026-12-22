@@ -313,6 +313,8 @@ impl View {
                 "No matching tabs"
             } else if text.is_empty() {
                 "Type to search this conversation"
+            } else if self.provider.split_whitespace().next() == Some("touchstone") {
+                "No history matches · Esc then /comments TEXT to search comments"
             } else {
                 "No history matches"
             };
@@ -362,7 +364,13 @@ impl View {
             h - 1,
             w,
             GOLD,
-            if w >= 48 {
+            if w >= 70
+                && !s.tabs()
+                && count != 0
+                && self.provider.split_whitespace().next() == Some("touchstone")
+            {
+                "  ↑↓ choose   Enter open   Tab scope   Esc back   /comments TEXT"
+            } else if w >= 48 {
                 "  ↑↓ choose   Enter open   Tab scope   Esc back"
             } else {
                 " ↑↓  Enter  Tab  Esc"

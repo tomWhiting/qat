@@ -68,6 +68,20 @@ fn preview(s: &str) -> String {
     }
 }
 
+// Arguments can still change. This preview has no execution authority.
+#[cfg(target_os = "macos")]
+pub(super) fn proposed(id: &str, name: &str) -> Result<()> {
+    if !valid(id) {
+        return Ok(());
+    }
+    writeln!(
+        io::stdout().lock(),
+        r#"{{"event":"tool","id":{},"kind":"tool","name":{},"status":"proposed"}}"#,
+        quote(id),
+        preview(name)
+    )
+}
+
 pub(super) fn start(id: &str, name: &str, input: Value<'_>) -> Result<()> {
     if !valid(id) {
         return Ok(());

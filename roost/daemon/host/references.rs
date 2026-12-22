@@ -7,6 +7,17 @@ use std::ops::Range;
 
 const STALE: &str = "Conversation or selection changed · select again";
 
+/// Ask the owner to publish a private prefix before allocating a room. A
+/// rejected edit must not silently turn the user's draft into a fresh chat.
+pub(super) fn timeline(shared: &Shared, n: usize, op: &str, turn: &str) -> Result<String, String> {
+    let slot = n.checked_sub(1).ok_or("Expected slot")?;
+    let id = send(shared, slot, None, (op, turn, false), &Read::default())?;
+    if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid Touchstone branch ID".into());
+    }
+    shared.lock().unwrap().command("resume", n, &id)
+}
+
 pub(super) fn request(shared: &Shared, n: usize, arg: &str) -> Result<String, String> {
     if arg.contains('\0') {
         return Err("Invalid Touchstone request".into());
@@ -16,13 +27,28 @@ pub(super) fn request(shared: &Shared, n: usize, arg: &str) -> Result<String, St
         .split_once('\t')
         .map_or((None, arg), |(g, a)| (Some(g), a));
     let (action, argument) = arg.split_once(' ').unwrap_or((arg, ""));
-    let keep = action == "keep" && !argument.contains('/');
+    let keep =
+        matches!(action, "comment" | "comments") || (action == "keep" && !argument.contains('/'));
     let read = if keep {
-        read(shared, slot, guard, argument)?
+        let (ids, _) = selection_argument(action, argument)?;
+        read(shared, slot, guard, ids)?
     } else {
         Read::default()
     };
     send(shared, slot, guard, (action, argument, keep), &read)
+}
+
+// The note is opaque, including slashes, tabs and additional spaces. Only
+// the view's selection prefix goes through the generation and range checks.
+fn selection_argument<'a>(action: &str, arg: &'a str) -> Result<(&'a str, &'a str), String> {
+    if action != "comment" {
+        return Ok((arg, ""));
+    }
+    arg.split_once(' ')
+        .filter(|(ids, note)| {
+            ids.split_once('@').is_some_and(|(_, s)| !s.is_empty()) && !note.trim().is_empty()
+        })
+        .ok_or_else(|| STALE.into())
 }
 
 /// The entries of a selection that have left the room's window, and the
@@ -117,9 +143,10 @@ fn send(
         // Only a view's own item numbers need translating. A path or a
         // backend reference passes through as typed.
         let (selection, latest, argument) = if keep {
-            let selection = selections(room, &read.rows, argument)?;
+            let (ids, note) = selection_argument(action, argument)?;
+            let selection = selections(room, &read.rows, ids)?;
             let latest = selection.is_empty().then(|| latest_prompt(room)).flatten();
-            (selection, latest, "")
+            (selection, latest, note)
         } else {
             (vec![], None, argument)
         };
@@ -137,7 +164,14 @@ fn send(
         String::from(provider.key())
     };
     // Turns, approvals and other views stay live while the backend answers.
-    rx.recv_timeout(REFERENCE_TIMEOUT).unwrap_or_else(|_| {
+    // Fork uses the ordinary ten-second command socket. Return an explicit
+    // unknown outcome before it expires, without dispatching a second copy.
+    let timeout = if matches!(action, "before" | "fork") {
+        Duration::from_secs(8)
+    } else {
+        REFERENCE_TIMEOUT
+    };
+    rx.recv_timeout(timeout).unwrap_or_else(|_| {
         Err(format!(
             "No reply from {provider} · outcome unknown · list before retrying"
         ))

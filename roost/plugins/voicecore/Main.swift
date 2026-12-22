@@ -15,6 +15,9 @@ struct Voice {
             case "voices":
                 let voices = try await service.voices()
                 print(voices.joined(separator: "\n"))
+            case "mic-check":
+                let reply = try await service.recognise(.check)
+                print("Dictation handshake · \(service.shared ? "shared" : "private") · \(reply.model) · no audio sent")
             case "check":
                 let voices = try await service.voices()
                 print("Mouth \(service.mouth) · \(voices.count) voices")
@@ -36,8 +39,12 @@ struct Voice {
                       words == ["the","blue","boat","arrives","at","seven"] ||
                       words == ["the","blue","boat","arrives","at","7"]
                 else { throw VoiceFailure("Recognition did not match the test sentence") }
-                print("\(Int(seconds * 1000)) ms · \(reply.model) · \(reply.text)")
-            default: throw VoiceFailure("Expected check, voices, verify, read or dictate")
+                if ProcessInfo.processInfo.environment["ROOST_STT_STREAM"] == "1" {
+                    FileHandle.standardOutput.write(Data(reply.text.utf8))
+                } else {
+                    print("\(Int(seconds * 1000)) ms · \(reply.model) · \(reply.text)")
+                }
+            default: throw VoiceFailure("Expected mic-check, check, voices, verify, read or dictate")
             }
         } catch let error as VoiceFailure {
             note(error.message)

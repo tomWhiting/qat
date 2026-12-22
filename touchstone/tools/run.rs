@@ -1,20 +1,39 @@
 //! Dispatch only at explicit calls. A missing completion stays unknown.
 use super::{Fields, History, Result, Value, bad, field, object, quote, raw, read, records, save};
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::{
     env,
     fs::File,
     io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
 };
 
-/// An output up to this size reaches the model whole. A larger one arrives
+/// By default, an output up to this size reaches the model whole. A larger one arrives
 /// as its first and last lines with its size and the reference to the rest.
 pub const INLINE: u64 = 32 * 1024;
 const HEAD: u64 = 16 * 1024;
 const TAIL: u64 = 8 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Receipt {
+    Full,
+    Brief,
+    RefsOnly,
+}
+
+impl Receipt {
+    fn requested(args: Value<'_>) -> Result<Self> {
+        match (super::flag(args, "brief")?, super::flag(args, "refs_only")?) {
+            (false, false) => Ok(Self::Full),
+            (true, false) => Ok(Self::Brief),
+            (false, true) => Ok(Self::RefsOnly),
+            (true, true) => Err(bad("choose brief or refs_only, not both")),
+        }
+    }
+}
 
 pub fn start(
     h: &History,
@@ -24,9 +43,22 @@ pub fn start(
     mut meta: String,
 ) -> Result<String> {
     let agent = tool == "agent";
+    let mut child = Command::new(env::current_exe()?);
     let task = if agent {
-        args.check(&["description", "prompt", "anchor", "profile"])?;
-        let launcher = super::provider::name()?;
+        args.check(&[
+            "description",
+            "prompt",
+            "anchor",
+            "instructions",
+            "profile",
+            "provider",
+            "model",
+        ])?;
+        if let Some(id) = args.text("instructions")? {
+            super::cli::instructions(h, &id)?;
+            let _ = writeln!(meta, "Instructions: {id}");
+        }
+        let launcher = super::agent::route(&mut child, args)?;
         let origin = match args.text("anchor")? {
             Some(id) => id,
             None if pipes.len() == 1 => pipes[0].clone(),
@@ -36,14 +68,11 @@ pub fn start(
         let _ = writeln!(meta, "Agent: {}\nOrigin: {origin}", quote(&launcher));
         args.need("prompt")?
     } else {
-        args.check(&["description", "command", "background"])?;
+        args.check(&["description", "command", "background", "brief", "refs_only"])?;
         args.need("command")?
     };
-    let background = match args.get("background").map(raw) {
-        Some("true") => true,
-        Some("false") | None => agent,
-        _ => return Err(bad("background must be boolean")),
-    };
+    let mode = Receipt::requested(args)?;
+    let background = agent || super::flag(args, "background")?;
     if task.contains('\0') {
         return Err(bad("NUL in task"));
     }
@@ -80,7 +109,6 @@ pub fn start(
     };
     let id = save(h, &meta)?;
     if background {
-        let mut child = Command::new(env::current_exe()?);
         child
             .env_remove("TS_PENDING_PROFILE")
             .env("TS_PENDING_SYSTEM", system);
@@ -107,7 +135,7 @@ pub fn start(
     } else {
         worker(h, &id, &task)?;
     }
-    records::inspect(h, &id)
+    receipt(h, &id, &h.description(&id)?, mode)
 }
 
 pub fn again(
@@ -132,16 +160,14 @@ pub fn again(
     if original.get("background").is_some_and(|v| raw(v) == "true") {
         args.push_str(",\"background\":true");
     }
-    for name in ["anchor", "profile"] {
+    for name in ["anchor", "profile", "provider", "model", "instructions"] {
         if let Some(v) = original.text(name)? {
             let _ = write!(args, ",\"{name}\":{}", quote(&v));
         }
     }
     args.push('}');
     let tool = if kind == "command" { "shell" } else { "agent" };
-    let pipes = prior
-        .lines()
-        .filter_map(|l| l.strip_prefix("Pipe: "))
+    let pipes = records::fields(&prior, "Pipe: ")
         .map(String::from)
         .collect::<Vec<_>>();
     let mut meta =
@@ -160,7 +186,7 @@ pub fn worker(h: &History, id: &str, task: &str) -> Result<String> {
     if args.need(kind)? != task || h.find_event(&key)?.is_some() {
         return Err(bad("mismatched or finished action"));
     }
-    let (result, output) = match execute(h, id, &event, task) {
+    let (result, output) = match execute(h, id, &event, task, super::flag(args, "refs_only")?) {
         Ok(result) => result,
         Err(error) => (
             format!(
@@ -182,7 +208,7 @@ pub fn worker(h: &History, id: &str, task: &str) -> Result<String> {
 
 pub fn selection(h: &History, event: &str) -> Result<String> {
     let mut data = String::new();
-    for source in event.lines().filter_map(|l| l.strip_prefix("Input: ")) {
+    for source in records::fields(event, "Input: ") {
         let receipt = records::inspect(h, source)?;
         for item in records::items(&receipt)?.children() {
             data.push_str(raw(item.value));
@@ -201,6 +227,7 @@ fn shell(
     id: &str,
     command: &mut Command,
     data: &str,
+    refs_only: bool,
 ) -> Result<(String, Option<String>)> {
     let spool = h.spool(id)?;
     let kept = spooled(command, data.to_owned(), &spool).and_then(|(status, out, err)| {
@@ -210,9 +237,14 @@ fn shell(
             }
             std::fs::read(spool.join(name)).map(|bytes| String::from_utf8(bytes).ok())
         };
-        // Unchanged rows cannot outgrow the selection they came from.
-        let stdout = text("stdout", out, INLINE.max(data.len() as u64))?;
-        let stderr = text("stderr", err, INLINE)?;
+        // A refs-only caller can read either stream by range even after a
+        // clone. Commit both files, including empty ones. Only read stdout
+        // here if it could carry unchanged rows from a pipe.
+        let stdout = if refs_only && (data.is_empty() || !status.success()) {
+            None
+        } else {
+            text("stdout", out, INLINE.max(data.len() as u64))?
+        };
         let input = data.lines().collect::<std::collections::HashSet<_>>();
         let filtered = status.success()
             && !input.is_empty()
@@ -222,15 +254,17 @@ fn shell(
         let exit = quote(&status.to_string());
         let status = if status.success() { "done" } else { "failed" };
         let start = format!("{{\"status\":\"{status}\",\"exit\":{exit},\"filtered\":{filtered}");
-        if let (Some(stdout), Some(stderr)) = (&stdout, &stderr)
+        if !refs_only
             && (filtered || out <= INLINE)
+            && let Some(stdout) = &stdout
+            && let Some(stderr) = text("stderr", err, INLINE)?
         {
             h.keep_copy(&spool, id)?;
             return Ok((
                 format!(
                     "{start},\"text\":{},\"stderr\":{}}}",
                     quote(stdout),
-                    quote(stderr)
+                    quote(&stderr)
                 ),
                 None,
             ));
@@ -247,7 +281,13 @@ fn shell(
     kept
 }
 
-fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<(String, Option<String>)> {
+fn execute(
+    h: &History,
+    id: &str,
+    event: &str,
+    task: &str,
+    refs_only: bool,
+) -> Result<(String, Option<String>)> {
     let mut history = None;
     let (mut command, mut stdin) = if let Some(origin) = field(event, "Origin: ") {
         let branch = format!("job-{id}");
@@ -261,10 +301,20 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<(String, Op
         let linked = History::linked(&root)?;
         let name = object(field(event, "Call: ").ok_or_else(|| bad("missing agent args"))?)?
             .text("profile")?;
+        // Leave Call.prompt untouched: reconstructing prior context must not
+        // replay this assignment's directions. Text never sets tool policy.
+        let scoped;
+        let input = if let Some(pin) = field(event, "Instructions: ") {
+            let directions = super::cli::instructions(h, pin)?;
+            scoped = format!("{directions}\n\n---\n\n{task}");
+            &scoped
+        } else {
+            task
+        };
         let cmd = super::agent::assignment(
             &linked,
             id,
-            task,
+            input,
             name.as_deref(),
             field(event, "Input: ").is_some(),
         )?;
@@ -272,19 +322,24 @@ fn execute(h: &History, id: &str, event: &str, task: &str) -> Result<(String, Op
         cmd
     } else {
         let mut cmd = Command::new("bash");
+        if env::var("TOUCHSTONE_PROVIDER").as_deref() == Ok("responses") {
+            cmd.env_remove("OPENAI_API_KEY");
+        }
         cmd.env("TOUCHSTONE_HISTORY", h.root())
             .env("TOUCHSTONE_TOOLS", env::current_exe()?)
+            .env("LONGHAND", env::current_exe()?)
             .args(["-c", task]);
         (cmd, String::new())
     };
     let data = selection(h, event)?;
     if history.is_none() {
-        return shell(h, id, &mut command, &data);
+        return shell(h, id, &mut command, &data, refs_only);
     }
     // Only unchanged source rows may retain their identity through a filter.
     let input = data.lines().collect::<std::collections::HashSet<_>>();
     stdin.push_str(&data);
-    let (status, out, err) = capture(&mut command, stdin)?;
+    let child = start_capture(&mut command, &stdin)?;
+    let (status, out, err) = capture(child, stdin)?;
     if let Some(linked) = history {
         super::agent::message(
             &linked,
@@ -429,6 +484,10 @@ pub fn expanded(h: &History, action: &str, stored: Value<'_>) -> Result<String> 
         }
         return Ok(item);
     };
+    file_item(h, stored, &output, true)
+}
+
+fn file_item(h: &History, stored: Value<'_>, output: &str, preview: bool) -> Result<String> {
     let mut item = String::from("{");
     for key in ["status", "exit", "filtered"] {
         if let Some(value) = stored.get(key) {
@@ -446,13 +505,17 @@ pub fn expanded(h: &History, action: &str, stored: Value<'_>) -> Result<String> 
             .get(size)
             .and_then(|v| raw(v).parse::<u64>().ok())
             .ok_or_else(|| bad("missing output size"))?;
-        let part = shown(h, &output, name, bytes)?;
-        let _ = write!(item, "\"{text}\":{},", quote(&part.text));
         let _ = write!(
             streams,
             ",\"{name}\":{{\"ref\":\"{output}:{name}\",\"bytes\":{bytes}"
         );
-        if let Some(path) = h.output_file(&output, name)? {
+        if !preview {
+            streams.push('}');
+            continue;
+        }
+        let part = shown(h, output, name, bytes)?;
+        let _ = write!(item, "\"{text}\":{},", quote(&part.text));
+        if let Some(path) = h.output_file(output, name)? {
             let _ = write!(streams, ",\"file\":{}", quote(&path.to_string_lossy()));
         }
         streams.push('}');
@@ -558,8 +621,7 @@ pub fn read_out(h: &History, reference: &str) -> Result<()> {
     }
 }
 
-pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
-    let action = action(id, event)?;
+pub fn receipt(h: &History, id: &str, event: &str, mode: Receipt) -> Result<String> {
     let found = h.find_event(&format!("tool-{id}"))?;
     let result = if let Some((_, body)) = &found {
         field(body, "Output: ").ok_or_else(|| bad("missing result"))?
@@ -569,6 +631,31 @@ pub fn receipt(h: &History, id: &str, event: &str) -> Result<String> {
     let output = object(result)?;
     let status = quote(&output.need("status")?);
     let result_id = found.as_ref().map_or(id, |(rev, _)| rev);
+    // Brief keeps both streams intact, falling back to the usual receipt
+    // for failures, filters and files. RefsOnly names the streams instead.
+    // Unknown and incomplete runs have no streams: keep their diagnostics.
+    let compact = match mode {
+        Receipt::Brief
+            if output.get("status").is_some_and(|v| v.equals_str("done"))
+                && output.get("filtered").is_some_and(|v| raw(v) == "false")
+                && output.get("output").is_none()
+                && output.get("text").is_some() =>
+        {
+            Some(Cow::Borrowed(result))
+        }
+        Receipt::RefsOnly => output
+            .text("output")?
+            .map(|commit| file_item(h, output, &commit, false).map(Cow::Owned))
+            .transpose()?,
+        _ => None,
+    };
+    if let Some(item) = compact {
+        return Ok(format!(
+            r#"{{"ref":"{id}","links":[],"result":"{result_id}","status":{status},"items":[{{"ref":"{result_id}","links":[],"actions":[],{}],"actions":[]}}"#,
+            &item[1..]
+        ));
+    }
+    let action = action(id, event)?;
     let items = result_items(h, result_id, id, output)?;
     let mut links = records::links(event);
     if let Some((id, _)) = &found {
@@ -635,11 +722,8 @@ pub fn action(id: &str, event: &str) -> Result<String> {
     ))
 }
 
-pub fn capture(
-    command: &mut Command,
-    data: String,
-) -> Result<(std::process::ExitStatus, String, Result<String>)> {
-    let mut child = command
+pub fn start_capture(command: &mut Command, data: &str) -> Result<Child> {
+    command
         .env_remove("TS_PENDING_PROFILE")
         .env_remove("TS_PENDING_SYSTEM")
         .stdin(if data.is_empty() {
@@ -649,7 +733,13 @@ pub fn capture(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+}
+
+pub fn capture(
+    mut child: Child,
+    data: String,
+) -> Result<(std::process::ExitStatus, String, Result<String>)> {
     let stdin = child.stdin.take();
     let stderr = child.stderr.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");

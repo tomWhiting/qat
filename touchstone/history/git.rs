@@ -355,19 +355,66 @@ impl History {
         Ok(Some(id.to_owned()))
     }
 
+    // Rebuild reservations from the child's first-parent creations, not the
+    // parent's refs (which also cover later turns and private workers). Keep
+    // the original ID even if the file has since been edited or deleted.
+    pub(super) fn reserve_prefix(&self, start: &str) -> io::Result<()> {
+        // No inherited observation index. Use the ordinary Git-only lookup.
+        let mut transaction = format!("delete refs/touchstone/index-base {start}\n");
+        self.context(|pins, batch| {
+            for pin in pins {
+                // description verifies the first Body against the single added
+                // dated file. Reject conflicting fields rather than picking one.
+                let event = batch.description(&pin)?;
+                let one = |prefix: &str| {
+                    let mut values = event.lines().filter_map(|line| line.strip_prefix(prefix));
+                    let value = values.next()?;
+                    values.next().is_none().then_some(value)
+                };
+                let (Some("message"), Some(path)) = (one("Event: "), one("Body: ")) else {
+                    return Err(invalid("ambiguous message creation"));
+                };
+                writeln!(
+                    transaction,
+                    "create refs/touchstone/messages/{path} {}",
+                    pin.revision
+                )
+                .expect("write to string");
+            }
+            Ok(())
+        })?;
+        run(
+            self.command(),
+            &["update-ref", "--no-deref", "--stdin"],
+            &transaction,
+        )
+        .map(drop)
+    }
+
     // A creation ref reserves the dated path across branches. It is written
     // in the same Git transaction as the branch advance, never on a stale CAS.
     pub(super) fn allocate(&self, date: &str) -> io::Result<String> {
         stamp(date)?;
         let refs = self.git(&[
             "for-each-ref",
-            "--format=%(refname)",
+            "--sort=version:refname",
+            "--format=%(refname:lstrip=3)",
             &format!("refs/touchstone/messages/{date}*"),
         ])?;
-        match refs.lines().count() {
-            0 => Ok(format!("{date}.md")),
-            n => Ok(format!("{date}-{}.md", n + 1)),
+        if refs.is_empty() {
+            return Ok(format!("{date}.md"));
         }
+        // A fork can inherit 1 and 3 without a worker's 2. Start at the
+        // usual count + 1, then skip occupied suffixes in numeric order.
+        let mut next = refs.lines().count() + 1;
+        let mut candidate = format!("{date}-{next}.md");
+        for reserved in refs.lines() {
+            if reserved == candidate {
+                next += 1;
+                candidate = format!("{date}-{next}.md");
+            }
+        }
+        Ok(candidate)
     }
 
     pub(super) fn commit(

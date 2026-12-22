@@ -253,10 +253,14 @@ impl Follow {
     }
     fn emit(&self, v: Value<'_>) {
         let start = self.pos - self.pending.len() as u64;
-        let item = |id: &str, turn: &str, kind: &str, text: &str, at: u64| {
+        // Keep desktop passage references stable as the replay window advances.
+        // Each emitted part occupies at least one byte in this record.
+        let mut local = start;
+        let mut item = |id: &str, turn: &str, kind: &str, text: &str, at: u64| {
             if text.is_empty() {
                 return;
             }
+            local += 1;
             let fallback = format!("byte-{start}");
             let id = if id.is_empty() || id.len() > 128 || id.chars().any(char::is_control) {
                 &fallback
@@ -264,7 +268,7 @@ impl Follow {
                 id
             };
             println!(
-                r#"{{{},"event":"item","id":{},"turn":{},"kind":"{kind}","text":{},"at":{at}}}"#,
+                r#"{{{},"event":"item","local":{local},"id":{},"turn":{},"kind":"{kind}","text":{},"at":{at}}}"#,
                 self.prefix,
                 quote(id),
                 quote(turn),

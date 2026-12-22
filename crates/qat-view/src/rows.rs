@@ -103,6 +103,7 @@ pub struct Line<'a> {
     width: usize,
     styled: bool,
     breaks: bool,
+    words: bool,
     selection: Range<usize>,
 }
 
@@ -119,6 +120,7 @@ impl<'a> Line<'a> {
             margin: columns.saturating_sub(width),
             styled: true,
             breaks: false,
+            words: false,
             selection: 0..0,
         }
     }
@@ -128,6 +130,14 @@ impl<'a> Line<'a> {
     #[must_use]
     pub const fn with_breaks(mut self) -> Self {
         self.breaks = true;
+        self
+    }
+
+    /// Prefer breaking after spaces and tabs. A word wider than a row
+    /// still wraps at cell boundaries. Source byte offsets never change.
+    #[must_use]
+    pub const fn with_word_wrap(mut self) -> Self {
+        self.words = true;
         self
     }
 

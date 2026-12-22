@@ -37,3 +37,7 @@ undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 dbg_macro = "deny"
 todo = "deny"
+
+# A concurrent ordinary build must never replace the pipe-only test worker.
+[profile.responses-fixture]
+inherits = "dev"

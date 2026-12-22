@@ -19,6 +19,9 @@ Ctrl-W a = auto-read
 Ctrl-W t = fold
 Ctrl-W k = tool-previous
 Ctrl-W j = tool-next
+Ctrl-W b = tool-result
+Ctrl-W g = keep-touchstone
+Ctrl-W v = list-touchstones
 Ctrl-W s = split
 Ctrl-W f = focus
 Ctrl-W m = mouse
@@ -96,6 +99,9 @@ pub(super) const BACKSPACE_WORD: Input = Input::Key(Key::F(0), Mods::ALT);
 // is bound to it, the arrows keep moving the caret and the transcript.
 pub(super) const TOOL_PREVIOUS: Input = Input::Key(Key::F(0), Mods::SHIFT);
 pub(super) const TOOL_NEXT: Input = Input::Key(Key::F(0), Mods::CTRL);
+pub(super) const TOOL_RESULT: Input = Input::Key(Key::F(0), Mods::CTRL.union(Mods::SHIFT));
+pub(super) const KEEP_TOUCHSTONE: Input = Input::Key(Key::F(0), Mods::CTRL.union(Mods::ALT));
+pub(super) const LIST_TOUCHSTONES: Input = Input::Key(Key::F(0), Mods::SHIFT.union(Mods::ALT));
 
 // Dispatch exactly once through the existing UI handlers. A user who binds
 // Enter to newline and Ctrl-Enter to send must not remap the send a second time.
@@ -157,6 +163,9 @@ pub(super) fn action(name: &str) -> Option<Input> {
         "fold" => key(Key::F(5)),
         "tool-previous" => TOOL_PREVIOUS,
         "tool-next" => TOOL_NEXT,
+        "tool-result" => TOOL_RESULT,
+        "keep-touchstone" => KEEP_TOUCHSTONE,
+        "list-touchstones" => LIST_TOUCHSTONES,
         "split" => key(Key::F(6)),
         "focus" => key(Key::F(7)),
         "mouse" => key(Key::F(8)),
@@ -264,6 +273,7 @@ struct Node {
     reason = "at most one node per key and one prefix from the 64 KiB map plus defaults"
 )]
 struct Map {
+    leader: Option<u8>,
     toolbar: super::chrome::Toolbar,
     nodes: Vec<Node>,
     hints: Vec<(Input, String)>,
@@ -320,6 +330,11 @@ pub(crate) fn editor() -> io::Result<Command> {
                 f,
                 "# Uncomment and change shortcuts, save, then choose Reload keybindings."
             )?;
+            writeln!(
+                f,
+                "# On an empty draft: Space, punctuation such as ;, or off."
+            )?;
+            writeln!(f, "# Leader = Space")?;
             for line in DEFAULTS.trim().lines() {
                 writeln!(f, "# {line}")?;
             }
@@ -343,6 +358,10 @@ pub(super) struct Keymap(std::rc::Rc<RefCell<Map>>);
     reason = "short labels from one bounded keymap and help template"
 )]
 impl Keymap {
+    pub(super) fn leader(&self) -> Option<u8> {
+        self.0.borrow().leader
+    }
+
     pub(super) fn toolbar(&self) -> Ref<'_, super::chrome::Toolbar> {
         Ref::map(self.0.borrow(), |map| &map.toolbar)
     }
@@ -422,6 +441,7 @@ impl Map {
             ));
         }
         let mut map = Self {
+            leader: Some(b' '),
             toolbar: Default::default(),
             nodes: Default::default(),
             at: 0,
@@ -429,10 +449,26 @@ impl Map {
             hints: Default::default(),
         };
         map.nodes.push(Node::default());
+        let mut leader_set = false;
+        let mut defaults = true;
         for (text, fallback) in [(source, false), (DEFAULTS, true)] {
             for (n, line) in text.lines().enumerate() {
                 let line = line.trim();
                 if !line.is_empty() && !line.starts_with('#') {
+                    if let Some((key, value)) = line.split_once('=')
+                        && key.trim().eq_ignore_ascii_case("leader")
+                    {
+                        map.leader =
+                            Self::parse_leader(value.trim(), leader_set).map_err(|reason| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    format!("ROOST_KEYS line {}: {reason}", n + 1),
+                                )
+                            })?;
+                        leader_set = true;
+                        continue;
+                    }
+                    defaults &= fallback;
                     map.bind(line, fallback).map_err(|reason| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -442,11 +478,18 @@ impl Map {
                 }
             }
         }
-        let defaults = source
-            .lines()
-            .all(|s| s.trim().is_empty() || s.trim().starts_with('#'));
         map.toolbar = super::chrome::Toolbar::build(&map.hints, defaults);
         Ok(map)
+    }
+
+    fn parse_leader(value: &str, duplicate: bool) -> Result<Option<u8>, &'static str> {
+        match value.as_bytes() {
+            _ if duplicate => Err("duplicate leader"),
+            _ if value.eq_ignore_ascii_case("off") => Ok(None),
+            _ if value.eq_ignore_ascii_case("space") => Ok(Some(b' ')),
+            [b] if b.is_ascii_punctuation() && !matches!(b, b'?' | b':' | b'/') => Ok(Some(*b)),
+            _ => Err("invalid leader; use Space, punctuation other than ? : /, or off"),
+        }
     }
 
     #[expect(
@@ -711,6 +754,28 @@ mod tests {
     }
 
     #[test]
+    fn leader_configuration_leaves_text_and_reserved_prefixes_available() {
+        for (setting, expected) in [
+            ("", Some(b' ')),
+            ("leader = off", None),
+            ("Leader = ;", Some(b';')),
+        ] {
+            let keys = Keys::parse(setting).unwrap();
+            assert_eq!(keys.keymap().leader(), expected);
+            assert_eq!(keys.keymap().hint("read"), "Ctrl-W r");
+        }
+        for invalid in [
+            "Leader = /",
+            "Leader = ?",
+            "Leader = :",
+            "Leader = z",
+            "Leader = off\nLeader = Space",
+        ] {
+            assert!(Keys::parse(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn colon_reports_are_remappable_and_paste_stays_literal() {
         let mut keys = Keys::parse("").unwrap();
         for bytes in [
@@ -810,8 +875,8 @@ mod tests {
         // Option with an arrow reaches the composer as the arrow it is.
         assert_eq!(typed(&mut keys, b"\x1b[1;3A\x1b[1;3B", true), [up, down]);
         assert_eq!(
-            typed(&mut keys, b"\x17k\x17j", true),
-            [TOOL_PREVIOUS, TOOL_NEXT]
+            typed(&mut keys, b"\x17k\x17j\x17b", true),
+            [TOOL_PREVIOUS, TOOL_NEXT, TOOL_RESULT]
         );
         assert_eq!(keys.keymap().hint("tool-next"), "Ctrl-W j");
         // Anyone who wants the arrows for tool rows can say so.
@@ -823,6 +888,37 @@ mod tests {
         assert_eq!(
             typed(&mut keys, b"\x1b[A", true),
             [Input::Key(Key::Up, Mods::NONE)]
+        );
+    }
+
+    #[test]
+    fn touchstone_chords_are_composer_only_and_remappable() {
+        let chords = b"\x17g\x17v";
+        let mut keys = Keys::parse("").unwrap();
+        assert_eq!(
+            typed(&mut keys, chords, true),
+            [KEEP_TOUCHSTONE, LIST_TOUCHSTONES]
+        );
+        assert_eq!(typed(&mut keys, chords, false), chords.map(Input::Byte));
+        let mut keys =
+            Keys::parse("Ctrl-W g = list-touchstones\nCtrl-W v = keep-touchstone").unwrap();
+        assert_eq!(
+            typed(&mut keys, chords, true),
+            [LIST_TOUCHSTONES, KEEP_TOUCHSTONE]
+        );
+    }
+
+    #[test]
+    fn touchstone_help_respects_custom_prefixes() {
+        let defaults = Keys::parse("").unwrap().keymap();
+        assert_eq!(defaults.hint("keep-touchstone"), "Ctrl-W g");
+        assert_eq!(defaults.hint("list-touchstones"), "Ctrl-W v");
+        let mut keys = Keys::parse("Ctrl-W v r = read\nCtrl-W g = list-touchstones").unwrap();
+        assert_eq!(keys.keymap().hint("keep-touchstone"), "Unbound");
+        assert_eq!(keys.keymap().hint("list-touchstones"), "Ctrl-W g");
+        assert_eq!(
+            typed(&mut keys, b"\x17vr", true),
+            [Input::Key(Key::F(2), Mods::NONE)]
         );
     }
 

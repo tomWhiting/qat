@@ -82,6 +82,18 @@ fn a_turn_id_dispatches_once() -> io::Result<()> {
     fs::remove_file(lock)?;
     assert!(send(id, "three", "blocked")?.contains("unknown"));
     assert!(send(id, "four", "explicit")?.contains("received"));
+    // A failed process start still records the attempted prompt and the
+    // failure. Restoring the executable cannot turn replay into dispatch.
+    let offline = dir.join("missing");
+    fs::rename(&launcher, &offline)?;
+    let missing = send(id, "five", "unavailable")?;
+    assert!(missing.contains(r#""event":"error""#), "{missing}");
+    let key = touchstone_history::item_key("five", "answer", "complete")?;
+    let (_, event) = h.find_event(&key)?.expect("recorded launch failure");
+    assert!(event.contains("Role: failure"), "{event}");
+    fs::rename(&offline, &launcher)?;
+    let retry = send(id, "five", "unavailable")?;
+    assert!(retry.contains(r#""event":"error""#), "{retry}");
     assert_eq!(
         fs::read_to_string(dir.join("calls"))?,
         "start\nonce\nblocked\nexplicit\n"

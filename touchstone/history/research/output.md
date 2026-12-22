@@ -71,3 +71,33 @@ are established. The output compresses to almost nothing. Random bytes
 would cost Git about as much disk again and more time to deflate, which
 was not measured. Reading from Git at an offset inflates everything before
 it. Many small calls in one long history were not measured. Linux was not run.
+
+## Receipt size at the provider boundary
+
+2026-12-21, Darwin arm64, Rust 1.100.1, qat `0de533d` with the working
+receipt changes. How many bytes enter the next Responses request when
+the caller chooses a different receipt for the same command?
+
+From `touchstone/`, using the isolated pipe-only transport:
+
+```sh
+cargo test --offline --locked -p touchstone-tools --profile responses-fixture \
+  --features responses-fixture --test responses receipt_choice -- --nocapture
+```
+
+The [test](../../tools/tests/responses.rs) pairs equal-length call IDs in
+one response, reads the next request from the simulated peer and counts the
+serialized `function_call_output` item including JSON quoting and call ID.
+
+| Identical command | Default | Requested | Bytes with option |
+| --- | ---: | --- | ---: |
+| `printf hello` | 1,365 | `brief: true` | 413 |
+| `printf '%49152s' X; printf warned >&2` | 26,500 | `refs_only: true` | 618 |
+
+On cold reopen the peer binds the second result and requests stderr bytes
+`1..4`, receiving `arn`. The [CLI cases](../../tools/tests/output.rs) also
+remove plain copies before reading exact bytes. Totals depend on the
+checkout path and output. These are per-item bytes, not tokens, speed,
+whole-request size or billing. They exclude the tool schema and follow-up
+reads. The large example is mostly spaces. Short reference-only calls
+need a Git output commit where an inline receipt ordinarily would not.

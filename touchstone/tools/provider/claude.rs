@@ -13,7 +13,7 @@ fn config() -> Result<String> {
     let command = quote(
         executable
             .to_str()
-            .ok_or_else(|| bad("Claude needs a UTF-8 ts path"))?,
+            .ok_or_else(|| bad("Claude needs a UTF-8 Longhand path"))?,
     );
     // MCP clients may filter their child's environment. Pass only routing
     // fields explicitly. Credentials must never be copied to the command line.
@@ -52,7 +52,7 @@ fn check_registration(row: Value<'_>, allowed: &[String]) -> Result<()> {
             .all(|name| names.children().any(|t| t.value.equals_str(name)))
     {
         return Err(bad(
-            "Claude did not register the requested Touchstone tool set",
+            "Claude did not register the requested Longhand tool set",
         ));
     }
     Ok(())

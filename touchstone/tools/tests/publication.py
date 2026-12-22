@@ -3,11 +3,13 @@
 from contextlib import contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 
@@ -56,6 +58,12 @@ def claude():
 # writer. During initial setup allow Git until the peer reads the prompt.
 # Count commands only when they can actually reach Git.
 GIT = """#!/bin/sh
+case " $* " in
+    *" diff --no-ext-diff "*) if test -e "$HOME/lookup"; then
+        echo "$*" > "$HOME/blocked"
+        "$HOME/peer" wait || exit 1
+    fi ;;
+esac
 if test -e "$HOME/hold" && { test -e "$HOME/warm" || test -e "$HOME/received" ||
     { test -e "$HOME/cold" && test "$(cat "$HOME/calls")" = "....."; }; }; then
     echo "$*" > "$HOME/blocked"
@@ -179,6 +187,40 @@ def client(binary, root, provider="codex"):
         first = "new" if provider == "codex" else provider
         send(ts, first, [first])
         if provider == "launcher":
+            # The launcher reads its own prompt via Follow on a live pipe.
+            # Hold publication until both the reader and Git arrive. Do not
+            # let either side depend on the other process exiting first.
+            received.unlink()
+            blocked.unlink(missing_ok=True)
+            with (root/"gate").open("w") as gate:
+                fcntl.flock(gate, fcntl.LOCK_EX)
+                (root/"lookup").touch()
+                print(json.dumps(dict(op="send", run="lookup", thread=thread, text="lookup")),
+                      file=ts.stdin, flush=True)
+                try:
+                    while not (root/"following").exists() or not blocked.exists():
+                        time.sleep(.01)
+                    assert not (root/"seen").exists()
+                finally:
+                    (root/"lookup").unlink(missing_ok=True)
+                    fcntl.flock(gate, fcntl.LOCK_UN)
+            for line in ts.stdout:
+                row = json.loads(line)
+                assert row["run"] == "lookup", row
+                if row["event"] == "item":
+                    assert row["text"] == "answer lookup", row
+                    assert json.loads(ts.stdout.readline())["event"] == "done"
+                    break
+                assert row["event"] == "session", row
+            else:
+                raise AssertionError("launcher did not finish after Git release")
+            items = json.loads((root/"seen").read_bytes())["items"]
+            checkout = root/".touchstone"/"sessions"/thread/"prime"
+            def pinned(item):
+                return subprocess.check_output([binary, "text", item["ref"]], text=True,
+                                               env=dict(env, TOUCHSTONE_HISTORY=str(checkout)),
+                                               cwd=root, stdin=subprocess.DEVNULL, timeout=5)
+            assert [pinned(item) for item in items] == ["lookup", "answer launcher", "launcher"]
             return
         if provider == "codex":
             received.unlink()
@@ -292,8 +334,22 @@ elif sys.argv[1] == "app-server":
     codex()
 elif sys.argv[1] == "--print":
     claude()
-elif sys.argv[1] == "launcher":
+elif sys.argv[1] in ("launcher", "lookup"):
     Path("received").write_text(json.dumps(sys.argv[1:]))
+    if sys.argv[1] == "lookup":
+        with subprocess.Popen([os.environ["TOUCHSTONE_TOOLS"], "follow",
+                               '{"description":"Check prompt","ref":"messages"}'],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as reader:
+            Path("following").touch()
+            try:
+                answer, _ = reader.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                # Popen.__exit__ waits without a deadline. Reap Follow even
+                # if the prompt writer never releases the publication lock.
+                reader.kill()
+                raise
+            assert reader.returncode == 0
+            Path("seen").write_bytes(answer)
     print("answer " + sys.argv[1], end="")
 elif sys.argv[1] == "wait":
     with (Path.home()/"gate").open() as gate:

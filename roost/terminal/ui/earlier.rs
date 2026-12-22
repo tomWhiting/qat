@@ -69,7 +69,7 @@ impl Reach {
 )]
 pub(super) fn put(
     messages: &mut BTreeMap<u64, Message>,
-    fold: bool,
+    fold: activity::Folds,
     parked: (&[u64], &[u64]),
     row: activity::Row,
     file: Option<Source>,

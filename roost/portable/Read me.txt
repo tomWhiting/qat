@@ -1,0 +1,38 @@
+ROOST + LONGHAND  |  Apple Silicon Mac (M1 or newer)
+
+Unzip the folder. Double-click Try Roost.command to open it in Terminal.
+Keep bin next to it. No installer, Rust, Python, API key or account needed.
+This is a preview build, not signed with a Developer ID or
+notarized. macOS may block downloaded software. Only run code from a source
+you trust. Don't turn off Gatekeeper. If blocked, ask for a signed build.
+
+WITH GIT: the example replies are scripted. The editor and saved notes are
+real. Type /note, press Return, write something and click Save. Click Esc
+back, then press Space followed by n. Open a note and press e to edit.
+Shift-Tab opens editor actions. In chat, ? shows help and : finds commands.
+Type /longhand path in chat to see the actual Markdown folder.
+Exit with Ctrl-D on an empty chat draft. Open the same launcher to come back.
+Demo history stays in ~/Library/Application Support/Roost Tryout/ on this
+Mac, not in this folder. Save before closing. Don't enter sensitive data.
+Use one demo window at a time. To remove your trial data after quitting,
+move only that Roost Tryout folder to the Trash. Share only the original ZIP.
+
+WITHOUT GIT: the launcher offers a terminal simulator, not the editor.
+For the full example, install Git (e.g. Apple's Command Line Tools via
+xcode-select --install), finish installation and reopen the launcher.
+
+OPTIONAL LIVE USE: separate from the tryout. Requires Git and your own
+compatible provider and login. This is the full terminal, not a sandbox.
+A live agent can run shell commands with your Mac account's permissions;
+usage may cost money. Use a trusted, disposable project. For example, with
+an installed, signed-in Codex CLI supporting app-server, open Terminal in
+the extracted Roost folder and run:
+
+    roost="$PWD/bin/roost"
+    mkdir -p "$HOME/Roost Practice" && cd "$HOME/Roost Practice"
+    export TOUCHSTONE_CODEX=codex
+    "$roost" longhand
+
+Live history uses ~/.touchstone, not the tryout. Ctrl-D detaches. In that
+same Terminal and project, run "$roost" --provider longhand stop once idle
+before moving the folder. No model, voice pack, GUI or Reader app is included.

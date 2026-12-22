@@ -40,14 +40,17 @@ extension Service {
         var mic: Microphone?
         var finishing = false
         var deadline: DispatchWorkItem?
+        // Deliver words as soon as they arrive. Sending audio can suspend
+        // on the network, and must never hold up a draft revision.
         let reader = Task {
             do {
-                while !Task.isCancelled {
-                    let event = try link.control(try await link.socket.receive())
-                    pipe.offer(.control(event))
-                    if event.type == "done" { return }
-                }
-            } catch { pipe.finish(throwing: VoiceFailure("VoiceCore recognition interrupted · check ROOST_EARS")) }
+                let text = try await transcript(link)
+                pipe.offer(.done(text))
+            } catch let error as VoiceFailure {
+                pipe.finish(throwing: error)
+            } catch {
+                pipe.finish(throwing: VoiceFailure("VoiceCore recognition interrupted · check ROOST_EARS"))
+            }
         }
         defer {
             deadline?.cancel()
@@ -70,15 +73,7 @@ extension Service {
             AVCaptureDevice.requestAccess(for: .audio) { allowed in pipe.offer(.access(allowed)) }
         }
 
-        let stream: Bool
-        if case .microphone = source { stream = ProcessInfo.processInfo.environment["ROOST_STT_STREAM"] == "1" }
-        else { stream = false }
-        func preview(_ draft: String) {
-            if stream && draft.utf8.count <= 128 * 1024 {
-                FileHandle.standardOutput.write(Data((draft.replacingOccurrences(of: "\0", with: " ") + "\0").utf8))
-            }
-        }
-        var text = ""
+        var heard = false
         for try await event in events {
             switch event {
             case .access(let allowed):
@@ -89,7 +84,14 @@ extension Service {
                 deadline?.cancel()
                 note(shared ? "@roost shared" : "@roost listening")
             case .samples(let block):
-                if !finishing { try await packets.send(block) }
+                guard !finishing else { continue }
+                try await packets.send(block)
+                if !heard, let channel = block.floatChannelData?[0],
+                   UnsafeBufferPointer(start: channel, count: Int(block.frameLength))
+                    .contains(where: { abs($0) > 0.001 }) {
+                    heard = true
+                    note("@roost audio")
+                }
             case .stop:
                 guard !finishing else { continue }
                 finishing = true
@@ -98,27 +100,42 @@ extension Service {
                 deadline = link.deadline(20)
                 try await packets.send(nil)
                 try await link.send(["type": "finish"])
-            case .control(let message):
-                switch message.type {
-                case "vad": break
-                case "partial":
-                    if let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
-                        preview(text.isEmpty ? words : text + " " + words)
-                    }
-                case "final":
-                    guard let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    else { throw VoiceFailure("Missing final dictation text") }
-                    if !words.isEmpty {
-                        if !text.isEmpty { text += " " }
-                        text += words
-                        preview(text)
-                        guard text.utf8.count <= 128 * 1024 else { throw VoiceFailure("Dictation exceeds 128 KiB") }
-                    }
-                case "done" where finishing: return (model, text)
-                default: throw VoiceFailure("Unexpected VoiceCore recognition event")
-                }
+            case .done(let text):
+                guard finishing else { throw VoiceFailure("Unexpected VoiceCore recognition event") }
+                return (model, text)
             }
         }
         throw VoiceFailure("No recognition completion received")
+    }
+
+    private func transcript(_ link: Link) async throws -> String {
+        let stream = ProcessInfo.processInfo.environment["ROOST_STT_STREAM"] == "1"
+        func preview(_ draft: String) {
+            if stream && draft.utf8.count <= 128 * 1024 {
+                FileHandle.standardOutput.write(Data((draft.replacingOccurrences(of: "\0", with: " ") + "\0").utf8))
+            }
+        }
+        var text = ""
+        while true {
+            let message = try link.control(try await link.socket.receive())
+            switch message.type {
+            case "vad": break
+            case "partial":
+                if let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
+                    preview(text.isEmpty ? words : text + " " + words)
+                }
+            case "final":
+                guard let words = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                else { throw VoiceFailure("Missing final dictation text") }
+                if !words.isEmpty {
+                    if !text.isEmpty { text += " " }
+                    text += words
+                    preview(text)
+                    guard text.utf8.count <= 128 * 1024 else { throw VoiceFailure("Dictation exceeds 128 KiB") }
+                }
+            case "done": return text
+            default: throw VoiceFailure("Unexpected VoiceCore recognition event")
+            }
+        }
     }
 }

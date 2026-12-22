@@ -132,7 +132,7 @@ fn app_server_turns_use_touchstone_tools_and_fail_closed() -> io::Result<()> {
     // An explicit launch override wins over the saved setting.
     fs::write(&settings, r#"{"codex_command":"./missing"}"#)?;
     assert!(response.contains(r#""text":"checked""#), "{response}");
-    assert_eq!(response.matches(r#""event":"tool""#).count(), 2);
+    assert_eq!(response.matches(r#""event":"tool""#).count(), 4);
     assert!(!response.contains("unsafe"));
     assert!(response.contains(r#""event":"done""#));
     assert_eq!(fs::read_to_string(case.0.join("count"))?, "1");
@@ -204,7 +204,11 @@ assert p['ephemeral'] and p['model']=='scripted'
 assert p['cwd']==os.getcwd()
 assert '$TOUCHSTONE_HISTORY' in p['baseInstructions']
 assert p['config']['features']['shell_tool'] is False
-assert sorted(t['name'] for t in p['dynamicTools'])==['agent','bind','follow','shell']
+schemas={t['name']:t['inputSchema'] for t in p['dynamicTools']}
+assert sorted(schemas)==['agent','bind','follow','shell']
+for name,key in [('shell','brief'),('shell','refs_only'),('bind','brief')]:
+    assert schemas[name]['properties'][key]['type']=='boolean'
+    assert key not in schemas[name]['required']
 emit(id=start['id'], result={'thread':{'id':'th'}})
 turn=expect('turn/start')
 assert turn['params']['threadId']=='th'
@@ -260,7 +264,7 @@ emit(method='item/commandExecution/requestApproval',id=18,params=here)
 assert read()=={'id':18,'result':{'decision':'decline'}}
 def tool(req,thread,call):
     emit(method='item/tool/call',id=req,params=dict(threadId=thread,turnId='t',callId=call,namespace=None,
-        tool='shell',arguments={'command':'printf 1 >> count; printf evidence','description':'Count calls'}))
+        tool='shell',arguments={'command':'printf 1 >> count; printf evidence','description':'Count calls','brief':True}))
     result=read()
     assert result['id']==req
     return result['result']
@@ -269,7 +273,16 @@ done=tool('rpc','th','a')
 assert done['success']
 out=done['contentItems'][0]
 assert out['type']=='inputText' and 'evidence' in out['text']
+assert not json.loads(out['text'])['actions']
 assert not tool(123,'th','a')['success']
+emit(method='item/tool/call',id=124,params=dict(**here,callId='b',namespace=None,
+    tool='shell',arguments=dict(description='Keep both streams',command='printf only-on-disk; exit 3',refs_only=True)))
+kept=read()['result']
+assert kept['success']
+compact=json.loads(kept['contentItems'][0]['text'])
+row=compact['items'][0]
+assert compact['status']=='failed' and row['exit']=='exit status: 3'
+assert 'text' not in row and row['output']['stdout']['bytes']==12
 for phase,text in [('commentary','thinking'),('final_answer','checked')]:
     emit(method='item/completed',params=dict(**here,item={'id':phase,'type':'agentMessage','text':text,'phase':phase}))
 emit(method='turn/completed',params={'threadId':'th','turn':{'id':'t','status':'completed'}})

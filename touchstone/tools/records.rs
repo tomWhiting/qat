@@ -2,11 +2,16 @@
 use super::{Fields, History, Result, Value, bad, object, quote, raw};
 use std::fmt::Write as _;
 
-pub fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
+// A Git subject is free text, even when it looks like a recorded field.
+pub fn fields<'a>(event: &'a str, key: &str) -> impl Iterator<Item = &'a str> {
     event
         .lines()
         .skip(1)
-        .find_map(|line| line.strip_prefix(key))
+        .filter_map(move |line| line.strip_prefix(key))
+}
+
+pub fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
+    fields(event, key).next()
 }
 
 pub fn lock(h: &History) -> Result<std::fs::File> {
@@ -73,7 +78,9 @@ pub fn links(event: &str) -> String {
                 "Members" => edges.extend(value.split_whitespace().map(|id| edge("member", id))),
                 "Result" => edges.push(edge("result_of", value)),
                 "Origin" => edges.push(edge("anchor", value)),
-                "Pipe" | "Previous" | "Target" => edges.push(edge(&key.to_lowercase(), value)),
+                "Pipe" | "Previous" | "Target" | "Instructions" => {
+                    edges.push(edge(&key.to_lowercase(), value));
+                }
                 "Source" | "Passage" => {
                     edges.push(edge("source", value.split(':').next().unwrap_or_default()));
                 }
@@ -124,7 +131,7 @@ fn row(h: &History, id: &str, event: &str, view: View, mut links: String) -> Res
     if field(event, "Run: ").is_some() {
         actions = format!("[{}]", super::run::action(id, event)?);
         if view == View::Current {
-            let response = super::run::receipt(h, id, event)?;
+            let response = super::run::receipt(h, id, event, super::run::Receipt::Full)?;
             let receipt = object(&response)?;
             let result = receipt.text("result").unwrap_or_default();
             if let Some(output_id) = &result {
@@ -165,23 +172,28 @@ fn row(h: &History, id: &str, event: &str, view: View, mut links: String) -> Res
             extra = format!(",\"name\":{}", quote(name));
         }
     }
+    if view != View::Pinned && History::document(id, event)?.is_some() {
+        let _ = write!(extra, r#","revisions":"revisions:{id}""#);
+    }
     Ok(format!(
         "{{\"ref\":{},\"title\":{label},\"links\":{links},\"actions\":{actions}{extra}}}",
         quote(id)
     ))
 }
 
+fn pinned(h: &History, id: &str) -> Result<String> {
+    let event = h.description(id)?;
+    row(h, id, &event, View::Pinned, links(&event))
+}
+
 fn expand<'a>(h: &History, refs: impl Iterator<Item = &'a str>) -> Result<String> {
-    rows(refs.map(|id| {
-        let event = h.description(id)?;
-        row(h, id, &event, View::Pinned, links(&event))
-    }))
+    rows(refs.map(|id| pinned(h, id)))
 }
 
 pub fn inspect(h: &History, id: &str) -> Result<String> {
     let event = h.description(id)?;
     if field(&event, "Run: ").is_some() {
-        return super::run::receipt(h, id, &event);
+        return super::run::receipt(h, id, &event, super::run::Receipt::Full);
     }
     let data = if let Some(data) = field(&event, "Items: ") {
         let v = Value::parse(data.as_bytes()).map_err(|_| bad("invalid stored rows"))?;
@@ -208,19 +220,31 @@ fn envelope(id: &str, event: &str, data: &str) -> String {
     format!(r#"{{"ref":"{id}","title":{label},"links":{links},"items":{data},"actions":[]}}"#)
 }
 
-// Establish every pin and the combined response budget before publication.
-pub fn bind(h: &History, meta: &str, refs: &[String]) -> Result<String> {
-    let data = expand(h, refs.iter().map(String::as_str))?;
+// Validate every pin before publication, but a brief acknowledgement
+// doesn't need to hold all selected bodies together.
+pub fn bind(h: &History, meta: &str, refs: &[String], brief: bool) -> Result<String> {
+    let data = if brief {
+        for id in refs {
+            pinned(h, id)?;
+        }
+        "[]".into()
+    } else {
+        expand(h, refs.iter().map(String::as_str))?
+    };
     let id = save(h, meta)?;
     Ok(envelope(&id, &format!("\n{meta}"), &data))
 }
 
-fn page(h: &History, collection: &str, tip: &str, prefix: &str) -> Result<String> {
-    let ids = h.event_page(tip, prefix, &[])?;
+fn page(
+    h: &History,
+    collection: &str,
+    ids: &str,
+    contains: impl Fn(&str) -> bool,
+) -> Result<String> {
     let next = ids.lines().nth(32);
     rows(ids.lines().take(32).enumerate().map(|(index, id)| {
         let event = h.description(id)?;
-        if field(&event, prefix).is_none() {
+        if !contains(&event) {
             return Err(bad("unexpected collection member"));
         }
         let mut item = row(h, id, &event, View::Summary, links(&event))?;
@@ -232,6 +256,20 @@ fn page(h: &History, collection: &str, tip: &str, prefix: &str) -> Result<String
         }
         Ok(item)
     }))
+}
+
+fn revisions(h: &History, tip: &str, reference: &str) -> Result<String> {
+    let (id, start) = reference.split_once(':').unwrap_or((reference, tip));
+    let event = h.description(id)?;
+    let source =
+        History::document(id, &event)?.ok_or_else(|| bad("expected a document reference"))?;
+    let ids = h.revisions(start, source.path)?;
+    if start != tip && ids.lines().next() != Some(start) {
+        return Err(bad("invalid document cursor"));
+    }
+    page(h, &format!("revisions:{id}"), &ids, |event| {
+        field(event, "Body: ") == Some(source.path)
+    })
 }
 
 fn retry(h: &History, id: &str) -> Result<String> {
@@ -255,13 +293,17 @@ pub fn follow(h: &History, refs: &[String]) -> Result<String> {
         let (name, start) = single.split_once(':').unwrap_or((single, &tip));
         let prefix = match name {
             "messages" => "Event: message",
+            "revisions" if single.contains(':') => return revisions(h, &tip, start),
             "actions" => "Action: ",
             "agents" => "Agent: ",
             "bindings" => "Members: ",
+            "taps" => "Tap: ",
+            "feedback" => "Name: feedback: ",
             _ => "",
         };
         if !prefix.is_empty() {
-            return page(h, name, start, prefix);
+            let ids = h.event_page(start, prefix, &[])?;
+            return page(h, name, &ids, |event| field(event, prefix).is_some());
         }
     }
     let targets = refs

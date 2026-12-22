@@ -6,6 +6,10 @@ mod codex;
 mod events;
 mod frames;
 mod mcp;
+#[cfg(target_os = "macos")]
+mod responses;
+#[cfg(target_os = "macos")]
+pub use responses::plan::login;
 
 use crate::{Fields, History, Result, bad, field, json, pipe, quote, records};
 use std::{
@@ -34,9 +38,17 @@ pub fn name() -> Result<String> {
         return Ok(launcher);
     }
     let name = env::var("TOUCHSTONE_PROVIDER").unwrap_or_else(|_| "codex".into());
+    native(name)
+}
+
+pub fn native(name: String) -> Result<String> {
     match name.as_str() {
         "codex" | "claude" => Ok(name),
-        _ => Err(bad("expected TOUCHSTONE_PROVIDER=codex or claude")),
+        "responses" if cfg!(target_os = "macos") => Ok(name),
+        "responses" => Err(bad("Responses requires macOS")),
+        _ => Err(bad(
+            "expected TOUCHSTONE_PROVIDER=codex, claude or responses",
+        )),
     }
 }
 
@@ -186,6 +198,8 @@ pub fn infer(size: &str, context_len: Option<&str>) -> Result<String> {
     match name()?.as_str() {
         "claude" => claude::run(&request),
         "codex" => codex::run(&request),
+        #[cfg(target_os = "macos")]
+        "responses" => responses::run(&request),
         _ => Err(bad("unexpected provider")),
     }
 }
@@ -206,8 +220,13 @@ fn next(request: &Request<'_>, answer: &str, model: Option<&str>) -> Result<Opti
     Ok(Some(json::decode(json::parse(line.trim_end())?)?))
 }
 
+pub fn shell_only() -> bool {
+    env::var("TOUCHSTONE_PROFILE_TOOLS").as_deref() == Ok("[shell]")
+}
+
 fn invoke(name: &str, args: &str, origin: &str) -> Result<String> {
     if env::var("TOUCHSTONE_PROFILE_TOOLS").as_deref() == Ok("[]")
+        || (shell_only() && (name != "shell" || json::object(args)?.get("pipe").is_some()))
         || !matches!(name, "shell" | "agent" | "bind" | "follow")
     {
         return Err(bad("tool unavailable"));
@@ -218,41 +237,51 @@ fn invoke(name: &str, args: &str, origin: &str) -> Result<String> {
     pipe::pipeline(&h, Some(name), json::object(args)?, &[], origin)
 }
 
-// Shared by app-server dynamic functions and the private MCP stdio server.
+// Shared by app-server dynamic functions, the private MCP server and Responses.
 fn tools() -> String {
+    let only_shell = shell_only();
+    let pipe = if only_shell {
+        ""
+    } else {
+        r#""pipe":{"type":"object","description":"Next call with tool, description and arguments","additionalProperties":true},"#
+    };
     let mut out = String::from("[");
     for (name, description, required, fields) in [
         (
             "shell",
-            "Run Bash in the project. Read Git history at $TOUCHSTONE_HISTORY.",
+            "Run Bash in the project. History: $TOUCHSTONE_HISTORY. Pipe through \"$LONGHAND\" tap to retain intermediate bytes. Run \"$LONGHAND\" --help for the session CLI.",
             "command",
-            r#""command":{"type":"string"},"background":{"type":"boolean"}"#,
+            r#""command":{"type":"string"},"background":{"type":"boolean"},"brief":{"type":"boolean","description":"Compact inline success, keeping text."},"refs_only":{"type":"boolean","description":"Exit, sizes and stream refs instead of text, even on failure. Follow REF:START..END for text. Not with brief."}"#,
         ),
         (
             "agent",
-            "Delegate a background task. An anchor selects material. Optional profiles include author and reviewer.",
+            "Delegate a background task. An anchor selects material. Optional profile, provider and model apply to that child only.",
             "prompt",
-            r#""prompt":{"type":"string"},"anchor":{"type":"string"},"profile":{"type":"string"}"#,
+            r#""prompt":{"type":"string"},"anchor":{"type":"string"},"instructions":{"type":"string","description":"Markdown ref as literal directions for this assignment only."},"profile":{"type":"string"},"provider":{"type":"string","enum":["codex","claude","responses"]},"model":{"type":"string"}"#,
         ),
         (
             "bind",
-            "Group ordered references and return a reusable reference.",
+            "Group ordered refs. Use brief to omit bodies; name 'feedback: NOTE' for local feedback.",
             "refs",
-            r#""refs":{"type":"array","items":{"type":"string"}},"name":{"type":"string"}"#,
+            r#""refs":{"type":"array","items":{"type":"string"}},"name":{"type":"string"},"brief":{"type":"boolean"}"#,
         ),
         (
             "follow",
-            "Read refs or list messages, actions, agents or bindings. Only supply input to invoke an advertised action.",
+            "Read refs or list messages, actions, agents, bindings, taps or feedback. Read answer:JOB for the original successful worker reply. Only supply input to invoke an advertised action.",
             "ref",
             r#""ref":{"anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"input":{"type":"object","additionalProperties":true}"#,
         ),
     ] {
+        if only_shell && name != "shell" {
+            continue;
+        }
         if out.len() > 1 {
             out.push(',');
         }
+        let description = crate::quote(description);
         let _ = write!(
             out,
-            r#"{{"name":"{name}","description":"{description}","inputSchema":{{"type":"object","properties":{{"description":{{"type":"string","description":"Brief intent"}},"pipe":{{"type":"object","description":"Next call with tool, description and arguments","additionalProperties":true}},{fields}}},"required":["description","{required}"],"additionalProperties":false}}}}"#
+            r#"{{"name":"{name}","description":{description},"inputSchema":{{"type":"object","properties":{{"description":{{"type":"string","description":"Brief intent"}},{pipe}{fields}}},"required":["description","{required}"],"additionalProperties":false}}}}"#
         );
     }
     out.push(']');

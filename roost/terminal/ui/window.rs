@@ -52,18 +52,22 @@ pub(super) fn page(messages: &mut BTreeMap<u64, Message>, key: u64, to: u64) -> 
 
 /// Let go of the pages a frame that showed `shown` is not near. The last
 /// page of an item stays, since it stands for the item, and so does a page
-/// that is chosen.
+/// that is chosen or pinned by a short selection.
 #[expect(clippy::disallowed_types, reason = "the bounded view")]
 pub(super) fn trim(
     messages: &mut BTreeMap<u64, Message>,
     shown: std::ops::RangeInclusive<u64>,
-    chosen: Option<u64>,
+    mut pinned: impl FnMut(u64) -> bool,
 ) {
     let near = shown.start().saturating_sub(4)..=shown.end().saturating_add(4);
     messages.retain(|key, m| {
+        if m.file.is_none() || shown.contains(key) || pinned(*key) {
+            return true;
+        }
+        m.release();
         m.file.as_ref().is_none_or(|held| {
             let (page, count) = place(held);
-            page + 1 == count || near.contains(key) || chosen == Some(*key)
+            page + 1 == count || near.contains(key)
         })
     });
 }
@@ -467,7 +471,7 @@ mod tests {
         let put = |m: &mut BTreeMap<u64, Message>, id: u64, row: activity::Row, file| {
             earlier::put(
                 m,
-                false,
+                activity::Folds::new(false),
                 (&[], &[]),
                 activity::Row { id: key(id), ..row },
                 file,
@@ -493,7 +497,7 @@ mod tests {
         // Any page of it is one more message, made without a read.
         let middle = page(&mut m, last, 1 << 25);
         assert_eq!((middle, m.len()), (key(2) + (1 << 25), 2));
-        trim(&mut m, key(1)..=key(1), None);
+        trim(&mut m, key(1)..=key(1), |_| false);
         assert_eq!(m.keys().copied().collect::<Vec<_>>(), [last]);
 
         // Fifty-one pages of rows between two short messages.
@@ -542,12 +546,12 @@ mod tests {
         );
         // The pages the screen has left go. The last one stands for the
         // item and stays, as does a page that is chosen.
-        trim(&mut m, last - 1..=last, Some(key(2)));
+        trim(&mut m, last - 1..=last, |id| id == key(2));
         assert_eq!(
             m.keys().copied().collect::<Vec<_>>(),
             [key(1), key(2), last - 1, last, key(3)]
         );
-        trim(&mut m, key(3)..=key(3), None);
+        trim(&mut m, key(3)..=key(3), |_| false);
         assert_eq!(
             m.keys().copied().collect::<Vec<_>>(),
             [key(1), last, key(3)]

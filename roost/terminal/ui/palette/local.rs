@@ -250,6 +250,12 @@ pub(super) const LOCAL: &[Item] = &[
         "record trace performance",
         Shortcut("record"),
     ),
+    (
+        "Start or finish away summary",
+        "Enter",
+        "dog walk return slots",
+        Run("away"),
+    ),
     ("Save workspace", "Enter", "save", Run("save")),
     ("Restore workspace", "Enter", "restore", Run("restore")),
     ("Resume paused queue", "Enter", "dequeue", Run("dequeue")),

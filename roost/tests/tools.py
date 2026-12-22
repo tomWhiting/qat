@@ -7,12 +7,44 @@ a result. The records are read back through `roost show`, then the terminal
 is driven with keys and the pointer at two widths. Run with no argument this
 file is a third provider: a plain adapter whose child makes calls of its own."""
 import json
+import os
 import sys
 
 
 def adapter():
     """Any adapter's events: a child's calls, a repeated ID in a later turn, a failed turn."""
     emit = lambda event, **values: print(json.dumps(dict(event=event, **values)), flush=True)
+    if os.environ.get("TOOLS_BUSY"):
+        print(json.dumps(dict(version=1, provider="touchstone", capabilities=["send", "resume", "references", "models"])), flush=True)
+        for line in sys.stdin:
+            m = json.loads(line)
+            assert m["op"] == "send"
+            run = m["run"]
+            if m["text"] == "quiet":
+                emit("session", run=run, thread="quiet")
+                emit("tool", run=run, id="r1", name="shell", label="Measure the first visible frame",
+                     status="completed", output="Frame took 8 ms")
+                emit("tool", run=run, id="r2", name="shell", label="Verify the release",
+                     status="failed", output="Missing fixture")
+                emit("tool", run=run, id="r3", name="follow", label="Review the saved results",
+                     status="running", parts=[])
+                with open(os.path.join(os.environ["TOOLS_SIGNAL"], "complete")) as gate:
+                    gate.read()
+                emit("tool", run=run, id="r3", status="completed", output="Found the earlier run")
+                emit("item", run=run, id="final", text="Finished reviewing")
+            elif m["text"] == "first":
+                emit("session", run=run, thread="busy")
+                for i in range(24):
+                    emit("tool", run=run, id=str(i), name="shell", label="Identify the installed programs, checkout state, folding paths and open project checks.", status="completed")
+                with open(os.path.join(os.environ["TOOLS_SIGNAL"], "more")) as gate:
+                    gate.read()
+                emit("item", run=run, id="later", text="Further progress")
+                with open(os.path.join(os.environ["TOOLS_SIGNAL"], "ready")) as gate:
+                    gate.read()
+            else:
+                emit("item", run=run, id="next", text="Received " + m["text"])
+            emit("done", run=run)
+        return
     print(json.dumps(dict(version=1, provider="external", capabilities=["turns", "tasks"])), flush=True)
     for line in sys.stdin:
         m = json.loads(line)
@@ -121,11 +153,10 @@ def history():
 
 
 if __name__ == "__main__" and len(sys.argv) == 1:
-    import os
     history() if os.environ.get("ROOST_OPERATION") == "search" else adapter()
     sys.exit(0)
 
-import os
+import codecs
 import re
 import select
 import shutil
@@ -148,6 +179,7 @@ class Screen:
         self.grid = [[" "] * cols for _ in range(rows)]
         self.r = self.c = 0
         self.rest = b""
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
     def feed(self, data):
         data = self.rest + data
@@ -158,7 +190,7 @@ class Screen:
         for m in TOKEN.finditer(data):
             args, final, text = m.group(1), m.group(2), m.group(3)
             if text is not None:
-                for ch in text.decode("utf8", "replace"):
+                for ch in self.decoder.decode(text):
                     if ch == "\r":
                         self.c = 0
                     elif ch == "\n":
@@ -170,6 +202,8 @@ class Screen:
             elif final == b"H":
                 at = [int(p or 1) for p in (args or b"1;1").split(b";")] + [1]
                 self.r, self.c = at[0] - 1, at[1] - 1
+            elif final == b"G":  # Overlays restart at an absolute column on this row.
+                self.c = max(1, int(args or 1)) - 1
             elif final == b"K" and self.r < self.size[0]:
                 row = self.grid[self.r]
                 for i in range(self.c if args in (b"", b"0") else 0, len(row)):
@@ -185,8 +219,12 @@ class View(Terminal):
 
     def lines(self, settle=.25):
         """The screen once the terminal has gone quiet."""
+        deadline = time.monotonic() + 5
         while select.select([self.m], [], [], settle)[0]:
-            self.screen.feed(os.read(self.m, 65536))
+            chunk = os.read(self.m, 65536)
+            assert chunk, ("terminal closed", self.p.poll(), self.screen.grid[-1])
+            assert time.monotonic() < deadline, "terminal never settled"
+            self.screen.feed(chunk)
         return ["".join(row).rstrip() for row in self.screen.grid]
 
     def text(self):
@@ -709,12 +747,175 @@ def single():
             (directory / name).unlink(missing_ok=True)
 
 
+def busy():
+    """Keep a tall group pinned, then return to live output by sending during a turn."""
+    env["TOOLS_BUSY"] = "1"
+    cli("start")
+    try:
+        for name in ("more", "ready"):
+            os.mkfifo(directory / name)
+        cli("ask", "first")
+        view = View("attach", "1")
+        view.until("24 tools")
+        view.resize(22, 87)
+        view.click("24 tools")
+        opened = view.until("Reading history")
+        assert "project checks." in opened, opened
+        (directory / "more").write_text("go")
+        pinned = view.until("New output")
+        assert "End to follow · working" in pinned and "Further progress" not in pinned, pinned
+        view.press(b"\x1b[F")
+        assert "New output" not in view.until("Further progress")
+        view.press(b"\x1b[5~")
+        view.click("Reading history")
+        view.until("Further progress")
+        view.press(b"\x1b[5~")
+        view.until("Reading history")
+        view.press(b"second\r")
+        live = view.until("1 queued")
+        assert "Further progress" in live and "New output" not in live, live
+        (directory / "ready").write_text("go")
+        done = view.until("Received second")
+        assert "1 queued" not in done, done
+        view.detach()
+    finally:
+        cli("stop", "--force")
+        del env["TOOLS_BUSY"]
+        for name in ("more", "ready"):
+            (directory / name).unlink(missing_ok=True)
+
+
+def default_layout():
+    """The normal layout fits the same pane. Results come from the view, not another send."""
+    env["TOOLS_BUSY"] = "1"
+    cli("start")
+    try:
+        os.mkfifo(directory / "complete")
+        cli("ask", "quiet")
+        env["ROOST_LAYOUT"] = "classic"
+        original = View("attach", "1")
+        original.until("3 tools")
+        original.press(b"original draft")
+        del env["ROOST_LAYOUT"]
+        view = View("attach", "1")
+        screen = view.until("Review the saved results")
+        assert screen.lstrip().startswith("● working") and "1 active" not in screen, screen
+        assert "3 tools · 1 failed · 1 running" in screen and "^W b results" in screen, screen
+        assert "seen " in screen.splitlines()[0] and "seen " not in original.lines()[0], screen
+        assert "running · Review the saved results" in screen.splitlines()[0], screen
+        assert "running ·" not in original.lines()[0]
+        view.press(b" t")
+        view.until("Measure the first visible frame")
+        view.press(FOLD)
+        assert "Measure the first visible frame" not in view.text()
+        view.press(b"/away\r")
+        view.until("Away · /away to return")
+        view.resize(16, 20)
+        narrow = view.until("● working")
+        assert narrow.lstrip().startswith("● working") and "Dictate   results" in narrow, narrow
+        assert "seen" not in narrow.splitlines()[0]
+        view.resize(16, 82)
+        view.press(b"unsent draft")
+        view.click("^W b results")
+        shown = view.until("Missing fixture")
+        assert "failed  Verify the release" in shown and "unsent draft" in shown, shown
+        assert "Call 2/3" in shown and "────" in shown, shown
+        view.press(b"\x17b")
+        previous = view.until("Frame took 8 ms")
+        assert "Measure the first visible frame  · shell" in previous, previous
+        view.press(DETAILS)
+        view.until("Item     r1")
+        view.press(ESC, b"\x17b")
+        view.until("No earlier result")
+        view.resize(10, 56)
+        view.press(b"\x1b[5~")
+        history = view.until("Reading history")
+        assert "running · Review" in history.splitlines()[0], history
+        (directory / "complete").write_text("go")
+        pinned = view.until("○ ready")
+        assert "New output" in pinned and "unsent draft" in pinned, pinned
+        assert "running ·" not in pinned.splitlines()[0], pinned
+        view.press(b"\x1b[F")
+        assert "seen " not in view.until("Finished reviewing").splitlines()[0]
+        view.resize(22, 96)
+        row, col = view.find("Finished reviewing")
+        view.send(f"\x1b[<0;{col};{row}M\x1b[<32;{col+7};{row}M\x1b[<0;{col+7};{row}m".encode())
+        actions = view.until("^Y copy").splitlines()[-1]
+        assert "F2 read" in actions, actions
+        view.click("^Y copy")
+        view.until("Copied")
+        assert json.loads((directory / "copy.json").read_text())["text"] == "Finished"
+        view.click("F2 read")
+        view.until("Speech finished")
+        assert json.loads((directory / "tts.json").read_text())["text"] == "Finished"
+        view.press(ESC)
+        assert "^Y copy" not in view.lines()[-1]
+        view.press(b"\x17caway\r")
+        summary = view.until("1 finished")
+        assert "unsent draft" in summary and "to return" not in summary, summary
+        view.press(b"\x17caway\r")
+        view.until("Away · /away to return")
+        view.press(b"\x17caway\r")
+        view.until("No slot changes")
+        classic = original.until("Finished reviewing")
+        assert "original draft" in classic and "Missing fixture" not in classic, classic
+        original.press(b"\x15")
+        original.detach()
+        view.press(ESC, b"\x17b")
+        view.until("Found the earlier run")
+        assert "Received" not in cli("show", "1")
+        view.press(b"\x15")
+        view.detach()
+    finally:
+        cli("stop", "--force")
+        env["ROOST_LAYOUT"] = "classic"
+        del env["TOOLS_BUSY"]
+        (directory / "complete").unlink(missing_ok=True)
+
+
+def away_roster():
+    """Only changed slots count; a pre-existing ready one is not a completion."""
+    cli("start")
+    try:
+        cli("ask", "hold")
+        cli("ask", "already")
+        check(2, "Completed already")
+        view = View("attach", "1")
+        view.until("working")
+        view.press(b"/away\r")
+        view.until("Away · /away to return")
+        cli("send", "1", "finish")
+        check(1, "Completed finish")
+        cli("ask", "fail")
+        check(3, "Fixture failure")
+        cli("ask", "review")
+        view.until("1 waiting")
+        view.press(b"/away\r")
+        view.until("Away · 1 finished · 1 needs input · 1 failed")
+        view.detach()
+    finally:
+        cli("stop", "--force")
+
+
 def test():
+    # A PTY read may split either the positioning sequence or a UTF-8 cell.
+    for split in range(1, 15):
+        panel = Screen(1, 7)
+        frame = "abcdefg\x1b[2G│xyz│".encode()
+        panel.feed(frame[:split])
+        panel.feed(frame[split:])
+        assert "".join(panel.grid[0]) == "a│xyz│g", (split, panel.grid)
     env.update(ROOST_PROVIDER=str(Path(__file__).resolve()), TOOLS_SIGNAL=str(directory))
+    (directory / "tts").symlink_to(root / "tests/helper.py")
+    env["ROOST_TTS"] = str(directory / "tts")
+    default_layout()
+    del env["ROOST_TTS"]
+    busy()
     plain()
     single()
     large()
     del env["ROOST_PROVIDER"]
+    away_roster()
     run("codex")
     env.update(HOME=str(directory), CLAUDE_CONFIG_DIR=str(directory / "config"),
                ROOST_PROVIDER=str(binary.with_name("roost-claude")),

@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 1 ]; then
+    echo 'usage: longhand ext join BINDING' >&2
+    exit 2
+fi
+
+# Check the lookup before streaming. Only IDs, never bodies, go in a variable.
+members=$("$LONGHAND" members "$1")
+printf '%s\n' "$members" | while IFS= read -r ref; do
+    "$LONGHAND" text "$ref" </dev/null || {
+        printf 'join: stopped at member %s\n' "$ref" >&2
+        exit 1
+    }
+done

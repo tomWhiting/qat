@@ -31,10 +31,26 @@ const COMMANDS: &[Command] = &[
     Command("keys", Bare, "Edit keybindings"),
     Command("skills", Bare, "Browse provider skills"),
     Command(
-        "touchstone",
+        "longhand",
         Optional("ACTION"),
-        "Keep, review or assign from a passage",
+        "Keep or review a Touchstone",
     ),
+    Command(
+        "note",
+        Optional("selection"),
+        "New Markdown note · blank or copy highlighted text",
+    ),
+    Command(
+        "comment",
+        Required("TEXT"),
+        "Keep a Markdown note with highlighted text without sending",
+    ),
+    Command(
+        "comments",
+        Optional("TEXT"),
+        "Find comments by literal text, or on the exact selection",
+    ),
+    Command("touchstone", Optional("ACTION"), "Keep or review a passage"),
     Command("subagents", Bare, "Show subagents and background tasks"),
     Command(
         "voice",
@@ -51,6 +67,7 @@ const COMMANDS: &[Command] = &[
         Required("METHOD [JSON]"),
         "Run a native request · may change provider state",
     ),
+    Command("away", Bare, "Start or finish an away summary"),
     Command("record", Bare, "Start or stop timing capture"),
     Command("reload", Bare, "Reload keybindings"),
     Command("help", Bare, "Show keyboard shortcuts"),
@@ -89,7 +106,15 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
     if d.pasted
         && matches!(
             text.split_whitespace().next(),
-            Some("/call" | "/protocol" | "/touchstone")
+            Some(
+                "/call"
+                    | "/protocol"
+                    | "/touchstone"
+                    | "/longhand"
+                    | "/note"
+                    | "/comment"
+                    | "/comments"
+            )
         )
     {
         return Err("Type native commands directly · use // for literal text");
@@ -107,7 +132,12 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
         return Err("Only messages can be queued · // sends a literal slash");
     }
     let (name, arg) = body.split_once(' ').unwrap_or((body, ""));
-    let arg = arg.trim();
+    // A Markdown note can end in two spaces (a hard line break).
+    let arg = if name == "comment" && !arg.trim().is_empty() {
+        arg
+    } else {
+        arg.trim()
+    };
     let Command(op, args, _) = COMMANDS
         .iter()
         .find(|c| c.0 == name)
@@ -118,6 +148,7 @@ fn parse(d: &Draft, queue: bool) -> Result<(&'static str, &str), &'static str> {
         _ => {}
     }
     match *op {
+        "note" if !matches!(arg, "" | "selection") => Err("Use /note or /note selection"),
         "allow" | "deny" | "answer" => Ok(("answer", body)),
         "resume" if d.pasted && arg.is_empty() => Err("Expected a thread ID"),
         "resume" | "fork" if arg.chars().any(char::is_whitespace) => Err("Expected one ID"),
@@ -604,6 +635,11 @@ impl View {
             return;
         }
         let accepted = self.execute(op, &value);
+        // A rejected or cancelled private write must leave the note editable.
+        if accepted && op == "comment" {
+            self.jobs.last_mut().unwrap().comment = Some(self.drafts[&slot].text.clone());
+            return;
+        }
         if accepted {
             self.menu = Menu::default();
             let d = self.drafts.get_mut(&slot).unwrap();
@@ -648,12 +684,26 @@ impl View {
                 true
             }
             "keys" => self.start_job(Task::Keys, ""),
+            "note" => self.new_note(value == "selection"),
+            "selection-note" => self.new_note(true),
+            "comments" if value.is_empty() => self.touchstone("comments"),
+            "comments" => self.touchstone(&format!("find-comments {value}")),
+            "comment" => self.touchstone(&format!("comment {value}")),
             "keep-touchstone" => self.touchstone("keep"),
             "review-touchstone" => self.touchstone("preview"),
-            "touchstone" => self.touchstone(value),
+            "touchstone" | "longhand" => self.touchstone(value),
             "subagents" => self.start_job(Task::Activity, ""),
             "protocol" => self.inspect_protocol(value),
             "call" => self.start_job(Task::Call, value),
+            "away" => {
+                if self.closed || !self.offline.is_empty() {
+                    self.notice = "Away summary needs a connected host".into();
+                    return false;
+                }
+                self.sample_away = true;
+                self.refresh = true;
+                true
+            }
             "record" => self.toggle_record(),
             "voice" if matches!(value, "" | "mic" | "mic voicecore" | "read") => {
                 self.palette = palette::Palette::field(self, op);
@@ -759,6 +809,7 @@ mod tests {
             "/resum",
             "/name",
             "/save now",
+            "/note unwanted",
             "/modelx ai",
             "/resume x y",
             "/allow ",
@@ -784,8 +835,26 @@ mod tests {
     }
 
     #[test]
+    fn comments_with_words_is_never_a_chat_or_a_queue_operation() {
+        assert_eq!(parse(&typed("/comments"), false), Ok(("comments", "")));
+        let search = typed("/comments first  /new");
+        assert_eq!(parse(&search, false), Ok(("comments", "first  /new")));
+        assert!(parse(&search, true).is_err());
+    }
+
+    #[test]
     fn pasted_native_commands_neither_execute_nor_leak_into_chat() {
-        for text in ["/call get_usage", "/protocol auth", "/touchstone keep"] {
+        for text in [
+            "/call get_usage",
+            "/protocol auth",
+            "/touchstone keep",
+            "/longhand keep",
+            "/note",
+            "/note selection",
+            "/comment never send this",
+            "/comments",
+            "/comments private words",
+        ] {
             let mut d = typed(text);
             d.pasted = true;
             assert!(parse(&d, false).is_err());

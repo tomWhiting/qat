@@ -215,11 +215,17 @@ impl Message {
     }
     pub(super) fn line(&self) -> Line<'_> {
         if self.folded {
-            plain(self.body.lines().next().unwrap_or(""), self.cols)
-        } else if self.styled.is_empty() && !self.tool() {
+            return plain(self.body.lines().next().unwrap_or(""), self.cols);
+        }
+        let line = if self.styled.is_empty() && !self.tool() {
             plain(self.shown(), self.cols)
         } else {
             Line::new(&self.styled, self.cols, Label::Off).with_breaks()
+        };
+        if self.tool() || matches!(self.kind.as_str(), "agent" | "you") {
+            line.with_word_wrap()
+        } else {
+            line
         }
     }
 }

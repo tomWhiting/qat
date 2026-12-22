@@ -23,6 +23,30 @@ def test():
         t.expect(b"^W c Commands")
         termios.tcsetwinsize(t.s, (22, 150))
         assert not path.exists()
+        # Only a paused leader needs a menu. Esc consumes the leader alone.
+        t.send(b" ")
+        menu = t.expect(b"b Branch", plain=True)
+        assert b"Agents" in menu and b"Dictate" in menu, menu[-800:]
+        t.send(b"\x1b")
+        t.expect(b"\x1b[20;4H\x1b[?25h")
+        t.send(b"?leader")
+        t.expect(b"Space a", plain=True)
+        t.send(b"\x1b")
+        t.expect(b"\x1b[20;4H\x1b[?25h")
+        t.send(b" f")
+        t.expect(b"Conversations")
+        t.send(b"\x1b")
+        t.expect(b"Message agent")
+        t.send(b" n-text")  # No notes browser: retain the ordinary leading space.
+        t.expect(b" n-text", plain=True)
+        t.send(b"\x15")
+        t.send(b"  d")
+        t.expect(b"\x1b[20;6H\x1b[?25h")  # one literal space then d
+        t.send(b"\x15 x a")
+        t.expect(b" x a", plain=True)
+        t.send(b"\x15 \x1b[200~ d a b\x1b[201~")
+        t.expect(b" d a b", plain=True)
+        t.send(b"\x15")
         t.send("café".encode())
         t.expect("café".encode(), plain=True)
         t.send(b"\x17cedit keybindings\r")
@@ -30,11 +54,19 @@ def test():
         assert (home / "opened").read_text() == str(path)
         assert "# Option-Left = word-left" in path.read_text()
         assert not path.stat().st_mode & 0o077
-        active = "Ctrl-W z = help\nEnter = newline\nCtrl-Q = send\n"
+        active = "Leader = ;\nCtrl-W z = help\nEnter = newline\nCtrl-Q = send\n"
         path.write_text(active)
         t.send(b"\x17creload keybindings\r")
         frame=t.expect(b"^W z help",plain=True)
         assert b"^W z help" in frame and b"F1 help" not in frame, frame[-450:]
+        t.send(b"\x13;f")  # stash, then the new leader
+        t.expect(b"Conversations")
+        t.send(b"\x1b")
+        t.expect(b"Message agent")
+        t.send(b" d-leader-changed")
+        t.expect(b" d-leader-changed", plain=True)
+        t.send(b"\x15\x13")
+        t.expect("café".encode(), plain=True)
         t.send(b"\x17zstash")
         t.expect(b"Recover a saved draft",plain=True)
         t.send(b"\x15send")
@@ -46,6 +78,7 @@ def test():
         t.send(b"\x1b")
         t.expect(b"\x1b[20;8H\x1b[?25h")
         for invalid, message in (
+            ("Leader = a", b"invalid leader"),
             ("Enter = send\nCtrl-M = clear", b"duplicate or overlapping chord"),
             ("x" * 65537, b"exceeds 64 KiB"),
         ):
@@ -69,7 +102,7 @@ def test():
         sent = check(1, "Completed café")
         assert "café\n東京!" in sent and "birds" not in sent, sent
         t.detach()
-        print("Edit, reload, conflict recovery, live shortcuts and Unicode word editing OK")
+        print("Leader, literal input, paste, edit, reload, conflict recovery, live shortcuts and Unicode word editing OK")
     finally:
         cli("stop", "--force")
 

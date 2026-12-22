@@ -1,6 +1,6 @@
 # Assignment 1 · History and files
 
-Work in `/Users/deanwhiting/Developer/seats/astra/qat/touchstone/history/`.
+Work in `touchstone/history/`.
 Read [conventions](../AGENTS.md), [the storage experiment](../SPEC.md#the-storage-experiment),
 [shared values](../lib.rs) and [A–F](../fixtures/README.md). Other contributors
 own execution and Roost. This assignment owns the history library, its

@@ -205,7 +205,10 @@ impl Picker {
                 if i == self.index { "\x1b[7m" } else { RESET },
                 &format!(
                     "  {:<6} {state:<9} {age:>5}  {}   {dir}  {}  {}",
-                    m.provider, m.title, m.state, m.thread
+                    roost_client::launch::display_key(&m.provider),
+                    m.title,
+                    m.state,
+                    m.thread
                 ),
             )?;
         }
@@ -316,7 +319,10 @@ impl Picker {
             "Tab attention   ^F saved   "
         };
         let filter = String::from_utf8_lossy(&self.filter.text);
-        let prefix = format!("  {title}   › {filter}    {}   ", self.provider);
+        let prefix = format!(
+            "  {title}   › {filter}    {}   ",
+            roost_client::launch::display_key(&self.provider)
+        );
         let mut front = format!("{prefix}{hint}");
         if self.device {
             let col = table::width(front.as_bytes(), w) + 1;

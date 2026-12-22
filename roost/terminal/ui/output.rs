@@ -128,12 +128,7 @@ impl View {
                 break;
             }
         }
-        for (&id, page) in &mut output.pages {
-            if page.held() && !(first..=last).contains(&id) {
-                page.release();
-            }
-        }
-        window::trim(&mut output.pages, first..=last, None);
+        window::trim(&mut output.pages, first..=last, |_| false);
         self.scroll = 0;
         let keys = "  ↑ ↓ PgUp PgDn scroll   Shift-PgUp start   End end   Esc back";
         field(rows, h - 1, w, DIM, keys)

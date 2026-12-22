@@ -13,6 +13,7 @@ impl View {
         focus: bool,
     ) -> io::Result<()> {
         self.targets.clear();
+        self.pulse_at = None;
         let h = size.rows.max(1);
         let w = size.cols.clamp(1, 1024);
         let old_skip = self.pointer.skip;
@@ -30,6 +31,7 @@ impl View {
         // before anything of the view is borrowed to draw it.
         if h >= 6
             && w >= 20
+            && self.note.is_none()
             && self.output.is_none()
             && self.details.is_none()
             && self.find.is_none()
@@ -40,6 +42,8 @@ impl View {
         }
         if h < 6 || w < 20 {
             field(&mut rows, 0, w, GOLD, "Resize terminal")?
+        } else if let Some(note) = self.note.as_mut() {
+            self.cursor = note.draw(&mut rows, &mut self.pointer, focus)?;
         } else if self.output.is_some() {
             self.paint_output(&mut rows, w, h)?;
         } else if let Some((id, offset)) = self.details {
@@ -69,6 +73,8 @@ impl View {
             let accent = identity::accent(self.slot);
             let bars = chrome::Bars {
                 toolbar: &self.keymap.toolbar(),
+                running: self.running.latest(),
+                selected: self.selection.selected(),
                 meta: &self.meta,
                 slot: self.slot,
                 agent,
@@ -80,16 +86,22 @@ impl View {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("/"),
-                provider: self.provider.split_whitespace().next().unwrap_or(""),
+                provider: roost_client::launch::display_key(
+                    self.provider.split_whitespace().next().unwrap_or(""),
+                ),
                 empty: d.text.is_empty() && !d.listening(),
                 demo: self.demo,
                 auto: d.auto,
                 voice: self.voice,
+                recording: self.mic.is_some(),
                 activity: self.activity,
                 online: self.offline.is_empty(),
                 focus,
                 interactive: self.find.is_none() && self.reply.is_none(),
             };
+            if chrome::show_pulse(w) && self.offline.is_empty() {
+                self.pulse_at = m.pulse.quiet_at(Instant::now());
+            }
             self.pointer.chrome.1 = self.hover;
             bars.paint(&mut rows, 0, w, &mut self.pointer.chrome)?;
             let replying = self.reply.is_some();
@@ -133,7 +145,8 @@ impl View {
             self.pointer.first = first;
             self.pointer.skip = skip;
             let visible = first - gap - 3;
-            let menu_height = menu.height(visible);
+            let leader_height = self.leader.height(w, visible, &self.provider);
+            let menu_height = leader_height.max(menu.height(visible));
             let visible = visible - menu_height;
             self.page_rows = visible;
             self.reach.shown = None;
@@ -179,6 +192,7 @@ impl View {
                                 "agent" => accent,
                                 "error" | "request" => GOLD,
                                 _ if msg.alert => GOLD,
+                                _ if msg.tool() => RESET,
                                 _ => DIM,
                             };
                             let marker = if self.selected == Some(id) && msg.focus.is_none() {
@@ -230,22 +244,18 @@ impl View {
                         }
                     }
                 }
-                // Text read from a file is held only while it is on screen
-                // or chosen. Everything else can be read again.
-                let chosen = self.selected;
-                for (&id, m) in &mut self.messages {
-                    if m.held() && !(first..=last).contains(&id) && chosen != Some(id) {
-                        m.release();
-                    }
-                }
-                // A page that the screen has left is made again if a walk
-                // comes back to it. A selection keeps the pages it spans.
-                if self.selection.idle() {
-                    window::trim(&mut self.messages, first..=last, chosen);
-                }
+                window::trim(
+                    &mut self.messages,
+                    first..=last,
+                    self.selection.pin(self.selected),
+                );
                 self.reach.shown = Some((first, last));
             }
-            menu.draw(&mut rows, w, visible + 1, menu_height)?;
+            if leader_height > 0 {
+                leader::Leader::draw(&mut rows, w, visible + 1, leader_height, &self.provider)?;
+            } else {
+                menu.draw(&mut rows, w, visible + 1, menu_height)?;
+            }
             self.scroll = 0;
             let status = if !self.offline.is_empty() {
                 self.offline.clone()
@@ -261,12 +271,45 @@ impl View {
                 "Draft too large · Ctrl-U to clear".into()
             } else if self.question != "0" {
                 format!("Request {} waiting · Ctrl-G review", self.question)
-            } else if anchor.is_some() {
-                "Reading history · End to follow".into()
+            } else if self.away.active() {
+                "Away · /away to return".into()
             } else if self.clipped {
                 "Recent items only · older entries evicted".into()
             } else {
                 String::new()
+            };
+            // The selected tool's description can last for an entire turn.
+            // Keep the live edge and pending work visible ahead of that text.
+            let status = if anchor.is_some() && !replying && self.offline.is_empty() {
+                let hint = if m.revision > m.read {
+                    "↓ New output"
+                } else {
+                    "Reading history"
+                };
+                if chrome::quiet() && w < 38 {
+                    let short = if m.revision > m.read {
+                        "↓ New output"
+                    } else {
+                        "History"
+                    };
+                    format!("{short} · End")
+                } else if chrome::quiet() {
+                    format!("{hint} · End to follow  {status}")
+                } else {
+                    format!("{hint} · End to follow · {}  {status}", m.state)
+                }
+            } else {
+                status
+            };
+            let status = if m.queued > 0 && self.offline.is_empty() {
+                let pause = if m.state == "paused" {
+                    " · paused · /dequeue to resume"
+                } else {
+                    ""
+                };
+                format!("{} queued{pause}  {status}", m.queued)
+            } else {
+                status
             };
             let status = if let Some((slot, label)) = self.mic {
                 if self.notice.is_empty() {
@@ -287,7 +330,7 @@ impl View {
             } else {
                 status
             };
-            field(
+            composer_line(
                 &mut rows,
                 first - gap - 2,
                 w,
@@ -303,6 +346,12 @@ impl View {
                         format!("  Read only · {agent}")
                     } else if replying {
                         format!("  Reply #{0} {agent}", self.slot)
+                    } else if chrome::quiet() {
+                        if status.is_empty() {
+                            format!("  → {agent}")
+                        } else {
+                            String::new()
+                        }
                     } else if w < 45 {
                         format!(" #{} {agent}", self.slot)
                     } else {
@@ -322,6 +371,12 @@ impl View {
                     };
                     if status.is_empty() {
                         target
+                    } else if target.is_empty() {
+                        if w < 38 {
+                            format!(" {status}")
+                        } else {
+                            format!("  {status}")
+                        }
                     } else {
                         format!("{target}  ─  {status}")
                     }
@@ -355,4 +410,34 @@ impl View {
         }
         Ok(())
     }
+}
+
+/// Continue the composer label with a low-contrast rule. Reuse its existing
+/// row and pointer target; clipped labels and small panes keep all their cells.
+fn composer_line(
+    rows: &mut impl RowSink,
+    index: usize,
+    width: usize,
+    style: &str,
+    text: &str,
+) -> io::Result<()> {
+    if !chrome::quiet() || width < 38 || text.chars().any(char::is_control) {
+        return field(rows, index, width, style, text);
+    }
+    let used = table::width(text.trim_end().as_bytes(), width + 2);
+    if used + 8 > width {
+        return field(rows, index, width, style, text);
+    }
+    let mut row = rows.writer(index)?;
+    row.write_all(style.as_bytes())?;
+    cell(&mut row, text.trim_end().as_bytes(), used, false)?;
+    row.write_all(b"  \x1b[0;38;5;240m")?;
+    let rule = "────────────────".as_bytes();
+    let mut bytes = (width - used - 3) * "─".len();
+    while bytes > 0 {
+        let n = bytes.min(rule.len());
+        row.write_all(&rule[..n])?;
+        bytes -= n;
+    }
+    row.write_all(b" \x1b[0m")
 }

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -56,7 +57,8 @@ read ready
         assert not (registry.stat().st_mode & 0o077)
         # Partial admissions never obstruct live work or a new launch.
         stalled.settimeout(4)
-        stalled.connect(str(registry/"daemon.sock"))
+        # Keep the checkout prefix out of the bounded Unix socket address.
+        stalled.connect(os.path.relpath(registry/"daemon.sock"))
         assert stalled.recv(4,socket.MSG_WAITALL)==b"\0\0\0\x0e"
         assert stalled.recv(14,socket.MSG_WAITALL)==b"roost-device/1"
         stalled.sendall(b"\0")
@@ -173,12 +175,23 @@ def test():
         cli("route", provider)
         history = cli("--provider", provider, "show", "1")
         assert expected in history and forbidden not in history and "private draft" not in history
+        direct = Terminal(provider)
+        direct.expect(expected.encode(), plain=True)
+        direct.detach()
     hosts = json.loads(cli("device"))["hosts"]
     assert len(hosts) == 2 and len({h["path"] for h in hosts}) == 2, hosts
     assert all(Path(h["cwd"]).resolve() == directory for h in hosts), hosts
     assert {h["provider"]: [s["agent"] for s in h["slots"]] for h in hosts} == {
         "codex": ["Linnet"], "claude": ["Jackdaw"]
     }, hosts
+    # Both providers use slot 1. The bare picker must keep the host identity.
+    other = Terminal()
+    frame = other.expect("╯".encode())
+    assert b"Linnet" in frame and b"Jackdaw" in frame
+    other.send(b"Jackdaw\r")
+    other.expect(b"Message Jackdaw")
+    other.detach()
+    assert len(json.loads(cli("--provider","claude","list","--json"))["slots"]) == 1
     t.send(b"\x17cdevice\r")
     t.expect(b"Device sessions")
     t.send(b"Linnet\r")
@@ -206,6 +219,10 @@ def test():
         assert "distinct marker" in remote("show","1")
         assert "distinct marker" not in cli("show","1")
         remote("name","1","Wren")
+        t.expect(b"Message Wren")
+        t.send(b" a")
+        t.expect(b"Device sessions")
+        t.send(b"\x1b")
         t.expect(b"Message Wren")
         t.send(b"\x10\x07")
         t.expect(b"Device sessions")

@@ -1,6 +1,10 @@
 //! A client asks for what this history keeps. Each request names its session
 //! and gets one private reply. Reading never dispatches work, and no request
 //! here starts a turn or contacts a provider.
+mod notes;
+mod search;
+pub use search::find as find_comments;
+
 use super::{Fields, History, Result, bad, object, quote, records};
 use lodestone_json::Value;
 use std::{env, fmt::Write as _, ops::Range};
@@ -55,22 +59,42 @@ fn answer(packet: &str) -> Result<String> {
     // Join a prompt that is still being published. Never hold its lock
     // while reading or across the write below.
     drop(records::lock(&h)?);
-    let current = argument
-        .split_whitespace()
-        .next()
-        .is_some_and(|id| id.contains("@current"));
-    if matches!(action.as_str(), "append" | "messages") || (action == "open" && current) {
-        h.saves()?;
-    }
     match action.as_str() {
         "" | "list" => list(&h, &argument),
-        "messages" => {
-            let offset = if argument.is_empty() {
-                0
-            } else {
-                argument.parse().map_err(|_| bad("Use messages [OFFSET]"))?
-            };
-            Ok(format!("{}\n{}", h.root().display(), h.messages(offset)?))
+        "messages" => messages(&h, &argument),
+        "find-comments" | "older-comments" => {
+            if request.get("selection").is_some() {
+                return Err(bad("Use comments for a selection, find-comments for text"));
+            }
+            search::find(&h, &argument, action == "older-comments")
+        }
+        "new-note" => {
+            if request.get("selection").is_some() {
+                return Err(bad("Use comment to attach a note to a selection"));
+            }
+            notes::create(&h, &argument)
+        }
+        "read-note" => notes::preview(&h, &argument),
+        "edit" => notes::open(&h, &argument),
+        "revise" | "note-copy" => notes::save(&h, &argument, action == "note-copy"),
+        "comments" | "comment" => {
+            let selection = request
+                .get("selection")
+                .ok_or_else(|| bad("Select conversation text first"))?;
+            let inputs = selected(&h, selection)?;
+            let sources = inputs.iter().map(source).collect::<Vec<_>>();
+            if action == "comments" {
+                if !argument.is_empty() {
+                    return Err(bad("Select conversation text first"));
+                }
+                return notes::matching(&h, &sources);
+            }
+            let (id, note) = h.comment(&sources, &argument)?;
+            Ok(format!(
+                "Comment saved {id}\nMarkdown {}\n{}",
+                note.revision,
+                h.root().join(note.path).display()
+            ))
         }
         "keep" => {
             let inputs = if argument.contains('/') {
@@ -86,17 +110,41 @@ fn answer(packet: &str) -> Result<String> {
             Ok(format!("Kept {}", h.keep(&sources)?))
         }
         "open" | "preview" => open(&h, &action, &argument),
+        "before" | "fork" => h.branch_turn(&argument, action == "before"),
+        "branch" => {
+            if !binding(&argument)
+                || records::field(&h.description(&argument)?, "Members: ").is_none()
+            {
+                return Err(bad("Choose a kept passage to branch from"));
+            }
+            let inputs = resolve(&h, &argument)?;
+            let [one] = inputs.as_slice() else {
+                return Err(bad("Choose one message or passage to branch from"));
+            };
+            h.read(&source(one))?;
+            h.branch_session(&source(one), &argument)
+        }
         "append" => append(&h, &argument),
         "draft" => Err(bad(
-            "No unsent draft · Touchstone writes each prompt to the history before delivery",
+            "No unsent draft · Longhand writes each prompt to the history before delivery",
         )),
         "work" | "agent" | "cancel" | "accept" | "decline" => Err(bad(&format!(
-            "Touchstone does not offer {action} to a client · ask in the conversation to start work from a kept reference"
+            "Longhand does not offer {action} to a client · ask in the conversation to start work from a kept reference"
         ))),
         _ => Err(bad(
-            "Expected list, open, preview, keep, path, messages or append",
+            "Expected list, open, preview, keep, comment, comments, find-comments, older-comments, new-note, read-note, edit, revise, note-copy, branch, before, fork, path, messages or append",
         )),
     }
+}
+
+fn messages(h: &History, argument: &str) -> Result<String> {
+    let offset = if argument.is_empty() {
+        0
+    } else {
+        argument.parse().map_err(|_| bad("Use messages [OFFSET]"))?
+    };
+    h.saves()?;
+    Ok(format!("{}\n{}", h.root().display(), h.messages(offset)?))
 }
 
 /// The one rule for what counts as a turn's answer, whoever asks. The
@@ -212,7 +260,7 @@ fn source((pin, span): &Input) -> Source<'_> {
     }
 }
 
-fn range(text: &str) -> Result<Range<usize>> {
+pub fn range(text: &str) -> Result<Range<usize>> {
     let invalid = || bad("Expected a nonempty byte range START..END");
     let (a, b) = text.split_once("..").ok_or_else(invalid)?;
     let a = a.parse().map_err(|_| invalid())?;
@@ -421,6 +469,27 @@ impl Receipt {
     }
 }
 
+// Resolve the entire request before capturing an editor save. A private
+// read of one document is not a conversation-wide publication boundary.
+fn current(reference: &str) -> bool {
+    reference
+        .split(':')
+        .next()
+        .is_some_and(|id| id.ends_with("@current"))
+}
+
+fn capture(h: &History, target: &mut Input) -> Result<()> {
+    let tip = h.tip(h.branch())?;
+    target.0 = h.capture(
+        h.branch(),
+        &Source {
+            revision: &tip,
+            ..target.0.source()
+        },
+    )?;
+    Ok(())
+}
+
 fn open(h: &History, action: &str, argument: &str) -> Result<String> {
     let (latest, page);
     let id = if action == "preview" && argument.is_empty() {
@@ -443,7 +512,12 @@ fn open(h: &History, action: &str, argument: &str) -> Result<String> {
         if action == "preview" {
             return Receipt::load(h, id)?.preview(h, id);
         }
-        for input in resolve(h, id)? {
+        let mut inputs = resolve(h, id)?;
+        if action == "open" && current(id) {
+            let _guard = records::lock(h)?;
+            capture(h, &mut inputs[0])?;
+        }
+        for input in inputs {
             out.push('\n');
             out.push_str(&h.read(&source(&input))?);
         }
@@ -472,15 +546,21 @@ fn append(h: &History, argument: &str) -> Result<String> {
     let (from, to) = argument
         .split_once(' ')
         .ok_or_else(|| bad("Use append SOURCE DESTINATION"))?;
-    let inputs = resolve(h, from)?;
-    let [input] = inputs.as_slice() else {
+    let mut inputs = resolve(h, from)?;
+    let [input] = inputs.as_mut_slice() else {
         return Err(bad("Select one passage"));
     };
-    let targets = resolve(h, &format!("{to}@current"))?;
-    let current = source(&targets[0]);
+    let mut targets = resolve(h, &format!("{to}@current"))?;
+    let _guard = records::lock(h)?;
+    if current(from) {
+        capture(h, input)?;
+    }
     let src = source(input);
+    let text = h.read(&src)?;
+    capture(h, &mut targets[0])?;
+    let current = source(&targets[0]);
     let mut body = h.read(&current)?;
-    body.push_str(&h.read(&src)?);
+    body.push_str(&text);
     let pin = h.accept(h.branch(), &current, &src, &body)?;
     Ok(format!(
         "Saved {}\n{}",

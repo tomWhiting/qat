@@ -14,12 +14,15 @@ impl Palette {
             .clamp(20, if help { 112 } else { 82 });
         let height = if self.prompt {
             size.rows.clamp(6, 8)
+        } else if self.heading == "Roost" {
+            size.rows.saturating_sub(2).clamp(6, self.entries.len() + 4)
         } else {
             size.rows
                 .saturating_sub(2)
                 .clamp(6, if help { 32 } else { 16 })
         };
         let detail = help
+            || self.heading == "Roost"
             || self.link.is_some()
             || self.editor.overflow
             || !self.error.is_empty()
@@ -135,7 +138,12 @@ impl Palette {
             write!(out, "{edge}│\x1b[0m› ")?;
             if !self.prompt && self.editor.text.is_empty() {
                 write!(out, "\x1b[38;5;248m")?;
-                cell(out, b"Type to search", a.input_width, false)?;
+                let hint = if self.heading.starts_with("Comments") {
+                    "Filter these results"
+                } else {
+                    "Type to search"
+                };
+                cell(out, hint.as_bytes(), a.input_width, false)?;
             } else {
                 cell(
                     out,
@@ -195,12 +203,19 @@ impl Palette {
             let hint = if self.editor.overflow {
                 "Ctrl-U to reset · input too long or multiline"
             } else if !self.error.is_empty() {
-                self.error
+                &self.error
+            } else if self.heading == "Roost" {
+                if self.prompt {
+                    "Enter  Open session"
+                } else {
+                    "↑↓  Choose    Enter  Open"
+                }
             } else if self.prompt {
                 match current.unwrap().action {
                     Prompt("name" | "me") => "Enter  Save name",
                     Start(..) => "Enter  Open    Ctrl-O  Beside",
                     Prompt("protocol") => "Enter  Inspect",
+                    Prompt("comments") => "Enter  Search comments",
                     Prompt("resume") => "Enter  Open",
                     Assign("agent") => "Enter  Start agent",
                     Assign(_) => "Enter  Dispatch",
@@ -241,6 +256,9 @@ impl Palette {
                 (Assign(_), 2) => "Describe the task · sends only the chosen material".into(),
                 (Prompt("name" | "me"), 2) => "Enter a new name".into(),
                 (Prompt("resume"), 2) => "Paste or type the saved session ID".into(),
+                (Prompt("comments"), 2) => {
+                    "Literal text in original notes, working files and passages".into()
+                }
                 (Prompt("protocol"), 2) => "Optional filter · leave empty for all methods".into(),
                 (Start(..), 2) => "Enter or paste the absolute project directory".into(),
                 (Skill, 2) => "Optional instructions for this skill".into(),
@@ -253,7 +271,11 @@ impl Palette {
         if let Some(&(_, id)) = self.results.get(index) {
             let e = &self.entries[id];
             let unavailable;
-            let hint = if matches!(e.action, Unavailable) {
+            let hint = if matches!(e.action, OlderComments) {
+                "Enter"
+            } else if matches!(e.action, CommentMatch(_)) {
+                e.hint.get(..8).unwrap_or("")
+            } else if matches!(e.action, Unavailable) {
                 unavailable = if let Some((source, _)) = e.hint.rsplit_once(" · ")
                     && table::width(source.as_bytes(), w) + 30 <= w
                 {

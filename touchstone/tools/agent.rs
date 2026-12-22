@@ -1,6 +1,6 @@
 //! A launcher runs in the project. The same contract applies at the root
 //! and on worker branches. Keep prompts and replies where Shell can read them.
-use super::{History, Result, bad, profile, quote, records};
+use super::{Fields, History, Result, Value, bad, profile, provider, quote, records};
 use std::{env, fmt::Write as _, process::Command};
 
 pub fn launcher(h: &History, system: &str) -> Result<Command> {
@@ -10,14 +10,17 @@ pub fn launcher(h: &History, system: &str) -> Result<Command> {
     };
     cmd.env("TOUCHSTONE_HISTORY", h.root())
         .env("TOUCHSTONE_SYSTEM_PROMPT", system)
+        .env_remove("LONGHAND")
         .env_remove("TS_PENDING_SYSTEM")
         .env_remove("TS_PENDING_PROFILE")
         .env_remove("TOUCHSTONE_PROFILE");
     if env::var("TOUCHSTONE_PROFILE_TOOLS").as_deref() == Ok("[]") {
         cmd.env_remove("TOUCHSTONE_TOOLS");
     } else {
-        cmd.env_remove("TOUCHSTONE_PROFILE_TOOLS")
-            .env("TOUCHSTONE_TOOLS", env::current_exe()?);
+        if !provider::shell_only() {
+            cmd.env_remove("TOUCHSTONE_PROFILE_TOOLS");
+        }
+        cmd.env("TOUCHSTONE_TOOLS", env::current_exe()?);
     }
     Ok(cmd)
 }
@@ -67,4 +70,35 @@ pub fn assignment(
     let stdin = super::provider::prepare(&mut cmd, h, &input, selected, &mut facts)?;
     message(h, "user", &input, &facts)?;
     Ok((cmd, stdin))
+}
+
+// Route the background worker before it opens the branch. Its inference
+// process and any further assignments then inherit just that worker's route.
+pub fn route(cmd: &mut Command, args: Value<'_>) -> Result<String> {
+    let current = provider::name()?;
+    let name = args.text("provider")?;
+    let model = args.text("model")?;
+    if name.is_none() && model.is_none() {
+        return Ok(current);
+    }
+    if env::var_os("TOUCHSTONE_AGENT").is_some() {
+        return Err(bad("a custom launcher owns the Agent route"));
+    }
+    let target = provider::native(name.unwrap_or_else(|| current.clone()))?;
+    if target != current {
+        cmd.env("TOUCHSTONE_PROVIDER", &target)
+            .env_remove("TOUCHSTONE_MODEL");
+    }
+    if let Some(id) = model {
+        if !provider::catalog::valid_id(&id) {
+            return Err(bad("invalid Agent model"));
+        }
+        cmd.env("TOUCHSTONE_MODEL", id);
+    } else if target == "responses"
+        && target != current
+        && provider::catalog::configured_model().is_none()
+    {
+        return Err(bad("select a Responses model for the assignment"));
+    }
+    Ok(target)
 }

@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 
+mod saved;
+
 struct Active {
     chat: Live,
     history: Arc<History>,
@@ -24,8 +26,9 @@ struct Live {
     requested: String,
     resolved: String,
     provider: String,
+    receipts: String,
     child: Child,
-    output: io::BufReader<std::process::ChildStdout>,
+    output: Option<io::BufReader<std::process::ChildStdout>>,
 }
 #[derive(Default)]
 struct State {
@@ -36,6 +39,9 @@ type Sessions = Arc<State>;
 impl Drop for Live {
     fn drop(&mut self) {
         self.child.stdin.take();
+        // After a rejected frame the worker may still be writing. Waiting
+        // with the read end open would leave it blocked on a full pipe.
+        self.output.take();
         let _ = self.child.wait();
     }
 }
@@ -50,12 +56,14 @@ impl Live {
         Ok(Self {
             requested,
             resolved: String::new(),
+            receipts: String::new(),
             provider,
             child,
-            output,
+            output: Some(output),
         })
     }
     fn send(&mut self, run: &str, data: &str, retire: &mut Option<usize>) -> Result<String> {
+        self.receipts.clear();
         self.child
             .stdin
             .as_mut()
@@ -64,10 +72,20 @@ impl Live {
         let mut line = String::new();
         let reply = loop {
             line.clear();
-            if self.output.read_line(&mut line)? == 0 {
+            if self
+                .output
+                .as_mut()
+                .expect("live stdout")
+                .read_line(&mut line)?
+                == 0
+            {
                 return Err(bad("provider stopped, inspect history before retrying"));
             }
             let frame = object(line.trim_end())?;
+            if let Some(receipt) = frame.get("receipt") {
+                let _ = writeln!(self.receipts, "Responses: {}", super::raw(receipt));
+                continue;
+            }
             if let Some(number) = frame.get("retire") {
                 *retire = super::raw(number).parse().ok();
                 continue;
@@ -126,10 +144,15 @@ impl Live {
 // Earlier releases recorded it only on the user message.
 fn saved_route(event: Option<&str>) -> Result<(String, String)> {
     let Some(event) = event else {
-        return Ok((
-            super::provider::name()?,
-            env::var("TOUCHSTONE_MODEL").unwrap_or_default(),
-        ));
+        let provider = super::provider::name()?;
+        let model = if provider == "responses" {
+            super::provider::catalog::configured_model()
+                .map(|id| format!("responses/{id}"))
+                .ok_or_else(|| bad("Run longhand login and select a Responses model in /model"))?
+        } else {
+            env::var("TOUCHSTONE_MODEL").unwrap_or_default()
+        };
+        return Ok((provider, model));
     };
     let get = |key| {
         super::field(event, key)
@@ -137,7 +160,10 @@ fn saved_route(event: Option<&str>) -> Result<(String, String)> {
             .transpose()
     };
     let provider = get("Provider: ")?
-        .filter(|p| matches!(p.as_str(), "codex" | "claude"))
+        .filter(|p| {
+            matches!(p.as_str(), "codex" | "claude")
+                || (cfg!(target_os = "macos") && p == "responses")
+        })
         .ok_or_else(|| bad("Saved provider unavailable. Choose a model with /model."))?;
     let model = get("Requested-Model: ")?
         .or(get("Resolved-Model: ")?)
@@ -159,7 +185,18 @@ fn prior(
 ) -> Result<Prior> {
     let mut data = text.to_owned();
     let mut refs = String::new();
-    let route = super::provider::previous(h, pins, batch, &mut data, &mut refs)?;
+    // An edit of the first prompt has no previous messages to recover a
+    // route from. Its branch event records the route, never the old prompt.
+    let empty = pins.is_empty();
+    let mut route = super::provider::previous(h, pins, batch, &mut data, &mut refs)?;
+    if empty && route.is_none() {
+        let event = h.description(&h.tip(h.branch())?)?;
+        if super::field(&event, "Before: ").is_some()
+            && super::field(&event, "Provider: ").is_some()
+        {
+            route = Some(event);
+        }
+    }
     Ok(Prior { data, refs, route })
 }
 
@@ -194,7 +231,12 @@ fn prepare(
         None => history.context(|pins, batch| prior(history, text, pins, batch))?,
     };
     facts.push_str(&prior.refs);
-    let (provider, model) = if let Some(id) = choice {
+    let (provider, model) = if let Some(id) = choice.filter(|id| id.starts_with("responses/")) {
+        if !cfg!(target_os = "macos") {
+            return Err(bad("Responses requires macOS"));
+        }
+        ("responses".to_owned(), id.to_owned())
+    } else if let Some(id) = choice {
         // The list is a convenience. Look once more for a model it has not
         // seen, then let the conversation's own provider decide.
         let listed = {
@@ -400,6 +442,11 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
     )?;
     let path = history.post(&touchstone_history::stamp(0)?, &text)?;
     std::fs::hard_link(history.root().join(&path), &marker)?;
+    // A custom launcher can immediately call Follow and wait for this
+    // prompt. Finish setting up its process and pipes before the writer
+    // creates Git pipes. Never wait for the launcher before starting the
+    // writer, and still record the attempt if spawn itself failed.
+    let launch = live.is_none().then(|| run::start_capture(&mut cmd, &stdin));
     let mut retire = None;
     thread::scope(|scope| {
         let h = &history;
@@ -416,7 +463,9 @@ fn turn(run: &str, packet: &str, sessions: &Sessions) -> Result<()> {
             chat.send(run, &stdin, &mut retire)
                 .map(|reply| (true, "exit status: 0".to_owned(), reply, Ok(String::new())))
         } else {
-            run::capture(&mut cmd, stdin)
+            launch
+                .expect("custom launcher")
+                .and_then(|child| run::capture(child, stdin))
                 .map(|(status, out, err)| (status.success(), status.to_string(), out, err))
         };
         let posted = if let Ok((success, _, reply, errors)) = &output {
@@ -467,9 +516,12 @@ fn record_response(
                 "unknown"
             };
             let revision = committed?.revision;
-            let metadata = format!(
+            let mut metadata = format!(
                 "Observation: {answer}\nFailed-Prompt: {revision}\nDelivery: {delivery}\nExit: failed\n"
             );
+            if let Some(chat) = live {
+                metadata.push_str(&chat.receipts);
+            }
             agent::message(history, "failure", &error.to_string(), &metadata)?;
             return Err(error);
         }
@@ -486,6 +538,7 @@ fn record_response(
     let mut outcome = format!("Observation: {answer}\nExit: {status}\n");
     if let Some(chat) = live {
         chat.record(&mut outcome);
+        outcome.push_str(&chat.receipts);
     }
     if !success {
         use std::fmt::Write as _;
@@ -525,7 +578,7 @@ pub fn serve() -> Result<()> {
         r#","models""#
     };
     println!(
-        r#"{{"version":1,"provider":"touchstone","capabilities":["resume","references"{models}]}}"#
+        r#"{{"version":1,"provider":"touchstone","capabilities":["resume","history","recent","references","timeline"{models}]}}"#
     );
     io::stdout().flush()?;
 
@@ -540,13 +593,20 @@ pub fn serve() -> Result<()> {
         }
         let packet = object(&line)?;
         let run = quote(&packet.need("run")?);
-        let listing = packet.need("op")? == "models" && !models.is_empty();
+        let op = packet.need("op")?;
+        let listing = op == "models" && !models.is_empty();
         turns.retain(|job| !job.is_finished());
 
         let sessions = sessions.clone();
         turns.push(thread::Builder::new().spawn(move || {
-            if listing {
-                let data = sessions.models.lock().expect("model catalog").list();
+            if op == "history" {
+                respond(&run, saved::stream(&run, &line));
+            } else if listing || op == "sessions" {
+                let data = if listing {
+                    sessions.models.lock().expect("model catalog").list()
+                } else {
+                    saved::page(&line)
+                };
                 match data {
                     Ok(result) => {
                         println!(r#"{{"event":"control","run":{run},"result":{result}}}"#);
@@ -565,4 +625,31 @@ pub fn serve() -> Result<()> {
         let _ = t.join();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejected_frame_releases_a_worker_with_more_output() -> Result<()> {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '{}\\n'; exec /bin/dd if=/dev/zero bs=65536 count=16",
+        ])
+        .stderr(Stdio::null());
+        let mut live = Live::start(&mut cmd, String::new(), String::new(), 0)?;
+        let err = live
+            .send("1", "", &mut None)
+            .expect_err("reject a frame without an answer");
+        assert_eq!(err.to_string(), "missing answer");
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(live);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("worker blocked writing to abandoned pipe");
+        Ok(())
+    }
 }

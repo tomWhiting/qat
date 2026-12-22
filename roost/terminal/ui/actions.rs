@@ -141,22 +141,54 @@ impl View {
             self.notice = "Open a saved conversation first".into();
             return false;
         }
-        let request = if action == "keep" {
+        let comment = action.strip_prefix("comment ");
+        let request = if matches!(action, "keep" | "comments") || comment.is_some() {
             // With nothing chosen the backend decides what the last reply
             // is. A view never guesses from the items it happens to hold.
             let ids = match self.selection.references(&self.messages) {
                 Ok(Some(ids)) => Some(ids),
+                Ok(None) if action == "comments" => {
+                    self.notice =
+                        "Select conversation text first · or /comments TEXT to search".into();
+                    return false;
+                }
+                Ok(None) if comment.is_some() => {
+                    self.notice = "Select conversation text first".into();
+                    return false;
+                }
                 Ok(None) => self.selected.map(|id| window::id(id).to_string()),
                 Err(error) => {
                     self.notice = error.into();
                     return false;
                 }
             };
-            keep_request(thread, self.rev, ids.as_deref())
+            if let Some(note) = comment {
+                format!(
+                    "{thread}\tcomment {}@{} {note}",
+                    self.rev,
+                    ids.unwrap_or_default()
+                )
+            } else if action == "comments" {
+                format!(
+                    "{thread}\tcomments {}@{}",
+                    self.rev,
+                    ids.unwrap_or_default()
+                )
+            } else {
+                keep_request(thread, self.rev, ids.as_deref())
+            }
         } else {
             format!("{thread}\t{action}")
         };
-        self.start_job(Task::Touchstone, &request)
+        let edit = action.starts_with("edit ").then(|| thread.clone());
+        if !self.start_job(Task::Touchstone, &request) {
+            return false;
+        }
+        if let Some(thread) = edit {
+            self.hits.clear();
+            self.note = Some(Box::new(note::Note::opening(thread)));
+        }
+        true
     }
     pub(super) fn inspect_protocol(&mut self, filter: &str) -> bool {
         use std::fmt::Write as _;
@@ -190,16 +222,20 @@ impl View {
         self.private_page(&format!("{name}  {version}  ·  protocol"), page);
         true
     }
-    pub(super) fn start_job(&mut self, task: Task, query: &str) -> bool {
-        if matches!(
-            task,
-            Task::Search | Task::Call | Task::Activity | Task::Touchstone
-        ) && self.jobs.iter().any(|j| {
+    pub(super) fn private_job_pending(&self) -> bool {
+        self.jobs.iter().any(|j| {
             matches!(
                 j.task,
                 Task::Search | Task::Call | Task::Activity | Task::Touchstone
             )
-        }) {
+        })
+    }
+    pub(super) fn start_job(&mut self, task: Task, query: &str) -> bool {
+        if matches!(
+            task,
+            Task::Search | Task::Call | Task::Activity | Task::Touchstone
+        ) && self.private_job_pending()
+        {
             self.notice = "Already waiting for results · Esc stops waiting".into();
             return false;
         }
@@ -268,6 +304,7 @@ impl View {
         ) {
             Ok(job) => {
                 if task == Task::Dictate {
+                    self.notice.clear();
                     self.drafts.get_mut(&self.slot).unwrap().listen()
                 }
                 if task == Task::Recent {
@@ -312,6 +349,16 @@ impl View {
             };
             let job = self.jobs.remove(i);
             changed = true;
+            if job.task == Task::Copy && self.note.as_mut().is_some_and(|note| note.copied(&output))
+            {
+                continue;
+            }
+            if job.task == Task::Touchstone
+                && let Some(note) = self.note.as_mut()
+            {
+                note.complete(output);
+                continue;
+            }
             let data = match output {
                 Ok(s) => s,
                 Err(e) => {
@@ -370,6 +417,14 @@ impl View {
                         if job.deferred {
                             self.notice = "Touchstone updated · /touchstone to review".into();
                             continue;
+                        }
+                        if let Some(sent) = job.comment.as_deref()
+                            && data.starts_with("Comment saved ")
+                            && let Some(draft) = self.drafts.get_mut(&job.slot)
+                            && draft.text == sent
+                        {
+                            draft.accepted();
+                            self.menu = Default::default();
                         }
                         if data.starts_with("Touchstones · ") {
                             self.palette = Some(palette::Palette::documents(&data, &self.provider));
@@ -509,6 +564,15 @@ impl View {
             Input::Key(Key::F(2), _) => {
                 self.start_job(Task::Read, "");
             }
+            // Neither key should act on a hidden chat draft when a
+            // reader tries the note editor's baseline or save shortcut.
+            Input::Key(Key::F(3 | 4), _)
+                if self.hits.get(self.hit).is_some_and(|h| {
+                    h.private && h.kind == "Touchstone" && note::target(&h.text).is_some()
+                }) =>
+            {
+                self.notice = "Read only · e edits the note · Esc back to chat".into();
+            }
             Input::Key(Key::F(3), _) => {
                 self.start_job(Task::Dictate, "");
             }
@@ -555,6 +619,21 @@ impl View {
                     let request = format!("{action} {}", self.hits[self.hit].item);
                     if self.touchstone(&request) {
                         self.hits.clear();
+                    }
+                }
+                Input::Byte(key @ (b'o' | b'w' | b'e'))
+                    if self.hits[self.hit].private && self.hits[self.hit].kind == "Touchstone" =>
+                {
+                    let text = &self.hits[self.hit].text;
+                    if let Some(id) = note::target(text) {
+                        let current = text.starts_with("Current note ");
+                        let action = match key {
+                            b'o' if current => "preview",
+                            b'w' if !current => "read-note",
+                            b'e' => "edit",
+                            _ => return true,
+                        };
+                        self.touchstone(&format!("{action} {id}"));
                     }
                 }
                 Input::Byte(10 | 13) if self.hits[self.hit].private => self.hits.clear(),
@@ -623,7 +702,17 @@ impl View {
                 TEAL,
                 &format!("  {}  ·  slot {}", hit.kind, self.slot),
             )?;
-            field(rows, 1, w, DIM, "  Private view · outside chat history")?;
+            let label = if hit.kind == "Touchstone"
+                && hit.text.starts_with("Touchstone ")
+                && note::target(&hit.text).is_some()
+            {
+                "  Pinned version · not the working file · e edits the current note"
+            } else if hit.kind == "Touchstone" && hit.text.starts_with("Current note ") {
+                "  Working file · read only · ID names the original binding"
+            } else {
+                "  Private view · outside chat history"
+            };
+            field(rows, 1, w, DIM, label)?;
         } else {
             field(
                 rows,
@@ -671,14 +760,24 @@ impl View {
         let hint = if !self.notice.is_empty() {
             &self.notice
         } else {
-            self.pointer.bar =
-                if self.hits[self.hit].private && !self.hits[self.hit].item.is_empty() {
-                    "  a Accept   d Decline   Page Up/Down scroll   Esc back"
-                } else if self.hits[self.hit].private {
-                    "  Page Up/Down scroll   ^Y copy   Esc back"
+            self.pointer.bar = if self.hits[self.hit].private
+                && !self.hits[self.hit].item.is_empty()
+            {
+                "  a Accept   d Decline   Page Up/Down scroll   Esc back"
+            } else if self.hits[self.hit].kind == "Touchstone"
+                && self.hits[self.hit].private
+                && note::target(&self.hits[self.hit].text).is_some()
+            {
+                if self.hits[self.hit].text.starts_with("Current note ") {
+                    "  o original   e edit current note   Page Up/Down scroll   ^Y copy   Esc back"
                 } else {
-                    "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
-                };
+                    "  w working file   e edit current note   Page Up/Down scroll   ^Y copy   Esc back"
+                }
+            } else if self.hits[self.hit].private {
+                "  Page Up/Down scroll   ^Y copy   Esc back"
+            } else {
+                "  ↑ ↓ matches   Enter open   f fork   F2 read   ^Y copy   Esc back"
+            };
             self.pointer.bar
         };
         field(rows, h - 1, w, GOLD, hint)

@@ -1,5 +1,6 @@
 """Cold start beside a device daemon predating Touchstone, without inference."""
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -26,7 +27,8 @@ def test(ts):
     registry.mkdir(mode=0o700)
     env.update(HOME=str(directory), ROOST_DEVICE_DIR=str(registry), ROOST_TOUCHSTONE=str(ts))
     with socket.socket(socket.AF_UNIX) as listener:
-        listener.bind(str(registry / "daemon.sock"))
+        # Keep the checkout prefix out of the bounded Unix socket address.
+        listener.bind(os.path.relpath(registry / "daemon.sock"))
         listener.listen()
         listener.settimeout(6)
         for reply in (b"device runtime limit reached", b"invalid runtime request", b"invalid host address"):
@@ -45,7 +47,9 @@ def test(ts):
                 snapshot = json.loads(cli("--provider","touchstone","start","--json"))
                 assert Path(snapshot["path"]).name == ("touchstone.sock" if reply == b"invalid host address" else "host.sock")
                 caps = subprocess.check_output([binary, "--provider", "touchstone", "capabilities"],
-                    cwd=directory, env=dict(env, CODEX_TOOL_CALL_ID="another-invocation"), timeout=5)
+                    cwd=directory, env=dict(env, CODEX_TOOL_CALL_ID="another-invocation",
+                                            CODEX_SESSION_ID="client", CODEX_THREAD_ID="thread",
+                                            CODEX_VERSION="new-client"), timeout=5)
                 assert b"managed" in caps
                 wrong = subprocess.run([binary, "--provider","touchstone","list"], cwd=directory,
                     env=dict(env, TOUCHSTONE_HOME=str(directory/"other")), capture_output=True,timeout=5)

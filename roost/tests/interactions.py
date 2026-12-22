@@ -16,7 +16,7 @@ def live_edits():
         check(1,"Completed seed")
         t=Terminal("attach","1")
         t.expect(b"1/1")
-        t.send(b"\x17d")
+        t.send(b" d")
         t.expect("green café".encode(),plain=True)
         t.send(b"\x01"+b"\x1b[1;2C"*5+b"blue")
         t.expect("blue café".encode(),plain=True)
@@ -159,6 +159,28 @@ def interactions():
         speech=json.loads((directory/"tts.json").read_text())
         assert speech["text"]=="priv", speech
         t.send(b"\x1b")
+        # The indentation belongs to the line too. Cross a spacer and a
+        # heading into the next message, then use the same range for speech.
+        t.send(b"\x1b[<0;1;3M\x1b[<32;8;4M\x1b[<0;11;6m")
+        t.expect(b"Ctrl-Y copy selection")
+        t.send(b"\x19")
+        t.expect(b"Copied")
+        copied=json.loads((directory/"copy.json").read_text())["text"]
+        assert copied=="private-original\nCompleted", copied
+        t.send(b" r")
+        t.expect(b"Speech finished")
+        assert json.loads((directory/"tts.json").read_text())["text"]==copied
+        t.send(b"\x1b")
+        # Starting on a speaker's heading must not steal the drag for details.
+        t.send(b"\x1b[<0;4;2M\x1b[<32;7;5M\x1b[<0;11;6m")
+        t.expect(b"Ctrl-Y copy selection")
+        t.send(b"\x19")
+        t.expect(b"Copied")
+        assert json.loads((directory/"copy.json").read_text())["text"]==copied
+        t.mouse(4,2)
+        t.expect(b"Message details")
+        t.send(b"\x1b")
+        t.expect(b"private-original")
         t.send(b"/record\r")
         t.expect(b"Timing capture")
         t.send("ab界".encode()+b"\x1b[D\x13")
@@ -281,7 +303,7 @@ def cross_pane_voice():
         t.expect(b"Dictating")
         # Split, focus the second pane, then collapse onto the second
         # pane. The original take must stay visible and stoppable.
-        t.send(b"\x17s\x17f\x17s\x17s")
+        t.send(b"\x17s\x17f s\x17s")
         screen=t.expect(b"2/2")
         if b"Mic #1" not in screen:
             t.expect(b"Mic #1")

@@ -17,7 +17,7 @@ fn key(k: Key) -> Input {
 }
 
 impl Frame {
-    fn shortcut(&self, col: usize) -> Option<Input> {
+    pub(super) fn shortcut(&self, col: usize) -> Option<Input> {
         // Only trusted shortcut rows participate. User-supplied status
         // lines and transient diagnostics have no pointer bindings.
         for (label, action) in [
@@ -27,11 +27,27 @@ impl Frame {
             ("F1 help", key(Key::F(1))),
             ("F2 read", key(Key::F(2))),
             ("F3 dictate", key(Key::F(3))),
+            ("[Actions]", key(Key::BackTab)),
+            ("Shift-Tab", key(Key::BackTab)),
+            ("[Cancel] Esc", key(Key::Escape)),
+            ("[Copy text]", Input::Byte(25)),
+            ("[View saved]", key(Key::F(3))),
+            ("[Edit]", key(Key::F(3))),
+            ("e edit current note", Input::Byte(b'e')),
+            ("w working file", Input::Byte(b'w')),
+            ("o original", Input::Byte(b'o')),
+            ("[Save]", key(Key::F(4))),
+            ("[Copy reported ID]", key(Key::F(5))),
+            ("[Copy ID]", key(Key::F(5))),
+            ("[Save a copy]", key(Key::F(6))),
+            ("[Undo]", key(Key::F(7))),
+            ("[Redo]", key(Key::F(8))),
             ("F6 split", key(Key::F(6))),
             ("F6 layout", key(Key::F(6))),
             ("F7 focus", key(Key::F(7))),
             ("Enter open", Input::Byte(13)),
             ("^Y copy", Input::Byte(25)),
+            ("[Esc back]", key(Key::Escape)),
             ("Esc back", key(Key::Escape)),
             ("Esc cancel reply", key(Key::Escape)),
             ("Esc cancel search", key(Key::Escape)),
@@ -80,6 +96,17 @@ impl View {
         let right = m.button == Button::Right;
         if m.kind != MouseKind::Press {
             if left && frame.first > 0 {
+                if m.kind == MouseKind::Release
+                    && let Some(id) = self.selection.heading_click(row, col)
+                    && self.selected == Some(id)
+                    && self
+                        .targets
+                        .iter()
+                        .any(|&(start, _, key, skip)| start == row && key == id && skip == 0)
+                {
+                    self.selection = Default::default();
+                    return Some(Input::Byte(12));
+                }
                 if m.kind == MouseKind::Release && self.click_link(row, col) {
                     return None;
                 }
@@ -163,9 +190,8 @@ impl View {
             return Some(key);
         }
         if row + 1 + frame.gap == frame.first && left {
-            let d = self.drafts.get_mut(&self.slot)?;
-            if d.anchor.take().is_some() {
-                self.scroll = 0;
+            if self.drafts.get(&self.slot)?.anchor.is_some() {
+                self.follow_tail();
                 self.notice.clear();
             } else if self.question != "0" {
                 // A click refers to the displayed request, even with
@@ -201,16 +227,17 @@ impl View {
             self.toggle(id, call);
             return None;
         }
-        if left
-            && !heading
-            && col >= 3
+        if left && heading {
+            // Wait for mouse-up before distinguishing a click from a drag.
+            self.selection.begin_heading(row, col, id);
+        } else if left
             && let Some(hit) = selection::transcript(&self.messages, &self.targets, row, col)
         {
             self.selection.begin(row, col, hit);
         }
         let msg = self.messages.get_mut(&id)?;
         self.selected = Some(id);
-        if right || heading {
+        if right {
             return Some(Input::Byte(12));
         }
         self.notice = format!("{}  ·  ^L info  ^Y copy  F2 read  ^B fork", msg.key);
@@ -248,6 +275,26 @@ mod tests {
         ] {
             frame.position(&mut d, row, col);
             assert_eq!(d.caret, expected, "row {row}, col {col}");
+        }
+    }
+
+    #[test]
+    fn read_only_footer_actions_require_the_whole_label() {
+        for (bar, input) in [
+            ("  w working file", Input::Byte(b'w')),
+            ("  o original", Input::Byte(b'o')),
+            ("  [View saved]", key(Key::F(3))),
+            ("  [Edit]", key(Key::F(3))),
+        ] {
+            let mut frame = Frame {
+                bar,
+                w: bar.len(),
+                ..Default::default()
+            };
+            assert_eq!(frame.shortcut(3), Some(input));
+            assert_eq!(frame.shortcut(frame.w), Some(input));
+            frame.w -= 1;
+            assert_eq!(frame.shortcut(3), None);
         }
     }
 

@@ -489,6 +489,14 @@ impl Draft {
         }
         false
     }
+    pub(super) fn delete_to(&self, input: Input) -> usize {
+        match input {
+            BACKSPACE_WORD => self.word_left(),
+            Input::Key(Key::Delete, Mods::ALT) => self.word_right(),
+            Input::Key(Key::Delete, _) => self.next(),
+            _ => self.previous(),
+        }
+    }
     pub(super) fn edit(&mut self, input: Input) {
         match input {
             Input::Key(Key::Left, Mods::ALT) => self.caret = self.word_left(),
@@ -506,12 +514,7 @@ impl Draft {
                 self.restore(Scratch::default());
             }
             Input::Byte(8 | 127) | BACKSPACE_WORD | Input::Key(Key::Delete, _) => {
-                let to = match input {
-                    BACKSPACE_WORD => self.word_left(),
-                    Input::Key(Key::Delete, Mods::ALT) => self.word_right(),
-                    Input::Key(Key::Delete, _) => self.next(),
-                    _ => self.previous(),
-                };
+                let to = self.delete_to(input);
                 if to != self.caret {
                     let start = self.caret.min(to);
                     let end = self.caret.max(to);

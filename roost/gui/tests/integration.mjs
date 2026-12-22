@@ -318,7 +318,8 @@ try {
   let fallback
   try {
     writeFileSync(primary.path,'stale',{flag:'wx'})
-    fallback=spawn(exe,['gui','1','--url'],{cwd:work,env,stdio:['ignore','pipe','inherit']})
+    // The secondary was started under this fixture HOME, which is part of provider identity.
+    fallback=spawn(exe,['gui','1','--url'],{cwd:work,env:{...env,HOME:work},stdio:['ignore','pipe','inherit']})
     const [link]=await once(createInterface({input:fallback.stdout}),'line',{signal:AbortSignal.timeout(10000)})
     await b.load(link)
     await wait('document.querySelector("#messages")?.shadowRoot?.textContent.includes("Completed secondary")')

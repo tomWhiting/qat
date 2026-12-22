@@ -166,8 +166,11 @@ def test():
     env.update(HOME=str(directory), ROOST_DEVICE_DIR=str(registry),
                PATH=str(directory)+os.pathsep+env["PATH"],
                TOUCHSTONE_CLAUDE=peer, PYTHONDONTWRITEBYTECODE="1")
-    term = Terminal("--provider", "touchstone")
-    term.expect(b"touchstone",plain=True)
+    term = Terminal()
+    term.expect(b"New Longhand session")
+    # Do not match the search query itself while waiting for the host header.
+    term.send(b"longh\r")
+    term.expect(b"longhand",plain=True)
     listing=client("catalog",1)
     assert [row.split("\t")[1] for row in listing.splitlines() if row.startswith("model\t")]==["arbitrary-test-model","independent-test-model"], listing
     client("model",1,"arbitrary-test-model")
@@ -175,9 +178,17 @@ def test():
     term.expect(b"answer 42")
     term.detach()
     thread = ready()
+    # A bare provider name rejoins the terminal. The numbered form
+    # still addresses a reference on the original slot.
+    term = Terminal("longhand")
+    term.expect(b"answer 42")
+    term.detach()
+    assert len(json.loads(client("list","--json"))["slots"]) == 1
     assert "answer 42" in client("show", 1)
     assert json.loads(client("list","--json"))["slots"][0]["model"]=="arbitrary-test-model"
     repo = Path(client("touchstone", 1, "path"))
+    assert cli("touchstone","1","path") == str(repo)
+    assert cli("--provider", "longhand", "longhand", "1", "path") == str(repo)
     next(p for p in repo.glob("*/*/*/*.md") if p.read_text() == "remember 42").write_text("edited 99")
     for i in range(16):
         cli("--provider","touchstone","send","1","-",stdin=continuation(i).encode())
@@ -204,9 +215,14 @@ def test():
     wait_for_daemon(registry)
     env.update(ROOST_DEVICE_DIR="")
     client("resume", thread)
-    assert thread == json.loads(client("list","--json"))["slots"][0]["thread"]
+    assert ready(timeout=30) == thread
+    assert json.loads(client("list","--json"))["slots"][0]["model"]=="independent-test-model"
+    restored = client("export", 1)
+    assert "remember 42" in restored and "edited 99" not in restored
+    pages = [json.loads(line)["text"] for line in restored.splitlines()]
+    assert continuation(15) in "".join(reversed(pages))
     view = Terminal("--provider", "touchstone", "attach", "1")
-    view.expect(b"touchstone",plain=True)
+    view.expect(b"longhand",plain=True)
     view.detach()
     assert str(repo) == client("touchstone", 1, "path")
     client("send", 1, "continue after restart")

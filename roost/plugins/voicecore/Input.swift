@@ -30,7 +30,7 @@ final class Packets {
 enum Event {
     case access(Bool)
     case samples(AVAudioPCMBuffer)
-    case control(Control)
+    case done(String)
     case stop
 }
 

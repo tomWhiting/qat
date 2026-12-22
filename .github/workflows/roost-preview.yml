@@ -1,0 +1,30 @@
+name: Roost portable download
+
+on:
+  push:
+    tags: ['roost-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  try-roost:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and run the public Linux download
+        run: |
+          # A tag push can precede publication of the assets by a few minutes.
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Roost-Linux.tar.gz"
+          curl --fail --show-error --silent --location --proto '=https' \
+            --retry-all-errors --retry 30 --retry-delay 5 --max-time 30 \
+            --output Roost-Linux.tar.gz "$url"
+          sha256sum --check --ignore-missing roost/portable/SHA256SUMS
+          python3 -IB roost/tests/portable.py Roost-Linux.tar.gz

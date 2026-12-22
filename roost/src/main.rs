@@ -10,13 +10,16 @@ use std::process::Command;
 
 const HELP: &str = "roost    ·    a terminal for headless agent sessions
 
-  roost                         start if needed and attach
+  roost                         rejoin here or choose a new or saved session
+  roost longhand|codex|claude open or rejoin that provider here
+  roost login                  sign in for direct Responses on macOS
   roost lyx AGENT [--headless|--gui|--web]  follow a local Lyx session
   roost gui [N] [--web|--url]  open the optional graphical client
   roost --voicecore [attach N]  VoiceCore speech and local dictation
   roost --voicecore-shared      VoiceCore speech and shared dictation
   roost --voicecore-private     require private VoiceCore dictation
   roost voice voices            list VoiceCore voices
+  roost voice mic-check         check the configured input without recording
   roost voice check [--shared]  check the service without microphone access
   roost voice verify [--shared] round-trip a fixed sentence without playback
   roost start [--json] | serve  background host | run in foreground
@@ -27,9 +30,11 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost protocol codex|claude [TEXT]  inspect compiled bindings offline (JSONL)
   roost call N METHOD [JSON|-]  native call on slot N, or 0 for Codex host
   roost capabilities            provider and supported operations
-  roost touchstone N [ACTION]   keep, open or list references on Touchstone
+  roost longhand N [ACTION]   keep, open or list Touchstones in Longhand
   roost events N [--once]       follow current state and item revisions as JSONL
+  roost events N --roster       follow slot summaries without transcript bodies
   roost reply N 'deny 42'       respond to a pending request in slot N
+  roost reply N -               read one numbered response from stdin
   roost get N ITEM_ID [TURN_ID] read one message by identity
   roost export N                stream message records as JSONL
   roost search N TEXT           search history, or use - for JSONL stdin
@@ -39,9 +44,9 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
   roost before N TURN_ID        branch before a turn, leaving it out
   roost open THREAD_ID          attach to a live slot or resume and attach
   roost device                  list live project hosts and slots as JSON
-  roost --provider claude|codex|touchstone COMMAND   target a provider in this directory
-  roost --provider touchstone   use /model to switch Codex or Claude
-  roost browse [codex|claude]   browse saved sessions, Ctrl-P for live slots
+  roost --provider claude|codex|longhand COMMAND   target a provider in this directory
+  roost --provider longhand   use /model to switch Codex or Claude
+  roost browse [longhand|codex|claude]   browse saved sessions, Ctrl-P for live slots
   roost sessions [--all] [--cursor TOKEN] [TITLE]  one saved page as JSON
   roost recent [TITLE]          list or filter saved sessions here
   roost resume THREAD_ID        resume a saved session in a new slot
@@ -73,11 +78,17 @@ const HELP: &str = "roost    ·    a terminal for headless agent sessions
     reason = "one OS-bounded argument list per CLI invocation"
 )]
 fn main() -> io::Result<()> {
+    // Canonicalise only command/provider slots. Never rewrite a prompt, ID or path.
+    fn canonical(mut name: String) -> String {
+        if name == "longhand" {
+            name.replace_range(.., "touchstone");
+        }
+        name
+    }
     let mut args = env::args().skip(1).peekable();
     let voice = args
         .next_if(|s| voice::Voice::from_flag(s).is_some())
-        .and_then(|s| voice::Voice::from_flag(&s))
-        .unwrap_or_default();
+        .and_then(|s| voice::Voice::from_flag(&s));
     let demo = args.next_if(|s| s == "--demo").is_some();
     let mut selected = None;
     let mut lane = None;
@@ -85,11 +96,18 @@ fn main() -> io::Result<()> {
     if args.next_if(|s| s == "--provider").is_some() {
         selected = Some(
             args.next()
+                .map(canonical)
                 .filter(|s| !demo && launch::builtin(s).is_some())
-                .ok_or_else(|| {
-                    io::Error::other("expected --provider codex, claude or touchstone")
-                })?,
+                .ok_or_else(|| io::Error::other("expected --provider codex, claude or longhand"))?,
         );
+    } else if !demo
+        && args.len() == 1
+        && args
+            .peek()
+            .is_some_and(|s| s == "longhand" || launch::builtin(s).is_some())
+    {
+        // A name alone opens the client. "touchstone SLOT ..." is a reference command.
+        selected = args.next().map(canonical);
     } else if args.next_if(|s| s == "--lane").is_some() {
         lane = Some(endpoint::lane(&args.next().unwrap_or_default())?);
     } else if args.next_if(|s| s == "--pin").is_some() {
@@ -100,6 +118,21 @@ fn main() -> io::Result<()> {
         });
     }
     let op = args.next().unwrap_or_default();
+    // The numbered shorthand must not choose a Codex host with the same slot.
+    if op == "longhand" && selected.is_none() && lane.is_none() && pin.is_none() && !demo {
+        selected = Some("touchstone".into());
+    }
+    let op = canonical(op);
+    // Login is explicit and never creates a project, host or session.
+    if op == "login" {
+        if demo || lane.is_some() || pin.is_some() || selected.is_some() || args.len() != 0 {
+            return Err(io::Error::other("expected roost login"));
+        }
+        if !cfg!(target_os = "macos") {
+            return Err(io::Error::other("Responses requires macOS"));
+        }
+        return Err(Command::new(launch::touchstone()?).arg("login").exec());
+    }
     if op == "__device-daemon"
         && !demo
         && args.len() == 0
@@ -193,6 +226,14 @@ fn main() -> io::Result<()> {
     if start_json && args.len() != 0 {
         return Err(io::Error::other("expected start --json"));
     }
+    if op.is_empty()
+        && !demo
+        && selected.is_none()
+        && pin.is_none()
+        && env::var_os("ROOST_PROVIDER").is_none()
+    {
+        return roost_terminal::welcome(voice.unwrap_or_else(voice::Voice::configured));
+    }
     let mut path = launch::socket(demo)?;
     if let Some(lane) = lane {
         path.set_file_name(lane);
@@ -282,7 +323,7 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other("new takes no arguments"));
     }
     let requested = if matches!(op.as_str(), "browse" | "route") {
-        let provider = args.next();
+        let provider = args.next().map(canonical);
         if args.len() != 0
             || demo
             || (op == "route" && provider.is_none())
@@ -291,7 +332,7 @@ fn main() -> io::Result<()> {
                 .as_deref()
                 .is_some_and(|name| launch::builtin(name).is_none())
         {
-            return Err(io::Error::other("expected codex, claude or touchstone"));
+            return Err(io::Error::other("expected codex, claude or longhand"));
         }
         provider.or(selected)
     } else {
@@ -322,7 +363,7 @@ fn main() -> io::Result<()> {
             conn,
             Some(n),
             demo,
-            voice,
+            voice.unwrap_or_else(voice::Voice::configured),
             false,
         );
     }
@@ -341,7 +382,7 @@ fn main() -> io::Result<()> {
             conn,
             slot,
             demo,
-            voice,
+            voice.unwrap_or_else(voice::Voice::configured),
             op == "browse",
         );
     }
@@ -418,7 +459,12 @@ fn main() -> io::Result<()> {
     if op == "touchstone" {
         conn.set_read_timeout(Some(std::time::Duration::from_secs(150)))?;
     }
-    if matches!(op.as_str(), "send" | "ask" | "queue" | "touchstone") && body == "-" {
+    if op == "reply" && body == "-" {
+        body.clear();
+        io::stdin()
+            .take(model::PROMPT as u64 + 1)
+            .read_to_string(&mut body)?;
+    } else if matches!(op.as_str(), "send" | "ask" | "queue" | "touchstone") && body == "-" {
         body.clear();
         io::stdin().read_to_string(&mut body)?;
     }
@@ -430,8 +476,11 @@ fn main() -> io::Result<()> {
         return history::run(Some(conn), slot, &op, &body);
     }
     if op == "events" {
+        if body == "--roster" {
+            return history::roster(conn, slot, io::stdout().lock());
+        }
         if !matches!(body.as_str(), "" | "--once") {
-            return Err(io::Error::other("expected events SLOT [--once]"));
+            return Err(io::Error::other("expected events SLOT [--once|--roster]"));
         }
         return history::events(conn, slot, body == "--once");
     }

@@ -42,6 +42,40 @@ enum Reply {
     Tasks(Recent),
     Catalog(Kind, Listing),
 }
+// A reference reply can retire a draft. Decode the complete string or
+// refuse it, never accept an intact-looking prefix. The event and run
+// were matched above; repeated fields would make that match ambiguous.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one bounded reference result, moved into its reply channel"
+)]
+fn reference_reply(frame: Value<'_>, touchstone: bool) -> Result<String, String> {
+    let invalid = || String::from("invalid reference reply");
+    for name in ["event", "run", "result", "error"] {
+        if frame
+            .children()
+            .filter(|field| field.key.is_some_and(|k| k.equals_str(name)))
+            .nth(1)
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let (data, ok) = match (frame.get("result"), frame.get("error")) {
+        (Some(result), None) => (result, true),
+        (None, Some(error)) => (error, false),
+        _ => return Err(invalid()),
+    };
+    if !touchstone && data.raw().len() > CONTROL_LIMIT {
+        return Err("control result exceeds 1 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    data.decode(|_, chunk| bytes.extend_from_slice(chunk))
+        .map_err(|_| invalid())?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid())?;
+    if ok { Ok(text) } else { Err(text) }
+}
+
 #[expect(clippy::disallowed_types, reason = "4 KiB adapter greeting")]
 pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bridge> {
     let mut line = String::new();
@@ -68,6 +102,7 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
             if matches!(
                 s.as_str(),
                 "resume"
+                    | "history"
                     | "recent"
                     | "background"
                     | "steer"
@@ -83,6 +118,7 @@ pub fn hello(tx: SyncSender<String>, mut reader: impl BufRead) -> io::Result<Bri
                     | "tasks"
                     | "turns"
                     | "references"
+                    | "timeline"
             ) {
                 capabilities.push(' ');
                 capabilities.push_str(&s)
@@ -416,10 +452,24 @@ impl Provider for Bridge {
                 }
                 r.thread = id.into();
                 r.model = self.name.clone();
-                r.note(
-                    "system",
-                    "Provider conversation selected · resumes on next send",
-                );
+                if supports("history") {
+                    self.serial += 1;
+                    let run = format!("h{}-{}", std::process::id(), self.serial);
+                    self.tx
+                        .try_send(format!(
+                            r#"{{"op":"history","slot":{},"run":{},"thread":{}}}"#,
+                            slot + 1,
+                            quote(&run),
+                            quote(id)
+                        ))
+                        .map_err(|_| "provider writer full or closed")?;
+                    r.turn = run;
+                } else {
+                    r.note(
+                        "system",
+                        "Provider conversation selected · resumes on next send",
+                    );
+                }
                 return Ok(());
             }
             Action::Send(text) if r.turn.is_empty() => ("send", text),
@@ -491,8 +541,13 @@ impl Provider for Bridge {
         let v = Value::parse(line.as_bytes()).map_err(|_| "invalid provider JSON")?;
         let run = v.text("run");
         if run.starts_with('c') && v.get("event").is_some_and(|e| e.equals_str("control")) {
+            // An invalid escape can leave text() with a valid run prefix.
+            // Don't consume the actual pending call on that prefix.
+            if !v.get("run").is_some_and(|id| id.equals_str(&run)) {
+                return Ok(Change::None);
+            }
             if let Some(reply) = self.controls.resolve(&run, Instant::now(), |_| {}) {
-                let result = match (v.get("result"), v.get("error")) {
+                let result = || match (v.get("result"), v.get("error")) {
                     (Some(data), None)
                         if self.name == "touchstone" || data.raw().len() <= CONTROL_LIMIT =>
                     {
@@ -508,7 +563,7 @@ impl Provider for Bridge {
                 };
                 match reply {
                     Reply::Prepared(slot) => {
-                        if let Ok(raw) = result
+                        if let Ok(raw) = result()
                             && let Some(room) = rooms.get_mut(slot)
                             && activity::prepared(room, &raw)
                         {
@@ -516,23 +571,16 @@ impl Provider for Bridge {
                         }
                     }
                     Reply::Tasks(tx) => {
-                        let _ = tx.try_send(result.and_then(|s| activity::snapshot(&s)));
+                        let _ = tx.try_send(result().and_then(|s| activity::snapshot(&s)));
                     }
                     Reply::Data(tx) => {
-                        let _ = tx.try_send(result);
+                        let _ = tx.try_send(result());
                     }
-                    // The text is for a person. Anything else is a broken reply.
                     Reply::Text(tx) => {
-                        let _ = tx.try_send(result.and_then(|raw| {
-                            Value::parse(raw.as_bytes())
-                                .ok()
-                                .filter(|v| v.raw()[0] == b'"')
-                                .map(crate::json::decode)
-                                .ok_or_else(|| "invalid reference reply".into())
-                        }));
+                        let _ = tx.try_send(reference_reply(v, self.name == "touchstone"));
                     }
                     Reply::Catalog(kind, tx) => {
-                        let _ = tx.try_send(result.and_then(|s| match kind {
+                        let _ = tx.try_send(result().and_then(|s| match kind {
                             Kind::Model => Choices::models(&s),
                             Kind::Skill => Choices::skills(&s),
                         }));
@@ -570,6 +618,9 @@ impl Provider for Bridge {
         };
         let thread = v.text("thread");
         let observed = rooms[slot].observer.is_some();
+        // Only a host-issued history request or observer can supply past
+        // speaker, time and turn identities. Live responses cannot impersonate users.
+        let historical = observed || run.starts_with('h');
         if observed && rooms[slot].thread != thread {
             return Ok(Change::None);
         }
@@ -654,7 +705,7 @@ impl Provider for Bridge {
             }
             "delta" | "item" => {
                 let kind = match v.text("kind").as_str() {
-                    "you" if observed => "you",
+                    "you" if historical => "you",
                     "command" => "command",
                     "files" => "files",
                     "plan" => "plan",
@@ -670,7 +721,7 @@ impl Provider for Bridge {
                 // records where the bytes are and reads none of them here.
                 if let Some(file) = v.get("file") {
                     let turn = v.text("turn");
-                    let scope = if !observed {
+                    let scope = if !historical {
                         run.as_str()
                     } else if valid(&turn) {
                         turn.as_str()
@@ -680,7 +731,7 @@ impl Provider for Bridge {
                     let at = v
                         .get("at")
                         .and_then(|x| x.raw_id().parse::<u64>().ok())
-                        .filter(|t| observed && *t > 0);
+                        .filter(|t| historical && *t > 0);
                     let range = tools::range(v);
                     if event != "item"
                         || !file.raw().starts_with(b"\"")
@@ -692,7 +743,7 @@ impl Provider for Bridge {
                             "provider item needs a regular file that holds start..end".into()
                         );
                     }
-                } else if observed {
+                } else if historical {
                     let turn = v.text("turn");
                     let at = v
                         .get("at")
@@ -719,8 +770,8 @@ impl Provider for Bridge {
                 let at = v
                     .get("at")
                     .and_then(|x| x.raw_id().parse::<u64>().ok())
-                    .filter(|t| observed && *t > 0);
-                let scope = if !observed {
+                    .filter(|t| historical && *t > 0);
+                let scope = if !historical {
                     run.as_str()
                 } else if valid(&turn) {
                     turn.as_str()
@@ -773,6 +824,62 @@ mod tests {
 
     const GREETING: &[u8] =
         b"{\"version\":1,\"provider\":\"keeper\",\"capabilities\":[\"resume\"]}\n";
+
+    #[test]
+    fn a_valid_prefix_does_not_confirm_a_private_save() {
+        let (tx, rx) = sync_channel(8);
+        let greeting =
+            b"{\"version\":1,\"provider\":\"touchstone\",\"capabilities\":[\"references\"]}\n";
+        let mut bridge = hello(tx, greeting.as_slice()).unwrap();
+        let mut rooms = [Room::default()];
+        let mut submit = |tail: &str| {
+            let (tx, kept) = sync_channel(1);
+            bridge
+                .reference(
+                    &rooms[0],
+                    0,
+                    Reference {
+                        action: "revise",
+                        argument: "base typed",
+                        latest: None,
+                        selection: &[],
+                    },
+                    tx,
+                )
+                .unwrap();
+            let request = rx.try_recv().unwrap();
+            let run = Value::parse(request.as_bytes()).unwrap().text("run");
+            // A broken ID sharing the entire pending prefix is not that call.
+            let other =
+                format!(r#"{{"event":"control","run":"{run}\ud800x","result":"wrong job"}}"#);
+            bridge.event(&mut rooms, &other).unwrap();
+            assert!(kept.try_recv().is_err());
+            let line = format!(r#"{{"event":"control","run":"{run}",{tail}}}"#);
+            bridge.event(&mut rooms, &line).unwrap();
+            kept.try_recv().unwrap()
+        };
+        let saved = "Saved aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for tail in [
+            format!(r#""result":"{saved}\ud800not confirmed""#),
+            format!(r#""result":"{saved}","result":"another revision""#),
+            format!(r#""result":"{saved}","res\u0075lt":null"#),
+            format!(r#""result":"{saved}","error":"failure""#),
+            format!(r#""result":"{saved}","run":"unrelated""#),
+            format!(r#""result":"{saved}","event":"failure""#),
+            r#""result":42"#.into(),
+        ] {
+            assert!(submit(&tail).is_err(), "accepted: {tail}");
+        }
+        assert_eq!(
+            submit(r#""error":"Note changed""#).unwrap_err(),
+            "Note changed"
+        );
+        assert_eq!(
+            submit(r#""result":"done \ud83d\udc15""#).unwrap(),
+            "done 🐕"
+        );
+        assert_eq!(submit(&format!(r#""result":"{saved}""#)).unwrap(), saved);
+    }
 
     fn started() -> (Bridge, Vec<Room>, String, Receiver<String>) {
         let (tx, rx) = sync_channel(8);

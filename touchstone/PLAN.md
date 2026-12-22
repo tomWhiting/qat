@@ -1,10 +1,59 @@
-# Touchstone · first working loop
+# Longhand · first working loop
 
 **[Assignment briefs](README.md#hand-out-the-work)** · [Specification](SPEC.md) · [Original discussion](guiding-light-context.md)
 
 Start with one question. Can we turn an old Roost reply into an editable
 plan, keep working, bring back one finding and still recover exactly what
 each participant received?
+
+[Field notes](NOTES.md) record what using it was like on either side.
+Keep those observations distinct from the implementation checks below.
+
+## Where things stand
+
+1. **Choose the material.** Bind messages, passages or notes once. The
+   same ID works in the CLI, Roost and an assignment. No importance flag.
+2. **Hand out work.** Give different tasks the same anchor. Each gets its
+   own history branch, not a separate project directory. Later edits do
+   not change the selected input. Local scripts are ordinary executables.
+3. **Come back.** [List jobs, recover one reply and reuse it](tools/README.md#come-back-to-a-job).
+   The [offline trial](tools/tests/swarm.py) checks what a third worker
+   actually receives, closes its disposable checkout and reopens the reply
+   via the Roost protocol. CLI `answer JOB` and Follow `answer:JOB` return
+   the same Markdown ID. No merge or resubmission is needed.
+4. **Comment without sending.** [Highlight and comment](../roost/COMMANDS.md#touchstone),
+   return through the exact selection with `/comments` or [by remembered
+   words](../roost/COMMANDS.md#finding-a-comment), and [edit the note
+   inside Roost](../roost/COMMANDS.md#editing-a-comment) or in a file editor.
+   The [release check](../roost/tests/touchstone_keep.py) gives the original
+   and revised wording to separate offline workers and checks both inputs.
+   Still to try: after time away, can a reader find a real comment without
+   already knowing its selection or ID?
+5. **Write independently.** [Start a note](../roost/COMMANDS.md#writing-a-standalone-note)
+   blank or from a selection. A copy isn't a comment or a revision of the
+   message. Only explicit save publishes anything. Read the original and
+   working versions separately, or compare a draft with its saved baseline.
+   A [failed listing](../roost/COMMANDS.md#a-note-saved-but-not-listed)
+   can be recovered without writing another note.
+
+[Ready-to-share assignments](HANDOFF.md): return-to-work observation
+and lost-acknowledgement evidence.
+
+## Shell-only delegation
+
+The [offline test](tools/tests/longhand.py) exercises CLI text, nested delegation
+through Shell and an unrestricted sibling. Two scripted reviewers reopen the
+same pinned answer via Follow and via the built-in `shell-only` profile.
+The [live pair](history/research/delegation.md) returned identical evidence
+under both tool sets. The Shell reviewer used more cumulative input tokens
+on this first visit. Keep the defaults. Agree separately before another live
+trial. No replacement shell or layered filesystem is a dependency.
+
+The [two-worker trial](tools/tests/swarm.py) exercises one binding as a
+shared anchor, a working-file edit between assignments and a shell extension
+reading the unchanged members. The [client check](tools/tests/references.rs)
+opens a CLI binding in another process after the conversation moves on.
+Both use offline launchers. No extensions are installed by default.
 
 ## Shared example
 
@@ -139,6 +188,13 @@ Each owner runs focused checks. The integrator runs shared checks once.
   Refuse after commentary or partial text followed by an error.
   Resume through a fresh host and follow the earlier messages. Round-trip
   a passage through Keep, Follow, Bind and Roost open across a restart.
+- [ ] On another [native fixture](../roost/tests/touchstone_native.py) timeout,
+  use the recorded stage lengths and inspect the blocked processes before
+  cleanup. Two first turns exceeded ten seconds. A later resumed turn had
+  an empty `seen` file, a waiting Follow and no new message in the Git log.
+  Unchanged retries also passed. Separating custom process startup from the
+  prompt writer removes an overlap; it is not proof of the cause. The
+  [gated check](tools/tests/publication.py) releases Git after Follow starts.
 - [x] [Redeliver a turn](tools/tests/redelivery.rs) without launching work twice.
   Check mismatched input, lost replies and blocked Git publication.
 - [x] [Record rejected and uncertain delivery](tools/tests/codex.rs). Reopen
@@ -146,9 +202,28 @@ Each owner runs focused checks. The integrator runs shared checks once.
 - [x] [Launch beside a pre-Touchstone daemon](../roost/tests/touchstone_upgrade.py).
   Check both socket names, reconnect from another invocation, reject a
   different history home and respect device capacity errors.
+- [x] [Page through saved versions](tools/tests/navigation.rs) of a message
+  across process restarts. A further save between pages leaves the cursor
+  and original pin intact.
+- [x] On macOS run `just check-responses-touchstone` after changes to the
+  [Responses path](tools/tests/responses.rs), [child routes](tools/tests/agent_routes.py)
+  or [Roost bridge](../roost/providers/tests/responses.rs). Pipes exercise
+  a fixture ChatGPT grant on HTTP and WebSocket, plan model selection
+  without environment setup, rejection of missing, expired or wrongly scoped
+  grants, Keep after streaming, a changed passage,
+  isolated instructions, provider switching and failed delivery. The
+  [socket cases](tools/tests/socket.rs) include abandonment and stale frames.
+- [ ] Before live use check browser approval, token renewal and both transports
+  with an approved budget. Confirm streamed tools and reported usage, idle
+  socket expiry and cold resume. The offline peer provides no network evidence.
 - [x] [Discover models through Roost](../roost/tests/touchstone_providers.py).
   Exercise unfamiliar model IDs, hidden and disabled entries, duplicate
   aliases and the exact model sent to each provider across a switch.
+- [x] [Reopen saved conversations through the terminal](../roost/tests/touchstone_native.py).
+  Select a session after shutdown, read its messages before inference
+  and continue on the same ID. Check the original bytes after a local edit.
+- [x] [Release a worker after a rejected frame](tools/stdio.rs).
+  Exercise output larger than the pipe while the host reports a failure.
 - [x] [Route native inference](../roost/tests/touchstone_providers.py)
   from Codex to Claude in place after 34 messages exceeding 64 KiB.
   Verify the original message after a
@@ -197,5 +272,12 @@ Each owner runs focused checks. The integrator runs shared checks once.
   Print 1 GiB within one hundredth of it in peak memory. Read any byte
   range by reference and pipe all of it onward exactly, with and without
   the plain copy. See the [measurements](history/research/output.md).
+- [x] [Capture before a Bash filter](tools/tests/output.rs). Replay binary
+  data, preserve producer failure and distinguish an early close from a
+  requested drain. Check short receipts, full pipe input and feedback links.
+- [x] Choose stream references instead of previews per Shell call. Check
+  [binary and failed results, pipes and cache removal](tools/tests/output.rs),
+  [Codex](tools/tests/codex.rs), [Claude MCP](tools/tests/claude_fixture.py)
+  and [Responses input sizes and cold reads](history/research/output.md#receipt-size-at-the-provider-boundary).
 - [ ] Keep an Agent launcher's reply and a message read off the heap too.
   Run when a reply or a recorded message can exceed a provider's context.

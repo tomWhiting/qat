@@ -5,9 +5,12 @@
     clippy::disallowed_macros,
     reason = "One row of full IDs per pin and a single outstanding Git response"
 )]
-use super::{History, git, invalid};
+use super::{History, Pin, Snapshot, Source, git, invalid};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, ChildStdout, Stdio};
+
+// At most 64 full IDs per request, including the two members of 32 comments.
+const PAGE: usize = 64;
 
 /// The single dated file created by a message commit.
 pub struct Message {
@@ -123,9 +126,16 @@ impl History {
             "--no-abbrev",
             "-z",
             "--format=%H%x00%T",
+            // A metadata-only action can have the subject “Event: message”.
+            "--all-match",
+            "--grep=^Body: ",
             "--grep=^Event: message$",
             tip,
         ])?;
+        Self::parse_creations(&log, check)
+    }
+
+    fn parse_creations(log: &str, check: &mut String) -> io::Result<Vec<Message>> {
         let mut fields = log.split_terminator('\0');
         let mut pins = Vec::new();
         let bad = || invalid("invalid message creation in Git history");
@@ -175,6 +185,14 @@ impl History {
             Some(tip) => self.creation_pins(tip, &mut check)?,
             None => Vec::new(),
         };
+        self.verified(check, |batch| read(pins, batch))
+    }
+
+    fn verified<T>(
+        &self,
+        check: String,
+        read: impl FnOnce(&mut Batch) -> io::Result<T>,
+    ) -> io::Result<T> {
         // cat-file alone can return substituted bytes under the requested name.
         // Name every consumed object explicitly, including non-tip commits.
         git::run(
@@ -190,7 +208,172 @@ impl History {
             &check,
         )?;
         drop(check);
-        self.batch(|batch| read(pins, batch))
+        self.batch(read)
+    }
+
+    /// Which original pins still name a tracked file of this branch? A
+    /// path by itself does not identify a note after a delete or a fork.
+    /// # Errors
+    /// Reject unsafe paths, an overlarge page and unreadable history.
+    pub fn local_originals(&self, pins: &[&Pin]) -> io::Result<Vec<bool>> {
+        if pins.is_empty() {
+            return Ok(Vec::new());
+        }
+        if pins.len() > PAGE {
+            return Err(invalid("too many original pins"));
+        }
+        let tip = self.tip(self.branch())?;
+        let limit = format!("-{}", pins.len() + 1);
+        let mut history = vec![
+            "log",
+            "--first-parent",
+            "--no-renames",
+            "--diff-filter=A",
+            "--format=%H",
+            "--name-only",
+            "-z",
+            &limit,
+            &tip,
+            "--",
+        ];
+        let mut tree = vec!["ls-tree", "-z", &tip, "--"];
+        for pin in pins {
+            git::revision(&pin.revision)?;
+            git::path(&pin.path)?;
+            history.push(&pin.path);
+            tree.push(&pin.path);
+        }
+        let created = self.git(&history)?;
+        let now = self.git(&tree)?;
+        let mut first = vec![None; pins.len()];
+        let mut id = None;
+        let mut commits = 0;
+        for field in created.split_terminator('\0') {
+            if git::revision(field).is_ok() {
+                commits += 1;
+                id = Some(field);
+            } else {
+                let path = field.trim_start_matches('\n');
+                git::path(path)?;
+                for (i, pin) in pins.iter().enumerate().filter(|(_, pin)| pin.path == path) {
+                    first[i] = Some(first[i].is_none() && id == Some(pin.revision.as_str()));
+                }
+            }
+        }
+        let mut local = vec![false; pins.len()];
+        for entry in now.split_terminator('\0') {
+            let Some((head, path)) = entry.split_once('\t') else {
+                return Err(invalid("missing tracked path"));
+            };
+            if !head.starts_with("100644 blob ") {
+                continue;
+            }
+            for (i, pin) in pins.iter().enumerate().filter(|(_, pin)| pin.path == path) {
+                // If the bounded log filled up, more than one creation may
+                // exist for a path. Consult the single-file oracle instead.
+                local[i] = if commits > pins.len() {
+                    self.original(path).is_ok_and(|p| p == **pin)
+                } else {
+                    first[i] == Some(true)
+                };
+            }
+        }
+        Ok(local)
+    }
+
+    /// Visit the descriptions of explicitly named events in request order.
+    /// Nothing is read from the worktree. Keep at most one response in flight.
+    /// # Errors
+    /// Reject malformed, missing or damaged commits and propagate visitor failures.
+    pub fn describe_page(
+        &self,
+        ids: &[&str],
+        mut visit: impl FnMut(usize, &str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        for (n, page) in ids.chunks(PAGE).enumerate() {
+            let check = requests(page.iter().copied())?;
+            self.verified(check, |batch| {
+                for (i, id) in page.iter().enumerate() {
+                    let commit = batch.get(id, "commit")?;
+                    let (_, description) = commit
+                        .split_once("\n\n")
+                        .ok_or_else(|| invalid("expected a metadata event"))?;
+                    visit(n * PAGE + i, description)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Read only the requested pins, preserving duplicate IDs, ranges and order.
+    /// For message creations, verify the complete dated path in one Git batch.
+    /// Other revisions still use the ordinary single-pin reader.
+    /// # Errors
+    /// Reject unavailable history, damaged objects, invalid selections and unsafe paths.
+    pub fn read_page(
+        &self,
+        sources: &[Source<'_>],
+        mut visit: impl FnMut(usize, &str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        for (n, page) in sources.chunks(PAGE).enumerate() {
+            let input = requests(page.iter().map(|s| s.revision))?;
+            let log = git::run(
+                self.command(),
+                &[
+                    "log",
+                    "--no-walk=unsorted",
+                    "--no-renames",
+                    "--raw",
+                    "-t",
+                    "--no-abbrev",
+                    "-z",
+                    "--format=%H%x00%T",
+                    "--all-match",
+                    "--grep=^Body: ",
+                    "--grep=^Event: message$",
+                    "--stdin",
+                ],
+                &input,
+            )?;
+            let mut check = String::new();
+            // An ordinary Git amend can add a neighbour to a creation. The
+            // one-file context grammar no longer applies. Read the supplied
+            // pins individually, never infer paths from that diff. Do not
+            // retry on object verification or visitor errors.
+            let Ok(pins) = Self::parse_creations(&log, &mut check) else {
+                for (i, src) in page.iter().enumerate() {
+                    visit(n * PAGE + i, &self.read(src)?)?;
+                }
+                continue;
+            };
+            self.verified(check, |batch| {
+                for (i, src) in page.iter().enumerate() {
+                    let index = n * PAGE + i;
+                    let Some(pin) = pins
+                        .iter()
+                        .find(|p| p.revision == src.revision && p.path == src.path)
+                    else {
+                        visit(index, &self.read(src)?)?;
+                        continue;
+                    };
+                    let body = batch.body(pin)?;
+                    let snapshot = Snapshot {
+                        revision: &pin.revision,
+                        path: &pin.path,
+                        body: &body,
+                    };
+                    visit(
+                        index,
+                        snapshot
+                            .select(src)
+                            .ok_or_else(|| invalid("invalid UTF-8 selection"))?,
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     fn batch<T>(&self, read: impl FnOnce(&mut Batch) -> io::Result<T>) -> io::Result<T> {
@@ -212,6 +395,16 @@ impl History {
         }
         result
     }
+}
+
+fn requests<'a>(ids: impl Iterator<Item = &'a str>) -> io::Result<String> {
+    let mut input = String::new();
+    for id in ids {
+        git::revision(id)?;
+        input.push_str(id);
+        input.push('\n');
+    }
+    Ok(input)
 }
 
 impl Batch {
@@ -242,15 +435,28 @@ impl Batch {
     /// # Errors
     /// A missing commit or mismatched path.
     pub fn description(&mut self, pin: &Message) -> io::Result<String> {
+        Ok(self.dated(pin)?.1)
+    }
+
+    /// Original commit time in seconds and its verified message facts.
+    /// # Errors
+    /// Reject a missing timestamp or a mismatched message path.
+    pub fn dated(&mut self, pin: &Message) -> io::Result<(u64, String)> {
         let mut text = self.get(&pin.revision, "commit")?;
         let start = text
             .find("\n\n")
             .ok_or_else(|| invalid("missing commit description"))?;
+        let time = text[..start]
+            .lines()
+            .find_map(|row| row.strip_prefix("committer "))
+            .and_then(|row| row.split_whitespace().rev().nth(1))
+            .and_then(|t| t.parse().ok())
+            .ok_or_else(|| invalid("missing message timestamp"))?;
         text.drain(..start + 2);
         if text.lines().find_map(|l| l.strip_prefix("Body: ")) != Some(&pin.path) {
             return Err(invalid("message path does not match its commit"));
         }
-        Ok(text)
+        Ok((time, text))
     }
 
     /// Read the original bytes, independent of the working copy.

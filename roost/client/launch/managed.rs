@@ -61,8 +61,11 @@ pub(super) fn identity(provider: &str) -> u64 {
                 "touchstone" => {
                     key.starts_with("TOUCHSTONE_")
                         || key == "ROOST_TOUCHSTONE"
-                        // Changes on every invocation from the same client.
-                        || (key.starts_with("CODEX_") && key != "CODEX_TOOL_CALL_ID")
+                        // The calling terminal's session is not the provider account.
+                        || (key.starts_with("CODEX_") && !matches!(&*key,
+                            "CODEX_TOOL_CALL_ID" | "CODEX_SESSION_ID" | "CODEX_THREAD_ID"
+                            | "CODEX_VERSION" | "CODEX_CI" | "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS"
+                            | "CODEX_PERMISSION_PROFILE"))
                         || key.starts_with("CLAUDE_")
                         || key.starts_with("OPENAI_")
                         || key.starts_with("ANTHROPIC_")

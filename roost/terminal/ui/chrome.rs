@@ -5,12 +5,18 @@ use std::sync::OnceLock;
 const TOP: &[&str] = &[
     "app", "slot", "voice", "name", "state", "activity", "model", "effort", "title",
 ];
+const QUIET_TOP: &[&str] = &[
+    "state", "slot", "name", "waiting", "failed", "new", "voice", "pulse", "running", "model",
+    "effort", "title",
+];
+const QUIET_BOTTOM: &[&str] = &["mic", "results", "find", "shortcuts", "directory", "usage"];
 const WIDE: &[&str] = &[
     "pick", "find", "read", "dictate", "split", "detach", "commands", "help",
 ];
 const COMPACT: &[&str] = &["pick", "detach", "commands", "focus", "help"];
 const COUNTS: &[&str] = &["active", "waiting", "queued", "failed", "new"];
 const EXTRA: &[&str] = &[
+    "mic",
     "directory",
     "provider",
     "shortcuts",
@@ -18,6 +24,10 @@ const EXTRA: &[&str] = &[
     "usage",
     "status",
     "keys",
+    "results",
+    "pulse",
+    "running",
+    "copy",
     "permissions",
 ];
 
@@ -26,6 +36,7 @@ const EXTRA: &[&str] = &[
     reason = "at most 16 known field names per row, read once per terminal"
 )]
 struct Layout {
+    quiet: bool,
     top: Option<Vec<&'static str>>,
     bottom: Option<Vec<&'static str>>,
 }
@@ -64,22 +75,40 @@ fn parse(s: &str) -> Option<Vec<&'static str>> {
 fn layout() -> &'static Layout {
     static LAYOUT: OnceLock<Layout> = OnceLock::new();
     LAYOUT.get_or_init(|| Layout {
+        quiet: std::env::var("ROOST_LAYOUT").as_deref() != Ok("classic"),
         top: std::env::var("ROOST_TOP").ok().and_then(|s| parse(&s)),
         bottom: std::env::var("ROOST_BOTTOM").ok().and_then(|s| parse(&s)),
     })
 }
 
+pub(super) fn quiet() -> bool {
+    layout().quiet
+}
+
+pub(super) fn shows_running() -> bool {
+    layout().fields(true, false).contains(&"running")
+}
+
+pub(super) fn show_pulse(width: usize) -> bool {
+    quiet() && width >= 58 && layout().fields(true, false).contains(&"pulse")
+}
+
 impl Layout {
     fn fields(&self, top: bool, has_status: bool) -> &[&'static str] {
-        let head = self.top.as_deref().unwrap_or(TOP);
+        let head = self
+            .top
+            .as_deref()
+            .unwrap_or(if self.quiet { QUIET_TOP } else { TOP });
         if top {
             head
         } else if let Some(fields) = self.bottom.as_deref() {
             fields
         } else if has_status && !head.contains(&"status") {
-            &["status", "provider", "directory"]
+            &["mic", "status", "provider", "directory"]
+        } else if self.quiet {
+            QUIET_BOTTOM
         } else {
-            &["provider", "directory", "shortcuts", "usage"]
+            &["mic", "provider", "directory", "shortcuts", "usage"]
         }
     }
 }
@@ -130,7 +159,7 @@ impl View {
 
 // Resolve labels once per successful reload. Clicks always dispatch
 // the action itself, even when every shortcut to it is unbound.
-const SHORTCUTS: [(&str, &str, &str); 9] = [
+const SHORTCUTS: [(&str, &str, &str); 11] = [
     ("pick", "picker", "^P"),
     ("find", "search", "^F"),
     ("read", "read", "F2"),
@@ -140,11 +169,16 @@ const SHORTCUTS: [(&str, &str, &str); 9] = [
     ("detach", "detach", "^D"),
     ("commands", "palette", "^W c"),
     ("help", "help", "F1"),
+    ("results", "tool-result", "^W b"),
+    ("copy", "copy", "^Y"),
 ];
 
 #[derive(Default)]
-#[expect(clippy::disallowed_types, reason = "nine cached toolbar labels")]
-pub(super) struct Toolbar([String; SHORTCUTS.len()]);
+#[expect(
+    clippy::disallowed_types,
+    reason = "cache shortcut labels and both microphone states per keymap"
+)]
+pub(super) struct Toolbar([String; SHORTCUTS.len()], [String; 2]);
 
 #[expect(
     clippy::disallowed_macros,
@@ -153,27 +187,39 @@ pub(super) struct Toolbar([String; SHORTCUTS.len()]);
 )]
 impl Toolbar {
     pub(super) fn build(hints: &[(Input, String)], defaults: bool) -> Self {
-        Self(std::array::from_fn(|i| {
-            let (field, action, compact) = SHORTCUTS[i];
-            let label = if field == "commands" {
-                "Commands"
-            } else {
-                field
-            };
-            match hints
-                .iter()
-                .find(|(key, _)| Some(*key) == bindings::action(action))
-            {
-                None => label.into(),
-                Some(_) if defaults => format!("{compact} {label}"),
-                Some((_, k)) => format!("{} {label}", k.replace("Ctrl-", "^")),
-            }
-        }))
+        let shortcut = hints
+            .iter()
+            .find(|(key, _)| Some(*key) == bindings::action("dictate"));
+        let mic = ["Dictate", "Finish"].map(|label| match shortcut {
+            Some((_, key)) => format!("{label}  {key}"),
+            None => label.into(),
+        });
+        Self(
+            std::array::from_fn(|i| {
+                let (field, action, compact) = SHORTCUTS[i];
+                let label = if field == "commands" {
+                    "Commands"
+                } else {
+                    field
+                };
+                match hints
+                    .iter()
+                    .find(|(key, _)| Some(*key) == bindings::action(action))
+                {
+                    None => label.into(),
+                    Some(_) if defaults => format!("{compact} {label}"),
+                    Some((_, k)) => format!("{} {label}", k.replace("Ctrl-", "^")),
+                }
+            }),
+            mic,
+        )
     }
 }
 
 pub(super) struct Bars<'a> {
     pub toolbar: &'a Toolbar,
+    pub running: Option<(usize, &'a str)>,
+    pub selected: bool,
     pub meta: &'a [Meta],
     pub slot: usize,
     pub agent: &'a str,
@@ -185,6 +231,7 @@ pub(super) struct Bars<'a> {
     pub demo: bool,
     pub auto: bool,
     pub voice: crate::voice::Voice,
+    pub recording: bool,
     pub activity: bool,
     pub online: bool,
     pub focus: bool,
@@ -254,7 +301,18 @@ impl Bars<'_> {
         width: usize,
         hits: &mut Hits,
     ) -> io::Result<()> {
-        let fields = layout().fields(index == 0, !self.status.is_empty());
+        let fields = if index != 0
+            && self.selected
+            && self.interactive
+            && quiet()
+            && layout().bottom.is_none()
+            && self.status.is_empty()
+            && !self.recording
+        {
+            &["copy", "read", "mic", "results", "find"][..]
+        } else {
+            layout().fields(index == 0, !self.status.is_empty())
+        };
         let style = if index != 0 || !self.focus {
             DIM
         } else if self.meta.iter().any(|m| m.state == "input") {
@@ -277,14 +335,35 @@ impl Bars<'_> {
 
     #[expect(
         clippy::disallowed_macros,
-        reason = "small decimal counters and the auto-read indicator"
+        reason = "short counters, auto-read indicator and one bounded live tool heading"
     )]
     fn paint_fields(&self, fields: &[&str], bar: &mut Bar<'_, impl Write>) -> io::Result<()> {
         let m = &self.meta[self.slot - 1];
         let pick = Some(Action::Key(Input::Byte(16)));
+        let compact = quiet() && bar.row == 1 && layout().top.is_none();
         for &field in fields {
             if bar.used == bar.width {
                 break;
+            }
+            if quiet() {
+                bar.style = match field {
+                    "state"
+                        if !self.online
+                            || matches!(m.state.as_str(), "input" | "error" | "paused") =>
+                    {
+                        GOLD
+                    }
+                    "state" if matches!(m.state.as_str(), "working" | "sending") => TEAL,
+                    "waiting" | "failed" => GOLD,
+                    "mic" if self.recording => GOLD,
+                    "name" | "slot" if self.focus => identity::accent(self.slot),
+                    "model" | "state" | "mic" | "results" | "running" | "copy" | "read"
+                        if self.focus =>
+                    {
+                        RESET
+                    }
+                    _ => DIM,
+                };
             }
             match field {
                 "app" => {
@@ -292,12 +371,81 @@ impl Bars<'_> {
                     let voice = if self.auto { " ♪" } else { "" };
                     bar.put(&format!("{name}{voice}"), pick)?;
                 }
+                "slot" if compact && (self.auto || self.demo) => {
+                    let demo = if self.demo { "demo " } else { "" };
+                    let voice = if self.auto { " ♪" } else { "" };
+                    bar.put(
+                        &format!("{demo}{}/{}{voice}", self.slot, self.meta.len()),
+                        pick,
+                    )?;
+                }
+                "slot" if compact && self.meta.len() == 1 => bar.put("#1", pick)?,
                 "slot" => bar.put(&format!("{}/{}", self.slot, self.meta.len()), pick)?,
+                "mic" => {
+                    let label = &self.toolbar.1[usize::from(self.recording)];
+                    let reserve = if quiet()
+                        && layout().bottom.is_none()
+                        && bar.row != 1
+                        && fields.contains(&"results")
+                    {
+                        10
+                    } else {
+                        0
+                    };
+                    let text = if label.len() + 3 + reserve <= bar.width.saturating_sub(bar.used) {
+                        label.as_str()
+                    } else if self.recording {
+                        "Finish"
+                    } else {
+                        "Dictate"
+                    };
+                    bar.put(text, Some(Action::Key(Input::Key(Key::F(3), Mods::NONE))))?;
+                }
                 "voice" => bar.put(self.voice.badge(), Some(Action::Command("voice")))?,
                 "name" => bar.put(self.agent, Some(Action::Command("name")))?,
                 "user" => bar.put(self.who, Some(Action::Command("me")))?,
+                "pulse" if bar.row == 1 && self.online && show_pulse(bar.width) => {
+                    if let Some(label) = m.pulse.label(Instant::now())
+                        && table::width(label.as_bytes(), bar.width) + 2 <= bar.width - bar.used
+                    {
+                        bar.put(&label, None)?;
+                    }
+                }
+                "running" if self.online && bar.row == 1 => {
+                    if let Some((count, label)) = self.running {
+                        let headline = if count > 1 {
+                            format!("{count} running · {label}")
+                        } else {
+                            format!("running · {label}")
+                        };
+                        bar.put(&headline, None)?;
+                    }
+                }
+                "state" if quiet() => {
+                    let state = if self.online {
+                        m.state.as_str()
+                    } else {
+                        "offline"
+                    };
+                    let marker = match state {
+                        "working" | "sending" | "background" => "●",
+                        "input" | "error" | "paused" | "offline" => "!",
+                        _ => "○",
+                    };
+                    bar.put(&format!("{marker} {state}"), None)?;
+                }
                 "state" => bar.put(if self.online { &m.state } else { "offline" }, None)?,
                 "effort" if m.settings.effort.is_empty() && m.settings.next_effort.is_empty() => {}
+                // On resume the bridge uses its wire key until a model is
+                // known. Show the same provider name here as in Browse.
+                "model"
+                    if self.provider == "longhand"
+                        && m.model == "touchstone"
+                        && m.settings.resolved.is_empty()
+                        && m.settings.next_model.is_empty() =>
+                {
+                    bar.put(self.provider, Some(Action::Command("model")))?;
+                }
                 "model" | "effort" | "permissions" => bar.put(
                     &m.setting_label(field),
                     Some(Action::Command(match field {
@@ -309,6 +457,12 @@ impl Bars<'_> {
                 "title" if m.title != self.agent => bar.put(&m.title, None)?,
                 "usage" => bar.put(&m.usage, None)?,
                 "status" => bar.put(self.status, None)?,
+                "directory"
+                    if quiet()
+                        && layout().bottom.is_none()
+                        && bar.row != 1
+                        && table::width(self.directory.as_bytes(), bar.width + 2) + 3
+                            > bar.width - bar.used => {}
                 "directory" => bar.put(self.directory, None)?,
                 "provider" => bar.put(self.provider, None)?,
                 "shortcuts" if self.empty && self.focus => {
@@ -327,6 +481,7 @@ impl Bars<'_> {
                     }
                 }
                 "activity" => self.paint_fields(COUNTS, bar)?,
+                "waiting" | "failed" | "new" if compact && self.meta.len() == 1 => {}
                 "active" | "waiting" | "queued" | "new" | "failed" => {
                     let n = match field {
                         "active" => self
@@ -364,7 +519,14 @@ impl Bars<'_> {
                     {
                         let action =
                             bindings::action(name).filter(|_| field != "focus" || self.focus);
-                        bar.put(&self.toolbar.0[i], action.map(Action::Key))?;
+                        let label = &self.toolbar.0[i];
+                        if quiet() && bar.row != 1 && label.len() + 3 > bar.width - bar.used {
+                            if field == "results" && bar.width - bar.used >= 10 {
+                                bar.put("results", action.map(Action::Key))?;
+                            }
+                            continue;
+                        }
+                        bar.put(label, action.map(Action::Key))?;
                     }
                 }
             }
@@ -384,6 +546,7 @@ mod tests {
     #[test]
     fn custom_order_and_failures_are_local_to_each_row() {
         let mut layout = Layout {
+            quiet: false,
             top: parse("slot,name model status"),
             bottom: parse("detach unknown"),
         };
@@ -393,18 +556,23 @@ mod tests {
         );
         assert_eq!(
             layout.fields(false, true),
-            ["provider", "directory", "shortcuts", "usage"]
+            ["mic", "provider", "directory", "shortcuts", "usage"]
         );
         layout.top = parse("model model");
         assert_eq!(layout.fields(true, true), TOP);
         assert_eq!(
             layout.fields(false, true),
-            ["status", "provider", "directory"]
+            ["mic", "status", "provider", "directory"]
         );
         assert_eq!(
             layout.fields(false, false),
-            ["provider", "directory", "shortcuts", "usage"]
+            ["mic", "provider", "directory", "shortcuts", "usage"]
         );
+        layout.quiet = true;
+        assert_eq!(layout.fields(true, false), QUIET_TOP);
+        assert_eq!(layout.fields(false, false), QUIET_BOTTOM);
+        layout.top = parse("slot results");
+        assert_eq!(layout.fields(true, false), ["slot", "results"]);
         layout.bottom = parse("off");
         assert!(layout.fields(false, true).is_empty());
         assert!(parse(&" ".repeat(257)).is_none());
@@ -425,6 +593,7 @@ mod tests {
             queued: 0,
             settings: Default::default(),
             read: 0,
+            pulse: Default::default(),
         };
         assert!(!slot.attention());
         slot.state = "background".into();
@@ -453,10 +622,13 @@ mod tests {
             queued: 2,
             settings: Default::default(),
             read: 0,
+            pulse: Default::default(),
         }];
         let map = bindings::Keys::parse("").unwrap().keymap();
         let bars = Bars {
             toolbar: &map.toolbar(),
+            running: None,
+            selected: false,
             meta: &meta,
             slot: 1,
             agent: &meta[0].agent,
@@ -468,6 +640,7 @@ mod tests {
             demo: false,
             auto: false,
             voice: Default::default(),
+            recording: false,
             activity: true,
             online: true,
             focus: true,

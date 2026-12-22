@@ -1,5 +1,8 @@
 # Touchstone worker over the Responses API
 
+For interactive sessions, streaming and tools use Touchstone’s
+[built-in Responses provider](../../touchstone/tools/README.md#direct-responses-on-macos).
+
 `touchstone-responses` is an opt-in [Touchstone launcher](../../touchstone/tools/README.md#agent-launchers-and-profiles).
 It answers one assignment with one Responses API request and prints the
 answer. It offers the model no tools, keeps nothing between calls and never

@@ -184,8 +184,15 @@ impl Saved {
                 .slot
                 .map_or_else(|| String::from("saved"), |n| format!("live #{n}"));
             row.search = format!(
-                "{kind} {} {} {} {} {} {} {}",
-                row.search, row.state, row.provider, row.title, row.thread, row.cwd, row.preview
+                "{kind} {} {} {} {} {} {} {} {}",
+                row.search,
+                row.state,
+                row.provider,
+                launch::display_key(&row.provider),
+                row.title,
+                row.thread,
+                row.cwd,
+                row.preview
             )
             .to_lowercase();
         }

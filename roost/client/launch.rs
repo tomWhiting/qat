@@ -61,11 +61,16 @@ pub const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         key: "touchstone",
-        name: "Touchstone",
-        resume_on_send: true,
+        name: "Longhand",
+        resume_on_send: false,
         lane: "touchstone.sock",
     },
 ];
+/// The public name changed, not the daemon protocol, sockets or saved sessions.
+pub fn display_key(key: &str) -> &str {
+    if key == "touchstone" { "longhand" } else { key }
+}
+
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.key == name)
 }
@@ -80,19 +85,24 @@ pub fn can_route(caps: &str) -> bool {
     clippy::disallowed_types,
     reason = "one executable path per cold launch"
 )]
-fn touchstone() -> io::Result<PathBuf> {
+pub fn touchstone() -> io::Result<PathBuf> {
     let invalid = || {
         io::Error::other(
-            "Build touchstone-tools alongside Roost or set ROOST_TOUCHSTONE to the absolute ts binary",
+            "Build touchstone-tools alongside Roost or set ROOST_TOUCHSTONE to the absolute longhand binary",
         )
     };
     let path = if let Some(explicit) = env::var_os("ROOST_TOUCHSTONE") {
         PathBuf::from(explicit)
     } else {
         let exe = env::current_exe()?.canonicalize()?;
-        let sibling = exe.with_file_name("roost-touchstone");
-        if sibling.is_file() {
-            return Ok(sibling);
+        for name in ["roost-longhand", "roost-touchstone"] {
+            let sibling = exe.with_file_name(name);
+            if !sibling.is_file() {
+                continue;
+            }
+            // Resolve a versioned install once. A warm host must launch
+            // inference children speaking the same protocol after an update.
+            return sibling.canonicalize();
         }
         let profile = exe.parent().and_then(Path::file_name).ok_or_else(invalid)?;
         let project = exe
@@ -103,11 +113,16 @@ fn touchstone() -> io::Result<PathBuf> {
         if !exe.ends_with(Path::new("target").join(profile).join("roost")) {
             return Err(invalid());
         }
-        project
+        let target = project
             .with_file_name("touchstone")
             .join("target")
-            .join(profile)
-            .join("ts")
+            .join(profile);
+        let preferred = target.join("longhand");
+        if preferred.is_file() {
+            preferred
+        } else {
+            target.join("ts")
+        }
     };
     if !path.is_absolute() || !path.is_file() {
         return Err(invalid());
@@ -282,4 +297,26 @@ pub fn connect(
         }
     }
     Ok((path, conn))
+}
+
+/// Only this project's known lanes. No registry scan and no automatic launch.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one primary address and one per built-in lane"
+)]
+pub fn current() -> io::Result<Vec<endpoint::Endpoint>> {
+    let mut hosts = Vec::new();
+    if Path::new(".roost").try_exists()? {
+        let primary = socket(false)?;
+        for path in std::iter::once(primary.clone())
+            .chain(BUILTINS.iter().map(|b| primary.with_file_name(b.lane)))
+        {
+            match endpoint::Endpoint::local(&path) {
+                Ok(host) => hosts.push(host),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(hosts)
 }

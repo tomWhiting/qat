@@ -86,6 +86,35 @@ impl<'a> Cells<'a> {
         None
     }
 
+    // Look ahead only at a word start and at most one row of cells. Use
+    // the same widths as painting, independent of selection run boundaries.
+    fn wrap_word(&self, mut bytes: &[u8]) -> bool {
+        let mut width = 0;
+        while let Some(&b) = bytes.first() {
+            let (n, columns) = match b {
+                b' ' | b'\t' => break,
+                b'\n' if self.line.breaks => break,
+                b'!'..=b'~' => (1, 1),
+                0x1b if self.line.styled
+                    && let Some(style) = sgr(bytes) =>
+                {
+                    (style.len(), 0)
+                }
+                0..=0x1f | 0x7f => (1, 2),
+                _ => {
+                    let (n, columns, _) = unicode(bytes, false);
+                    (n, columns)
+                }
+            };
+            width += columns;
+            if width > self.line.width {
+                return false;
+            }
+            bytes = &bytes[n..];
+        }
+        width > self.line.width - self.column
+    }
+
     fn unit(&self, bytes: &'a [u8]) -> (usize, usize, Paint<'a>) {
         let b = bytes[0];
         let remaining = self.line.width - self.column;
@@ -105,7 +134,15 @@ impl<'a> Cells<'a> {
                     }
                 }
                 let prefix = &bytes[..limit];
-                let n = printable(prefix);
+                let n = if self.line.words {
+                    // End the batch immediately after a word separator.
+                    prefix
+                        .iter()
+                        .position(|b| !matches!(b, b'!'..=b'~'))
+                        .map_or(limit, |i| i + usize::from(prefix[i] == b' '))
+                } else {
+                    printable(prefix)
+                };
                 (n, n, Paint::Text(&prefix[..n]))
             }
             b'\t' => {
@@ -143,6 +180,17 @@ impl<'a> Iterator for Cells<'a> {
                 offset,
                 paint: Paint::Text(b""),
             });
+        }
+        if self.line.words && self.column != 0 && offset != 0 {
+            let separator = matches!(self.line.bytes[offset - 1], b' ' | b'\t');
+            if separator && self.column < self.line.width && self.wrap_word(rest) {
+                self.row += 1;
+                self.column = 0;
+            } else if !separator && self.column == self.line.width && rest[0] == b' ' {
+                // A separator just past the margin must not indent the next row.
+                self.offset += 1;
+                return self.next();
+            }
         }
         let (n, mut width, mut paint) = self.unit(rest);
         if width > self.line.width {

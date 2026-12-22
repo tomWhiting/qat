@@ -13,6 +13,8 @@ use std::{
 };
 
 mod live;
+mod roster;
+pub use roster::roster;
 mod search;
 pub use live::{Found, LiveSearch, Speaker};
 use roost_core::data::row;
@@ -215,13 +217,20 @@ pub fn events(mut conn: UnixStream, slot: usize, once: bool) -> io::Result<()> {
         if timed {
             rev.push_str("/2");
         }
-        conn.set_read_timeout(None)?;
-        match wire::read(&mut conn) {
-            Ok(msg) if msg.is_empty() => {}
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
-            Err(e) => return Err(e),
-            _ => return Err(io::Error::other("invalid event notification")),
+        if !wait_for_update(&mut conn)? {
+            return Ok(());
         }
-        conn.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
     }
+}
+
+fn wait_for_update(conn: &mut UnixStream) -> io::Result<bool> {
+    conn.set_read_timeout(None)?;
+    match wire::read(conn) {
+        Ok(msg) if msg.is_empty() => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(e) => return Err(e),
+        _ => return Err(io::Error::other("invalid event notification")),
+    }
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    Ok(true)
 }

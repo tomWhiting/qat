@@ -173,6 +173,99 @@ fn result(
     Ok(())
 }
 
+// A navigation result contains an ordered list of records. The transcript
+// needs their contents, not the surrounding links or action schemas. The
+// original input and result remain in the record for details and copy.
+#[expect(
+    clippy::disallowed_types,
+    reason = "one preview of a bounded tool section"
+)]
+fn navigation(name: &str, part: &str, text: &str) -> Option<String> {
+    use crate::json::{Json, decode};
+    use lodestone_json::Value;
+    let follow = name.eq_ignore_ascii_case("follow");
+    if !(follow || name.eq_ignore_ascii_case("bind")) || !matches!(part, "input" | "output") {
+        return None;
+    }
+    let value = Value::parse(text.as_bytes()).ok()?;
+    let mut shown = String::new();
+    if part == "input" {
+        // An invocation or a compound pipeline is more than a lookup.
+        if ["action", "input", "pipe"]
+            .iter()
+            .any(|k| value.get(k).is_some())
+        {
+            return None;
+        }
+        let refs = value.get(if follow { "ref" } else { "refs" })?;
+        if refs.raw().starts_with(b"[") {
+            for child in refs.children() {
+                if !shown.is_empty() {
+                    shown.push_str(", ");
+                }
+                shown.push_str(&decode(child.value));
+            }
+        } else {
+            shown = decode(refs);
+        }
+        let label = value.text("name");
+        if !label.is_empty() {
+            let _ = write!(shown, "  ·  {label}");
+        }
+    } else {
+        let items = value.get("items")?;
+        if !items.raw().starts_with(b"[")
+            || value.text("ref").is_empty()
+            || value.get("error").is_some()
+        {
+            return None;
+        }
+        for item in items.children().map(|c| c.value) {
+            let id = item.text("ref");
+            if id.is_empty() {
+                return None;
+            }
+            let title = item.text("title");
+            if !shown.is_empty() {
+                shown.push('\n');
+            }
+            shown.push_str(if title.is_empty() { &id } else { &title });
+            for key in ["status", "exit"] {
+                let field = item.text(key);
+                if !field.is_empty() {
+                    let _ = write!(shown, " · {field}");
+                }
+            }
+            for (key, label) in [
+                ("text", ""),
+                ("tail", "…\n"),
+                ("stderr", "stderr: "),
+                ("stderr_tail", "…\n"),
+                ("error", "error: "),
+                ("note", ""),
+                ("next", "next: "),
+            ] {
+                let field = item.text(key);
+                if !field.is_empty() {
+                    if !shown.ends_with('\n') {
+                        shown.push('\n');
+                    }
+                    shown.push_str(label);
+                    shown.push_str(&field);
+                }
+            }
+        }
+        if shown.is_empty() {
+            shown = if follow {
+                "No matching items".into()
+            } else {
+                value.text("title")
+            };
+        }
+    }
+    (!shown.is_empty()).then_some(shown)
+}
+
 /// Everything one open call shows: what it ran on, what came back and how
 /// it ended. Sections kept for inspection stay out of the transcript.
 #[expect(
@@ -199,6 +292,8 @@ pub(super) fn details(
     let mut verbatim = record.get("result") == Some("fields");
     for (part, text) in record.parts() {
         scratch.clear();
+        let summary = navigation(record.name, part, text);
+        let text = summary.as_deref().unwrap_or(text);
         let plain = !rich || text.contains('\x1b');
         match part {
             _ if part.starts_with("raw") => continue,
@@ -255,13 +350,23 @@ pub(super) fn details(
                     scratch.push(b'\n');
                 }
             }
-            "output" => result(&mut scratch, text, cols, rich, verbatim)?,
+            "output" => result(
+                &mut scratch,
+                text,
+                cols,
+                rich,
+                verbatim || summary.is_some(),
+            )?,
             _ => put(&mut scratch, text)?,
         }
         margin(out, pad, pad, &scratch)?;
     }
     let mut note = String::new();
-    if let Some((word, _)) = state(&record) {
+    // In quiet groups the call's own row already names its state. Keep
+    // extra facts (exit code, clipping or unpaired results) underneath.
+    if let Some((word, _)) = state(&record)
+        && (!chrome::quiet() || pad.is_empty())
+    {
         note.push_str(word);
     }
     if let Some(code) = record.get("exit").filter(|c| *c != "0") {
@@ -292,6 +397,37 @@ pub(super) fn details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_shows_ordered_results_not_the_envelope() {
+        let input = r#"{"description":"See results","ref":["a","b"]}"#;
+        let receipt = r#"{"ref":"id","links":[],"items":[{"title":"Read file","ref":"a","text":"one\ntwo\u001b[2J","actions":[]},{"ref":"b","status":"failed","stderr":"missing","exit":"exit status: 7"}],"actions":[]}"#;
+        let body = format!(
+            "follow  See results\n\tstatus completed\tcall c\tpart input 1\n{input}\n{receipt}"
+        );
+        let mut out = Vec::new();
+        details(&mut out, &body, "", 80, false).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(
+            shown.contains("a, b") && shown.contains("Read file"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("one\ntwo") && shown.contains("missing") && shown.contains("failed")
+        );
+        assert!(!shown.contains(['{', '\x1b']));
+        assert_eq!(Record::parse(&body).unwrap().output(), receipt);
+        let mut out = Vec::new();
+        details(
+            &mut out,
+            &body.replace("follow  ", "shell  "),
+            "",
+            80,
+            false,
+        )
+        .unwrap();
+        assert!(String::from_utf8(out).unwrap().contains(receipt));
+    }
 
     #[test]
     fn an_excerpt_keeps_both_ends_and_counts_what_lies_between() {

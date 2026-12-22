@@ -1,6 +1,7 @@
 //! A disposable view. Drafts, scroll anchors and paint policy belong here.
 mod actions;
 mod activity;
+mod away;
 pub(crate) mod bindings;
 mod blocks;
 mod carry;
@@ -8,14 +9,17 @@ mod chrome;
 mod commands;
 mod earlier;
 mod identity;
+mod leader;
 mod mermaid;
 mod message;
+mod note;
 mod output;
 mod palette;
 pub(crate) use palette::open_command;
 mod panes;
 mod picker;
 mod pointer;
+mod pulse;
 mod reply;
 mod search;
 mod selection;
@@ -68,6 +72,7 @@ const HELP: &[&str] = &[
     "Click the model to change it, or the name to rename",
     "Right-click a message for details",
     "Tab changes category in Commands",
+    "In a note: Shift-Tab opens actions · s save · u undo · r redo",
     "Esc closes this window",
 ];
 
@@ -87,6 +92,7 @@ struct Meta {
     usage: String,
     agent: String,
     revision: u64,
+    pulse: pulse::Pulse,
     queued: usize,
     read: u64,
 }
@@ -166,12 +172,17 @@ struct View {
     reply: Option<reply::Reply>,
     rev: u64,
     meta: Vec<Meta>,
+    pulse_at: Option<Instant>,
+    away: away::Away,
+    sample_away: bool,
     messages: BTreeMap<u64, Message>,
+    running: activity::Running,
     drafts: BTreeMap<usize, Draft>,
     picker: Option<Picker>,
     find: Option<search::Live>,
     /// The whole output of one call, open over the conversation.
     output: Option<output::Output>,
+    note: Option<Box<note::Note>>,
     notice: String,
     offline: String,
     closed: bool,
@@ -199,6 +210,7 @@ struct View {
     selection: selection::Selection,
     catalog: Option<(Instant, String)>,
     menu: commands::Menu,
+    leader: leader::Leader,
     palette: Option<palette::Palette>,
     provider: String,
     cursor: Option<(usize, usize)>,
@@ -206,7 +218,7 @@ struct View {
     hover: Option<(usize, usize)>,
     pointer: pointer::Frame,
     rich: bool,
-    fold: bool,
+    fold: activity::Folds,
     activity: bool,
     timed: bool,
     project: String,
@@ -253,7 +265,8 @@ impl View {
         // A legacy host reads the first 0/2 as zero. Use its original format thereafter.
         let started = self.trace.start();
         let had = self.rev != 0;
-        let mut since = self.reach.since(self.rev).to_string();
+        let since_revision = self.reach.since(self.rev);
+        let mut since = since_revision.to_string();
         if self.timed {
             since.push_str(if self.files { "/3" } else { "/2" });
         }
@@ -288,6 +301,7 @@ impl View {
         self.clipped = hdr[2] == "true";
         self.question = hdr[3].to_string();
         self.offline = hdr[4].to_string();
+        let observed = Instant::now();
         let initial = self.meta.is_empty();
         let mut count = 0;
         for row in parts.by_ref() {
@@ -307,9 +321,11 @@ impl View {
                 queued: fields.next().and_then(|f| f.parse().ok()).unwrap_or(0),
                 settings: settings::Settings::read(fields),
                 read: 0,
+                pulse: Default::default(),
             };
             if let Some(old) = self.meta.get_mut(count) {
                 meta.read = old.read;
+                meta.pulse = std::mem::take(&mut old.pulse);
                 *old = meta;
             } else {
                 if initial {
@@ -317,11 +333,31 @@ impl View {
                 }
                 self.meta.push(meta);
             }
+            if chrome::quiet() && self.timed && self.offline.is_empty() {
+                let slot = &mut self.meta[count];
+                slot.pulse.observe(observed, &slot.state, slot.revision);
+            } else {
+                self.meta[count].pulse = Default::default();
+            }
             count += 1;
         }
         self.meta.truncate(count);
         if self.slot > self.meta.len() {
             return Err(io::Error::other("missing slot"));
+        }
+        // Sample only after receiving a fresh roster under the host lock.
+        // Notifications may have coalesced while this pane was hidden.
+        if std::mem::take(&mut self.sample_away) && self.offline.is_empty() {
+            let slots = self.meta.iter().map(|m| (m.state.as_str(), m.revision));
+            if self.away.active() {
+                self.notice = self
+                    .away
+                    .finish(slots)
+                    .unwrap_or_else(|| "No slot changes to report".into());
+            } else {
+                self.away.start(slots);
+                self.notice.clear();
+            }
         }
         if !self.timed {
             let alias = &self.drafts[&self.slot].legacy_name;
@@ -337,7 +373,18 @@ impl View {
         let draft = self.drafts.get_mut(&self.slot).unwrap();
         // A reader well above the window holds none of it. Its rows are
         // asked for again when the reader comes back down.
-        for row in parts.filter(|x| joined && !x.is_empty()) {
+        let live = chrome::shows_running()
+            && self.offline.is_empty()
+            && matches!(
+                self.meta[self.slot - 1].state.as_str(),
+                "working" | "background"
+            );
+        if !live || since_revision == 0 || self.rev < since_revision {
+            self.running = Default::default();
+        } else {
+            self.running.retain_from(first);
+        }
+        for row in parts.filter(|x| (joined || live) && !x.is_empty()) {
             let mut fields = row.splitn(if self.timed { 6 } else { 5 }, '\t');
             let observed = if self.timed {
                 fields.next().and_then(|s| s.parse().ok()).unwrap_or(0)
@@ -350,10 +397,16 @@ impl View {
                 .parse()
                 .map_err(io::Error::other)?;
             let id = window::key(id);
-            let kind = fields.next().unwrap_or("").to_owned();
-            let turn = fields.next().unwrap_or("").to_owned();
-            let key = fields.next().unwrap_or("").to_owned();
-            let body = fields.next().unwrap_or("").to_owned();
+            let kind = fields.next().unwrap_or("");
+            let turn = fields.next().unwrap_or("");
+            let key = fields.next().unwrap_or("");
+            let body = fields.next().unwrap_or("");
+            if live && id >= first {
+                self.running.observe(id, kind, body);
+            }
+            if !joined {
+                continue;
+            }
             // A withdrawn item leaves the conversation. It is not a row.
             if body == roost_core::source::GONE {
                 let pages: Vec<u64> = self
@@ -367,23 +420,31 @@ impl View {
                 }
                 continue;
             }
-            let file = roost_core::source::Source::decode(&body);
-            let body = if file.is_some() { String::new() } else { body };
-            self.trace.source(self.slot, id, &kind, &body);
+            let file = roost_core::source::Source::decode(body);
+            let body = if file.is_some() {
+                String::new()
+            } else {
+                body.to_owned()
+            };
+            self.trace.source(self.slot, id, kind, &body);
             // Calls gather under the group they belong to. An update to one
             // call leaves its neighbours and what is open as they were.
             let row = activity::Row {
                 id,
                 observed,
-                kind,
-                turn,
-                key,
+                kind: kind.into(),
+                turn: turn.into(),
+                key: key.into(),
                 body,
             };
             let parked = (&draft.fold_exceptions[..], &draft.open_calls[..]);
             let shown = earlier::put(&mut self.messages, self.fold, parked, row, file);
-            self.selection.invalidate(id);
-            self.selection.invalidate(shown);
+            // A folded group's status may change mid-drag. Its heading
+            // and hidden bodies are not part of the selected text.
+            if !self.messages.get(&shown).is_some_and(|m| m.folded) {
+                self.selection.invalidate(id);
+                self.selection.invalidate(shown);
+            }
         }
         draft.fold_exceptions.clear();
         draft.open_calls.clear();
@@ -418,6 +479,7 @@ impl View {
         Ok(())
     }
     fn select(&mut self, n: usize) {
+        self.leader = Default::default();
         if let Some(old) = self.drafts.get_mut(&self.slot) {
             if self.slot != n {
                 old.set_after_speech(editor::AfterSpeech::Review);
@@ -445,6 +507,7 @@ impl View {
             )
         });
         self.messages.clear();
+        self.running = Default::default();
         self.reach = Default::default();
         self.slot = n;
         self.rev = 0;
@@ -452,8 +515,25 @@ impl View {
         self.refresh_on_switch = true;
         self.refresh = true;
     }
+    fn follow_tail(&mut self) {
+        self.drafts.get_mut(&self.slot).unwrap().anchor = None;
+        self.scroll = 0;
+        self.keep = None;
+    }
     fn command(&mut self, op: &str, arg: &str) -> bool {
         self.refresh = true;
+        // An attached host may predate automatic queueing. Use its existing
+        // queue operation rather than retrying a possibly delivered send.
+        let mut provider = self.provider.split_whitespace();
+        let op = if op == "send"
+            && provider.next() == Some("touchstone")
+            && !provider.any(|cap| cap == "steer")
+            && self.meta[self.slot - 1].state == "working"
+        {
+            "queue"
+        } else {
+            op
+        };
         match wire::request(
             &mut self.conn,
             if op == "resume" { "open" } else { op },
@@ -461,7 +541,11 @@ impl View {
             arg,
         ) {
             Ok(reply) => {
-                if matches!(op, "new" | "resume" | "fork" | "before")
+                if matches!(op, "send" | "queue") {
+                    self.unfocus();
+                    self.notice.clear();
+                    self.follow_tail();
+                } else if matches!(op, "new" | "resume" | "fork" | "before")
                     && let Ok(n) = reply.parse()
                 {
                     self.select(n)
@@ -519,7 +603,13 @@ impl View {
         if matches!(input, Input::Key(Key::F(5 | 9), _)) {
             self.selection.expire();
         }
-        if !matches!(input, Input::Byte(25) | Input::Key(Key::F(2), _)) {
+        if !matches!(
+            input,
+            Input::Byte(25)
+                | Input::Key(Key::F(2), _)
+                | bindings::KEEP_TOUCHSTONE
+                | bindings::LIST_TOUCHSTONES
+        ) {
             self.selection.clear_draft();
         }
         if matches!(input, Input::Key(Key::Escape, _)) {
@@ -580,6 +670,13 @@ impl View {
             Input::Key(Key::F(5), _) => self.fold_key(),
             bindings::TOOL_PREVIOUS => self.step(true),
             bindings::TOOL_NEXT => self.step(false),
+            bindings::TOOL_RESULT => self.previous_result(),
+            bindings::KEEP_TOUCHSTONE => {
+                self.touchstone("keep");
+            }
+            bindings::LIST_TOUCHSTONES => {
+                self.touchstone("");
+            }
             Input::Key(Key::F(9), _) => {
                 self.rich = !self.rich;
                 for m in self.messages.values_mut() {
@@ -671,10 +768,9 @@ impl View {
             Input::Key(Key::Up, _) => self.scroll -= 1,
             Input::Key(Key::Down, _) => self.scroll += 1,
             Input::Key(Key::End, _) => {
+                self.follow_tail();
                 let d = self.drafts.get_mut(&self.slot).unwrap();
-                d.anchor = None;
                 d.caret = d.text.len();
-                self.scroll = 0
             }
             _ => self.drafts.get_mut(&self.slot).unwrap().edit(input),
         }
@@ -738,11 +834,16 @@ fn new_view(
         reply: None,
         rev: 0,
         meta: vec![],
+        pulse_at: None,
+        away: Default::default(),
+        sample_away: false,
         messages: BTreeMap::new(),
+        running: Default::default(),
         drafts: BTreeMap::new(),
         picker: None,
         find: None,
         output: None,
+        note: None,
         notice: String::new(),
         offline: String::new(),
         closed: false,
@@ -766,13 +867,14 @@ fn new_view(
         selection: Default::default(),
         catalog: None,
         menu: Default::default(),
+        leader: Default::default(),
         palette: None,
         cursor: None,
         trace: Default::default(),
         hover: None,
         pointer: Default::default(),
         rich: true,
-        fold: std::env::var("ROOST_TOOLS").as_deref() != Ok("open"),
+        fold: activity::Folds::new(std::env::var("ROOST_TOOLS").as_deref() != Ok("open")),
         activity: std::env::var("ROOST_ACTIVITY").as_deref() != Ok("off"),
         timed: true,
         project: String::new(),
@@ -795,15 +897,27 @@ fn new_view(
 }
 pub fn attach(
     endpoint: Endpoint,
-    mut conn: UnixStream,
+    conn: UnixStream,
     slot: Option<usize>,
     demo: bool,
     voice: crate::voice::Voice,
     browse: bool,
 ) -> io::Result<()> {
     let keys = bindings::Keys::load()?;
-    let terminal = qat_terminal::probe_with::<Terminal>()?
-        .ok_or_else(|| io::Error::other("attach needs a foreground terminal at least 20 × 6"))?;
+    let terminal = probe()?;
+    let view = initial_view(endpoint, conn, slot, demo, voice, browse, &keys)?;
+    run_terminal(terminal, move |ctl| panes::run(ctl, view, keys, browse))
+}
+
+fn initial_view(
+    endpoint: Endpoint,
+    mut conn: UnixStream,
+    slot: Option<usize>,
+    demo: bool,
+    voice: crate::voice::Voice,
+    browse: bool,
+    keys: &bindings::Keys,
+) -> io::Result<View> {
     let slot = if let Some(i) = slot {
         i
     } else {
@@ -811,7 +925,7 @@ pub fn attach(
             .parse()
             .map_err(io::Error::other)?
     };
-    let view = new_view(
+    new_view(
         endpoint,
         conn,
         slot,
@@ -819,11 +933,32 @@ pub fn attach(
         identity::configured("ROOST_USER", "you"),
         voice,
         keys.keymap(),
-    )?;
+    )
+}
+
+pub fn welcome(voice: crate::voice::Voice) -> io::Result<()> {
+    let keys = bindings::Keys::load()?;
+    run_terminal(probe()?, move |ctl| {
+        let Some((view, browse)) = palette::welcome(ctl, &keys, voice)? else {
+            return Ok(false);
+        };
+        panes::run(ctl, view, keys, browse)
+    })
+}
+
+fn probe() -> io::Result<qat_terminal::Terminal<Terminal>> {
+    qat_terminal::probe_with::<Terminal>()?
+        .ok_or_else(|| io::Error::other("attach needs a foreground terminal at least 20 × 6"))
+}
+
+fn run_terminal(
+    terminal: qat_terminal::Terminal<Terminal>,
+    run: impl FnOnce(&mut Control<Terminal>) -> io::Result<bool>,
+) -> io::Result<()> {
     // SAFETY: only the terminal worker creates helper threads, after fork.
     // The calling CLI is single-threaded with no outstanding stdout lock.
-    let failed = unsafe { terminal.run(move |ctl| panes::run(ctl, view, keys, browse)) }?
-        .ok_or_else(|| io::Error::other("terminal unavailable"))?;
+    let failed =
+        unsafe { terminal.run(run) }?.ok_or_else(|| io::Error::other("terminal unavailable"))?;
     if failed {
         return Err(io::Error::other("view disconnected"));
     }

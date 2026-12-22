@@ -1,0 +1,56 @@
+Roost for Linux  |  x86-64 and ARM64
+
+1. Open a terminal in this extracted folder and run:
+
+       ./try-roost
+
+   No installation, account, Rust or Python needed. Git is needed for notes.
+   Replies are examples, not live AI. No API key or network is required.
+
+2. Type /note and press Enter. Write something. Click Save, wait for “Saved”,
+   then press Esc. Keyboard alternative: Shift-Tab, release, then s.
+
+3. On an empty chat line press Space, then n. Select your note and press
+   Enter to read it, then e to edit. Ctrl-D on an empty chat line leaves.
+   Run ./try-roost again to return. Use one trial window at a time.
+
+Where is my work?
+
+    ./try-roost --paths    Show the actual programs, data and Markdown folder.
+    ./try-roost --check    Check this computer without starting a conversation.
+    ./try-roost --demo     Terminal simulator only. No Git, no saved notes.
+
+Inside chat, /longhand path shows this conversation's folder. Messages and
+notes are dated .md files with Git history. Deleting a file does not erase
+history. Avoid sensitive text. Only share the original .tar.gz.
+
+The app can move after you quit. Trial data stays in roost-tryout under
+$XDG_DATA_HOME or ~/.local/share, outside the app. To remove the trial,
+quit first, check --paths and remove only the trial data and extracted app.
+
+Problems?
+
+  Missing Git: install git with your distribution's package manager or use
+  --demo. You also need a POSIX shell and /usr/bin/id (coreutils).
+  Permission denied: extract with tar -xzf Roost-Linux.tar.gz under your
+  home directory, not on a noexec volume. Keep the whole folder together.
+  Copy is optional: install wl-clipboard for Wayland, xclip or xsel for X11.
+  Press ? on an empty chat line for help, or : to find commands.
+
+Optional: connect your own AI, outside the offline trial
+
+This is not a sandbox. A live agent runs commands with your permissions and
+may cost money. Use a trusted practice project, not your home directory.
+With your own signed-in compatible Codex CLI (app-server and debug models),
+start in the extracted folder. On x86_64 or aarch64:
+
+    roost="$PWD/bin/$(uname -m)/roost"
+    export TOUCHSTONE_CODEX=codex
+    mkdir -p "$HOME/Roost Practice" && cd "$HOME/Roost Practice" && "$roost" longhand
+
+Live sessions use ~/.touchstone by default, not the offline trial folder.
+Ctrl-D detaches. In the same terminal and project, after the agent finishes:
+
+    "$roost" --provider longhand stop
+
+Stop the live host before moving the app. No model, voice or GUI is bundled.

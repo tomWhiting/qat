@@ -1,11 +1,26 @@
 # Roost
 
+**Trying Roost without an account?** Download the [portable preview](https://github.com/tomWhiting/qat/releases/tag/roost-v0.1.0).
+Follow the [Linux](#share-the-terminal-on-linux) or [Apple Silicon](#share-the-terminal-on-an-apple-silicon-mac) instructions.
+The trial uses scripted replies and real local Markdown notes. The provider
+commands below are for a separate live session.
+
 See [Architecture and maintenance](ARCHITECTURE.md) for module ownership,
 dependency rules and daemon lifecycle. Run `just check-roost` from
 the repository root to exercise the local release with isolated providers.
 
-One local daemon can serve both Codex and Claude across projects.
-Start a conversation, leave it running
+Run `roost` in a project. Type a few letters and press **Enter** or click
+to start Claude, Codex or Longhand. Browse saved sessions for any of the
+three. **Esc** leaves a fresh project untouched.
+
+To go straight to a conversation, run `roost longhand`, `roost codex` or
+`roost claude`. Roost starts or rejoins that provider in this project.
+
+With one running host, Roost rejoins it directly. With several, the picker
+also lists live conversations in this project. From a conversation, use
+**:** on an empty prompt to start another.
+
+One local daemon can serve multiple projects. Start a conversation, leave it running
 and attach from one or more terminals. Each view keeps its own draft and scroll
 position. The provider, speech tools and history reader are independently
 [replaceable](plugins/README.md).
@@ -22,11 +37,11 @@ Try `rename`, `model` or `resume`. Typed slash commands still work. Use
 Press **Ctrl-K** twice around a slowdown, then run `roost timings` in the
 same working directory.
 
-[Touchstone](COMMANDS.md#touchstone) keeps an exact reference to a message
-or passage. Start `roost --provider touchstone`. Touchstone writes messages
+[Longhand](COMMANDS.md#touchstone) keeps an exact reference to a message
+or passage. Choose **New Longhand session**. Longhand writes messages
 as dated Markdown in a private Git checkout and answers **Keep as Touchstone**
 and **Touchstone history**. Roost only asks. Run
-`roost --provider touchstone touchstone 1 path` for the directory.
+`roost longhand 1 path` for the directory.
 Conversations driven directly on Codex or Claude keep no such history and
 say so when asked.
 
@@ -45,6 +60,77 @@ process with hooks disabled.
 
 Use [Subagents and background tasks](COMMANDS.md#background-work) to
 inspect a provider's report without sending a message.
+
+## Share the terminal on Linux
+
+Send **`Roost-Linux.tar.gz`**. One download covers x86-64 and ARM64. In a
+terminal in the download directory:
+
+```sh
+tar -xzf Roost-Linux.tar.gz
+cd Roost-Linux
+./try-roost
+```
+
+Type `/note`, press Enter, write a line and click **Save**. After “Saved”,
+press Esc, then Space and `n` on an empty draft to find it again. Type
+`/longhand path` in chat to find the current Markdown checkout. Use Ctrl-D
+on an empty chat line to leave. The example replies are scripted; edits
+are real. No account, network, compiler or installer needed. Git is required
+for notes. This is a separate home, not a sandbox.
+
+- `./try-roost --paths` prints the absolute executable and trial paths, plus
+  the welcome conversation's Markdown directory after first use. The trial
+  uses `$XDG_DATA_HOME/roost-tryout` when absolute, otherwise
+  `~/.local/share/roost-tryout`. Move the extracted folder after quitting,
+  not the conversation checkout. Share only the original archive.
+- `./try-roost --check` checks the executables and Git without starting a
+  host. `./try-roost --demo` runs a session simulator without Git.
+- See [the included guide](portable/Linux.txt) for optional clipboard
+  programs and running a live provider with a separate login.
+
+To **build** from `qat/roost` on macOS or Linux with Rust installed:
+
+```sh
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+python3 -IB portable/build.py --linux
+# Run on Linux with Git and Python 3.11+:
+python3 -IB tests/portable.py target/portable/Roost-Linux.tar.gz
+```
+
+The packager uses Rust's bundled linker and checks the ELF machine,
+interpreter and shared-library requirements before writing the archive.
+The test drives the extracted launcher in a clean pseudoterminal, with
+spaces in the paths, then relocates it and revises the original note.
+
+## Share the terminal on an Apple Silicon Mac
+
+From `qat/roost` on macOS with the Rust Apple Silicon target, run:
+
+```sh
+python3 -IB portable/build.py
+python3 -IB tests/portable.py target/portable/Roost-Mac-arm64.zip
+```
+
+Share only `target/portable/Roost-Mac-arm64.zip`. It contains the two Rust
+executables, an offline example, a Finder launcher and a short guide. The
+build overrides local native CPU tuning for an M1 baseline and checks for
+non-system libraries and local paths. It does not include the GUI, voice
+helpers, external model clients, user settings or session checkouts. The
+executables have local signatures, not Developer ID signing or notarization.
+A Mac can block a downloaded build. Do not disable Gatekeeper.
+
+After extraction, **Try Roost.command** opens a scripted conversation with
+real editing and Git notes in `~/Library/Application Support/Roost Tryout/`.
+Use one trial window at a time. The launcher starts from an empty environment
+with a separate home and device discovery off. This is not a sandbox. Without
+Git it offers only the terminal simulator. Live use is separate and requires
+an independently configured provider. See `Read me.txt` in the ZIP.
+
+The test uses macOS `ditto`, launches the extracted command in a private
+terminal, moves the folder after closing it and checks that a saved note can
+be revised. It also simulates missing Git. It does not test Finder quarantine,
+older operating systems, a second physical machine or live authentication.
 
 ## Try it locally
 
@@ -69,12 +155,15 @@ uses no model account. Speech and clipboard shortcuts still use local helpers.
 
 ## Real conversations
 
-For [native Touchstone sessions](../touchstone/tools/README.md#from-roost),
-run `roost --provider touchstone`. Use `/model` to choose a model from the
-installed Codex and Claude Code catalogs. Touchstone uses `cdx` by default.
+For [native Longhand sessions](../touchstone/tools/README.md#from-roost),
+run `roost` and choose **New Longhand session**. Use `/model` to choose a model from the
+installed Codex and Claude Code catalogs or a [configured Responses model](../touchstone/tools/README.md#direct-responses-on-macos) on macOS.
+For direct Responses, run `roost login` once to sign in, then choose a Responses
+model in `/model`. Signing in alone doesn't change a conversation's model.
+Longhand uses `cdx` by default.
 Choose a different executable with `codex_command` in `~/.touchstone/settings.json`
 or set `TOUCHSTONE_CODEX` for an individual launch.
-Touchstone owns the session files and tools. Its Shell executes directly
+Longhand owns the session files and tools. Its Shell executes directly
 with your account permissions. Start it only in trusted projects.
 For a source build, also run `cargo build --release --offline --locked -p touchstone-tools`
 in `../touchstone`. Roost discovers the sibling release binary automatically.
@@ -88,7 +177,7 @@ slot=$("$roost" ask 'Read the README and summarise this project. Make no edits.'
 "$roost" attach "$slot"
 ```
 
-By default the host launches `cdx app-server` on stdio. Set
+Headless commands that need a new host default to `cdx app-server` on stdio. Set
 `ROOST_CODEX` to a compatible executable or `ROOST_PROVIDER` to a
 [provider adapter](plugins/README.md#provider) before starting the host.
 A running host keeps its provider. The provider's login, model, sandbox and
@@ -113,8 +202,9 @@ agent process. **Ctrl-D** detaches and `roost stop` ends the observer host.
 
 ## Continue a conversation
 
-From a writable Codex or Claude conversation open **Commands** with
-**Ctrl-W c**. Choose **New Claude session** or **New Codex session**.
+From a writable built-in conversation open **Commands** with
+**Ctrl-W c**. Choose **New Claude session**, **New Codex session** or
+**New Longhand session**.
 **Enter** opens it in this pane and **Ctrl-O** opens it alongside.
 Choose the **in another directory** variant and paste an absolute path
 to work in a different project. The focused project determines where
@@ -147,6 +237,11 @@ host directory. Codex can report a different project on resume.
   in the terminal. **Ctrl-W f** changes focus. Each pane keeps its drafts.
   A live ID reuses the slot. Opening it twice shows the same conversation.
 - For a known ID use `roost open THREAD_ID`, `/resume ID` or **Open ID**.
+
+Run `roost browse longhand` in the original project. Search by ID or
+the latest user message. Opening a saved conversation displays the pinned
+messages from Git before you send anything. Reopening a live one rejoins
+its slot. No assignment is repeated. See [Longhand](COMMANDS.md#touchstone).
 
 Codex lists non-archived CLI, VS Code, app-server and exec sessions in
 this Codex home. Finish the turn in another client before moving here.
@@ -188,6 +283,42 @@ A slow host, an unreachable Unix socket or the two-second or 2 MiB
 listing bounds can leave entries out. A writable GUI launch URL can
 access other registered sessions. Keep it private.
 
+## Terminal layout
+
+Start `roost` normally. The [header](APPEARANCE.md) shows the slot state and
+running tool purpose even when you scroll back. Tool rows put the reason
+before the tool name. Drag over text to see **Copy** and **Read**.
+Attaching another view of the same slot keeps its draft and open calls separate.
+
+In wide panes, `seen` measures time since this view first saw the
+active slot, not when the provider started. `update` measures time since a
+change in its transcript revision. Times are sampled when the view paints,
+with one wake after 30 seconds without a change. `quiet` does not mean the
+provider has stalled. No heartbeat requests are sent.
+
+Use `/away` before leaving and again when back. With an
+unsent draft, use **Ctrl-W c → Start or finish away summary** instead.
+This compares two snapshots of the same host's slots, once per changed
+slot: finished replies, new requests, failures, paused queues and other
+updates to ready conversations. It cannot count intermediate turns, infer
+build outcomes, or follow you across a detach. **Ctrl-P** opens the slots.
+
+Drag over a passage, then **Ctrl-W g** to keep it. **Ctrl-W v** browses
+[Touchstones](COMMANDS.md#touchstone) when the backend supports references.
+In Longhand, highlight text and type `/comment Why this number?` to save a
+Markdown note with the passage without starting a turn. To come back, type
+`/comments number` or choose **Search comments** from `:`. If you still have
+the exact selection, `/comments` alone lists comments on it. **Enter** reads
+the result, **e** edits the current file. Click **Save** or press
+**Shift-Tab** then **s**. [Editing a
+comment](COMMANDS.md#editing-a-comment) never changes the original binding.
+
+In either layout, **Ctrl-W b** opens the latest completed or failed tool
+call, including one inside a folded group. Repeat to step backwards in
+conversation order from the selection. **Esc** clears the selection;
+**End** follows live output. This reads loaded records only. It never
+resubmits a command. Use **Ctrl-F** to search beyond the loaded window.
+
 ## Keep track of who you’re talking to
 
 Type `/name Han Solo` in a conversation and `/me Sam` in the terminal.
@@ -203,7 +334,11 @@ your selection, **Esc** clears it so you can act on the latest message.
 updated ready slots. Tab again returns to the full list. The filter takes
 a snapshot so another agent finishing cannot change which slot Enter opens.
 Each pane starts with a quiet baseline when it attaches. The focused pane
-marks a slot read at the live end. Use **End** if you were reading history.
+marks a slot read at the live end. When you scroll back or open a tool group
+that fills the pane, **Reading history** keeps your place. **↓ New output**
+means the conversation has changed. Press **End** or click the line above
+the draft to follow again. Sending or queueing a message also returns to live
+output. Messages and tool descriptions wrap at word boundaries when they fit.
 Set `ROOST_ACTIVITY=off` to hide the new and failed counts. New-message
 tracking requires the updated host. It adds no polling or saved read history.
 
@@ -220,7 +355,13 @@ subagent's calls get their own line under its name. Click the line, or
 select it and press **F5**, to list the calls. Open a call to see its
 command, fields, patch, output and state together. A long result shows
 its first forty and last twenty lines with a count of what lies between.
-A structured result reads as named values. **Ctrl-W k** and **Ctrl-W j**
+Older hosts can send a command as plain text. Roost groups adjacent
+commands with item IDs in the same known turn and labels them **Shell**.
+The heading can omit a simple shell wrapper. **Ctrl-L** retains the
+original command. Plain text supplies no separate child identity.
+Tool reasons use the normal foreground. Follow and Bind show the references
+and ordered results instead of the JSON envelope. Use **Ctrl-L** for the
+original record. A structured result reads as named values. **Ctrl-W k** and **Ctrl-W j**
 move between tool rows and **Esc** leaves them. The arrow keys with Option
 stay with the draft. Bind `tool-previous` and `tool-next` to other keys
 with `/keys` if preferred ([Keys](KEYS.md)). **Ctrl-L** shows the selected call's
@@ -229,8 +370,10 @@ arguments, the result as the provider returned it and whatever else the
 provider reported about the call. **Ctrl-Y** copies the
 record. `roost get N CALL_ID TURN_ID` reads a Codex call back from the
 provider's own history when the record was cut. While following output, a long result opens at its beginning.
-**End** resumes following. With no tool row selected, **F5** sets all tools
-in the pane to the same state and resets individual choices. Set
+**End** resumes following. With no tool row selected, **F5** opens or closes
+the groups without changing which calls are open inside them. Click a call
+or select it and press **F5** to toggle just its details. A standalone call
+opens directly. Set
 `ROOST_TOOLS=open` to start expanded.
 
 ### Reading formatted messages and tool results
@@ -276,13 +419,15 @@ An empty prompt offers **?** for Help and **:** for Commands. A
 
 ## Speak and listen
 
-Press **Ctrl-W**, release it, then press **d**. Speak when the microphone
-is ready. Both bundled helpers can update the draft as you speak. Edit
-the words as they arrive. Once you edit recognised text, Roost keeps your
+Click **Dictate** below the draft or press **Ctrl-W**, release it, then
+press **d**. Speak when you see **Listening**. With VoiceCore,
+**Audio arriving** means the microphone has picked up sound and sent audio.
+**Live text** means words are arriving in the draft. You can edit
+them while you speak. Once you edit recognised text, Roost keeps your
 version and appends new speech. Check the join if recognition changes the
 word count. **Enter** finishes dictation and sends the final text. **Ctrl-Q**
 finishes and queues it. These follow your Send and Queue bindings.
-Repeat **Ctrl-W d** to finish and review the draft instead. **Esc** cancels
+Click **Finish** or repeat **Ctrl-W d** to review without sending. **Esc** cancels
 and removes untouched provisional speech. Editing after Send, switching
 slots before the result arrives or a transcription failure keeps the draft
 unsent. Dictation cannot approve a request.
@@ -293,6 +438,23 @@ message, a search result or the latest reply. Repeat to stop. **Ctrl-W a**
 toggles automatic reading for new replies in this view and slot. It skips
 busy audio and active history results. F2, F3 and F4 also work for reading,
 dictation and automatic reading respectively.
+
+**Ctrl-Y** and **F2** use the same highlighted text. Start dragging in a
+message, its left margin or its speaker heading and finish in another
+message. Headings and folded tools stay out. A click on the heading still
+opens details. A page cut inside a
+long word does not add a line break. Scrolling keeps up to four extra file
+pages for a drag, in addition to the visible pages and chosen message. If
+part of a selection is unavailable, select again rather than copying or
+reading only the surviving fragments.
+
+With no voice flag, Roost starts with local reading and dictation unless
+[the companion settings](plugins/README.md#voicecore-on-macos) select
+private or explicitly confirmed shared dictation. No audio is sent at startup.
+
+Run `roost voice mic-check` to diagnose the configured input route without
+recording or testing playback. For a pane-specific VoiceCore override, use
+`--private` or `--shared` to match that pane. See [voice checks](plugins/README.md#voicecore-on-macos).
 
 Type `/voice` to choose reading and dictation in this pane. Checkmarks show
 the current routes. Use `/voice status` to see them without opening the picker.
@@ -306,7 +468,7 @@ immediately. Capture starts only when you begin dictation.
 
 | Inside Roost | Launch flag | Read aloud | Dictation |
 | --- | --- | --- | --- |
-| `/voice local` | Default | macOS say | On-device |
+| `/voice local` | Unconfigured default | macOS say | On-device |
 | `/voice voicecore` | `--voicecore` | VoiceCore | On-device |
 | `/voice shared confirm` | `--voicecore-shared` | VoiceCore | Shared VoiceCore listener |
 | `/voice private` | `--voicecore-private` | VoiceCore | Requires explicit private acknowledgement |
@@ -341,7 +503,11 @@ forks through the selected message's turn or branches from the current end.
 **Ctrl-X** opens the selected user prompt or the latest one for editing.
 It requests a branch *before* that turn and copies the text to an unsent draft.
 The original conversation and any side effects remain. An older user result
-can be edited after opening its full text. Branches use Codex turn boundaries,
+can be edited after opening its full text. With Longhand, the new slot
+has its own Git history. Earlier message commits keep their IDs. No text from
+the replaced turn or later turns goes into the new model request. **Ctrl-P**
+switches back to the original. This requires a host and worker with `timeline`
+support. Direct Codex sessions use Codex turn boundaries,
 so an intervening steer within a turn shares that boundary. Check the new
 slot's status before sending. There is no cache reuse guarantee.
 
@@ -437,11 +603,14 @@ Each pane keeps its own draft stack. If you recall a prompt while writing, sendi
 prompt restores the interrupted draft first. A rejected command preserves
 your text. The insertion cursor uses the terminal’s own shape.
 
-Touchstone accepts queued prompts without a count or byte cutoff.
+During a Longhand turn, **Enter** queues the message for the next turn
+instead of interrupting the current one. The count above the draft shows
+what is waiting. Providers that support steering still steer on **Enter**.
+Longhand accepts queued prompts without a count or byte cutoff.
 Other providers retain the eight-prompt, 128 KiB queue per slot.
 A failed or interrupted turn pauses pending work. Use `/dequeue` to resume
 or `/unqueue` to clear waiting prompts. Queues and model overrides survive
-detaching and end with the host. Touchstone follows Codex model catalogue pages and reads the Claude model list.
+detaching and end with the host. Longhand follows Codex model catalogue pages and reads the Claude model list.
 
 Click the model in the header, use **Ctrl-W** then **c** → **Choose model**
 or type `/model`. Claude Code supplies the choices. Before a first turn,
@@ -469,7 +638,8 @@ provider mismatch. Save after threads have received IDs. Keep the private
 | `ask - < brief.md`, `send 3 'message'`, `send 3 -` | Start a slot, start or steer a turn, read stdin |
 | `list [--json]`, `show 3`, `attach 3` | Roster, recent display, independent terminal |
 | `events 3 [--once]` | Follow coalesced JSONL state and item updates or take one snapshot |
-| `reply 3 deny 12`, `interrupt 3` | Answer a numbered request or interrupt the turn |
+| `events 1 --roster` | Watch one host's slot titles, states, thread IDs and ready revisions. Requires an existing slot. Emits a changed summary without transcript bodies. |
+| `reply 3 deny 12`, `reply 3 -`, `interrupt 3` | Answer a numbered request inline or via stdin (up to 128 KiB), or interrupt the turn |
 | `name 3 TITLE`, `save`, `restore` | Label a slot, save the workspace, reopen saved threads |
 | `open THREAD_ID`, `resume THREAD_ID` | Open and attach, or resume into a new slot without attaching |
 | `recent [TITLE]`, `sessions [--all] [--cursor TOKEN] [TITLE]` | Saved conversations here, or a page of JSON metadata |
@@ -558,7 +728,7 @@ optional features and explicit test-only exceptions.
   complete item replaces it. [Text kept in a
   file](plugins/README.md#text-kept-in-a-file) is read from the file and
   never clipped. The prompt preview and single-message lookup show up to
-  128 KiB. Touchstone records full messages in Git. A view recalls the most
+  128 KiB. Longhand records full messages in Git. A view recalls the most
   recent prompt plus older ones that fit within 32 entries and 128 KiB.
 - Local frames use a four-byte length. An incomplete provider line
   disconnects that provider. Restart the
@@ -570,3 +740,14 @@ optional features and explicit test-only exceptions.
 - [Checks, measurements and remaining risks](research/README.md) cover the
   release, private terminals, a real app server with scripted responses,
   external adapters and large-record search.
+
+## Verifying a portable release
+
+For a `roost-v*` tag, build both archives before tagging. From
+`roost/target/portable`, run `shasum -a 256 Roost-Linux.tar.gz Roost-Mac-arm64.zip`
+and record the two lines in `roost/portable/SHA256SUMS` in the release commit.
+Publish the exact archives and that file together. The [tag check](../.github/workflows/roost-preview.yml)
+allows a short delay for publication, then downloads the public Linux archive
+on x86-64 and ARM64. It checks the bytes against the tagged manifest **before**
+launching the offline trial. If publication takes longer, rerun the check.
+The Mac zip needs a local run of the portable test before publishing.

@@ -418,6 +418,15 @@ impl Host {
             slot
         };
         let r = self.rooms.get_mut(index).ok_or("no such slot")?;
+        // Use the host's current turn, not the client's last snapshot.
+        // Keep the usual pending-request checks ahead of automatic queueing.
+        let queue_send = native
+            && !r.turn.is_empty()
+            && !self
+                .provider
+                .capabilities()
+                .split_whitespace()
+                .any(|c| c == "steer");
         let action = match op {
             "new" => {
                 if !browsing {
@@ -429,7 +438,10 @@ impl Host {
                 settings::select(r, arg, self.provider.capabilities())?;
                 None
             }
-            "queue" => {
+            "send" | "ask" | "skill" if r.pending || r.question.is_some() || r.configuring => {
+                return Err("wait for the pending request or answer it first".into());
+            }
+            "queue" | "send" if op == "queue" || queue_send => {
                 if !native
                     && (r.queue.len() >= 8
                         || r.queue.iter().map(String::len).sum::<usize>() + arg.len() > PROMPT)
@@ -453,9 +465,6 @@ impl Host {
                 turn: arg,
                 before: op == "before",
             }),
-            "send" | "ask" | "skill" if r.pending || r.question.is_some() || r.configuring => {
-                return Err("wait for the pending request or answer it first".into());
-            }
             "send" | "ask" => Some(Action::Send(arg)),
             "skill" => {
                 let (name, text) = arg.split_once(' ').unwrap_or((arg, ""));
@@ -778,6 +787,48 @@ mod tests {
         assert_eq!(h.rooms[0].status(), "ended");
         assert!(h.command("send", 1, "no").is_err());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn busy_touchstone_send_waits_in_order_without_steering() {
+        let (tx, rx) = sync_channel(8);
+        let hello = br#"{"version":1,"provider":"touchstone","capabilities":["send","resume","references","models"]}
+"#;
+        let mut h = host(crate::bridge::hello(tx, &hello[..]).unwrap());
+        h.command("send", 1, "first").unwrap();
+        assert!(rx.try_recv().unwrap().contains("first"));
+        h.rooms[0].question = Some(42);
+        assert!(h.command("send", 1, "wait").is_err());
+        assert_eq!(h.rooms[0].queued(), 0);
+        h.rooms[0].question = None;
+        h.command("send", 1, "second").unwrap();
+        h.command("queue", 1, "third").unwrap();
+        assert_eq!(h.rooms[0].queued(), 2);
+        for text in ["second", "third"] {
+            assert!(rx.try_recv().is_err());
+            h.event(&format!(
+                r#"{{"event":"done","run":"{}"}}"#,
+                h.rooms[0].turn
+            ))
+            .unwrap();
+            let next = rx.try_recv().unwrap();
+            assert!(next.contains(r#""op":"send""#) && next.contains(text));
+        }
+        assert_eq!(h.rooms[0].queued(), 0);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn touchstone_with_steer_keeps_immediate_sends() {
+        let (tx, rx) = sync_channel(2);
+        let hello = br#"{"version":1,"provider":"touchstone","capabilities":["send","steer"]}
+"#;
+        let mut h = host(crate::bridge::hello(tx, &hello[..]).unwrap());
+        h.command("send", 1, "first").unwrap();
+        rx.try_recv().unwrap();
+        h.command("send", 1, "change").unwrap();
+        assert!(rx.try_recv().unwrap().contains(r#""op":"steer""#));
+        assert_eq!(h.rooms[0].queued(), 0);
     }
 
     #[test]

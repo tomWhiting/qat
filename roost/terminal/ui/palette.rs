@@ -28,6 +28,8 @@ enum Action {
     Link(bool),
     Attention,
     Document,
+    CommentMatch(&'static str),
+    OlderComments,
     Assign(&'static str),
     Run(&'static str),
     Info,
@@ -51,6 +53,8 @@ use local::LOCAL;
 #[path = "palette/settings.rs"]
 mod choices;
 mod overlay;
+mod welcome;
+pub(super) use welcome::welcome;
 
 #[expect(
     clippy::disallowed_types,
@@ -81,7 +85,7 @@ pub(super) struct Palette {
     loading: Option<&'static str>,
     heading: &'static str,
     empty: String,
-    error: &'static str,
+    error: String,
 }
 
 #[expect(
@@ -105,11 +109,12 @@ impl Palette {
             loading: None,
             heading: "Commands",
             empty: "No matches".into(),
-            error: "",
+            error: String::new(),
         }
     }
     pub(super) fn new(provider: &str) -> Self {
         let mut p = Self::empty();
+        let name = provider.split_whitespace().next().unwrap_or("");
         let has = |cap| provider.split_whitespace().skip(1).any(|word| word == cap);
         for &(title, hint, terms, action) in LOCAL {
             let available = match action {
@@ -133,24 +138,39 @@ impl Palette {
             if !available {
                 continue;
             }
-            if let Launch(goal, path) = action {
-                for b in launch::BUILTINS {
-                    // Native Touchstone supports opening a known ID, not saved-session enumeration.
-                    if b.key == "touchstone" && matches!(goal, Goal::Saved) {
-                        continue;
-                    }
-                    p.add(
-                        title.replace("{}", b.name),
-                        hint,
-                        terms,
-                        Start(b.key, goal, path),
-                    );
-                }
+            if name == "touchstone" && matches!(action, Run("touchstone")) {
+                p.local(
+                    "Open notes · Touchstone history",
+                    "/longhand",
+                    "documents work assignments edit existing note",
+                    action,
+                );
             } else {
-                p.add(title.into(), hint, terms, action);
+                p.local(title, hint, terms, action);
             }
         }
-        let name = provider.split_whitespace().next().unwrap_or("");
+        if name == "touchstone" && has("references") && !has("observe") {
+            p.add(
+                "New Markdown note".into(),
+                "/note",
+                "blank document editor",
+                Run("note"),
+            );
+            p.add(
+                "Copy selection to new note".into(),
+                "/note selection",
+                "highlight Markdown document editor",
+                Run("selection-note"),
+            );
+        }
+        if name == "touchstone" {
+            p.add(
+                "Search comments".into(),
+                "Text",
+                "find notes longhand",
+                Prompt("comments"),
+            );
+        }
         if let Some((_, methods)) = protocol::catalog(name) {
             p.add(
                 "Inspect provider protocol".into(),
@@ -235,6 +255,28 @@ impl Palette {
                 Binding(name),
             );
         }
+        if let Some(byte) = v.keymap.leader() {
+            let key = if byte == b' ' {
+                "Space".into()
+            } else {
+                String::from(char::from(byte))
+            };
+            p.add(
+                format!("Leader   {key} on an empty draft · press twice for literal text"),
+                &key,
+                "leader",
+                Info,
+            );
+            for &(letter, title, action) in leader::choices(&v.provider) {
+                let chord = format!("{key} {}", char::from(letter));
+                p.add(
+                    format!("{title}   {action} on an empty draft"),
+                    &chord,
+                    &format!("leader {chord}"),
+                    Info,
+                );
+            }
+        }
         for &line in HELP {
             p.add(v.keymap.help(line), "", "", Info);
         }
@@ -244,20 +286,48 @@ impl Palette {
     }
     pub(super) fn documents(page: &str, provider: &str) -> Self {
         let mut panel = Self::empty();
-        panel.heading = "Touchstones";
-        panel.empty = "No matching documents".into();
+        if page.lines().next() == Some("Touchstones · Comment search") {
+            panel.heading = "Comments · Enter to read";
+            panel.empty = "No matching comments".into();
+            for line in page.lines().skip(1) {
+                panel.comment_row(line);
+            }
+            panel.filter();
+            return panel;
+        }
+        if page.lines().next() == Some("Touchstones · Comments on selection") {
+            panel.heading = "Comments on selection";
+            panel.empty = "No matching comments · /comments TEXT searches by words".into();
+        } else {
+            panel.heading = "Touchstones";
+            panel.empty = if provider.split_whitespace().next() == Some("touchstone") {
+                "No matching documents · /comments TEXT searches by words".into()
+            } else {
+                "No matching documents".into()
+            };
+        }
         let scoped = provider.split_whitespace().any(|c| c == "scoped");
         let interactive = provider.split_whitespace().any(|c| c == "worktree-agent");
         for line in page.lines().skip(1) {
-            let mut fields = line.split_whitespace();
-            let (Some(id), Some(status), Some(path)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
+            let Some((id, row)) = line.trim_start().split_once(char::is_whitespace) else {
+                continue;
+            };
+            let Some((status, rest)) = row.trim_start().split_once(char::is_whitespace) else {
+                continue;
+            };
+            let Some(path) = rest.split_whitespace().next() else {
                 continue;
             };
             if !id.bytes().all(|c| c.is_ascii_hexdigit()) {
                 continue;
             }
+            // A pinned row ends in a label, not a single path token. Only
+            // the ID is actionable, including when the name contains '/'.
+            let path = if status == "pinned" {
+                rest.trim_start()
+            } else {
+                path
+            };
             panel.add(format!("{status} · {path}"), id, id, Document);
             if matches!(status, "accepted" | "pinned" | "proposed" | "declined") {
                 if scoped {
@@ -280,6 +350,53 @@ impl Palette {
         }
         panel.filter();
         panel
+    }
+    // Excerpts can contain spaces, slashes, and text that looks like an ID.
+    // Only a separate continuation row can ask for the next read-only page.
+    fn comment_row(&mut self, line: &str) {
+        if let Some(warning) = line.strip_prefix("! ") {
+            self.add(warning.into(), "", "", Info);
+            return;
+        }
+        let mut fields = line.splitn(3, "  ");
+        let (Some(id), Some(kind), Some(text)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return;
+        };
+        if id.len() != 40 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return;
+        }
+        match kind {
+            "older" => self.add(
+                "Search older comments".into(),
+                &format!("{id} {text}"),
+                "",
+                OlderComments,
+            ),
+            "passage" | "note" | "original" | "current" => {
+                let read = if kind == "current" {
+                    "read-note"
+                } else {
+                    "preview"
+                };
+                self.add(format!("{kind} · {text}"), id, id, CommentMatch(read));
+            }
+            _ => (),
+        }
+    }
+    fn local(&mut self, title: &str, hint: &str, terms: &str, action: Action) {
+        if let Launch(goal, path) = action {
+            for b in launch::BUILTINS {
+                self.add(
+                    title.replace("{}", b.name),
+                    hint,
+                    &format!("{terms} {}", b.key),
+                    Start(b.key, goal, path),
+                );
+            }
+        } else {
+            self.add(title.into(), hint, terms, action);
+        }
     }
     fn grouped(&self) -> bool {
         self.heading == "Commands" && self.link.is_none() && !self.prompt
@@ -541,49 +658,56 @@ impl Palette {
             let Some(endpoint) = Endpoint::from_record(h.value) else {
                 continue;
             };
-            let Some(slots) = h.value.get("slots") else {
-                continue;
-            };
-            let provider = h.value.text("provider");
-            let folder = wire::label(
-                endpoint
-                    .cwd
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("/"),
-            );
-            let project = format!("{}", endpoint.cwd.display());
-            let key = self.hosts.len();
-            self.hosts.push(endpoint);
-            for item in slots.children() {
-                let row = item.value;
-                let Some(n) = row
-                    .get("slot")
-                    .and_then(|v| v.raw_id().parse::<usize>().ok())
-                    .filter(|i| *i > 0)
-                else {
-                    continue;
-                };
-                let agent = row.text("agent");
-                let title = row.text("title");
-                let name = if agent.is_empty() { &title } else { &agent };
-                let state = row.text("state");
-                self.add(
-                    format!("{provider} #{n}  {}  · {folder}", wire::label(name)),
-                    &wire::label(&state),
-                    &format!(
-                        "{project} {title} {} {}",
-                        row.text("model"),
-                        row.text("thread")
-                    ),
-                    Live(key, n),
-                );
-            }
+            self.roster(endpoint, h.value);
         }
         if !self.entries.is_empty() {
             self.empty = "No matches".into();
         }
         self.filter();
+    }
+    fn roster(&mut self, endpoint: Endpoint, host: lodestone_json::Value<'_>) {
+        let Some(slots) = host.get("slots") else {
+            return;
+        };
+        let provider = host.text("provider");
+        let folder = wire::label(
+            endpoint
+                .cwd
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("/"),
+        );
+        let project = format!("{}", endpoint.cwd.display());
+        let key = self.hosts.len();
+        self.hosts.push(endpoint);
+        for item in slots.children() {
+            let row = item.value;
+            let Some(n) = row
+                .get("slot")
+                .and_then(|v| v.raw_id().parse::<usize>().ok())
+                .filter(|i| *i > 0)
+            else {
+                continue;
+            };
+            let agent = row.text("agent");
+            let title = row.text("title");
+            let name = if agent.is_empty() { &title } else { &agent };
+            let state = row.text("state");
+            self.add(
+                format!(
+                    "{} #{n}  {}  · {folder}",
+                    launch::display_key(&provider),
+                    wire::label(name)
+                ),
+                &wire::label(&state),
+                &format!(
+                    "{project} {title} {provider} {} {}",
+                    row.text("model"),
+                    row.text("thread")
+                ),
+                Live(key, n),
+            );
+        }
     }
     fn start(
         &mut self,
@@ -614,21 +738,12 @@ impl Palette {
         })
     }
 
-    // Return a key only after closing. Reuse the regular pane dispatch including
-    // voice ownership, loading a different slot and unsaved-draft protection.
-    pub(super) fn input(mut self, input: Input, size: Size, v: &mut View) -> Option<Input> {
+    // None closes the panel, true activates its selection.
+    fn navigate(&mut self, input: Input, size: Size, provider: &str) -> Option<bool> {
         let area = self.area(size);
         let mut accept = false;
         match input {
             Input::Key(Key::F(1), _) if self.heading == "Help" => return None,
-            Input::Byte(ch @ (b'?' | b':'))
-                if ((ch == b'?' && self.heading == "Help") || (ch == b':' && self.grouped()))
-                    && self.editor.text.is_empty()
-                    && v.drafts[&v.slot].text.is_empty() =>
-            {
-                v.drafts.get_mut(&v.slot).unwrap().edit(input);
-                return None;
-            }
             Input::Byte(9) | Input::Key(Key::BackTab, _) if self.grouped() => {
                 self.group = (self.group + if input == Input::Byte(9) { 1 } else { 3 }) % 4;
                 self.filter();
@@ -694,7 +809,7 @@ impl Palette {
                         self.prompt = true;
                         self.editor = Draft::default();
                     }
-                    Some(Model) if v.provider.split_whitespace().any(|c| c == "stage-effort") => {
+                    Some(Model) if provider.split_whitespace().any(|c| c == "stage-effort") => {
                         let id = self.entry().unwrap().title.clone();
                         self.efforts(&id, true);
                     }
@@ -727,12 +842,25 @@ impl Palette {
                     if !self.prompt && self.editor.text.len() != len {
                         self.filter();
                     }
-                    self.error = "";
+                    self.error.clear();
                 }
             }
         }
-        if accept
-            && !self.editor.overflow
+        Some(accept && !self.editor.overflow)
+    }
+
+    // Return a key only after closing. Reuse the regular pane dispatch including
+    // voice ownership, loading a different slot and unsaved-draft protection.
+    pub(super) fn input(mut self, input: Input, size: Size, v: &mut View) -> Option<Input> {
+        if let Input::Byte(ch @ (b'?' | b':')) = input
+            && ((ch == b'?' && self.heading == "Help") || (ch == b':' && self.grouped()))
+            && self.editor.text.is_empty()
+            && v.drafts[&v.slot].text.is_empty()
+        {
+            v.drafts.get_mut(&v.slot).unwrap().edit(input);
+            return None;
+        }
+        if self.navigate(input, size, &v.provider)?
             && let Some(entry) = self.entry()
         {
             let beside = input == Input::Byte(15);
@@ -757,7 +885,7 @@ impl Palette {
                         let folder = String::from_utf8_lossy(&self.editor.text);
                         let cwd = if path { folder.trim() } else { "" };
                         if path && !std::path::Path::new(cwd).is_absolute() {
-                            self.error = "Enter an absolute directory path";
+                            self.error = "Enter an absolute directory path".into();
                         } else if !self.start(v, provider, &String::from(cwd), goal, beside) {
                             return None;
                         }
@@ -776,7 +904,7 @@ impl Palette {
                 let (op, arg) = match entry.action {
                     Prompt(op @ ("name" | "me")) if !value.is_empty() => (op, String::from(value)),
                     Prompt("name" | "me") => {
-                        self.error = "Name required";
+                        self.error = "Name required".into();
                         ("", "".into())
                     }
                     Prompt("resume") => {
@@ -786,18 +914,22 @@ impl Palette {
                                 .bytes()
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                         {
-                            self.error = "Enter a session ID";
+                            self.error = "Enter a session ID".into();
                             ("", "".into())
                         } else {
                             ("resume", String::from(value))
                         }
                     }
-                    Prompt("protocol") => ("protocol", String::from(value)),
+                    Prompt("comments") if value.is_empty() => {
+                        self.error = "Enter text to find in comments".into();
+                        ("", "".into())
+                    }
+                    Prompt(op @ ("protocol" | "comments")) => (op, String::from(value)),
                     Assign(mode) if !value.is_empty() => {
                         ("touchstone", format!("{mode} {} {value}", entry.hint))
                     }
                     Assign(_) => {
-                        self.error = "Enter a task";
+                        self.error = "Enter a task".into();
                         ("", "".into())
                     }
                     Skill => (
@@ -811,7 +943,7 @@ impl Palette {
                         {
                             ("call", format!("{} {json}", m.name))
                         } else {
-                            self.error = "Expected a JSON object";
+                            self.error = "Expected a JSON object".into();
                             ("", "".into())
                         }
                     }
@@ -838,6 +970,14 @@ impl Palette {
                         if !v.send_message_only(op == "queue") {
                             v.notice = "Type a message in the draft first".into();
                         }
+                        return None;
+                    }
+                    OlderComments => {
+                        v.touchstone(&format!("older-comments {}", entry.hint));
+                        return None;
+                    }
+                    CommentMatch(read) => {
+                        v.touchstone(&format!("{read} {}", entry.hint));
                         return None;
                     }
                     Document => {
@@ -911,6 +1051,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pinned_titles_are_searchable_beyond_the_first_word() {
+        let id = "1000000000000000000000000000000000000000";
+        let rows = format!(
+            "Touchstones · open ID\n{id}  pinned  Note abc123\n{id}  pinned  Two  words /new"
+        );
+        let panel = Palette::documents(&rows, "touchstone references");
+        assert_eq!(panel.entries[0].title, "pinned · Note abc123");
+        assert!(panel.entries[1].terms.contains("two  words /new"));
+        assert_eq!(panel.entries[1].hint, id);
+        assert!(matches!(panel.entries[1].action, Document));
+    }
+
+    #[test]
+    fn comments_keep_the_entire_excerpt_and_a_separate_continuation() {
+        let id = "1000000000000000000000000000000000000000";
+        let rows = format!(
+            "Touchstones · Comment search\n{id}  current  please  /new here\n{id}  older  /new here\n! Current files unavailable: 2"
+        );
+        let panel = Palette::documents(&rows, "touchstone references");
+        assert_eq!(panel.entries.len(), 3);
+        let first = panel.entry().expect("match");
+        assert_eq!(first.hint, id);
+        assert!(matches!(first.action, CommentMatch("read-note")));
+        assert!(first.title.contains("please  /new here"));
+        assert!(panel.entries[1].title.contains("older"));
+        assert!(matches!(panel.entries[2].action, Info));
+    }
+
+    #[test]
     fn provider_methods_are_exactly_the_advertised_outbound_routes() {
         for provider in ["codex control", "claude control"] {
             let name = provider.split_whitespace().next().unwrap();
@@ -976,7 +1145,8 @@ mod tests {
         for (query, title) in [
             ("new claude", "New Claude session"),
             ("new codex", "New Codex session"),
-            ("new touchstone", "New Touchstone session"),
+            ("new touchstone", "New Longhand session"),
+            ("new longhand", "New Longhand session"),
             ("device", "Device sessions"),
             ("MODEL", "Choose model"),
             ("/skills", "Browse skills"),

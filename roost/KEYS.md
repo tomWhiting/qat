@@ -4,6 +4,50 @@
 line break with **Shift-Enter**, **Option-Enter** or **Ctrl-O**. **Ctrl-S**
 stashes the draft. Press it in an empty composer to recover a stash.
 
+## Empty-draft shortcuts
+
+Tap **Space**, release it and type a letter. Pause for 300 ms to see the
+menu. There is no timeout. **Esc** cancels it, **Space Space** inserts one
+leading space, and other printable pairs go into the draft as typed.
+
+| After Space | Action |
+| --- | --- |
+| `a` | Agents across this device |
+| `d` | Start dictation (use F3 or Finish to stop) |
+| `r` | Read the selection or reply, or stop playback |
+| `t` | Fold or expand tools |
+| `s` | Cycle split layouts |
+| `f` | Find a conversation on this host |
+| `b` | Branch at the selection or tip, when supported |
+| `n` | Browse notes and references on Longhand hosts with a document browser |
+
+These shortcuts never apply in existing text, during dictation in that draft,
+in dialogs, or inside bracketed paste. Search **?** for `leader` to see them.
+In `/keys`, set `Leader = ;` to use a different prefix or `Leader = off` to
+keep leading spaces literal. Use `Leader = Space` to restore it. Choose Space
+or one ASCII punctuation character except `?`, `:` or `/`. Save and `/reload`.
+Terminals without bracketed paste report pasted text as keystrokes.
+
+## In a Markdown note
+
+Click **Save** or **Actions** at the bottom. For the keyboard, press
+**Shift-Tab**, release it, then press a letter. No timeout. **Esc** cancels
+the menu. Plain **Tab** inserts a tab; spaces and slash commands are text.
+
+| Letter | Action | Original shortcut |
+| --- | --- | --- |
+| `s` | Save without closing | Ctrl-S or F4 |
+| `b` | Back to chat (confirm separately to discard) | Esc |
+| `u` / `r` | Undo / redo | F7 / F8 |
+| `c` | Copy selected text | Ctrl-Y |
+| `v` | View the saved baseline; Esc returns to the draft | F3 |
+| `i` | Copy saved ID or the reported ID after a listing failure | F5 |
+| `a` | Save a separate copy after a conflict or listing failure | F6 |
+
+The menu only shows applicable actions. See [notes and revisions](COMMANDS.md#writing-a-standalone-note).
+
+## Other shortcuts
+
 Press **Ctrl-W**, release it, then type one letter to use any of the
 function-key actions in the composer.
 
@@ -23,6 +67,9 @@ function-key actions in the composer.
 | e | `select-all` | Ctrl-Space | Select the entire draft |
 | k | `tool-previous` | | Select the previous tool row |
 | j | `tool-next` | | Select the next tool row |
+| g | `keep-touchstone` | | Keep selected conversation text, or the newest turn’s final answer if nothing is selected |
+| v | `list-touchstones` | | Browse the conversation’s saved references without sending the draft |
+| b | `tool-result` | | Open the previous completed or failed call in the loaded window. Esc resets to the newest. |
 
 Use **Option-Left** and **Option-Right** to cross a word. Add **Shift**
 to select it. **Option-Delete** on the Mac backspace key removes the

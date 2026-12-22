@@ -3,8 +3,27 @@
 version = 4
 
 [[package]]
+name = "ferry-rt"
+version = "0.1.0"
+
+[[package]]
 name = "lodestone-json"
 version = "0.1.0"
+
+[[package]]
+name = "responses-foundation"
+version = "0.1.0"
+dependencies = [
+ "ferry-rt",
+ "responses-sdk",
+]
+
+[[package]]
+name = "responses-sdk"
+version = "0.1.0"
+dependencies = [
+ "ferry-rt",
+]
 
 [[package]]
 name = "touchstone"
@@ -38,6 +57,8 @@ name = "touchstone-tools"
 version = "0.1.0"
 dependencies = [
  "lodestone-json",
+ "responses-foundation",
+ "responses-sdk",
  "touchstone",
  "touchstone-history",
 ]

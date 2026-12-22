@@ -38,6 +38,22 @@ impl View {
             message.focus = call;
             message.cols = 0;
         }
+        if chrome::quiet() {
+            let count = message.calls.len();
+            let subject =
+                match call.and_then(|id| message.calls.binary_search_by_key(&id, |c| c.id).ok()) {
+                    Some(index) => format!("Call {}/{count}", index + 1),
+                    None if count == 1 => "Call".into(),
+                    None => format!("{count} tools"),
+                };
+            self.notice = format!(
+                "{subject}  ·  {} details  {} copy  {} toggle",
+                self.keymap.hint("details"),
+                self.keymap.hint("copy"),
+                self.keymap.hint("fold")
+            );
+            return;
+        }
         // A call is named by its own title, a group by what it holds.
         let label = match message.subject() {
             Some(c) if call.is_some() || message.calls.len() == 1 => {
@@ -73,6 +89,50 @@ impl View {
         self.focus(group, call);
         self.reveal(group, call);
     }
+    /// Walk only the loaded records, in conversation order. No new request,
+    /// replay, index or copy of a result. Escape starts again at the newest.
+    pub(in crate::ui) fn previous_result(&mut self) {
+        let selected = self.selected.unwrap_or(u64::MAX);
+        let found = self
+            .messages
+            .range(..=selected)
+            .rev()
+            .find_map(|(&group, m)| {
+                let before = if group == selected {
+                    match m.calls.as_slice() {
+                        [only] => Some(only.id),
+                        _ => m.focus,
+                    }
+                } else {
+                    None
+                };
+                let end = before.map_or(m.calls.len(), |id| m.calls.partition_point(|c| c.id < id));
+                m.calls[..end]
+                    .iter()
+                    .rposition(|call| {
+                        Record::parse(&call.body)
+                            .is_some_and(|r| matches!(r.status(), "completed" | "failed"))
+                    })
+                    .map(|index| (group, index))
+            });
+        let Some((group, index)) = found else {
+            self.notice = format!(
+                "No earlier result in view · {} search",
+                self.keymap.hint("search")
+            );
+            return;
+        };
+        let m = self.messages.get_mut(&group).unwrap();
+        m.open_group(true);
+        m.calls[index].open = true;
+        let call = (m.calls.len() > 1).then_some(m.calls[index].id);
+        self.focus(group, call);
+        let row = self.row(group, call);
+        self.drafts.get_mut(&self.slot).unwrap().anchor = Some((group, row));
+        self.keep = None;
+        self.scroll = 0;
+    }
+
     /// The row of a call under its group's heading, laid out at this width.
     pub(in crate::ui) fn row(&mut self, group: u64, call: Option<u64>) -> usize {
         let (cols, rich) = (self.pointer.w.saturating_sub(2), self.rich);
@@ -113,20 +173,19 @@ impl View {
         }
     }
     /// Open or close the selected group or call. With nothing selected,
-    /// every group and call follows the pane's setting.
+    /// toggle the group headings without changing individual call choices.
     pub(in crate::ui) fn fold_key(&mut self) {
         let selected = self
             .selected
             .filter(|id| self.messages.get(id).is_some_and(Message::tool));
         let Some(group) = selected else {
-            self.fold = !self.fold;
+            self.fold.groups = !self.fold.groups;
             for d in self.drafts.values_mut() {
                 d.fold_exceptions.clear();
-                d.open_calls.clear();
             }
-            let open = !self.fold;
+            let open = !self.fold.groups;
             for m in self.messages.values_mut().filter(|m| m.tool()) {
-                m.open_all(open);
+                m.open_group(open);
             }
             return;
         };
@@ -143,12 +202,7 @@ impl View {
                 target.open
             }
             None => {
-                message.folded = !message.folded;
-                // A call shown alone is open while its group is, so it is
-                // still open when a second call joins it.
-                if let [only] = &mut message.calls[..] {
-                    only.open = !message.folded;
-                }
+                message.open_group(message.folded);
                 !message.folded
             }
         };
@@ -174,14 +228,14 @@ impl View {
         draft.fold_exceptions.clear();
         draft.open_calls.clear();
         for (&id, message) in self.messages.iter().filter(|(_, m)| m.tool()) {
-            if message.folded != self.fold {
+            if message.folded != self.fold.groups {
                 draft.fold_exceptions.push(id);
             }
             draft.open_calls.extend(
                 message
                     .calls
                     .iter()
-                    .filter(|c| c.open == self.fold)
+                    .filter(|c| c.open == self.fold.calls)
                     .map(|c| c.id),
             );
         }

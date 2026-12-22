@@ -1,0 +1,22 @@
+#!/bin/sh
+# A scripted reply only; never evaluate the supplied text.
+case ${1-} in
+    'Show me how to try the editor.')
+        cat <<'TEXT'
+## Welcome to Roost
+
+This is an offline example, not a live AI. Your edits and notes are real.
+
+1. Type `/note` and press Enter. Write a sentence.
+2. Click Save, wait for Saved, then press Esc to come back.
+3. Press Space then n on an empty chat line. Open your note and press e to edit.
+
+To copy a passage instead, highlight a few words below and type `/note selection`.
+
+The last light on Mars caught the rim of the crater.
+
+`/longhand path` shows the Markdown folder. Ctrl-D leaves on an empty chat line.
+TEXT
+        ;;
+    *) printf '%s\n' 'Offline example: no model is connected. Type /note and press Enter, or press Space then n on an empty line.' ;;
+esac

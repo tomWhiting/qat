@@ -5,4 +5,4 @@ mod job;
 pub mod timings;
 mod ui;
 pub mod voice;
-pub use ui::attach;
+pub use ui::{attach, welcome};

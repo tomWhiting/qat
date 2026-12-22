@@ -1,5 +1,6 @@
 //! Bounded foreground-client jobs. Pipe workers never hold the terminal
 //! or the host lock. Voice workers wake the UI on progress and completion.
+mod reference;
 use crate::{model::PROMPT, voice::Route};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -62,6 +63,7 @@ pub struct Job {
     pub task: Task,
     pub slot: usize,
     pub deferred: bool,
+    pub comment: Option<Vec<u8>>,
     child: Child,
     route: Option<Route>,
     result: Receiver<io::Result<String>>,
@@ -70,6 +72,7 @@ pub struct Job {
     deadline: Instant,
     wake: Option<UnixStream>,
     recheck: Option<Instant>,
+    live_words: bool,
     label: &'static str,
 }
 #[expect(
@@ -164,7 +167,7 @@ impl Job {
             }
         };
         let starting = route.and_then(Route::starting);
-        // Keep the readers off the UI thread. One stage change, one
+        // Keep the readers off the UI thread. Mic stages, one
         // pending hypothesis and one final result per voice job. The pipes hold no terminal state.
         let (wake, notify, ready) = if matches!(task, Task::Read | Task::Dictate) {
             let (rx, tx) = UnixStream::pair()?;
@@ -223,18 +226,27 @@ impl Job {
                             "@roost local" => Some(b'l'),
                             "@roost listening" => Some(b'p'),
                             "@roost shared" => Some(b's'),
+                            "@roost audio" => Some(b'a'),
                             "@roost speaking" => Some(b'r'),
                             _ => None,
                         };
                         if let Some(stage) = stage {
-                            if let Some(mut socket) = notify.take() {
+                            if let Some(socket) = &mut notify {
                                 let _ = socket.write_all(&[stage]);
                             }
                             continue;
                         }
                     }
                     if failure.is_empty() {
-                        failure = crate::wire::label(reason(line.trim()));
+                        let message = reason(line.trim());
+                        // Reference diagnostics can contain a full revision plus
+                        // the outcome. Keep the bounded first line, not a 64-char
+                        // label that would cut off the outcome after the ID.
+                        failure = if task == Task::Touchstone {
+                            crate::wire::safe(message)
+                        } else {
+                            crate::wire::label(message)
+                        };
                     }
                 }
                 let _ = tx.send(failure);
@@ -243,6 +255,7 @@ impl Job {
             rx
         });
         let mut output = child.stdout.take().unwrap();
+        let mut reference_input = None;
         if task != Task::Dictate {
             let mut input = child.stdin.take().unwrap();
             if !matches!(
@@ -263,9 +276,10 @@ impl Job {
                 } else {
                     text
                 });
-                std::thread::spawn(move || {
-                    let _ = input.write_all(data.as_bytes());
-                });
+                let written = std::thread::spawn(move || input.write_all(data.as_bytes()));
+                if task == Task::Touchstone {
+                    reference_input = Some(written);
+                }
             }
         }
         let (revised, revisions) = mpsc::sync_channel(1);
@@ -293,7 +307,9 @@ impl Job {
                     revised.send(draft).map_err(|_| io::ErrorKind::BrokenPipe)?;
                     ready.as_mut().unwrap().write_all(b"u")
                 })
-            } else if matches!(task, Task::Touchstone | Task::Catalog) {
+            } else if let Some(written) = reference_input {
+                reference::read(output, written)
+            } else if task == Task::Catalog {
                 output.read_to_string(&mut s).map(|_| s)
             } else {
                 output
@@ -318,11 +334,13 @@ impl Job {
             slot,
             child,
             deferred: false,
+            comment: None,
             result,
             revisions,
             diagnostic,
             wake,
             recheck: None,
+            live_words: false,
             route,
             label: starting.unwrap_or_else(|| task.name()),
             deadline: Instant::now()
@@ -379,10 +397,23 @@ impl Job {
             let _ = rx.read_exact(&mut byte);
         }
         match byte[0] {
+            b'u' if self.child.stdin.is_some() => {
+                self.live_words = true;
+                self.label = if matches!(self.route, Some(Route::Shared)) {
+                    "SHARED · Live text · Enter send · Esc cancel"
+                } else {
+                    "Live text · Enter send · Esc cancel"
+                };
+            }
             b'u' => {}
             b'r' => self.label = "Speaking · ^W r stop",
-            // A late permission or connection event must not undo Finish.
-            b'l' | b'p' | b's' if self.child.stdin.is_none() => {}
+            // Audio diagnostics and words arrive over independent pipes.
+            // A late stage must not overwrite live words or Finish.
+            b'l' | b'p' | b's' | b'a' if self.live_words || self.child.stdin.is_none() => {}
+            b'a' if matches!(self.route, Some(Route::Shared)) => {
+                self.label = "SHARED · Audio arriving · waiting for words"
+            }
+            b'a' => self.label = "Audio arriving · waiting for words",
             b'l' => self.label = "Listening · local · ^W d finish · Esc cancel",
             b'p' => self.label = "Listening · private · ^W d finish · Esc cancel",
             b's' => self.label = "SHARED · listening · ^W d finish · Esc cancel",
@@ -434,6 +465,11 @@ impl Job {
                 }))
             }
             Ok(Some(_)) => match self.result.try_recv() {
+                Ok(Ok(text)) if self.comment.is_some() && reference::clipped_comment(&text) => {
+                    Some(Err(io::Error::other(
+                        "Comment unconfirmed · check history before retrying",
+                    )))
+                }
                 Ok(r) => Some(r),
                 Err(mpsc::TryRecvError::Empty) => None,
                 _ => Some(Err(io::Error::other("Helper output lost"))),
@@ -481,8 +517,7 @@ impl Drop for Job {
     }
 }
 
-/// Roost's own commands report a refusal in debug form. A notice has room
-/// for 64 characters, so show the reason itself.
+/// Roost's own commands report a refusal in debug form. Show the reason itself.
 fn reason(line: &str) -> &str {
     line.strip_prefix("Error: Custom { kind: Other, error: \"")
         .and_then(|rest| rest.strip_suffix("\" }"))

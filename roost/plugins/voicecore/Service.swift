@@ -18,11 +18,12 @@ struct Service {
             else { throw VoiceFailure("Invalid roost-voicecore.json beside the helper") }
             local = values
         }
+        let inputOnly = operation == "dictate" || operation == "mic-check"
         func origin(_ key: String, _ port: Int) throws -> URL {
             let name = "ROOST_\(key.uppercased())"
             // Unused routes must not block the selected helper. Check and
             // verify deliberately exercise both endpoints.
-            let unused = key == "mouth" ? operation == "dictate" : operation == "read" || operation == "voices"
+            let unused = key == "mouth" ? inputOnly : operation == "read" || operation == "voices"
             let raw = (unused ? nil : env[name] ?? local[key]) ?? "ws://127.0.0.1:\(port)"
             guard let url = URL(string: raw), ["ws", "wss"].contains(url.scheme),
                   url.host?.isEmpty == false, url.user == nil, url.password == nil,
@@ -34,7 +35,7 @@ struct Service {
         ears = try origin("ears", 8090)
         shared = env["ROOST_VOICECORE"] == "shared"
         style = env["ROOST_VOICE_STYLE"] ?? local["style"]
-        if operation != "dictate", let raw = env["ROOST_VOICE_SPEED"] ?? local["speed"] {
+        if !inputOnly, let raw = env["ROOST_VOICE_SPEED"] ?? local["speed"] {
             guard let value = Double(raw), value.isFinite, value > 0 else {
                 throw VoiceFailure("ROOST_VOICE_SPEED must be a positive number")
             }

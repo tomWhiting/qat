@@ -1,20 +1,47 @@
-Touchstone    ts TOOL '{"description":"Why this call", ...}'
-              ts run  '[{"tool":"follow","description":"Find work","ref":"actions"}, ...]'
+Longhand      longhand text -                  save stdin as Markdown; print revision
+              longhand text REF                exact Markdown or pinned passage
+              longhand passage REF START..END  pin a UTF-8 byte range; print revision
+              longhand bind [--name NAME] REF ...  group ordered refs; print binding ID
+              longhand bind [--name NAME] --last N  last N user/assistant messages (1–256)
+              longhand members BINDING         direct refs in order, one per line
+              longhand find-comments TEXT      literal search of comments on this branch
+              longhand older-comments ID TEXT  continue at the older row, inclusive
+              longhand ext                     list installed extensions
+              longhand ext NAME [ARG ...]      run a trusted extension
+              longhand agent [options] -       delegate stdin; print assignment ID
+              longhand agent [options] -- TEXT delegate one literal argument
+              longhand agent [options] --from REF  delegate pinned text
+              options: --description WHY --anchor REF --profile NAME --provider NAME --model ID
+              --instructions REF               Markdown directions for this job only
+              longhand ps                      list recent assignments on this branch
+              longhand ps --brief              status, assignment ID and description only
+              longhand answer JOB              successful reply's Markdown revision
+              longhand show REF                read a result or collection
+              --profile shell-only             offer only Shell; not a sandbox
+              longhand TOOL '{"description":"Why this call", ...}'
+              longhand run  '[{"tool":"follow","description":"Find work","ref":"actions"}, ...]'
 
-shell         command, background?
-agent         prompt, anchor?, profile?       background via the active provider
-bind          refs (array), name?
+shell         command, background?, brief? or refs_only?
+agent         prompt, anchor?, instructions?, profile?, provider?, model?   background
+bind          refs (array), name?, brief?    name "feedback: NOTE" for local feedback
 follow        ref (one or many), input?       input requires a single advertised action
 
-              ts read COMMIT:stdout[:START..END]   recorded output as exact bytes
+              producer | longhand tap [--drain] | filter   retain bytes before filtering
+              longhand read COMMIT:stdout[:START..END]   recorded output as exact bytes
 
-Follow messages, actions, agents or bindings to start. Pipe receipts with |
+Follow messages, actions, agents, bindings, taps or feedback to start. Pipe receipts with |
 or put the next call in "pipe". Use an array to run pipelines concurrently.
-Results keep request order.
-Shell keeps output of any size as files. A long result shows its first and
+Results keep request order. Follow a message’s revisions for saved versions.
+Shell refs_only:true returns exit, sizes and stream refs without text.
+Follow answer:JOB for the original Markdown reply to a successful job.
+Follow a stream ref with :START..END for a passage. Use read for exact bytes.
+Shell keeps output of any size as files. By default a long result shows its first and
 last lines, its size and the reference that reaches every byte.
-Use ts --prompt for the selected session or default. ts init prints a checkout
+Use longhand --prompt for the selected session or default. longhand init prints a checkout
 under ~/.touchstone/sessions if TOUCHSTONE_HISTORY is unset. Select that
-path with TOUCHSTONE_HISTORY. ts --stdio serves client turns.
+path with TOUCHSTONE_HISTORY. longhand --stdio serves client turns.
 In Roost, use /model to pick a model by name or ID for this conversation.
-Shell runs directly under your account. Use trusted inputs.
+On macOS, run longhand login to sign in with ChatGPT, then choose Responses in /model.
+On Unix put trusted executables in ${TOUCHSTONE_HOME:-$HOME/.touchstone}/extensions/.
+Listing runs nothing. Scripts can call this CLI via "$LONGHAND".
+Shell and extensions run under your account. Use trusted inputs.

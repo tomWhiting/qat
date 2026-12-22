@@ -438,3 +438,257 @@ fn a_command_prints_a_hundred_times_the_peak_memory() {
     let count = text(get(item(&counted), "text").expect("text"));
     assert_eq!(count.trim(), SIZE.to_string());
 }
+
+#[test]
+fn tap_keeps_bytes_before_a_filter_without_hiding_producer_failure() {
+    let f = Fixture::new("tap");
+    let got =
+        f.shell(r#"set -o pipefail; (printf 'a\000b'; exit 7) | "$TOUCHSTONE_TOOLS" tap | wc -c"#);
+    let row = item(&got);
+    assert_eq!(text(get(row, "text").expect("text")).trim(), "3");
+    assert_eq!(text(get(row, "exit").expect("exit")), "exit status: 7");
+    let notice = text(get(row, "stderr").expect("stderr"));
+    let reference = notice.split_whitespace().last().expect("stream reference");
+    let out = f.child("read", reference).output().expect("read");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\0b");
+    let taps = f.call(
+        "follow",
+        r#"{"description":"Recover pipeline references","ref":"taps"}"#,
+    );
+    assert!(taps.contains(reference), "{taps}");
+    let output = reference.strip_suffix(":stdout").expect("output commit");
+    let file =
+        f.1.output_file(output, "stdout")
+            .expect("find copy")
+            .expect("plain copy");
+    fs::remove_dir_all(file.parent().expect("cache path")).expect("remove cache");
+    let replay = f
+        .child("read", &format!("{reference}:1..3"))
+        .output()
+        .expect("read range");
+    assert!(replay.status.success());
+    assert_eq!(replay.stdout, b"\0b");
+}
+
+#[test]
+fn tap_drains_only_when_asked_and_reports_a_partial_stream_otherwise() {
+    let f = Fixture::new("tap-head");
+    for flag in ["--drain", ""] {
+        let got = f.shell(&format!(r#"set -o pipefail; head -c 1500000 /dev/zero | "$TOUCHSTONE_TOOLS" tap {flag} | head -c 1 | wc -c"#));
+        let row = item(&got);
+        assert_eq!(text(get(row, "text").expect("text")).trim(), "1");
+        let notice = text(get(row, "stderr").expect("stderr"));
+        let reference = notice.split_whitespace().last().expect("stream reference");
+        let out = f.child("read", reference).output().expect("read");
+        assert!(out.status.success() && !out.stdout.is_empty());
+        if flag.is_empty() {
+            assert!(notice.contains("incomplete") && out.stdout.len() < 1_500_000);
+            assert_eq!(text(get(row, "status").expect("status")), "failed");
+        } else {
+            assert_eq!(out.stdout.len(), 1_500_000);
+            assert_eq!(text(get(row, "status").expect("status")), "done");
+        }
+    }
+}
+
+#[test]
+fn brief_receipts_keep_full_pipe_input_and_feedback_finds_its_evidence() {
+    let f = Fixture::new("brief");
+    let got = f.call(
+        "shell",
+        r#"{"description":"Check","command":"printf 'ok\\n'; printf warning >&2","brief":true}"#,
+    );
+    assert!(got.len() < 400, "{got}");
+    let row = item(&got);
+    assert_eq!(text(get(row, "text").expect("text")), "ok\n");
+    assert_eq!(text(get(row, "stderr").expect("stderr")), "warning");
+    let result = text(get(row, "ref").expect("result"));
+    let bound = f.piped("bind", r#"{"description":"Note rough edge","name":"feedback: warning needs a source","brief":true}"#, &got);
+    assert!(
+        bound.contains(&result) && !bound.contains("stderr"),
+        "{bound}"
+    );
+    let piped = f.piped(
+        "shell",
+        r#"{"description":"Read evidence","command":"cat"}"#,
+        &bound,
+    );
+    assert_eq!(
+        text(get(item(&piped), "stderr").expect("stderr")),
+        "warning"
+    );
+    let notes = f.call("follow", r#"{"description":"Find notes","ref":"feedback"}"#);
+    assert!(notes.contains(&result) && notes.contains("feedback: warning needs a source"));
+    let action = text(get(Value::parse(got.as_bytes()).expect("JSON"), "ref").expect("action"));
+    let full = f.call(
+        "follow",
+        &format!(r#"{{"description":"Reopen","ref":"{action}"}}"#),
+    );
+    assert!(full.contains("retry:") && full.contains("\"file\""));
+    let default = f.shell("printf 'ok\\n'; printf warning >&2");
+    assert!(
+        got.len() * 2 < default.len(),
+        "brief {} bytes; default {} bytes",
+        got.len(),
+        default.len()
+    );
+}
+
+#[test]
+fn brief_never_hides_a_failure_or_output_reference() {
+    let f = Fixture::new("brief-fail");
+    for command in ["exit 7", "head -c 40000 /dev/zero"] {
+        let out = f.call(
+            "shell",
+            &format!(r#"{{"description":"Check","command":"{command}","brief":true}}"#),
+        );
+        assert!(out.contains("retry:") && get(item(&out), "output").is_some());
+    }
+    let out = f
+        .child(
+            "shell",
+            r#"{"description":"Bad","command":"touch dispatched","brief":"no"}"#,
+        )
+        .output()
+        .expect("bad call");
+    assert!(!out.status.success() && !f.0.join("dispatched").exists());
+}
+
+fn refs_only(f: &Fixture, command: &str) -> String {
+    f.call(
+        "shell",
+        &format!(
+            r#"{{"description":"Save bytes","command":{},"refs_only":true}}"#,
+            quoted(command)
+        ),
+    )
+}
+
+fn stream_ref(row: Value<'_>, name: &str, bytes: usize) -> String {
+    let stream = get(get(row, "output").expect("streams"), name).expect("stream");
+    assert_eq!(number(get(stream, "bytes").expect("length")), bytes as u64);
+    assert!(get(stream, "file").is_none());
+    text(get(stream, "ref").expect("immutable stream"))
+}
+
+#[test]
+fn refs_only_survives_cache_loss_for_small_large_and_failed_commands() {
+    let f = Fixture::new("refs");
+    for (command, stdout, stderr, status, exit) in [
+        ("printf 'short\\n'", b"short\n".to_vec(), vec![], "done", 0),
+        (
+            "printf '\\377\\000'; printf 'warned\\n' >&2; exit 7",
+            vec![255, 0],
+            b"warned\n".to_vec(),
+            "failed",
+            7,
+        ),
+        (
+            "printf '%49152s' X; printf '%49152s' Y >&2",
+            format!("{:>49152}", 'X').into_bytes(),
+            format!("{:>49152}", 'Y').into_bytes(),
+            "done",
+            0,
+        ),
+    ] {
+        let got = refs_only(&f, command);
+        let receipt = Value::parse(got.as_bytes()).expect("receipt");
+        let row = item(&got);
+        assert!(got.len() < 640, "{} bytes", got.len());
+        assert_eq!(text(get(receipt, "status").expect("status")), status);
+        assert_eq!(
+            text(get(row, "exit").expect("exit")),
+            format!("exit status: {exit}")
+        );
+        assert_eq!(
+            text(get(row, "ref").expect("result")),
+            text(get(receipt, "result").expect("id"))
+        );
+        for field in ["text", "tail", "stderr", "stderr_tail", "note"] {
+            assert!(get(row, field).is_none(), "unexpected {field}");
+        }
+        for (name, bytes) in [("stdout", stdout), ("stderr", stderr)] {
+            let stream = stream_ref(row, name, bytes.len());
+            let (commit, _) = stream.split_once(':').expect("commit");
+            let path =
+                f.1.output_file(commit, name)
+                    .expect("lookup")
+                    .expect("cache");
+            fs::remove_file(path).expect("drop cache");
+            let read = f.child("read", &stream).output().expect("read");
+            assert!(read.status.success());
+            assert_eq!(read.stdout, bytes);
+            if !bytes.is_empty() && bytes.is_ascii() {
+                let range = format!("{stream}:{}..{}", bytes.len() - 1, bytes.len());
+                let part = f.call(
+                    "follow",
+                    &format!(r#"{{"description":"Last byte","ref":"{range}"}}"#),
+                );
+                assert_eq!(
+                    text(get(item(&part), "text").expect("last byte")).as_bytes(),
+                    &bytes[bytes.len() - 1..]
+                );
+            }
+        }
+        let action = text(get(receipt, "ref").expect("action"));
+        let reopened = f.call(
+            "follow",
+            &format!(r#"{{"description":"Reopen","ref":"{action}"}}"#),
+        );
+        assert!(reopened.contains("retry:") && get(item(&reopened), "text").is_some());
+    }
+}
+
+#[test]
+fn refs_only_does_not_rewrite_pipes_or_execute_on_invalid_options() {
+    let f = Fixture::new("refs-pipe");
+    for options in [
+        r#""refs_only":null"#,
+        r#""refs_only":"true""#,
+        r#""refs_only":true,"refs_only":false"#,
+        r#""refs_only":true,"brief":true"#,
+    ] {
+        let args = format!(r#"{{"description":"Reject","command":"touch dispatched",{options}}}"#);
+        let result = f.child("shell", &args).output().expect("invalid");
+        assert!(!result.status.success() && !f.0.join("dispatched").exists());
+    }
+    let got = refs_only(&f, "printf x >> count; printf original; printf warning >&2");
+    let pin = text(get(item(&got), "ref").expect("result"));
+    let echo = f.piped(
+        "shell",
+        r#"{"description":"Unchanged filter","command":"cat","refs_only":true}"#,
+        &got,
+    );
+    assert_eq!(
+        get(item(&echo), "filtered").expect("filtered").raw(),
+        b"true"
+    );
+    let replay = f.piped("shell", r#"{"description":"Open","command":"cat"}"#, &echo);
+    assert_eq!(text(get(item(&replay), "ref").expect("result")), pin);
+    assert_eq!(text(get(item(&replay), "text").expect("out")), "original");
+    assert_eq!(text(get(item(&replay), "stderr").expect("err")), "warning");
+    assert_eq!(fs::read(f.0.join("count")).expect("one invocation"), b"x");
+    let full = f.call(
+        "shell",
+        r#"{"description":"Default","command":"printf original","refs_only":false,"brief":false}"#,
+    );
+    assert!(full.contains("retry:") && full.contains("original"));
+}
+
+#[test]
+fn a_separate_range_must_not_silently_read_the_whole_stream() {
+    let f = Fixture::new("read-arguments");
+    let receipt = f.shell("printf 'a\\377b'");
+    let stream = get(get(item(&receipt), "output").expect("output"), "stdout").expect("stdout");
+    let id = text(get(stream, "ref").expect("ref"));
+    let out = f.child("read", &id).arg("1..2").output().expect("read");
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"");
+    let selected = f
+        .child("read", &format!("{id}:1..2"))
+        .output()
+        .expect("read");
+    assert!(selected.status.success());
+    assert_eq!(selected.stdout, b"\xff");
+}

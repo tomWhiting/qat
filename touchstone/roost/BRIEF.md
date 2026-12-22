@@ -1,6 +1,6 @@
 # Assignment 3 · Roost and integration
 
-Start in `/Users/deanwhiting/Developer/seats/astra/qat/touchstone/roost/`.
+Start in `touchstone/roost/`.
 Read [conventions](../AGENTS.md), [the loop](../SPEC.md#the-first-useful-loop),
 [A–F](../fixtures/README.md), [shared values](../lib.rs) and
 [Roost's architecture](../../roost/ARCHITECTURE.md).

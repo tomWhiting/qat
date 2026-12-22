@@ -14,6 +14,9 @@ from pathlib import Path
 import os
 import sys
 
+if sys.argv[1:] == ["mic-check"]:
+    print(os.environ["ROOST_VOICECORE"],os.environ.get("ROOST_EARS", ""))
+    sys.exit(0)
 route = os.environ["ROOST_VOICECORE"] if sys.argv[1:] == ["dictate"] else "local"
 count = Path(route)
 if not count.exists():
@@ -21,6 +24,7 @@ if not count.exists():
     print(" partial", end="\0", flush=True)
     sys.exit(7)
 Path("last-route").write_text(route)
+Path("last-ears").write_text(os.environ.get("ROOST_EARS", ""))
 print(" retry", end="\0", flush=True)
 assert sys.stdin.readline() == "\n"
 print(" recovered")
@@ -39,8 +43,8 @@ def run():
         before = smoke.check(1, "Completed seed")
         for flags, route, recovery in [
             ([], "Local mic", b"permissions"),
-            (["--voicecore-private"], "Private VoiceCore", b"roost voice check"),
-            (["--voicecore-shared"], "Shared VoiceCore", b"roost voice check --shared"),
+            (["--voicecore-private"], "Private VoiceCore", b"roost voice mic-check --private"),
+            (["--voicecore-shared"], "Shared VoiceCore", b"roost voice mic-check --shared"),
         ]:
             t = smoke.Terminal(*flags, "attach", "1")
             t.expect(b"1/1")
@@ -87,6 +91,36 @@ def run():
         assert smoke.cli("show", "1") == before
         t.send(b"\x15")
         t.detach()
+        config = directory / "roost-voicecore.json"
+        for mic, expected in [("private", "private dictation"), ("shared", "local read and dictation"),
+                              ("shared confirm", "SHARED dictation")]:
+            config.write_text('{"mic":"' + mic + '","shared_ears":"ws://other:8097"}')
+            checked = smoke.cli("voice", "mic-check")
+            if mic == "shared confirm":
+                assert checked == "shared ws://other:8097", checked
+            elif mic == "private":
+                assert checked == "private", checked
+            else:
+                assert "Local" in checked, checked
+            t = smoke.Terminal()
+            t.expect(b"Dictate  Ctrl-W d", plain=True)
+            t.send(b"/voice status\r")
+            t.expect(expected.encode(), plain=True)
+            if mic == "shared":
+                t.send(b"/voice mic shared confirm\r")
+                t.expect(b"SHARED dictation", plain=True)
+            t.send(b"kept")
+            t.expect(b"kept", plain=True)
+            t.mouse(5, 22)
+            t.expect(b"Finish  Ctrl-W d", plain=True)
+            t.expect(b"kept retry", plain=True)
+            t.mouse(5, 22)
+            t.expect(b"Dictated into slot 1", plain=True)
+            assert smoke.cli("show", "1") == before
+            assert (directory / "last-route").read_text() == mic.split()[0]
+            assert (directory / "last-ears").read_text() == ("" if mic == "private" else "ws://other:8097")
+            t.send(b"\x15")
+            t.detach()
         smoke.env.update(ROOST_STT="", ROOST_TTS="")
         t = smoke.Terminal("--voicecore-private", "attach", "1")
         t.expect(b"1/1")

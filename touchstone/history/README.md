@@ -40,6 +40,11 @@ under `refs/touchstone/messages/`. New checkouts also publish observation
 refs under `refs/touchstone/seen/` with the branch advance. Repeated
 lookups verify the pointed commit and key. Repositories without the
 index marker use the original event search for missing entries.
+A newly forked session reconstructs dated path reservations from verified
+message creations in the inherited prefix. It doesn't import later turns or
+worker reservations. It may inherit gaps in same-second suffixes. This is
+not a migration for old forks missing reservations. See [fork cases](tests/fork_paths.rs).
+
 Preserve the whole private repository when backing up. Copying selected
 refs can lose the index or its completeness marker. Inspect with ordinary Git.
 

@@ -16,6 +16,9 @@ binary=Path(os.environ.get("ROOST_TEST_BINARY",root/"target/release/roost")).res
 directory=root/"target"/f"smoke-{os.getpid()}"
 
 env={k:v for k,v in os.environ.items() if not k.startswith("ROOST_")}
+# The original screen fixtures exercise classic labels and fixed click coordinates.
+# tools.default_layout removes this override to drive a normal launch alongside it.
+env["ROOST_LAYOUT"] = "classic"
 env.update(TOUCHSTONE_HOME=str(directory/".touchstone"),ROOST_DEVICE_DIR="",ROOST_CODEX=str(root/"tests/fake_codex.py"),TERM="xterm-256color")
 
 def cli(*args,ok=True,stdin=None):
@@ -62,14 +65,52 @@ class Terminal:
     def mouse(self,col,row,button=0,release=True):
         prefix=f"\x1b[<{button};{col};{row}".encode()
         self.send(prefix+b"M"+(prefix+b"m" if release and button<64 else b""))
-    def detach(self,click=None):
-        if click is None: self.send(b"\x04")
+    def detach(self,click=None,key=b"\x04"):
+        if click is None: self.send(key)
         else: self.mouse(*click)
         assert b"\x1b[?1049l" in self.expect(b"SHELL READY")
         self.send(b"sentinel\n")
         self.expect(b"SHELL DONE")
         assert self.p.wait(timeout=3)==0
         os.close(self.s);os.close(self.m)
+
+def welcome():
+    """A bare launch needs neither a provider nor a working model installation."""
+    env["ROOST_TOUCHSTONE"]=str(directory/"missing-ts")
+    try:
+        # A direct launch must reach provider startup even with no host.
+        cold=directory/"cold"
+        cold.mkdir()
+        failed=subprocess.run([binary,"touchstone"],cwd=cold,env=env,capture_output=True,timeout=10)
+        assert failed.returncode and b"Build touchstone-tools" in failed.stderr, failed
+        t=Terminal()
+        frame=t.expect("╯".encode())
+        for name in (b"Claude",b"Codex",b"Longhand"):
+            assert b"New "+name+b" session" in frame
+        t.send(b"by id\r")
+        t.expect(b"Paste or type the saved session ID")
+        t.send(b"\x1b")
+        t.expect(b"New Longhand session")
+        t.detach(key=b"\x1b")
+        assert not (directory/".roost").exists()
+        t=Terminal()
+        t.expect(b"New Longhand session")
+        t.send(b"touch\r")
+        t.expect(b"Build touchstone-tools")
+        t.send(b"\x15")
+        t.expect(b"New Claude session")
+        # A failed start leaves a project directory. Reopening must still offer a choice.
+        t.detach()
+        t=Terminal()
+        # Locate the launch row; a hard-coded row can open a different provider.
+        import re
+        frame=t.expect(b"New Longhand session")
+        rows=re.findall(rb"\x1b\[(\d+);1H",frame.split(b"New Longhand session")[0])
+        t.mouse(15,int(rows[-1]))
+        t.expect(b"Build touchstone-tools")
+        t.detach(key=b"\x1b")
+    finally:
+        del env["ROOST_TOUCHSTONE"]
 
 def demo():
     cli("--demo","start","60")
@@ -152,7 +193,8 @@ def protocol():
         cli("interrupt","2")
         check(2,"Interrupted")
         assert "saved-7" in cli("recent")
-        a=Terminal("attach","1")
+        # Plain roost should rejoin this project without allocating a third slot.
+        a=Terminal()
         a.expect(b"1/2")
         a.send(b"/resume \x1b[200~saved-7\x1b[201~\r")
         a.expect(b"Recovered work")
@@ -697,6 +739,7 @@ if __name__=="__main__":
         print("SHELL DONE",flush=True)
     else:
         directory.mkdir(mode=0o700)
+        welcome()
         demo()
         protocol()
         try:

@@ -8,6 +8,21 @@ use roost_core::data::activity::Record;
 pub(super) use roost_core::data::activity::kind as is_tool;
 use std::{fmt::Write as _, ops::Range};
 
+/// Group visibility and individual details have independent defaults.
+#[derive(Clone, Copy)]
+pub(super) struct Folds {
+    groups: bool,
+    calls: bool,
+}
+impl Folds {
+    pub(super) fn new(folded: bool) -> Self {
+        Self {
+            groups: folded,
+            calls: folded,
+        }
+    }
+}
+
 mod format;
 mod select;
 use format::{details, put};
@@ -27,7 +42,85 @@ pub(super) struct Call {
     rows: Range<usize>,
 }
 
+// Older hosts sent a command line followed by free text. Shorten only a
+// simple shell wrapper in the heading. Never parse or execute its contents.
+fn title<'a>(kind: &str, body: &'a str) -> (&'a str, &'a str) {
+    let line = body.lines().next().unwrap_or("");
+    if kind != "command" || Record::parse(body).is_some() {
+        return line.split_once("  ").unwrap_or((line, ""));
+    }
+    if let Some((shell, quoted)) = line.split_once(" -lc ")
+        && matches!(shell, "/bin/zsh" | "/bin/bash" | "/bin/sh")
+        && let Some(quote @ ('\'' | '"')) = quoted.chars().next()
+        && let Some(command) = quoted
+            .strip_prefix(quote)
+            .and_then(|s| s.strip_suffix(quote))
+        && !command.contains(quote)
+    {
+        return ("Shell", command);
+    }
+    ("Shell", line)
+}
+
+/// Only live tool headings from this pane's host window. Even when the
+/// reader is in the archive we still receive deltas; keep no tool bodies.
+#[derive(Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "one label of at most 384 bytes per running call in the bounded host window"
+)]
+pub(super) struct Running(BTreeMap<u64, Box<str>>);
+
+impl Running {
+    pub(super) fn retain_from(&mut self, first: u64) {
+        while self.0.first_key_value().is_some_and(|(&id, _)| id < first) {
+            self.0.pop_first();
+        }
+    }
+
+    pub(super) fn observe(&mut self, id: u64, kind: &str, body: &str) {
+        if is_tool(kind)
+            && let Some(record) = Record::parse(body)
+            && record.status() == "running"
+        {
+            let label = if record.label.is_empty() {
+                record.name
+            } else {
+                record.label
+            };
+            let label = &label[..label.floor_char_boundary(384)];
+            if self.0.get(&id).map(AsRef::as_ref) != Some(label) {
+                self.0.insert(id, label.into());
+            }
+        } else {
+            self.0.remove(&id);
+        }
+    }
+
+    pub(super) fn latest(&self) -> Option<(usize, &str)> {
+        self.0
+            .last_key_value()
+            .map(|(_, label)| (self.0.len(), label.as_ref()))
+    }
+}
+
 /// What a closed row says about a call that is not simply done.
+fn call_state(kind: &str, body: &str) -> Option<(&'static str, bool)> {
+    let Some(record) = Record::parse(body) else {
+        // The old command format put the terminal state on line two.
+        // It gave no separate exit code or running marker.
+        if kind != "command" {
+            return None;
+        }
+        return match body.split_once('\n')?.1.split_once('\n')?.0 {
+            "failed" => Some(("failed", true)),
+            "declined" => Some(("declined", true)),
+            _ => None,
+        };
+    };
+    state(&record)
+}
+
 fn state(record: &Record<'_>) -> Option<(&'static str, bool)> {
     let exit = record.get("exit").is_some_and(|code| code != "0");
     Some(match record.status() {
@@ -57,18 +150,31 @@ impl Message {
             .and_then(|r| r.get("by"))
             .unwrap_or("")
     }
-    fn structured(&self) -> bool {
-        self.calls
-            .first()
-            .is_some_and(|c| Record::parse(&c.body).is_some())
+    fn accepts(&self, kind: &str, turn: &str, key: &str, body: &str) -> bool {
+        let Some(first) = self.calls.first().filter(|_| self.turn == turn) else {
+            return false;
+        };
+        match (Record::parse(&first.body), Record::parse(body)) {
+            (Some(a), Some(b)) => a.get("by").unwrap_or("") == b.get("by").unwrap_or(""),
+            // Plain commands have a turn and item identity but no caller
+            // field. Keep adapter prose and structured calls separate.
+            (None, None) => {
+                self.kind == "command"
+                    && kind == "command"
+                    && !turn.is_empty()
+                    && !first.key.is_empty()
+                    && !key.is_empty()
+            }
+            _ => false,
+        }
     }
     /// Whether the calls of `later` belong under this group's heading, as
     /// they would had they arrived after it.
     pub(super) fn continues(&self, later: &Self) -> bool {
-        self.structured()
-            && later.structured()
-            && self.turn == later.turn
-            && self.caller() == later.caller()
+        later
+            .calls
+            .first()
+            .is_some_and(|c| self.accepts(&later.kind, &later.turn, &c.key, &c.body))
     }
     /// The call a heading or details view speaks for.
     pub(super) fn subject(&self) -> Option<&Call> {
@@ -119,19 +225,30 @@ impl Message {
             ("no result", 0),
             ("running", 0),
         ];
+        let mut running = None;
         for call in &self.calls {
-            if let Some((word, _)) = Record::parse(&call.body).as_ref().and_then(state)
+            if let Some((word, _)) = call_state(&self.kind, &call.body)
                 && let Some(slot) = states.iter_mut().find(|(name, _)| *name == word)
             {
                 slot.1 += 1;
+                if word == "running" {
+                    running = Some(call);
+                }
             }
         }
         self.alert = states[..3].iter().any(|(_, count)| *count > 0);
         if let [call] = self.calls.as_slice() {
-            let title = call.body.lines().next().unwrap_or("");
-            let (name, label) = title.split_once("  ").unwrap_or((title, ""));
+            let (name, label) = title(&self.kind, &call.body);
+            if chrome::quiet() && !label.is_empty() {
+                if let Some((word, _)) = call_state(&self.kind, &call.body) {
+                    let _ = write!(self.summary, "{word}  ");
+                    self.urgent = self.summary.len();
+                }
+                let _ = write!(self.summary, "{label}  · {name}");
+                return;
+            }
             self.summary.push_str(name);
-            if let Some((word, _)) = Record::parse(&call.body).as_ref().and_then(state) {
+            if let Some((word, _)) = call_state(&self.kind, &call.body) {
                 let _ = write!(self.summary, " · {word}");
                 self.urgent = self.summary.len();
             }
@@ -145,13 +262,24 @@ impl Message {
             let _ = write!(self.summary, " · {count} {word}");
             self.urgent = self.summary.len();
         }
+        if chrome::quiet() {
+            // One actionable description instead of a second tally by tool.
+            // Prefer a still-running call even if a later one finished first.
+            if self.folded
+                && let Some(call) = running.or_else(|| self.calls.last())
+            {
+                let (name, label) = title(&self.kind, &call.body);
+                let purpose = if label.is_empty() { name } else { label };
+                let _ = write!(self.summary, "  ─  {purpose}");
+            }
+            return;
+        }
         // Names in the order first used. A fifth distinct name is counted,
         // not listed.
         let mut names: [(&str, usize); 4] = [("", 0); 4];
         let mut other = 0;
         for call in &self.calls {
-            let title = call.body.lines().next().unwrap_or("");
-            let name = title.split_once("  ").map_or(title, |(name, _)| name);
+            let (name, _) = title(&self.kind, &call.body);
             if let Some(slot) = names
                 .iter_mut()
                 .find(|(n, count)| *count == 0 || *n == name)
@@ -187,9 +315,9 @@ impl Message {
         let room = width.saturating_sub(self.summary[..self.urgent].chars().count());
         let mut heading = String::new();
         let _ = write!(heading, "{marker} {glyph} ");
-        if lead + name <= room {
+        if lead + name <= room && (!chrome::quiet() || !by.is_empty()) {
             let _ = write!(heading, "{link}{who}  ");
-            if lead + name + clock.chars().count() + 2 <= room {
+            if !chrome::quiet() && lead + name + clock.chars().count() + 2 <= room {
                 let _ = write!(heading, "{clock}  ");
             }
         }
@@ -213,9 +341,7 @@ impl Message {
         for call in &mut self.calls {
             let start = out.0.len();
             if !single {
-                let record = Record::parse(&call.body);
-                let title = call.body.lines().next().unwrap_or("");
-                let (name, label) = title.split_once("  ").unwrap_or((title, ""));
+                let (name, label) = title(&self.kind, &call.body);
                 let mark = if focus == Some(call.id) { "›" } else { " " };
                 let glyph = if call.open { "▾" } else { "▸" };
                 let (dim, gold, reset) = if rich {
@@ -227,14 +353,22 @@ impl Message {
                 // through the filter.
                 let mut row = || -> io::Result<()> {
                     write!(out, "{mark} {glyph} ")?;
+                    if chrome::quiet() && !label.is_empty() {
+                        if let Some((word, bad)) = call_state(&self.kind, &call.body) {
+                            write!(out, "{}{word}{reset}  ", if bad { gold } else { dim })?;
+                        }
+                        put(&mut out, label)?;
+                        write!(out, "{dim}  · ")?;
+                        put(&mut out, name)?;
+                        return writeln!(out, "{reset}");
+                    }
                     put(&mut out, name)?;
-                    if let Some((word, bad)) = record.as_ref().and_then(state) {
+                    if let Some((word, bad)) = call_state(&self.kind, &call.body) {
                         write!(out, " {}· {word}{reset}", if bad { gold } else { dim })?;
                     }
                     if !label.is_empty() {
-                        write!(out, "  {dim}")?;
+                        write!(out, "  ")?;
                         put(&mut out, label)?;
-                        write!(out, "{reset}")?;
                     }
                     writeln!(out)
                 };
@@ -290,9 +424,11 @@ impl Message {
             1 + self.line().row(call.rows.start)
         }
     }
-    pub(super) fn open_all(&mut self, open: bool) {
+    pub(super) fn open_group(&mut self, open: bool) {
         self.folded = !open;
-        for call in &mut self.calls {
+        // A single call has no separate child row. In a group the
+        // individual open bits survive hiding and showing the list.
+        if let [call] = &mut self.calls[..] {
             call.open = open;
         }
         self.cols = 0;
@@ -322,7 +458,7 @@ pub(super) struct Row {
 )]
 pub(super) fn place(
     messages: &mut BTreeMap<u64, Message>,
-    fold: bool,
+    fold: Folds,
     parked: (&[u64], &[u64]),
     row: Row,
 ) -> u64 {
@@ -346,17 +482,14 @@ pub(super) fn place(
         message.cols = 0;
         return group;
     }
-    let joins = Record::parse(&body).is_some_and(|record| {
-        let caller = record.get("by").unwrap_or("");
-        messages.last_key_value().is_some_and(|(&last, group)| {
-            last < id && group.structured() && group.turn == turn && group.caller() == caller
-        })
-    });
+    let joins = messages
+        .last_key_value()
+        .is_some_and(|(&last, group)| last < id && group.accepts(&kind, &turn, &key, &body));
     let call = Call {
         id,
         observed,
         key,
-        open: !fold ^ parked.1.binary_search(&id).is_ok(),
+        open: !fold.calls ^ parked.1.binary_search(&id).is_ok(),
         rows: 0..0,
         body,
     };
@@ -378,7 +511,7 @@ pub(super) fn place(
             cols: 0,
             height: 0,
             styled: Vec::new(),
-            folded: fold ^ parked.0.binary_search(&id).is_ok(),
+            folded: fold.groups ^ parked.0.binary_search(&id).is_ok(),
             calls: vec![call],
             file: None,
             summary: String::new(),
@@ -439,6 +572,23 @@ pub(super) fn evict(
 mod tests {
     use super::*;
     use roost_core::{data::activity::Update, model::Room};
+
+    #[test]
+    fn running_tracks_parallel_calls_without_retaining_payloads() {
+        let mut live = Running::default();
+        live.observe(1, "tool", "shell  Build\n\tstatus running\nprivate output");
+        live.observe(2, "tool", "follow\n\tstatus running");
+        live.observe(3, "tool", "shell\n\tstatus proposed");
+        live.observe(4, "agent", "shell\n\tstatus running");
+        assert_eq!(live.latest(), Some((2, "follow")));
+        live.observe(2, "tool", "follow\n\tstatus failed");
+        assert_eq!(live.latest(), Some((1, "Build")));
+        live.observe(1, "tool", roost_core::source::GONE);
+        assert_eq!(live.latest(), None);
+        live.observe(5, "tool", "Read\n\tstatus running");
+        live.retain_from(6);
+        assert_eq!(live.latest(), None);
+    }
 
     fn room() -> Room {
         let mut r = Room::default();
@@ -514,12 +664,29 @@ mod tests {
                     key,
                     body,
                 };
-                place(messages, fold, (&[], &[]), row);
+                place(messages, Folds::new(fold), (&[], &[]), row);
             } else {
                 messages.insert(id, Message::said(observed, kind, key, turn, body));
             }
         }
     }
+    #[test]
+    fn opening_groups_preserves_their_calls_and_keeps_reasons_legible() {
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &room(), 0, true);
+        let group = messages.get_mut(&2).unwrap();
+        group.open_group(true);
+        group.prepare(100, true);
+        let shown = std::str::from_utf8(&group.styled).unwrap();
+        assert!(!shown.contains("git diff"), "{shown}");
+        assert!(shown.contains("Summarise size"));
+        assert!(!shown.contains(&format!("{DIM}Summarise size")));
+        group.calls[1].open = true;
+        group.open_group(false);
+        group.open_group(true);
+        assert!(group.calls[1].open && !group.calls[0].open);
+    }
+
     #[test]
     fn a_screen_row_names_the_call_painted_on_it() {
         let mut r = room();
@@ -564,6 +731,57 @@ mod tests {
     }
 
     #[test]
+    fn plain_command_rows_keep_the_original_and_group_only_within_a_known_turn() {
+        let mut r = Room::default();
+        let command = "/bin/zsh -lc 'pwd && ls -A'";
+        let second = "/bin/zsh -lc \"git status | awk '{print $1}'\"\ncompleted\nmain";
+        r.put_at("t", "a", "command", command, false);
+        r.put_at("t", "b", "command", second, false);
+        r.put_at("other", "c", "command", "ls\ncompleted\nfile", false);
+        let mut messages = BTreeMap::new();
+        sync(&mut messages, &r, 0, true);
+        assert_eq!(messages.len(), 2);
+        let rev = r.rev;
+        r.put_at(
+            "t",
+            "a",
+            "command",
+            &format!("{command}\ncompleted\n/project"),
+            false,
+        );
+        sync(&mut messages, &r, rev, true);
+        let mut iter = messages.values_mut();
+        let first = iter.next().unwrap();
+        assert!(shown(first, 80).is_empty());
+        assert_eq!(first.summary, "2 tools  ─  git status | awk '{print $1}'");
+        first.folded = false;
+        first.cols = 0;
+        let list = shown(first, 80);
+        assert!(list.contains("pwd && ls -A  · Shell"), "{list}");
+        assert!(!list.contains("/project"));
+        first.calls[0].open = true;
+        first.cols = 0;
+        assert!(shown(first, 80).contains("/project"));
+        assert!(first.text().contains(command) && first.text().contains(second));
+        let next = iter.next().unwrap();
+        next.prepare(80, false);
+        assert_eq!(next.summary, "ls  · Shell");
+        let rev = r.rev;
+        r.put_at("t", "b", "command", "false\nfailed\nproblem", false);
+        sync(&mut messages, &r, rev, true);
+        let first = messages.values_mut().next().unwrap();
+        first.prepare(80, false);
+        assert!(first.alert && first.summary.contains("1 failed"));
+        assert!(!first.accepts("command", "t", "", "missing identity"));
+        assert!(!first.accepts("tool", "t", "c", "other text"));
+        assert!(!first.accepts("command", "t", "d", "Shell\n\tstatus completed"));
+        assert_eq!(
+            title("command", "/bin/zsh -lc 'ls' && echo 'next'").1,
+            "/bin/zsh -lc 'ls' && echo 'next'"
+        );
+    }
+
+    #[test]
     fn four_calls_make_one_row_and_results_join_in_any_order() {
         let mut r = room();
         let mut messages = BTreeMap::new();
@@ -573,7 +791,7 @@ mod tests {
         let m = messages.get_mut(&group).unwrap();
         m.prepare(60, true);
         assert_eq!((m.span(), m.calls.len()), (1, 4));
-        assert_eq!(m.summary, "4 tools · 4 running · 3 Bash, 1 Read");
+        assert_eq!(m.summary, "4 tools · 4 running  ─  src/main.rs");
         assert!(m.styled.is_empty(), "a closed group formats nothing");
 
         // Results arrive last call first. Order and pairing hold.
@@ -586,13 +804,13 @@ mod tests {
         assert_eq!(messages.len(), 2);
         let m = messages.get_mut(&group).unwrap();
         m.prepare(60, false);
-        assert_eq!(m.summary, "4 tools · 1 failed · 3 Bash, 1 Read");
+        assert_eq!(m.summary, "4 tools · 1 failed  ─  src/main.rs");
         assert!(m.alert && m.folded);
         m.folded = false;
         m.cols = 0;
         assert_eq!(
             shown(m, 60),
-            "  ▸ Bash  Summarise size of uncommitted changes\n  ▸ Bash  Show recent commits\n  ▸ Bash · failed  false\n  ▸ Read  src/main.rs"
+            "  ▸ Summarise size of uncommitted changes  · Bash\n  ▸ Show recent commits  · Bash\n  ▸ failed  false  · Bash\n  ▸ src/main.rs  · Read"
         );
         assert_eq!(m.span(), 6);
         // One call opens alone. Its neighbours and the raw arguments stay shut.
@@ -601,7 +819,7 @@ mod tests {
         m.cols = 0;
         let text = shown(m, 60);
         assert!(text.starts_with(
-            "  ▾ Bash  Summarise size of uncommitted changes\n    $ git diff --stat | tail -5\n     docs/design.md | 14 ++-\n  ▸ Bash  Show recent commits\n"
+            "  ▾ Summarise size of uncommitted changes  · Bash\n    $ git diff --stat | tail -5\n     docs/design.md | 14 ++-\n  ▸ Show recent commits  · Bash\n"
         ), "{text}");
         assert!(!text.contains('{') && !text.contains("status ") && !text.contains("folded"));
         assert_eq!(m.call_at(0), Some(first));
@@ -750,7 +968,7 @@ mod tests {
         assert_eq!(m.calls.len(), 2);
         m.prepare(72, true);
         let text = String::from_utf8(m.styled.clone()).unwrap();
-        assert_eq!(m.summary, "2 tools · 1 failed · 1 Edit, 1 Shell");
+        assert_eq!(m.summary, "2 tools · 1 failed");
         assert!(text.contains("src/lib.rs") && text.contains("proposed"));
         assert!(text.contains(&format!("{TEAL}+{RESET}")) && text.contains("@@ -1,2 +1,2 @@"));
         assert!(text.contains('\t'), "whitespace inside a patch is kept");
@@ -759,7 +977,7 @@ mod tests {
             2,
             "only provider text is filtered"
         );
-        assert!(text.contains("failed · exit 3"));
+        assert!(text.matches("failed").count() == 1 && text.contains("exit 3"));
         // Escape and bell from a tool reach the screen as visible marks.
         assert!(!text.contains("\u{1b}[31m") && !text.contains('\u{7}'));
         assert!(text.contains("plain") && text.contains("red"));
@@ -789,7 +1007,7 @@ mod tests {
         let m = messages.values_mut().next().unwrap();
         m.prepare(80, true);
         assert_eq!((m.span(), m.styled.capacity()), (1, 0));
-        assert_eq!(m.summary, "Shell  seq 1 9000");
+        assert_eq!(m.summary, "seq 1 9000  · Shell");
         // Open, it shows the start and the end and says how much lies
         // between. The record still holds all of it.
         m.folded = false;
@@ -824,20 +1042,20 @@ mod tests {
         };
         assert_eq!(
             seen(m, 80),
-            "  ▸ agent  23:58  4 tools · 1 failed · 2 running · 3 Bash, 1 Read"
+            "  ▸ 4 tools · 1 failed · 2 running  ─  Show recent commits"
         );
-        // Names go first, then the time, then the speaker.
-        assert!(seen(m, 48).ends_with("23:58  4 tools · 1 failed · 2 running"));
-        assert_eq!(
-            seen(m, 47),
-            "  ▸ agent  4 tools · 1 failed · 2 running · 3 B"
-        );
-        assert_eq!(seen(m, 41), "  ▸ agent  4 tools · 1 failed · 2 running");
+        // Preserve the outcome, then as much of the reason as fits.
+        for width in [41, 47, 48] {
+            assert_eq!(
+                seen(m, width),
+                seen(m, 80).chars().take(width).collect::<String>()
+            );
+        }
         assert_eq!(seen(m, 34), "  ▸ 4 tools · 1 failed · 2 running");
         for width in 34..120 {
             assert!(seen(m, width).contains("1 failed · 2 running"), "{width}");
         }
-        // A single call says the same directly after its name.
+        // A single call puts the outcome before the reason.
         r.activity(
             "u",
             "x",
@@ -853,9 +1071,9 @@ mod tests {
         sync(&mut messages, &r, 5, true);
         let single = messages.values_mut().last().unwrap();
         single.prepare(60, false);
-        assert!(seen(single, 30).starts_with("  ▸ agent  Shell · declined"));
-        assert!(seen(single, 20).starts_with("  ▸ Shell · declined"));
-        // Nothing to report: the heading is the plain count and names.
+        assert!(seen(single, 30).starts_with("  ▸ declined  a label"));
+        assert!(seen(single, 20).starts_with("  ▸ declined  a"));
+        // With no running call, the last reason follows the status.
         finish(&mut r, "a", "completed", "ok");
         finish(&mut r, "b", "completed", "ok");
         let mut calm = BTreeMap::new();
@@ -863,7 +1081,7 @@ mod tests {
         sync(&mut calm, &r, 0, true);
         let m = calm.get_mut(&2).unwrap();
         m.prepare(60, false);
-        assert_eq!(m.urgent, m.summary.find(" · 3 Bash").unwrap());
+        assert_eq!(m.urgent, m.summary.find("  ─  ").unwrap());
     }
 
     #[test]

@@ -13,8 +13,12 @@ It uses the terminal, session and view libraries in this repository and
 builds separately. Run `just listen` to rewrite the clipboard with Haiku
 and start listening, or `just listen read FILE` to read a local file directly.
 
-[Roost](roost/README.md) uses the terminal and view libraries to watch
-headless Codex conversations. It builds separately and includes an offline demo.
+[Roost and Longhand](roost/README.md) use the same terminal and view
+libraries for conversations and Git-backed Markdown notes. The
+[portable preview](https://github.com/tomWhiting/qat/releases/tag/roost-v0.1.0)
+runs offline on Linux (x86-64 or ARM64) and Apple Silicon Macs. No build
+or account required. Follow the [Linux quick start](roost/README.md#share-the-terminal-on-linux)
+or open the included Mac guide.
 
 ## Use
 

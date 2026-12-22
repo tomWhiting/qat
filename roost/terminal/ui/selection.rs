@@ -83,9 +83,30 @@ pub(super) struct Selection {
     anchor: Point,
     tip: Option<Point>,
     expired: bool,
+    heading: bool,
 }
 
 impl Selection {
+    // A jump may never have loaded the pages between the endpoints.
+    // Neither a reader nor a passage reference should silently omit them.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "borrow the transcript without reloading it"
+    )]
+    fn complete(messages: &BTreeMap<u64, Message>, first: u64, last: u64) -> bool {
+        messages.contains_key(&first)
+            && messages.contains_key(&last)
+            && messages.range(first..=last).all(|(&id, m)| {
+                let Some(page) = &m.file else { return true };
+                m.folded
+                    || (m.held()
+                        && (id == first
+                            || !page.source.continued()
+                            || messages.contains_key(&(id - 1)))
+                        && (id == last || m.tail() != 0 || messages.contains_key(&(id + 1))))
+            })
+    }
+
     // Styled text may hide Markdown syntax. Only map back to the source
     // when the visible selection identifies an exact, unambiguous passage.
     #[expect(
@@ -107,7 +128,7 @@ impl Selection {
         let (Some(first), Some(last)) = (a.id, b.id) else {
             return Err("Select conversation text first");
         };
-        if !messages.contains_key(&first) || !messages.contains_key(&last) {
+        if !Self::complete(messages, first, last) {
             return Err(LOST);
         }
         let mut ids = Vec::new();
@@ -173,6 +194,24 @@ impl Selection {
         }
     }
 
+    pub(super) fn begin_heading(&mut self, row: usize, col: usize, id: u64) {
+        self.begin(
+            row,
+            col,
+            Point {
+                id: Some(id),
+                ..Point::default()
+            },
+        );
+        self.heading = true;
+    }
+    pub(super) fn heading_click(&self, row: usize, col: usize) -> Option<u64> {
+        if self.heading && self.origin == Some((row, col)) && self.tip.is_none() {
+            self.anchor.id
+        } else {
+            None
+        }
+    }
     pub(super) fn begin(&mut self, row: usize, col: usize, anchor: Point) {
         *self = Self {
             origin: Some((row, col)),
@@ -192,12 +231,44 @@ impl Selection {
             ..Self::default()
         };
     }
+    pub(super) fn selected(&self) -> bool {
+        self.tip.is_some() && !self.dragging() && !self.expired
+    }
     pub(super) fn dragging(&self) -> bool {
         self.origin.is_some()
     }
-    /// Nothing is selected and nothing is being dragged.
-    pub(super) fn idle(&self) -> bool {
-        self.origin.is_none() && self.tip.is_none()
+    /// Retain a small selection after scrolling, not every page we walk
+    /// past. An overlong drag expires instead of copying a partial reply.
+    pub(super) fn pin(&mut self, chosen: Option<u64>) -> impl FnMut(u64) -> bool + '_ {
+        let mut spare = 4;
+        move |id| {
+            if chosen == Some(id) {
+                return true;
+            }
+            let (a, b) = self.bounds().unwrap_or((self.anchor, self.anchor));
+            if !(a.id..=b.id).contains(&Some(id)) {
+                return false;
+            }
+            if spare == 0 {
+                self.expire();
+                return false;
+            }
+            spare -= 1;
+            true
+        }
+    }
+    pub(super) fn extend_draft(
+        &mut self,
+        row: usize,
+        col: usize,
+        release: bool,
+        point: Point,
+    ) -> bool {
+        if !self.moved(row, col, release) {
+            return false;
+        }
+        self.tip = Some(point);
+        true
     }
     fn moved(&mut self, row: usize, col: usize, release: bool) -> bool {
         let Some(origin) = self.origin else {
@@ -291,9 +362,10 @@ impl Selection {
         };
         let mut out = String::new();
         if let (Some(first), Some(last)) = (a.id, b.id) {
-            if !messages.contains_key(&first) || !messages.contains_key(&last) {
+            if !Self::complete(messages, first, last) {
                 return Err(LOST);
             }
+            let mut join_next = false;
             for (&id, msg) in messages.range(first..=last) {
                 if msg.folded {
                     continue;
@@ -315,9 +387,13 @@ impl Selection {
                         out.push_str(part.split_once('m').ok_or(LOST)?.1);
                     }
                 }
-                if before > 0 && before < out.len() && !out[..before].ends_with('\n') {
+                if !join_next && before > 0 && before < out.len() && !out[..before].ends_with('\n')
+                {
                     out.insert(before, '\n');
                 }
+                // Styled rows omit the final LF owned by a non-final page.
+                // A forced page cut inside a long line has no LF to restore.
+                join_next = msg.tail() == 0 && !msg.body.ends_with('\n');
             }
         } else if let Some(range) = self.draft(draft) {
             out.push_str(std::str::from_utf8(&draft[range]).map_err(|_| "Invalid UTF-8 in draft")?);
@@ -355,7 +431,23 @@ impl View {
             point(None, &line, &draft.text, y, x)
         };
         self.selection.tip = Some(tip);
-        self.notice = "Ctrl-Y copy selection · Esc clear".into();
+        // Discover the shortcut on release, without resolving a selection or
+        // reading any history until Keep is actually requested.
+        self.notice = if release
+            && self
+                .provider
+                .split_whitespace()
+                .any(|cap| cap == "references")
+            && [self.selection.anchor, tip].iter().all(|p| {
+                p.id.and_then(|id| self.messages.get(&id))
+                    .is_some_and(|m| matches!(m.kind.as_str(), "agent" | "you"))
+            }) {
+            self.keymap.help(
+                "◆ {keep-touchstone} keep · /note selection · {list-touchstones} marks · {copy} copy · {read} read",
+            )
+        } else {
+            "Ctrl-Y copy selection · F2 read · Esc clear".into()
+        };
     }
 }
 
@@ -371,6 +463,86 @@ mod tests {
         let mut m = Message::said(0, "agent".into(), String::new(), String::new(), body.into());
         m.prepare(6, false);
         m
+    }
+
+    #[test]
+    fn reading_across_pages_preserves_words_and_never_skips_released_text() {
+        use roost_core::source::{PAGE, Source};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .join(format!("roost-select-{}", std::process::id()));
+        let body = "x".repeat(PAGE as usize - 3) + "seaweed";
+        std::fs::write(&path, &body).unwrap();
+        let source = Source {
+            path: path.to_str().unwrap().into(),
+            page: 0..PAGE,
+            item: 0..body.len() as u64,
+        };
+        let mut messages = BTreeMap::new();
+        for n in 0..2 {
+            let mut m = message("");
+            m.file = Some(message::Held::new(source.nth(n)));
+            m.current(80);
+            messages.insert(window::key(1) + n, m);
+        }
+        std::fs::remove_file(path).unwrap();
+        messages.insert(window::key(2), message("next"));
+        let mut s = Selection {
+            anchor: Point {
+                id: Some(window::key(1)),
+                start: PAGE as usize - 3,
+                end: PAGE as usize - 2,
+            },
+            tip: Some(Point {
+                id: Some(window::key(2)),
+                start: 3,
+                end: 4,
+            }),
+            ..Selection::default()
+        };
+        window::trim(&mut messages, window::key(2)..=window::key(2), s.pin(None));
+        assert_eq!(
+            s.copy(&messages, b"").unwrap().as_deref(),
+            Some("seaweed\nnext")
+        );
+        // A real line ending still separates pages, including in styled
+        // mode where the renderer omits the trailing LF from its rows.
+        let first = messages.get_mut(&window::key(1)).unwrap();
+        first.styled.extend_from_slice(first.body.as_bytes());
+        first.body.push('\n');
+        assert_eq!(
+            s.copy(&messages, b"").unwrap().as_deref(),
+            Some("sea\nweed\nnext")
+        );
+        messages.get_mut(&(window::key(1) + 1)).unwrap().release();
+        assert!(s.copy(&messages, b"").is_err());
+        assert!(s.references(&messages).is_err());
+        messages.remove(&(window::key(1) + 1));
+        assert!(s.copy(&messages, b"").is_err());
+    }
+
+    #[test]
+    fn scrolling_expires_an_oversized_selection_without_retargeting_read() {
+        let mut s = Selection {
+            anchor: Point {
+                id: Some(1),
+                start: 0,
+                end: 1,
+            },
+            tip: Some(Point {
+                id: Some(6),
+                start: 0,
+                end: 1,
+            }),
+            ..Selection::default()
+        };
+        {
+            let mut keep = s.pin(Some(2));
+            assert!((1..=5).all(&mut keep));
+            assert!(!keep(6));
+        }
+        assert!(s.copy(&BTreeMap::new(), b"draft").is_err());
+        assert!(s.references(&BTreeMap::new()).is_err());
     }
 
     #[test]

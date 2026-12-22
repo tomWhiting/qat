@@ -7,7 +7,7 @@ verus := home_directory() / ".verus" / verus_version / "verus"
 verus_args := "src/main.rs --edition=2024 --crate-type bin --crate-name qat --no-cheating"
 
 # Must pass before every commit.
-check: lint test check-roost check-touchstone
+check: lint test check-roost check-touchstone check-responses-touchstone
     cd touchstone && cargo build --offline --locked -p touchstone-tools
     python3 -IB roost/tests/touchstone_native.py touchstone/target/debug/ts
     python3 -IB roost/tests/touchstone_keep.py touchstone/target/debug/ts
@@ -59,6 +59,18 @@ check-touchstone: boundaries
     cargo clippy --workspace --offline --locked -- -D warnings
     cargo clippy --workspace --all-targets --offline --locked -- -D warnings {{ test_heap }}
     cargo test --workspace --offline --locked
+
+# Keep the pipe-only worker separate from ordinary concurrent builds.
+check-responses-touchstone:
+    @if [ "$(uname -s)" = Darwin ]; then \
+        set -e; \
+        cargo test --manifest-path touchstone/Cargo.toml --offline --locked -p touchstone-tools --profile responses-fixture --features responses-fixture --test responses --test agent_routes; \
+        worker="$PWD/touchstone/target/responses-fixture/ts"; \
+        test "$("$worker" --check-responses-fixture)" = pipe-only; \
+        TOUCHSTONE_TS="$worker" cargo test --manifest-path roost/Cargo.toml --offline --locked -p roost-providers --test responses -- --ignored; \
+        cargo build --manifest-path roost/Cargo.toml --offline --locked --release -p roost; \
+        python3 -IB roost/tests/touchstone_timeline.py "$worker"; \
+    fi
 
 # Check the standalone Roost workspace and exercise release binaries with local peers.
 [working-directory: 'roost']

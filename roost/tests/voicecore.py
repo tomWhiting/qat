@@ -129,6 +129,11 @@ class Peer(BaseHTTPRequestHandler):
             assert type(frame) is bytes and 0 < len(frame) <= 1280 and len(frame) % 4 == 0
             assert len(self.server.audio) % 1280 == 0, "short packet before end"
             self.server.audio.extend(frame)
+            if case == "live" and len(self.server.audio) == 1280:
+                self.emit(dict(type="partial", text="The blue"))
+                assert self.server.ready.wait(8), "draft missing before final"
+                self.emit(dict(type="partial", text="The blue boat"))
+                assert self.server.more.wait(8), "second revision missing"
         if case == "overflow":
             self.emit(dict(type="final", text="a"*70000))
             self.emit(dict(type="final", text="b"*70000))
@@ -149,6 +154,7 @@ class Service(ThreadingHTTPServer):
         self.says, self.heard, self.audio = [], [], bytearray()
         self.case = case
         self.ready, self.finished = threading.Event(), threading.Event()
+        self.more = threading.Event()
 
 def run(peer):
     server = "ws://localhost:" + str(peer.server_port)
@@ -172,6 +178,18 @@ def run(peer):
     assert voice("voices").splitlines() == ["test_voice","one_more"]
     env["ROOST_EARS"] = server
     assert not (directory / ".roost").exists()
+    # A speech-output outage is not a dictation failure. Never capture,
+    # synthesize or send any audio to diagnose the recognition route.
+    env.update(ROOST_MOUTH=server+"/invalid", ROOST_VOICE_SPEED="nan")
+    for mode in ("private", "shared"):
+        peer.reset("check")
+        assert mode in voice("mic-check", "--"+mode)
+        assert not peer.audio and not peer.says and len(peer.heard)==1
+        assert peer.heard[0][0]==("/v1/stream" if mode=="shared" else "/v1/private/stream")
+    peer.reset("unconfirmed")
+    assert "Private handshake failed" in voice("mic-check", "--private", good=False)
+    assert not peer.audio and len(peer.heard)==1
+    env.update(ROOST_MOUTH=server, ROOST_VOICE_SPEED="1.2")
     for shared in (False, True):
         peer.reset("check")
         assert ("shared" if shared else "private") in voice("check", *(["--shared"] if shared else []))
@@ -200,12 +218,38 @@ def run(peer):
             assert not peer.audio and peer.heard[0][0] == "/v1/private/stream"
     assert not peer.failed
     print("VoiceCore framing, private acknowledgement, finish, conversion, final text and failures OK")
-    # Actual UI. All tests either hold or refuse synthesis before any audio.
+    # Feed generated PCM through the release helper. Withhold final words
+    # until two different partials have actually reached the terminal.
     # The private input route deliberately refuses before microphone access.
     cli("start")
     try:
         cli("ask","synthetic")
         check(1,"Completed synthetic")
+        peer.reset("live")
+        stub = directory / "verify-mic"
+        stub.write_text(f'#!/bin/sh\nexec "{binary.with_name("roost-voicecore")}" verify\n')
+        stub.chmod(0o700)
+        env["ROOST_STT"] = str(stub)
+        try:
+            live = Terminal("attach","1")
+            live.expect(b"Dictate  Ctrl-W d", plain=True)
+            live.send(b"keep ")
+            live.expect(b"keep ")
+            live.mouse(5,22)
+            live.expect(b"keep The blue", plain=True)
+            peer.ready.set()
+            live.expect(b"keep The blue boat", plain=True)
+            assert "boat" not in cli("show","1")
+            live.mouse(5,22)
+            peer.more.set()
+            live.expect(b"keep The blue boat arrives at seven.", plain=True)
+            assert "boat" not in cli("show","1")
+            live.send(b"\x15")
+            live.detach()
+        finally:
+            peer.ready.set()
+            peer.more.set()
+            del env["ROOST_STT"]
         env["ROOST_TOP"]="voice slot name"
         term = Terminal("--voicecore-private","attach","1")
         assert b"private mic" in term.expect(b"1/1")

@@ -20,3 +20,20 @@ fn a_partial_character_or_missing_end_is_never_a_selection() {
         assert_eq!(worker.select(&source), None);
     }
 }
+
+#[test]
+fn an_empty_document_is_readable_but_contains_no_passage() {
+    let snapshot = Snapshot {
+        revision: "D",
+        path: PATH,
+        body: "",
+    };
+    let mut source = Source {
+        revision: snapshot.revision,
+        path: snapshot.path,
+        bytes: None,
+    };
+    assert_eq!(snapshot.select(&source), Some(""));
+    source.bytes = Some(0..0);
+    assert_eq!(snapshot.select(&source), None);
+}

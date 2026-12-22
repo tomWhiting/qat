@@ -132,3 +132,158 @@ fn page_cursor_precedes_the_record_of_the_query_itself() {
     assert_eq!(remaining.len(), 1);
     assert!(get(remaining[0], "ref").equals_str(&first));
 }
+
+#[test]
+fn revisions_page_is_stable_and_the_original_does_not_move() {
+    let c = Conversation::new("versions");
+    let h = &c.0;
+    let original = h
+        .message(
+            "main",
+            &h.tip("main").expect("head"),
+            "2026/12/20/010101",
+            "Original π\n",
+        )
+        .expect("message");
+    let follow = |id: &str| {
+        c.call(
+            "follow",
+            &format!(r#"{{"description":"Inspect","ref":"{id}"}}"#),
+        )
+    };
+    let first = follow(&original.revision);
+    let versions = text(get(items(&first)[0], "revisions"));
+    assert_eq!(versions, format!("revisions:{}", original.revision));
+    let unrelated = h
+        .message(
+            "main",
+            &h.tip("main").expect("head"),
+            "2026/12/20/010101",
+            "unrelated",
+        )
+        .expect("second path");
+    let file = h.root().join(&original.path);
+    for n in 1..=32 {
+        fs::write(&file, format!("Save {n} π\n")).expect("edit");
+        h.saves().expect("observe edit");
+    }
+    let latest = h.tip("main").expect("last save");
+    let page = follow(versions);
+    let rows = items(&page);
+    assert_eq!(rows.len(), 32);
+    assert!(get(rows[0], "ref").equals_str(&latest));
+    assert!(
+        !rows
+            .iter()
+            .any(|row| get(*row, "ref").equals_str(&unrelated.revision))
+    );
+    let next = text(get(rows[31], "next"));
+    fs::write(file, "later edit").expect("edit");
+    h.saves().expect("observe edit");
+    let tail = follow(next);
+    assert_eq!(items(&tail).len(), 1);
+    assert!(get(items(&tail)[0], "ref").equals_str(&original.revision));
+    assert!(get(items(&follow(&latest))[0], "text").equals_str("Save 32 π\n"));
+    assert!(get(items(&follow(&original.revision))[0], "text").equals_str("Original π\n"));
+}
+
+#[test]
+fn descriptions_are_not_collection_fields() {
+    let c = Conversation::new("titles");
+    let h = &c.0;
+    let tip = h.tip("main").expect("tip");
+    let message = h
+        .message("main", &tip, "2026/12/21/010203", "Source")
+        .expect("source")
+        .revision;
+    let feedback = c.call("bind", &format!(r#"{{"description":"Members: real binding","name":"feedback: keep this","refs":["{message}"]}}"#));
+    let binding = text(get(Value::parse(&feedback).expect("binding"), "ref"));
+    // Ordinary descriptions are also Git subjects, not facts about the action.
+    for title in [
+        "Name: feedback: not a note",
+        "Agent: check work",
+        "Event: message",
+        &format!("Members: {message}"),
+    ] {
+        c.call(
+            "follow",
+            &format!(r#"{{"description":"{title}","ref":"actions"}}"#),
+        );
+    }
+    for (query, expected) in [
+        ("feedback", binding),
+        ("bindings", binding),
+        ("messages", &message),
+    ] {
+        let result = c.call("show", query);
+        let rows = items(&result);
+        assert_eq!(rows.len(), 1, "{query}");
+        assert!(get(rows[0], "ref").equals_str(expected));
+    }
+    assert_eq!(h.recent_bindings().expect("client list").lines().count(), 1);
+    assert_eq!(items(&c.call("show", "agents")).len(), 0);
+    assert_eq!(c.call("ps", "--brief"), b"");
+    let original = c.call("show", &message);
+    assert_eq!(get(items(&original)[0], "links").children().count(), 1);
+}
+
+#[test]
+fn a_message_title_does_not_break_reopening_the_conversation() {
+    let c = Conversation::new("reopen");
+    let h = &c.0;
+    let message = h
+        .message(
+            "main",
+            &h.tip("main").expect("tip"),
+            "2026/12/21/010203",
+            "Source",
+        )
+        .expect("source")
+        .revision;
+    c.call(
+        "follow",
+        r#"{"description":"Event: message","ref":"actions"}"#,
+    );
+    h.context(|pins, _| {
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].revision, message);
+        Ok(())
+    })
+    .expect("cold context");
+    assert_eq!(h.messages(0).expect("client messages").lines().count(), 1);
+}
+
+#[test]
+fn title_only_matches_cannot_displace_the_cursor() {
+    let c = Conversation::new("title-cursor");
+    let h = &c.0;
+    let mut tip = h.tip("main").expect("tip");
+    let mut wanted = Vec::new();
+    for index in 0..34 {
+        tip = h
+            .event(
+                "main",
+                &tip,
+                &format!("Action: group {index}\nName: feedback: {index}\nMembers: {tip}"),
+            )
+            .expect("real");
+        wanted.push(tip.clone());
+    }
+    for _ in 0..34 {
+        tip = h
+            .event("main", &tip, "Action: Name: feedback: a description")
+            .expect("description");
+    }
+    let page = c.call("show", "feedback");
+    let rows = items(&page);
+    assert_eq!(rows.len(), 32);
+    let cursor = text(get(rows[31], "next"));
+    let next = c.call("show", cursor);
+    let ids = rows
+        .into_iter()
+        .chain(items(&next))
+        .map(|v| text(get(v, "ref")))
+        .collect::<Vec<_>>();
+    wanted.reverse();
+    assert_eq!(ids, wanted);
+}

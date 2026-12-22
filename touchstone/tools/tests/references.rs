@@ -127,6 +127,63 @@ fn bindings(listing: &str) -> usize {
 }
 
 #[test]
+fn branch_from_a_late_selection_recovers_only_the_original_prefix() -> io::Result<()> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .canonicalize()?
+        .join(format!("passage-fork-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let _fixture = Project(dir.clone());
+    let launcher = dir.join("launcher");
+    fs::write(&launcher, LAUNCHER)?;
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    let client = Client {
+        dir: &dir,
+        launcher,
+    };
+    let id = field(&client.send("", "one", "first")?, "thread").expect("session");
+    client.send(&id, "two", "later")?;
+    let selected = kept(client.ask(&id, r#""action":"keep","selection":[{"run":"one","id":"answer","text":"answer to first","start":10,"end":15}]"#)?);
+    let parent = fs::read(dir.join("calls"))?;
+    assert!(client.act(&id, "branch", "missing")?.is_err());
+    let child = client
+        .act(&id, "branch", &selected)?
+        .expect("branch from original");
+    assert_ne!(id, child);
+    assert_eq!(fs::read(dir.join("calls"))?, parent);
+    let preview = client.act(&child, "preview", "")?.expect("child selection");
+    assert!(preview.ends_with("\nfirst"), "{preview}");
+    let old = kept(client.ask(&child, r#""action":"keep","latest":"one""#)?);
+    assert!(
+        client
+            .act(&child, "open", &old)?
+            .expect("open")
+            .ends_with("answer to first")
+    );
+    assert!(
+        client
+            .ask(&child, r#""action":"keep","latest":"two""#)?
+            .is_err()
+    );
+    assert!(
+        client
+            .send(&child, "three", "feedback")?
+            .contains("answer to feedback")
+    );
+    assert!(
+        client
+            .ask(&id, r#""action":"keep","latest":"three""#)?
+            .is_err()
+    );
+    assert!(
+        client
+            .ask(&id, r#""action":"keep","latest":"two""#)?
+            .is_ok()
+    );
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "one history carried through each request a client can make"
@@ -445,10 +502,348 @@ fn a_client_keeps_and_reopens_what_the_history_recorded() -> io::Result<()> {
         count + 1,
         "the receipt joins the bindings in one list"
     );
+    // No latest-answer fallback for comments. Validate the *whole* selection
+    // before saving even the note, including when a later member is stale.
+    let tip = h.tip(h.branch())?;
+    for selection in [
+        String::new(),
+        r#","selection":[]"#.into(),
+        format!(r#","selection":[{{{shown},"start":0,"end":99}}]"#),
+        format!(r#","selection":[{{{shown}}},{{"run":"one","id":"answer","text":"stale"}}]"#),
+        r#","selection":[{"run":"two","id":"answer","text":"half an ans"}]"#.into(),
+    ] {
+        let args =
+            format!(r#""action":"comment","argument":"private note","latest":"one"{selection}"#);
+        assert!(client.ask(&id, &args)?.is_err());
+        assert_eq!(h.tip(h.branch())?, tip);
+    }
+    let args = format!(r#""action":"comment","argument":"   ","selection":[{{{shown}}}]"#);
+    assert!(client.ask(&id, &args)?.is_err());
+    assert_eq!(h.tip(h.branch())?, tip);
+    let args = format!(
+        r#""action":"comment","argument":"A note\n\n/agent stays text","selection":[{{{shown},"start":7,"end":9}},{{{shown},"start":10,"end":15}}]"#
+    );
+    let reply = client.ask(&id, &args)?.expect("comment");
+    let group = reply
+        .lines()
+        .next()
+        .expect("comment receipt")
+        .strip_prefix("Comment saved ")
+        .expect("binding ID");
+    assert_eq!(
+        client.act(&id, "open", group)?,
+        Ok(format!(
+            "Touchstone {group}\nto\nfirst\nA note\n\n/agent stays text"
+        ))
+    );
     // No request above reached a provider.
     assert_eq!(
         fs::read_to_string(dir.join("calls"))?,
         "first\npartial then stop\n"
     );
+    Ok(())
+}
+
+#[test]
+fn cli_group_is_already_a_client_reference() -> io::Result<()> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .canonicalize()?
+        .join(format!("cli-binding-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let _fixture = Project(dir.clone());
+    let launcher = dir.join("launcher");
+    fs::write(&launcher, LAUNCHER)?;
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    let client = Client {
+        dir: &dir,
+        launcher,
+    };
+    let id = field(&client.send("", "one", "first")?, "thread").expect("session");
+    let root = client.act(&id, "path", "")?.expect("checkout");
+    // Neither the picker nor the client list should promote a Git subject
+    // into a prompt or a binding, even when resuming an old checkout.
+    let h = touchstone_history::History::open(Path::new(&root))?;
+    for facts in ["Action: Role: user", "Action: Members: not a binding"] {
+        h.event(h.branch(), &h.tip(h.branch())?, facts)?;
+    }
+    let sessions = client.packet(r#"{"op":"sessions","run":"picker"}"#)?;
+    assert_eq!(field(&sessions, "preview").as_deref(), Some("first"));
+    let out = Command::new(env!("CARGO_BIN_EXE_longhand"))
+        .args(["bind", "--name", "Both sides", "--last", "2"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &dir)
+        .env("TOUCHSTONE_HISTORY", root)
+        .current_dir(&dir)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let group = str::from_utf8(&out.stdout)
+        .map_err(io::Error::other)?
+        .trim();
+    let listing = client.act(&id, "list", "")?.expect("list");
+    assert_eq!(bindings(&listing), 1);
+    assert!(
+        listing.contains(group) && listing.contains("Both sides"),
+        "{listing}"
+    );
+    client.send(&id, "two", "later")?;
+    assert_eq!(
+        client.act(&id, "open", group)?,
+        Ok(format!("Touchstone {group}\nfirst\nanswer to first"))
+    );
+    assert_eq!(fs::read_to_string(dir.join("calls"))?, "first\nlater\n");
+    Ok(())
+}
+
+#[test]
+fn edit_one_note_without_rewriting_a_binding_or_a_turn() -> io::Result<()> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .canonicalize()?
+        .join(format!("edit-note-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let _fixture = Project(dir.clone());
+    let launcher = dir.join("launcher");
+    fs::write(&launcher, LAUNCHER)?;
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    let client = Client {
+        dir: &dir,
+        launcher,
+    };
+    let id = field(&client.send("", "one", "first")?, "thread").expect("session");
+    let root = PathBuf::from(client.act(&id, "path", "")?.expect("checkout"));
+    let h = touchstone_history::History::open(&root)?;
+    let reply = client.ask(&id, r#""action":"comment","argument":"old note  ","selection":[{"run":"one","id":"answer","text":"answer to first","start":10,"end":15}]"#)?.expect("comment");
+    let mut lines = reply.lines();
+    let group = lines
+        .next()
+        .and_then(|l| l.strip_prefix("Comment saved "))
+        .expect("binding");
+    let original = lines
+        .next()
+        .and_then(|l| l.strip_prefix("Markdown "))
+        .expect("note");
+    let file = PathBuf::from(lines.next().expect("path"));
+    let open = |target: &str| client.act(&id, "edit", target);
+    let save = |base: &str, body: &str| client.act(&id, "revise", &format!("{base} {body}"));
+    let snapshot = open(group)?.expect("open note");
+    assert_eq!(field(&snapshot, "revision").as_deref(), Some(original));
+    assert_eq!(field(&snapshot, "text").as_deref(), Some("old note  "));
+    assert_eq!(open(original)?, Ok(snapshot));
+    let answer = shown_file(&root).expect("answer");
+    let other = h.original(
+        answer
+            .strip_prefix(&root)
+            .expect("local")
+            .to_str()
+            .expect("UTF-8"),
+    )?;
+    check_comments(&client, &id, &h, group, &other)?;
+    let tip = h.tip(h.branch())?;
+    for invalid in ["HEAD", &original[..8], &other.revision] {
+        assert!(open(invalid)?.is_err());
+        assert!(save(invalid, "wrong target")?.is_err());
+    }
+    assert!(save(group, "not a document")?.is_err());
+    assert!(save(original, "    ")?.is_err());
+    assert_eq!(h.tip(h.branch())?, tip);
+    // Joining an unrelated turn does not invalidate the note's base.
+    client.send(&id, "two", "second")?;
+    let next = save(original, "  revised 🌋  ")?.expect("save");
+    let latest = next.strip_prefix("Saved ").expect("new note ID");
+    assert_ne!(latest, original);
+    assert_eq!(fs::read_to_string(&file)?, "  revised 🌋  ");
+    let tip = h.tip(h.branch())?;
+    assert_eq!(save(latest, "  revised 🌋  ")?, Ok(next.clone()));
+    assert!(save(original, "stale")?.is_err());
+    assert_eq!(h.tip(h.branch())?, tip);
+    assert_eq!(
+        client.act(&id, "open", group)?,
+        Ok(format!("Touchstone {group}\nfirst\nold note  "))
+    );
+    assert_eq!(
+        field(&open(group)?.expect("reopen"), "revision").as_deref(),
+        Some(latest)
+    );
+    // Same byte length, different words. Don't overwrite, don't guess by size.
+    fs::write(&file, "  changed 🌋  ")?;
+    assert!(save(latest, "losing draft")?.is_err());
+    assert_eq!(h.tip(h.branch())?, tip);
+    assert_eq!(fs::read_to_string(&file)?, "  changed 🌋  ");
+    fs::write(&answer, "unpublished answer draft")?;
+    let newer = open(group)?.expect("capture just this file");
+    assert_eq!(field(&newer, "text").as_deref(), Some("  changed 🌋  "));
+    assert_ne!(field(&newer, "revision").as_deref(), Some(latest));
+    let shared = field(&newer, "revision").expect("captured base");
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| save(&shared, "first edit"));
+        let b = save(&shared, "second edit");
+        (a.join().expect("first client"), b)
+    });
+    let (winner, error) = match (a?, b?) {
+        (Ok(_), Err(e)) => ("first edit", e),
+        (Err(e), Ok(_)) => ("second edit", e),
+        replies => panic!("expected one winner: {replies:?}"),
+    };
+    assert!(error.starts_with("Note changed"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, winner);
+    assert_eq!(fs::read_to_string(&answer)?, "unpublished answer draft");
+    assert_eq!(
+        h.revisions(&h.tip(h.branch())?, &other.path)?.trim(),
+        other.revision
+    );
+    assert_eq!(fs::read_to_string(dir.join("calls"))?, "first\nsecond\n");
+    Ok(())
+}
+
+// Lookup is a read, including when the same bytes occur elsewhere. Two
+// comments on the same range have separate passage IDs but both apply.
+fn check_comments(
+    client: &Client<'_>,
+    id: &str,
+    h: &touchstone_history::History,
+    first: &str,
+    message: &touchstone_history::Pin,
+) -> io::Result<()> {
+    let passage = r#"{"run":"one","id":"answer","text":"answer to first","start":10,"end":15}"#;
+    let query =
+        |parts: &str| client.ask(id, &format!(r#""action":"comments","selection":[{parts}]"#));
+    let subset = passage.replace(":10", ":11");
+    let twice = format!("{passage},{subset}");
+    let add = |parts: &str| -> io::Result<String> {
+        let msg = client
+            .ask(
+                id,
+                &format!(r#""action":"comment","argument":"another","selection":[{parts}]"#),
+            )?
+            .expect("another comment");
+        Ok(msg.split_whitespace().nth(2).expect("binding").to_owned())
+    };
+    let another = add(passage)?;
+    let pair = add(&twice)?;
+    let tip = h.tip(h.branch())?;
+    let hits = |parts: &str| -> io::Result<Vec<String>> {
+        Ok(query(parts)?
+            .expect("match")
+            .lines()
+            .skip(1)
+            .map(|line| {
+                line.split_whitespace()
+                    .next()
+                    .expect("binding ID")
+                    .to_owned()
+            })
+            .collect())
+    };
+    assert_eq!(hits(passage)?, [another.as_str(), first]);
+    assert_eq!(hits(&twice)?, [pair]);
+    assert_eq!(hits(&subset)?, Vec::<String>::new());
+    assert_eq!(hits(&format!("{subset},{passage}"))?, Vec::<String>::new());
+    assert!(query("")?.is_err());
+    assert!(query(&passage.replace("to first", "to other"))?.is_err());
+    assert!(query(&passage.replace(":15", ":16"))?.is_err());
+    assert_eq!(h.tip(h.branch())?, tip);
+    let whole = r#"{"run":"one","id":"answer","text":"answer to first"}"#;
+    let note = add(whole)?;
+    assert_eq!(hits(whole)?, [note]);
+    // A cursor is not the end. Put over a page of newer, unbound
+    // passage events between the lookup and the actual comments.
+    let mut tip = h.tip(h.branch())?;
+    for _ in 0..33 {
+        tip = h.event(
+            h.branch(),
+            &tip,
+            &format!("Passage: {}:{}:0..1", message.revision, message.path),
+        )?;
+    }
+    assert_eq!(hits(passage)?, [another.as_str(), first]);
+    assert_eq!(h.tip(h.branch())?, tip);
+    Ok(())
+}
+
+#[path = "references/interrupted.rs"]
+mod interrupted;
+#[path = "references/revisions.rs"]
+mod revisions;
+#[path = "references/search.rs"]
+mod search;
+
+#[test]
+fn independent_note_is_not_a_message_or_a_comment() -> io::Result<()> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .canonicalize()?
+        .join(format!("new-note-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let _fixture = Project(dir.clone());
+    let launcher = dir.join("launcher");
+    fs::write(&launcher, LAUNCHER)?;
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    let client = Client {
+        dir: &dir,
+        launcher,
+    };
+    let id = field(&client.send("", "one", "first")?, "thread").expect("session");
+    let root = PathBuf::from(client.act(&id, "path", "")?.expect("checkout"));
+    let h = touchstone_history::History::open(&root)?;
+    let prior = h.tip(h.branch())?;
+    for invalid in ["  ", r"a\u001b", &"a".repeat(128 * 1024 + 1)] {
+        assert!(client.act(&id, "new-note", invalid)?.is_err());
+    }
+    assert!(
+        client
+            .ask(
+                &id,
+                r#""action":"new-note","argument":"detached","selection":[]"#
+            )?
+            .is_err()
+    );
+    assert_eq!(h.tip(h.branch())?, prior);
+    let receipt = client
+        .act(&id, "new-note", r"  # 🌋\n/new  ")?
+        .expect("created");
+    let original = receipt.strip_prefix("Saved ").expect("revision");
+    let list = client.act(&id, "list", "")?.expect("notes");
+    assert_eq!(bindings(&list), 1);
+    let group = list
+        .lines()
+        .nth(1)
+        .expect("binding row")
+        .split_whitespace()
+        .next()
+        .expect("binding ID");
+    let first = client.act(&id, "edit", group)?.expect("reopen");
+    assert_eq!(field(&first, "revision").as_deref(), Some(original));
+    assert_eq!(field(&first, "text").as_deref(), Some("  # 🌋\n/new  "));
+    let revised = client
+        .act(&id, "revise", &format!("{original} second"))?
+        .expect("save");
+    assert_ne!(receipt, revised);
+    assert_eq!(
+        client.act(&id, "open", group)?,
+        Ok(format!("Touchstone {group}\n  # 🌋\n/new  "))
+    );
+    assert_eq!(
+        field(
+            &client.act(&id, "edit", group)?.expect("working note"),
+            "text"
+        )
+        .as_deref(),
+        Some("second")
+    );
+    assert_eq!(
+        bindings(
+            &client
+                .act(&id, "find-comments", "second")?
+                .expect("search results")
+        ),
+        0
+    );
+    assert_eq!(fs::read_to_string(dir.join("calls"))?, "first\n");
     Ok(())
 }

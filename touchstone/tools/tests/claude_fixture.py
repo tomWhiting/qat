@@ -61,7 +61,9 @@ elif text != "missing tools":
         dict(method="notifications/initialized"),
         dict(id=2, method="tools/list"),
         dict(id=3, method="tools/call", params=dict(name="shell", arguments=dict(
-            description="Check the checkout", command='printf "%s" "$TOUCHSTONE_HISTORY"'))),
+            description="Check the checkout", command='printf "%s" "$TOUCHSTONE_HISTORY"', brief=True))),
+        dict(id=4, method="tools/call", params=dict(name="shell", arguments=dict(
+            description="Count without preview", command='printf withheld >&2', refs_only=True))),
     ]
     wire = "".join(json.dumps(dict(jsonrpc="2.0", **m)) + "\n" for m in messages)
     proc = subprocess.run([server["command"], *server["args"]], env=env,
@@ -70,7 +72,15 @@ elif text != "missing tools":
     tools = ["mcp__touchstone__" + t["name"] for t in output[2]["tools"]]
     assert set(tools) == set(option("--allowedTools").split(","))
     assert sorted(t.split("__")[-1] for t in tools) == ["agent", "bind", "follow", "shell"]
-    assert env["TOUCHSTONE_HISTORY"] in output[3]["content"][0]["text"]
+    schemas = {t["name"]: t["inputSchema"] for t in output[2]["tools"]}
+    for name, key in [("shell", "brief"), ("shell", "refs_only"), ("bind", "brief")]:
+        assert schemas[name]["properties"][key]["type"] == "boolean"
+        assert key not in schemas[name]["required"]
+    brief = json.loads(output[3]["content"][0]["text"])
+    assert not brief["actions"] and brief["items"][0]["text"] == env["TOUCHSTONE_HISTORY"]
+    body = output[4]["content"][0]["text"]
+    assert "withheld" not in body
+    assert json.loads(body)["items"][0]["output"]["stderr"]["bytes"] == 8
     servers = [{"name": "touchstone", "status": "connected"}]
 print(json.dumps(dict(type="system", subtype="init", tools=tools, mcp_servers=servers)))
 if text == "failure":

@@ -87,14 +87,19 @@ hosts.
 
 ## Working from earlier messages
 
-[Touchstone](../touchstone/SPEC.md) owns session storage, source identity,
+The CLI maps `longhand` to the existing `touchstone` provider key before
+routing. The terminal displays Longhand. Registry identities, JSON, sockets,
+MCP names and history paths stay unchanged, including across upgrades.
+
+[Longhand](../touchstone/SPEC.md) owns session storage, source identity,
 instructions and tool inheritance. Roost is a client. The native route
-starts `ts --stdio` as an external provider, using the client's launch
-environment. Touchstone gives the launcher the project directory, selected
+starts `longhand --stdio` as an external provider, using the client's launch
+environment. Longhand gives the launcher the project directory, selected
 history checkout and pinned system prompt. Roost uses the same bridge
-regardless of Touchstone's inference provider. Touchstone starts its own
-ephemeral Codex app server or Claude Code CLI on demand. It can also use
-a custom launcher. Existing Roost provider sessions stay independent.
+regardless of Longhand's inference provider. Longhand starts its own
+ephemeral Codex app server or Claude Code CLI on demand. On macOS its
+inference process can use [Responses](../touchstone/tools/README.md#direct-responses-on-macos) over streaming HTTP or a WebSocket.
+It can also use a custom launcher. Existing Roost provider sessions stay independent.
 The client can pin a displayed
 message via its recorded turn and item identity. It never captures another
 copy. The [terminal check](tests/touchstone_native.py) drives this route
@@ -108,7 +113,7 @@ Roost links no Touchstone crate and opens no Touchstone history. The
 [dependency check](../tests/boundaries.py) refuses a Touchstone edge from
 any Roost crate and a Roost source file including one by path. A backend
 offers the actions on kept references by advertising `references` in its
-greeting. `ts --stdio` does. Codex and Claude driven directly do not. Their
+greeting. `longhand --stdio` does. Codex and Claude driven directly do not. Their
 conversations are not recorded in Touchstone's format, and a request there
 is [refused in the backend's name](tests/touchstone.py) before anything
 is sent.
@@ -124,13 +129,13 @@ a model.
 
 Selection is explicit. Roost names each chosen message by the run and item
 identity it was shown under, with the displayed text and any byte range.
-Touchstone compares the text with its recording and refuses a difference.
+Longhand compares the text with its recording and refuses a difference.
 With nothing selected, Keep means the final answer of the newest turn.
 Roost names the run of the newest prompt entered in the room and nothing
 else. The room remembers that run after a long turn pushes the prompt out
 of the display. A view sends the generation it has seen with every Keep,
 so one that is behind keeps nothing.
-Touchstone alone decides whether a run recorded a successful answer, by
+Longhand alone decides whether a run recorded a successful answer, by
 one rule for the default and for a selected answer.
 After a failed turn it refuses. It never falls back to an earlier answer,
 commentary or partial text. The [keep check](tests/touchstone_keep.py)

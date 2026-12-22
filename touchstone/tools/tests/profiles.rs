@@ -32,6 +32,7 @@ impl Case {
             r#"#!/bin/sh
 set -eu
 test -z "${TS_PENDING_PROFILE-}"
+test -z "${LONGHAND-}"
 if test "${TOUCHSTONE_PROFILE_TOOLS-}" = "[]"; then
   test -z "${TOUCHSTONE_TOOLS-}"
 else
@@ -57,6 +58,7 @@ printf received
             .env("TOUCHSTONE_HOME", self.0.join("home"))
             .env("TOUCHSTONE_AGENT", self.0.join("launcher"))
             .env_remove("TOUCHSTONE_PROFILES")
+            .env("LONGHAND", "parent CLI")
             .env("TOUCHSTONE_PROFILE", "inherited instructions")
             .env("TOUCHSTONE_PROFILE_TOOLS", "inherited tools")
             .args([tool, args])

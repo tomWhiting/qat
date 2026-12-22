@@ -61,6 +61,18 @@ pub(in crate::ui) const GUIDE: &[(&str, &str)] = &[
     ),
     ("tool-previous", "Select the tool row above"),
     ("tool-next", "Select the tool row below"),
+    (
+        "tool-result",
+        "Open the previous finished tool result without running it again",
+    ),
+    (
+        "keep-touchstone",
+        "Keep selected conversation text or the last turn’s final answer",
+    ),
+    (
+        "list-touchstones",
+        "Browse saved Touchstones without changing the draft",
+    ),
     ("split", "Cycle through pane layouts"),
     ("focus", "Switch focus when a second pane is open"),
     (

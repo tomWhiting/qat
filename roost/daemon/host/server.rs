@@ -120,6 +120,19 @@ pub(super) fn client(
             let mut host = shared.lock().unwrap();
             host.watchers
                 .retain(|(_, w)| w.strong_count() > 0 && !w.ptr_eq(&Arc::downgrade(&writer)));
+            if matches!(op, "before" | "fork")
+                && host.provider.key() == "touchstone"
+                && host
+                    .provider
+                    .capabilities()
+                    .split_whitespace()
+                    .any(|c| c == "timeline")
+            {
+                drop(host);
+                let result = references::timeline(&shared, n, op, arg);
+                wire::write(&writer, &result.unwrap_or_else(|e| format!("!{e}")))?;
+                continue;
+            }
             let result = host.command(op, n, arg);
             let stop = op == "stop" && result.is_ok();
             if stop {
